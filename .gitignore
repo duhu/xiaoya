@@ -1,0 +1,21 @@
+# macOS / Xcode
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+
+# Local secrets & runtime artifacts
+.local/
+*.p12
+*.mobileprovision
+parent-auth.json
+
+# Web build artifacts
+Web/node_modules/
+Web/**/node_modules/
+Web/**/dist/
+*.log

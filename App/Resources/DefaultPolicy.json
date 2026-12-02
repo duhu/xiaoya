@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "kioskEnabledByDefault": true,
+  "parentGrantTtlSeconds": 300,
+  "apps": {
+    "demo-hello": {
+      "enabled": true,
+      "allowedCapabilities": [
+        "learning.context.read",
+        "learning.progress.write",
+        "learning.task.complete"
+      ]
+    }
+  }
+}

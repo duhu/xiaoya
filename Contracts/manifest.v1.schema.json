@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xiaoya.local/contracts/manifest.v1.schema.json",
+  "title": "XiaoyaLauncher Learning App Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "type",
+    "category",
+    "icon",
+    "entry",
+    "capabilities",
+    "offline"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "type": {
+      "type": "string",
+      "enum": ["web", "native"]
+    },
+    "category": {
+      "type": "string",
+      "enum": ["core", "textbook", "training", "creative", "ai", "reference"]
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/-]+\\.(png|svg|webp)$"
+    },
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": { "const": "bundled" },
+            "path": {
+              "type": "string",
+              "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/-]+\\.html?$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "url", "allowedOrigins"],
+          "properties": {
+            "kind": { "const": "https" },
+            "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+            "allowedOrigins": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "pattern": "^https://[^/@]+$" }
+            },
+            "allowPathPrefixes": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^/" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "bundleId", "teamId", "installPath"],
+          "properties": {
+            "kind": { "const": "native" },
+            "bundleId": { "type": "string", "minLength": 3 },
+            "teamId": { "type": "string", "minLength": 4 },
+            "installPath": { "type": "string", "pattern": "^/Applications/.+\\.app$" }
+          }
+        }
+      ]
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "learning.context.read",
+          "learning.progress.write",
+          "learning.task.complete",
+          "media.audio.output",
+          "native.camera.vision",
+          "native.speech.input"
+        ]
+      }
+    },
+    "offline": {
+      "type": "string",
+      "enum": ["bundled", "cached", "onlineOnly"]
+    }
+  }
+}

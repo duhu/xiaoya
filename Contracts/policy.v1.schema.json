@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xiaoya.local/contracts/policy.v1.schema.json",
+  "title": "XiaoyaLauncher Parent Policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "apps"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "kioskEnabledByDefault": {
+      "type": "boolean",
+      "default": true
+    },
+    "parentGrantTtlSeconds": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 1800,
+      "default": 300
+    },
+    "apps": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "allowedCapabilities"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "minVersion": { "type": "string" },
+          "allowedCapabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "learning.context.read",
+                "learning.progress.write",
+                "learning.task.complete",
+                "media.audio.output",
+                "native.camera.vision",
+                "native.speech.input"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

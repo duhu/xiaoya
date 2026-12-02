@@ -1,0 +1,53 @@
+name: XiaoyaLauncher
+options:
+  bundleIdPrefix: cn.pang.xiaoya
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  XiaoyaLauncherWorkspace:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  XiaoyaLauncher:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/Sources
+      - path: App/Resources/DefaultPolicy.json
+        buildPhase: resources
+    info:
+      path: App/Resources/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher
+        PRODUCT_NAME: XiaoyaLauncher
+        ENABLE_HARDENED_RUNTIME: YES
+    dependencies:
+      - package: XiaoyaLauncherWorkspace
+        product: XiaoyaCore
+      - target: XiaoyaSupervisor
+        embed: false
+
+  XiaoyaSupervisor:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Supervisor/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.supervisor
+        PRODUCT_NAME: XiaoyaSupervisor
+        ENABLE_HARDENED_RUNTIME: YES
+    dependencies:
+      - package: XiaoyaLauncherWorkspace
+        product: XiaoyaCore

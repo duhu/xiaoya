@@ -1,0 +1,498 @@
+import Foundation
+
+public enum ContainerKind: String, Sendable, Codable, Equatable {
+    case launcherHome
+    case controlledApp
+    case thirdPartyWeb
+}
+
+public enum SuspendReason: String, Sendable, Equatable {
+    case screenLocked
+    case sessionResignedActive
+    case systemSleep
+    case restBreak
+}
+
+public struct ActiveAppSession: Sendable, Equatable {
+    public let appSessionId: UUID
+    public let epoch: UInt64
+    public let appId: String
+    public let appVersion: String
+    public let taskId: String?
+    public let containerKind: ContainerKind
+    public let grantedCapabilities: Set<Capability>
+    public let startedAt: Date
+    public let recoveryAttempts: Int
+
+    public init(
+        appSessionId: UUID = UUID(),
+        epoch: UInt64,
+        appId: String,
+        appVersion: String,
+        taskId: String? = nil,
+        containerKind: ContainerKind,
+        grantedCapabilities: Set<Capability>,
+        startedAt: Date,
+        recoveryAttempts: Int = 0
+    ) {
+        self.appSessionId = appSessionId
+        self.epoch = epoch
+        self.appId = appId
+        self.appVersion = appVersion
+        self.taskId = taskId
+        self.containerKind = containerKind
+        self.grantedCapabilities = grantedCapabilities
+        self.startedAt = startedAt
+        self.recoveryAttempts = recoveryAttempts
+    }
+}
+
+public struct ParentAuthGrant: Sendable, Equatable {
+    public let grantId: UUID
+    public let issuedAt: Date
+    public let expiresAt: Date
+    public let guiSessionId: UInt32
+
+    public init(
+        grantId: UUID = UUID(),
+        issuedAt: Date,
+        expiresAt: Date,
+        guiSessionId: UInt32
+    ) {
+        self.grantId = grantId
+        self.issuedAt = issuedAt
+        self.expiresAt = expiresAt
+        self.guiSessionId = guiSessionId
+    }
+
+    public func isValid(at date: Date) -> Bool {
+        date < expiresAt
+    }
+}
+
+public struct RecoveryFailure: Sendable, Equatable {
+    public let code: String
+    public let summary: String
+    public let occurredAt: Date
+    public let canRetry: Bool
+
+    public init(code: String, summary: String, occurredAt: Date, canRetry: Bool = true) {
+        self.code = code
+        self.summary = summary
+        self.occurredAt = occurredAt
+        self.canRetry = canRetry
+    }
+}
+
+public enum ReturnTarget: Sendable, Equatable {
+    case home(homeEpoch: UInt64)
+    case runningApp(session: ActiveAppSession, homeEpoch: UInt64)
+    case recovery(failure: RecoveryFailure)
+}
+
+public enum LifecycleState: Sendable, Equatable {
+    case booting(homeEpoch: UInt64, startedAt: Date, homeRecoveryAttempts: Int)
+    case home(homeEpoch: UInt64)
+    case loadingApp(session: ActiveAppSession, homeEpoch: UInt64)
+    case runningApp(session: ActiveAppSession, homeEpoch: UInt64)
+    case suspended(previous: ReturnTarget, reason: SuspendReason)
+    case parentAuthenticating(returnTo: ReturnTarget)
+    case parentConsole(grant: ParentAuthGrant, returnTo: ReturnTarget)
+    case enteringMaintenance(operationId: UUID, grant: ParentAuthGrant, returnTo: ReturnTarget)
+    case recovery(failure: RecoveryFailure)
+}
+
+public enum CoordinatorEvent: Sendable, Equatable {
+    case appDidFinishLaunching
+    case homeReady(epoch: UInt64)
+    case homeBootTimedOut(epoch: UInt64)
+    case openAppRequested(app: RegisteredApp, taskId: String?)
+    case appReady(epoch: UInt64)
+    case appLoadFailed(epoch: UInt64, reason: String)
+    case returnHomeRequested
+    case webContentTerminated(kind: ContainerKind, epoch: UInt64)
+    case sessionSuspended(reason: SuspendReason)
+    case sessionResumed
+    case parentUnlockRequested
+    case parentAuthSucceeded(grant: ParentAuthGrant)
+    case parentAuthCancelledOrFailed
+    case parentResumeLearningRequested
+    case parentExitToDesktopRequested(operationId: UUID)
+    case maintenanceConfirmed(operationId: UUID)
+    case maintenanceFailedOrUnknown(operationId: UUID, message: String)
+    case recoveryRetryRequested
+}
+
+public enum CoordinatorEffect: Sendable, Equatable {
+    case mountNativeBootScreen
+    case loadHomeWebView(epoch: UInt64, url: URL)
+    case notifySupervisorReady
+    case mountAppWebView(session: ActiveAppSession, entryURL: URL)
+    case sendLifecycleEventToApp(epoch: UInt64, event: String)
+    case destroyAppWebView(epoch: UInt64)
+    case showParentAuthSheet
+    case showParentConsole(grant: ParentAuthGrant)
+    case dismissParentUI
+    case requestSupervisorMaintenance(operationId: UUID)
+    case restoreSystemUIAndTerminate
+    case showNativeRecoveryScreen(failure: RecoveryFailure)
+    case reportDiagnostic(code: String, message: String)
+}
+
+public actor AppSessionCoordinator {
+    public private(set) var state: LifecycleState
+    private var nextEpoch: UInt64 = 0
+    private var activeAppRegistryEntry: [UInt64: RegisteredApp] = [:]
+    private let clock: any ClockProviding
+
+    public init(clock: any ClockProviding = SystemClock()) {
+        self.clock = clock
+        self.state = .booting(homeEpoch: 0, startedAt: clock.now(), homeRecoveryAttempts: 0)
+    }
+
+    private func allocateEpoch() -> UInt64 {
+        nextEpoch &+= 1
+        return nextEpoch
+    }
+
+    public func currentHomeEpoch() -> UInt64? {
+        switch state {
+        case let .booting(homeEpoch, _, _): return homeEpoch
+        case let .home(homeEpoch): return homeEpoch
+        case let .loadingApp(_, homeEpoch): return homeEpoch
+        case let .runningApp(_, homeEpoch): return homeEpoch
+        case let .suspended(prev, _):
+            switch prev {
+            case let .home(e): return e
+            case let .runningApp(_, e): return e
+            case .recovery: return nil
+            }
+        case let .parentAuthenticating(ret),
+             let .parentConsole(_, ret),
+             let .enteringMaintenance(_, _, ret):
+            switch ret {
+            case let .home(e): return e
+            case let .runningApp(_, e): return e
+            case .recovery: return nil
+            }
+        case .recovery:
+            return nil
+        }
+    }
+
+    public func validateHomeEpoch(_ epoch: UInt64) -> Bool {
+        switch state {
+        case let .booting(homeEpoch, _, _),
+             let .home(homeEpoch):
+            return homeEpoch == epoch && epoch > 0
+        default:
+            return false
+        }
+    }
+
+    public func validateActiveAppSession(epoch: UInt64) -> ActiveAppSession? {
+        switch state {
+        case let .loadingApp(session, _),
+             let .runningApp(session, _):
+            return session.epoch == epoch ? session : nil
+        default:
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func handle(_ event: CoordinatorEvent) -> [CoordinatorEffect] {
+        switch event {
+        case .appDidFinishLaunching:
+            let epoch = allocateEpoch()
+            state = .booting(homeEpoch: epoch, startedAt: clock.now(), homeRecoveryAttempts: 0)
+            return [
+                .mountNativeBootScreen,
+                .loadHomeWebView(epoch: epoch, url: XiaoyaCoreInfo.homeEntryURL())
+            ]
+
+        case let .homeReady(epoch):
+            guard case let .booting(currentEpoch, _, _) = state, currentEpoch == epoch else {
+                return []
+            }
+            state = .home(homeEpoch: epoch)
+            return [.notifySupervisorReady]
+
+        case let .homeBootTimedOut(epoch):
+            guard case let .booting(currentEpoch, _, _) = state, currentEpoch == epoch else {
+                return []
+            }
+            let failure = RecoveryFailure(
+                code: "HOME_BOOT_TIMEOUT",
+                summary: "Launcher home failed to become ready before timeout.",
+                occurredAt: clock.now(),
+                canRetry: true
+            )
+            state = .recovery(failure: failure)
+            return [.showNativeRecoveryScreen(failure: failure)]
+
+        case let .openAppRequested(app, taskId):
+            switch state {
+            case let .home(homeEpoch):
+                let epoch = allocateEpoch()
+                let session = ActiveAppSession(
+                    epoch: epoch,
+                    appId: app.manifest.id,
+                    appVersion: app.manifest.version,
+                    taskId: taskId,
+                    containerKind: app.containerKind,
+                    grantedCapabilities: app.effectiveCapabilities,
+                    startedAt: clock.now(),
+                    recoveryAttempts: 0
+                )
+                activeAppRegistryEntry[epoch] = app
+                state = .loadingApp(session: session, homeEpoch: homeEpoch)
+                return [.mountAppWebView(session: session, entryURL: app.entryURL)]
+
+            case let .loadingApp(existing, _) where existing.appId == app.manifest.id && existing.taskId == taskId:
+                // Coalesce duplicate rapid taps for the same app/task.
+                return []
+
+            case let .runningApp(existing, _) where existing.appId == app.manifest.id && existing.taskId == taskId:
+                return []
+
+            default:
+                return []
+            }
+
+        case let .appReady(epoch):
+            guard case let .loadingApp(session, homeEpoch) = state, session.epoch == epoch else {
+                return []
+            }
+            state = .runningApp(session: session, homeEpoch: homeEpoch)
+            return [.sendLifecycleEventToApp(epoch: epoch, event: "resume")]
+
+        case let .appLoadFailed(epoch, reason):
+            guard case let .loadingApp(session, homeEpoch) = state, session.epoch == epoch else {
+                return []
+            }
+            activeAppRegistryEntry.removeValue(forKey: epoch)
+            state = .home(homeEpoch: homeEpoch)
+            return [
+                .destroyAppWebView(epoch: epoch),
+                .reportDiagnostic(code: "APP_LOAD_FAILED", message: "\(session.appId): \(reason)")
+            ]
+
+        case .returnHomeRequested:
+            switch state {
+            case let .loadingApp(session, homeEpoch):
+                activeAppRegistryEntry.removeValue(forKey: session.epoch)
+                state = .home(homeEpoch: homeEpoch)
+                return [.destroyAppWebView(epoch: session.epoch)]
+
+            case let .runningApp(session, homeEpoch):
+                activeAppRegistryEntry.removeValue(forKey: session.epoch)
+                state = .home(homeEpoch: homeEpoch)
+                return [
+                    .sendLifecycleEventToApp(epoch: session.epoch, event: "willClose"),
+                    .destroyAppWebView(epoch: session.epoch)
+                ]
+
+            case .home:
+                return []
+
+            default:
+                return []
+            }
+
+        case let .webContentTerminated(kind, epoch):
+            switch (kind, state) {
+            case (.launcherHome, let .booting(homeEpoch, _, attempts)) where homeEpoch == epoch:
+                return handleHomeProcessTermination(attempts: attempts)
+
+            case (.launcherHome, let .home(homeEpoch)) where homeEpoch == epoch:
+                return handleHomeProcessTermination(attempts: 0)
+
+            case (.controlledApp, let .loadingApp(session, homeEpoch)) where session.epoch == epoch,
+                 (.controlledApp, let .runningApp(session, homeEpoch)) where session.epoch == epoch,
+                 (.thirdPartyWeb, let .loadingApp(session, homeEpoch)) where session.epoch == epoch,
+                 (.thirdPartyWeb, let .runningApp(session, homeEpoch)) where session.epoch == epoch:
+                let app = activeAppRegistryEntry.removeValue(forKey: epoch)
+                if session.recoveryAttempts < 1, let app {
+                    let newEpoch = allocateEpoch()
+                    let rebuilt = ActiveAppSession(
+                        epoch: newEpoch,
+                        appId: session.appId,
+                        appVersion: session.appVersion,
+                        taskId: session.taskId,
+                        containerKind: session.containerKind,
+                        grantedCapabilities: session.grantedCapabilities,
+                        startedAt: clock.now(),
+                        recoveryAttempts: session.recoveryAttempts + 1
+                    )
+                    activeAppRegistryEntry[newEpoch] = app
+                    state = .loadingApp(session: rebuilt, homeEpoch: homeEpoch)
+                    return [
+                        .destroyAppWebView(epoch: epoch),
+                        .reportDiagnostic(code: "APP_PROCESS_REBUILD", message: "Rebuilding \(session.appId) once"),
+                        .mountAppWebView(session: rebuilt, entryURL: app.entryURL)
+                    ]
+                } else {
+                    state = .home(homeEpoch: homeEpoch)
+                    return [
+                        .destroyAppWebView(epoch: epoch),
+                        .reportDiagnostic(
+                            code: "APP_PROCESS_CRASHED",
+                            message: "\(session.appId) crashed repeatedly; returned to home"
+                        )
+                    ]
+                }
+
+            default:
+                return []
+            }
+
+        case let .sessionSuspended(reason):
+            switch state {
+            case let .home(homeEpoch):
+                state = .suspended(previous: .home(homeEpoch: homeEpoch), reason: reason)
+                return []
+
+            case let .runningApp(session, homeEpoch):
+                state = .suspended(
+                    previous: .runningApp(session: session, homeEpoch: homeEpoch),
+                    reason: reason
+                )
+                return [.sendLifecycleEventToApp(epoch: session.epoch, event: "suspend")]
+
+            case let .parentAuthenticating(returnTo),
+                 let .parentConsole(_, returnTo):
+                // Any lock / account switch immediately revokes parent auth state.
+                state = .suspended(previous: returnTo, reason: reason)
+                return [.dismissParentUI]
+
+            default:
+                return []
+            }
+
+        case .sessionResumed:
+            guard case let .suspended(previous, _) = state else { return [] }
+            switch previous {
+            case let .home(homeEpoch):
+                state = .home(homeEpoch: homeEpoch)
+                return []
+            case let .runningApp(session, homeEpoch):
+                state = .runningApp(session: session, homeEpoch: homeEpoch)
+                return [.sendLifecycleEventToApp(epoch: session.epoch, event: "resume")]
+            case let .recovery(failure):
+                state = .recovery(failure: failure)
+                return [.showNativeRecoveryScreen(failure: failure)]
+            }
+
+        case .parentUnlockRequested:
+            switch state {
+            case let .home(homeEpoch):
+                state = .parentAuthenticating(returnTo: .home(homeEpoch: homeEpoch))
+                return [.showParentAuthSheet]
+            case let .runningApp(session, homeEpoch):
+                state = .parentAuthenticating(
+                    returnTo: .runningApp(session: session, homeEpoch: homeEpoch)
+                )
+                return [.showParentAuthSheet]
+            case let .recovery(failure):
+                state = .parentAuthenticating(returnTo: .recovery(failure: failure))
+                return [.showParentAuthSheet]
+            case .parentAuthenticating, .parentConsole:
+                // Deduplicate repeated requests while panel is already visible.
+                return []
+            default:
+                return []
+            }
+
+        case let .parentAuthSucceeded(grant):
+            guard case let .parentAuthenticating(returnTo) = state else { return [] }
+            guard grant.isValid(at: clock.now()) else {
+                return restore(returnTo: returnTo, dismissParent: true)
+            }
+            state = .parentConsole(grant: grant, returnTo: returnTo)
+            return [.showParentConsole(grant: grant)]
+
+        case .parentAuthCancelledOrFailed:
+            guard case let .parentAuthenticating(returnTo) = state else { return [] }
+            return restore(returnTo: returnTo, dismissParent: true)
+
+        case .parentResumeLearningRequested:
+            guard case let .parentConsole(_, returnTo) = state else { return [] }
+            return restore(returnTo: returnTo, dismissParent: true)
+
+        case let .parentExitToDesktopRequested(operationId):
+            guard case let .parentConsole(grant, returnTo) = state else { return [] }
+            guard grant.isValid(at: clock.now()) else {
+                return restore(returnTo: returnTo, dismissParent: true)
+            }
+            state = .enteringMaintenance(operationId: operationId, grant: grant, returnTo: returnTo)
+            return [.requestSupervisorMaintenance(operationId: operationId)]
+
+        case let .maintenanceConfirmed(operationId):
+            guard case let .enteringMaintenance(pendingId, _, returnTo) = state, pendingId == operationId else {
+                return []
+            }
+            var effects: [CoordinatorEffect] = [.dismissParentUI]
+            if case let .runningApp(session, _) = returnTo {
+                activeAppRegistryEntry.removeValue(forKey: session.epoch)
+                effects.append(.destroyAppWebView(epoch: session.epoch))
+            }
+            effects.append(.restoreSystemUIAndTerminate)
+            return effects
+
+        case let .maintenanceFailedOrUnknown(operationId, message):
+            guard case let .enteringMaintenance(pendingId, grant, returnTo) = state, pendingId == operationId else {
+                return []
+            }
+            state = .parentConsole(grant: grant, returnTo: returnTo)
+            return [.reportDiagnostic(code: "MAINTENANCE_UNCONFIRMED", message: message)]
+
+        case .recoveryRetryRequested:
+            guard case .recovery = state else { return [] }
+            let epoch = allocateEpoch()
+            state = .booting(homeEpoch: epoch, startedAt: clock.now(), homeRecoveryAttempts: 0)
+            return [
+                .mountNativeBootScreen,
+                .loadHomeWebView(epoch: epoch, url: XiaoyaCoreInfo.homeEntryURL())
+            ]
+        }
+    }
+
+    private func handleHomeProcessTermination(attempts: Int) -> [CoordinatorEffect] {
+        if attempts < 1 {
+            let newEpoch = allocateEpoch()
+            state = .booting(
+                homeEpoch: newEpoch,
+                startedAt: clock.now(),
+                homeRecoveryAttempts: attempts + 1
+            )
+            return [
+                .reportDiagnostic(code: "HOME_PROCESS_REBUILD", message: "Rebuilding launcher home once"),
+                .loadHomeWebView(epoch: newEpoch, url: XiaoyaCoreInfo.homeEntryURL())
+            ]
+        } else {
+            let failure = RecoveryFailure(
+                code: "HOME_PROCESS_CRASHED",
+                summary: "Launcher home WebContent crashed repeatedly.",
+                occurredAt: clock.now(),
+                canRetry: true
+            )
+            state = .recovery(failure: failure)
+            return [.showNativeRecoveryScreen(failure: failure)]
+        }
+    }
+
+    private func restore(returnTo: ReturnTarget, dismissParent: Bool) -> [CoordinatorEffect] {
+        var effects: [CoordinatorEffect] = dismissParent ? [.dismissParentUI] : []
+        switch returnTo {
+        case let .home(homeEpoch):
+            state = .home(homeEpoch: homeEpoch)
+        case let .runningApp(session, homeEpoch):
+            state = .runningApp(session: session, homeEpoch: homeEpoch)
+        case let .recovery(failure):
+            state = .recovery(failure: failure)
+            effects.append(.showNativeRecoveryScreen(failure: failure))
+        }
+        return effects
+    }
+}
