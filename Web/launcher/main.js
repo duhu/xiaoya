@@ -120,6 +120,8 @@ async function refreshStatus() {
     renderTasks(status.tasks || []);
     renderApps(status.apps || []);
   } catch (err) {
+    // A native panel or tool can take over while a status request is in flight.
+    if (err.code === "STALE_SESSION") return;
     syncPill.className = "status-pill offline";
     syncPill.textContent = `状态异常 (${err.code ?? "ERR"})`;
   }

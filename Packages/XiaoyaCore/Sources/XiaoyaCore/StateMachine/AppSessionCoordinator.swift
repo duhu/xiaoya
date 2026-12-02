@@ -135,6 +135,7 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case mountNativeBootScreen
     case loadHomeWebView(epoch: UInt64, url: URL)
     case notifySupervisorReady
+    case refreshHomeStatus(epoch: UInt64)
     case mountAppWebView(session: ActiveAppSession, entryURL: URL)
     case sendLifecycleEventToApp(epoch: UInt64, event: HostAppLifecycleEvent)
     case retireAppWebViewAfterGrace(epoch: UInt64, graceMilliseconds: Int)
@@ -577,7 +578,7 @@ public actor AppSessionCoordinator {
             ]
         }
         state = .home(homeEpoch: homeEpoch)
-        return []
+        return [.refreshHomeStatus(epoch: homeEpoch)]
     }
 
     private func handleHomeProcessTermination(attempts: Int) -> [CoordinatorEffect] {

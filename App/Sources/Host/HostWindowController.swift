@@ -327,12 +327,17 @@ final class HostWindowController: NSWindowController {
         }
     }
 
-    private func dispatchStatusChangedToHome() {
+    private func dispatchStatusChangedToHome(epoch: UInt64? = nil) {
         guard let homeWebView = homeContainer?.webView else { return }
         Task { @MainActor [weak self, weak homeWebView] in
             guard let self, let homeWebView else { return }
             let health = await self.backend.checkHealth()
             let pending = (try? await self.progressStore.pendingOutboxCount()) ?? 0
+            // The page follows this event with a Bridge request that requires the active home session.
+            guard case let .home(activeEpoch) = await self.coordinator.state,
+                  epoch == nil || epoch == activeEpoch,
+                  self.homeContainer?.webView === homeWebView,
+                  !homeWebView.isHidden else { return }
             BridgeGateway.dispatchHostEvent(
                 to: homeWebView,
                 payload: [
@@ -410,6 +415,9 @@ final class HostWindowController: NSWindowController {
                         _ = await client.reportLauncherReady(launchToken: launchToken)
                     }
                 }
+
+            case let .refreshHomeStatus(epoch):
+                dispatchStatusChangedToHome(epoch: epoch)
 
             case let .mountAppWebView(session, entryURL):
                 appContainer?.teardown()
@@ -509,7 +517,6 @@ final class HostWindowController: NSWindowController {
                 }
                 toolbarHeightConstraint.constant = 0
                 homeContainer?.webView.isHidden = false
-                dispatchStatusChangedToHome()
 
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(graceMilliseconds))
@@ -529,7 +536,6 @@ final class HostWindowController: NSWindowController {
                     activeAppTracker.setActiveAppId(nil)
                     toolbarHeightConstraint.constant = 0
                     homeContainer?.webView.isHidden = false
-                    dispatchStatusChangedToHome()
                 }
                 if let closing = closingContainers.removeValue(forKey: epoch) {
                     closing.teardown()

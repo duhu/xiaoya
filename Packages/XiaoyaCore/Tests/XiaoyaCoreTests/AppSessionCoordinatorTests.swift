@@ -92,7 +92,8 @@ struct AppSessionCoordinatorTests {
             .retireAppWebViewAfterGrace(
                 epoch: session.epoch,
                 graceMilliseconds: AppSessionCoordinator.defaultCloseGraceMilliseconds
-            )
+            ),
+            .refreshHomeStatus(epoch: homeEpoch)
         ])
         #expect(await coordinator.state == .home(homeEpoch: homeEpoch))
 

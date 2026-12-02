@@ -122,6 +122,33 @@ struct BridgeRouterTests {
         case toolDidNotOpen
     }
 
+    @Test("Returning from the parent console refreshes the active home session")
+    func refreshHomeAfterParentConsole() async {
+        let fixture = await makeFixture()
+        let context = BridgeCallContext(
+            containerKind: .launcherHome, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.launcherScheme, originHost: XiaoyaCoreInfo.launcherHost,
+            epoch: fixture.homeEpoch, payloadByteCount: 64
+        )
+        _ = await fixture.router.route(request: .init(requestId: "ready", method: "launcher.ready"), context: context)
+        _ = await fixture.coordinator.handle(.parentUnlockRequested)
+        let now = fixture.clock.now()
+        let grant = ParentAuthGrant(issuedAt: now, expiresAt: now.addingTimeInterval(300), guiSessionId: 101)
+        _ = await fixture.coordinator.handle(.parentAuthSucceeded(grant: grant))
+
+        let whileParent = await fixture.router.route(
+            request: .init(requestId: "while-parent", method: "launcher.getStatus"), context: context
+        )
+        #expect(whileParent.reply.error?.code == .staleSession)
+
+        let resumed = await fixture.coordinator.handle(.parentResumeLearningRequested)
+        #expect(resumed == [.dismissParentUI, .refreshHomeStatus(epoch: fixture.homeEpoch)])
+        let afterParent = await fixture.router.route(
+            request: .init(requestId: "after-parent", method: "launcher.getStatus"), context: context
+        )
+        #expect(afterParent.reply.ok)
+    }
+
     @Test("Bridge rejects out-of-range progress and completion integers")
     func rejectsOutOfRangeIntegers() async throws {
         let fixture = await makeFixture(allowCompletion: true)
