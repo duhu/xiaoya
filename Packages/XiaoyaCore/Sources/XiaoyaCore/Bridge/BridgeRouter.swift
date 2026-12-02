@@ -65,6 +65,7 @@ public enum BridgeErrorCode: String, Sendable, Codable, Equatable {
     case rateLimited = "RATE_LIMITED"
     case payloadTooLarge = "PAYLOAD_TOO_LARGE"
     case notFound = "NOT_FOUND"
+    case conflict = "CONFLICT"
     case unavailable = "UNAVAILABLE"
     case internalError = "INTERNAL_ERROR"
 }
@@ -75,7 +76,12 @@ public struct BridgeRequest: Sendable, Codable, Equatable {
     public let method: String
     public let params: [String: JSONValue]
 
-    public init(v: Int = 1, requestId: String, method: String, params: [String: JSONValue] = [:]) {
+    public init(
+        v: Int = XiaoyaCoreInfo.bridgeProtocolVersion,
+        requestId: String,
+        method: String,
+        params: [String: JSONValue] = [:]
+    ) {
         self.v = v
         self.requestId = requestId
         self.method = method
@@ -139,6 +145,10 @@ public struct BridgeCallContext: Sendable, Equatable {
 
 public protocol BridgeServiceDelegate: Sendable {
     func launcherStatusPayload() async -> JSONValue
+    func desktopPayload() async -> JSONValue
+    func saveDesktop(layout: DesktopLayout) async throws -> DesktopLayout
+    func pickWallpaper() async throws -> PickedWallpaperAsset?
+    func discardStagedWallpapers(assetIds: [String]?) async -> Int
     func learningContextPayload(for session: ActiveAppSession) async -> JSONValue
     func saveProgress(
         for session: ActiveAppSession,
@@ -150,6 +160,17 @@ public protocol BridgeServiceDelegate: Sendable {
         summary: [String: JSONValue],
         durationSec: Int
     ) async throws -> String
+    func appDocumentPayload(for session: ActiveAppSession) async throws -> JSONValue
+    func saveAppDocument(
+        for session: ActiveAppSession,
+        document: [String: JSONValue],
+        expectedRevision: Int?,
+        summaryUpdate: AppSummaryUpdate
+    ) async throws -> AppDocumentSaveResult
+    func publishAppSummary(
+        for session: ActiveAppSession,
+        summary: AppSummaryInput?
+    ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64)
 }
 
 public struct RateLimitRule: Sendable {
@@ -169,14 +190,22 @@ public actor BridgeRouter {
     private let clock: any ClockProviding
     private var rateHistory: [String: [Date]] = [:]
     private var taskCompletionByEpoch: [UInt64: Task<String, any Error>] = [:]
+    private var isWallpaperPickerActive: Bool = false
 
     private static let rateRules: [String: RateLimitRule] = [
         "launcher.getStatus": .init(maxRequests: 5, windowSeconds: 1.0),
         "launcher.openApp": .init(maxRequests: 2, windowSeconds: 1.0),
         "launcher.requestParentUnlock": .init(maxRequests: 1, windowSeconds: 2.0),
+        "launcher.getDesktop": .init(maxRequests: 5, windowSeconds: 1.0),
+        "launcher.saveDesktop": .init(maxRequests: 2, windowSeconds: 1.0),
+        "launcher.pickWallpaper": .init(maxRequests: 1, windowSeconds: 2.0),
+        "launcher.discardStagedWallpapers": .init(maxRequests: 2, windowSeconds: 1.0),
         "learning.getContext": .init(maxRequests: 5, windowSeconds: 1.0),
         "learning.saveProgress": .init(maxRequests: 2, windowSeconds: 1.0),
-        "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0)
+        "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0),
+        "app.getDocument": .init(maxRequests: 5, windowSeconds: 1.0),
+        "app.saveDocument": .init(maxRequests: 4, windowSeconds: 1.0),
+        "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0)
     ]
 
     public init(
@@ -191,6 +220,22 @@ public actor BridgeRouter {
         self.clock = clock
     }
 
+    internal var trackedRateBucketCount: Int {
+        rateHistory.count
+    }
+
+    internal var trackedCompletionCount: Int {
+        taskCompletionByEpoch.count
+    }
+
+    /// Reclaims per-session rate-limit buckets and completion deduplication entries once a session
+    /// has permanently closed (after its close-grace window expires or immediate teardown).
+    public func pruneClosedSession(epoch: UInt64) {
+        let marker = ":\(epoch):"
+        rateHistory = rateHistory.filter { !$0.key.contains(marker) }
+        taskCompletionByEpoch.removeValue(forKey: epoch)
+    }
+
     public func route(
         request: BridgeRequest,
         context: BridgeCallContext
@@ -201,7 +246,7 @@ public actor BridgeRouter {
         }
 
         // 2. Protocol version and payload size checks.
-        guard request.v == XiaoyaCoreInfo.contractVersion else {
+        guard request.v == XiaoyaCoreInfo.bridgeProtocolVersion else {
             return (.failure(requestId: request.requestId, code: .unsupportedVersion), [])
         }
         guard !request.requestId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -256,7 +301,16 @@ public actor BridgeRouter {
         case "launcher.ready":
             let effects = await coordinator.handle(.homeReady(epoch: context.epoch))
             let nowMs = Double(Int64(clock.now().timeIntervalSince1970 * 1000))
-            return (.success(requestId: request.requestId, result: .object(["serverTimeMs": .number(nowMs)])), effects)
+            return (
+                .success(
+                    requestId: request.requestId,
+                    result: .object([
+                        "serverTimeMs": .number(nowMs),
+                        "bridgeVersion": .number(Double(XiaoyaCoreInfo.bridgeProtocolVersion))
+                    ])
+                ),
+                effects
+            )
 
         case "launcher.getStatus":
             let status = await delegate.launcherStatusPayload()
@@ -277,6 +331,90 @@ public actor BridgeRouter {
             let effects = await coordinator.handle(.parentUnlockRequested)
             return (.success(requestId: request.requestId, result: .object(["presented": .bool(true)])), effects)
 
+        case "launcher.getDesktop":
+            let payload = await delegate.desktopPayload()
+            return (.success(requestId: request.requestId, result: payload), [])
+
+        case "launcher.saveDesktop":
+            guard let rawLayout = request.params["layout"], let layout = DesktopLayout.from(json: rawLayout) else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid desktop layout payload"), [])
+            }
+            do {
+                try DesktopLayoutValidator.validate(layout)
+                let saved = try await delegate.saveDesktop(layout: layout)
+                return (
+                    .success(
+                        requestId: request.requestId,
+                        result: .object([
+                            "saved": .bool(true),
+                            "layout": saved.jsonValue
+                        ])
+                    ),
+                    []
+                )
+            } catch let validationError as DesktopLayoutValidationError {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: validationError.localizedDescription), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .internalError, message: "Desktop save failed"), [])
+            }
+
+        case "launcher.pickWallpaper":
+            guard !isWallpaperPickerActive else {
+                return (.failure(requestId: request.requestId, code: .unavailable, message: "Wallpaper picker already active"), [])
+            }
+            isWallpaperPickerActive = true
+            defer { isWallpaperPickerActive = false }
+            do {
+                let picked = try await delegate.pickWallpaper()
+                guard await coordinator.validateHomeEpoch(context.epoch) else {
+                    if let picked {
+                        _ = await delegate.discardStagedWallpapers(assetIds: [picked.id])
+                    }
+                    return (.failure(requestId: request.requestId, code: .staleSession), [])
+                }
+                if let picked {
+                    return (
+                        .success(
+                            requestId: request.requestId,
+                            result: .object([
+                                "cancelled": .bool(false),
+                                "asset": picked.jsonValue
+                            ])
+                        ),
+                        []
+                    )
+                } else {
+                    return (.success(requestId: request.requestId, result: .object(["cancelled": .bool(true)])), [])
+                }
+            } catch let validationError as DesktopLayoutValidationError {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: validationError.localizedDescription), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .internalError, message: error.localizedDescription), [])
+            }
+
+        case "launcher.discardStagedWallpapers":
+            let assetIds: [String]?
+            if let raw = request.params["assetIds"] {
+                if case .null = raw {
+                    assetIds = nil
+                } else if case let .array(items) = raw {
+                    var parsed: [String] = []
+                    for item in items {
+                        guard let id = item.stringValue, DesktopLayoutValidator.isValidAssetId(id) else {
+                            return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid assetId"), [])
+                        }
+                        parsed.append(id)
+                    }
+                    assetIds = parsed
+                } else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "assetIds must be an array"), [])
+                }
+            } else {
+                assetIds = nil
+            }
+            let discarded = await delegate.discardStagedWallpapers(assetIds: assetIds)
+            return (.success(requestId: request.requestId, result: .object(["discardedCount": .number(Double(discarded))])), [])
+
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for home"), [])
         }
@@ -286,7 +424,12 @@ public actor BridgeRouter {
         request: BridgeRequest,
         context: BridgeCallContext
     ) async -> (BridgeReply, [CoordinatorEffect]) {
-        let isGraceWriteMethod = (request.method == "learning.saveProgress" || request.method == "learning.finishTask")
+        let isGraceWriteMethod = (
+            request.method == "learning.saveProgress" ||
+            request.method == "learning.finishTask" ||
+            request.method == "app.saveDocument" ||
+            request.method == "app.publishSummary"
+        )
         let resolvedSession: ActiveAppSession?
         if isGraceWriteMethod {
             resolvedSession = await coordinator.validateWritableAppSession(epoch: context.epoch)
@@ -310,12 +453,14 @@ public actor BridgeRouter {
             }
             let effects = await coordinator.handle(.appReady(epoch: context.epoch))
             let caps = session.grantedCapabilities.map(\.rawValue).sorted().map(JSONValue.string)
+            let nowMs = Double(Int64(clock.now().timeIntervalSince1970 * 1000))
             return (
                 .success(
                     requestId: request.requestId,
                     result: .object([
                         "appSessionId": .string(session.appSessionId.uuidString),
-                        "grantedCapabilities": .array(caps)
+                        "grantedCapabilities": .array(caps),
+                        "serverTimeMs": .number(nowMs)
                     ])
                 ),
                 effects
@@ -390,6 +535,131 @@ public actor BridgeRouter {
                 )
             } catch {
                 return (.failure(requestId: request.requestId, code: .internalError, message: "Finish failed"), [])
+            }
+
+        case "app.getDocument":
+            guard session.grantedCapabilities.contains(.appStorageRW) else {
+                return (.failure(requestId: request.requestId, code: .forbidden, message: "Missing capability app.storage.rw"), [])
+            }
+            do {
+                let payload = try await delegate.appDocumentPayload(for: session)
+                return (.success(requestId: request.requestId, result: payload), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .internalError, message: "Load document failed"), [])
+            }
+
+        case "app.saveDocument":
+            guard session.grantedCapabilities.contains(.appStorageRW) else {
+                return (.failure(requestId: request.requestId, code: .forbidden, message: "Missing capability app.storage.rw"), [])
+            }
+            guard let document = request.params["document"]?.objectValue else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "document must be a JSON object"), [])
+            }
+            let expectedRevision: Int?
+            if let rawRev = request.params["expectedRevision"] {
+                if case .null = rawRev {
+                    expectedRevision = nil
+                } else if let rev = rawRev.intValue, rev >= 0 {
+                    expectedRevision = rev
+                } else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "expectedRevision must be a non-negative integer"), [])
+                }
+            } else {
+                expectedRevision = nil
+            }
+
+            let summaryUpdate: AppSummaryUpdate
+            if let rawSummary = request.params["summary"] {
+                guard session.grantedCapabilities.contains(.appSummaryPublish) else {
+                    return (.failure(requestId: request.requestId, code: .forbidden, message: "Missing capability app.summary.publish"), [])
+                }
+                if case .null = rawSummary {
+                    summaryUpdate = .clear
+                } else {
+                    do {
+                        let parsed = try AppSummaryValidator.parseAndValidate(from: rawSummary)
+                        summaryUpdate = .upsert(parsed)
+                    } catch let err as AppDocumentError {
+                        return (.failure(requestId: request.requestId, code: .badRequest, message: err.localizedDescription), [])
+                    } catch {
+                        return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid summary"), [])
+                    }
+                }
+            } else {
+                summaryUpdate = .unchanged
+            }
+
+            guard await coordinator.validateWritableAppSession(epoch: session.epoch, consumeCloseGrace: true) != nil else {
+                return (.failure(requestId: request.requestId, code: .staleSession), [])
+            }
+
+            do {
+                let saved = try await delegate.saveAppDocument(
+                    for: session,
+                    document: document,
+                    expectedRevision: expectedRevision,
+                    summaryUpdate: summaryUpdate
+                )
+                return (
+                    .success(
+                        requestId: request.requestId,
+                        result: .object([
+                            "savedRevision": .number(Double(saved.savedRevision)),
+                            "updatedAtMs": .number(Double(saved.updatedAtMs)),
+                            "summary": saved.summary?.jsonValue ?? .null
+                        ])
+                    ),
+                    []
+                )
+            } catch let err as AppDocumentError {
+                switch err {
+                case .revisionConflict:
+                    return (.failure(requestId: request.requestId, code: .conflict, message: err.localizedDescription), [])
+                case .invalidSummary:
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: err.localizedDescription), [])
+                }
+            } catch {
+                return (.failure(requestId: request.requestId, code: .internalError, message: "Save document failed"), [])
+            }
+
+        case "app.publishSummary":
+            guard session.grantedCapabilities.contains(.appSummaryPublish) else {
+                return (.failure(requestId: request.requestId, code: .forbidden, message: "Missing capability app.summary.publish"), [])
+            }
+            guard let rawSummary = request.params["summary"] else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "summary param is required"), [])
+            }
+            let summaryInput: AppSummaryInput?
+            if case .null = rawSummary {
+                summaryInput = nil
+            } else {
+                do {
+                    summaryInput = try AppSummaryValidator.parseAndValidate(from: rawSummary)
+                } catch let err as AppDocumentError {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: err.localizedDescription), [])
+                } catch {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid summary"), [])
+                }
+            }
+
+            guard await coordinator.validateWritableAppSession(epoch: session.epoch, consumeCloseGrace: true) != nil else {
+                return (.failure(requestId: request.requestId, code: .staleSession), [])
+            }
+
+            do {
+                let published = try await delegate.publishAppSummary(for: session, summary: summaryInput)
+                return (
+                    .success(
+                        requestId: request.requestId,
+                        result: .object([
+                            "summary": published.summary?.jsonValue ?? .null,
+                            "updatedAtMs": .number(Double(published.updatedAtMs))
+                        ])
+                    ),
+                    []
+                )
+            } catch {
+                return (.failure(requestId: request.requestId, code: .internalError, message: "Publish summary failed"), [])
             }
 
         default:

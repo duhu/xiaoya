@@ -4,13 +4,50 @@ import Testing
 
 actor StubBridgeDelegate: BridgeServiceDelegate {
     let store: InMemoryProgressStore
+    let desktopStore: InMemoryDesktopStore
+    let documentStore: InMemoryAppDocumentStore
+    var pickedWallpaper: PickedWallpaperAsset?
     private(set) var completionCount = 0
-    init(store: InMemoryProgressStore) {
+
+    init(
+        store: InMemoryProgressStore,
+        desktopStore: InMemoryDesktopStore = InMemoryDesktopStore(),
+        documentStore: InMemoryAppDocumentStore = InMemoryAppDocumentStore()
+    ) {
         self.store = store
+        self.desktopStore = desktopStore
+        self.documentStore = documentStore
     }
 
     func launcherStatusPayload() async -> JSONValue {
-        .object(["online": .bool(true), "pendingSyncCount": .number(Double(await store.pendingOutboxCount()))])
+        .object([
+            "online": .bool(true),
+            "pendingSyncCount": .number(Double(await store.pendingOutboxCount())),
+            "appSummaries": .object([:]),
+            "diagnostics": .array([])
+        ])
+    }
+
+    func desktopPayload() async -> JSONValue {
+        let loaded = await desktopStore.loadDesktop(enabledAppIds: ["demo-hello"])
+        return .object([
+            "layout": loaded.layout.jsonValue,
+            "presets": .array(DesktopCatalog.presets.map(\.jsonValue)),
+            "widgetCatalog": .array(DesktopCatalog.widgets.map(\.jsonValue)),
+            "recoveredFromCorruption": .bool(loaded.recoveredFromCorruption)
+        ])
+    }
+
+    func saveDesktop(layout: DesktopLayout) async throws -> DesktopLayout {
+        try await desktopStore.saveDesktop(layout)
+    }
+
+    func pickWallpaper() async throws -> PickedWallpaperAsset? {
+        pickedWallpaper
+    }
+
+    func discardStagedWallpapers(assetIds: [String]?) async -> Int {
+        await desktopStore.discardStagedWallpapers(assetIds: assetIds)
     }
 
     func learningContextPayload(for session: ActiveAppSession) async -> JSONValue {
@@ -39,6 +76,38 @@ actor StubBridgeDelegate: BridgeServiceDelegate {
         completionCount += 1
         await Task.yield()
         return "evt-\(session.appId)-\(durationSec)"
+    }
+
+    func appDocumentPayload(for session: ActiveAppSession) async throws -> JSONValue {
+        let snap = try await documentStore.loadDocumentAndSummary(appId: session.appId)
+        return .object([
+            "appId": .string(session.appId),
+            "revision": .number(Double(snap.document?.revision ?? 0)),
+            "document": snap.document.map { .object($0.document) } ?? .null,
+            "summary": snap.summary?.jsonValue ?? .null,
+            "updatedAtMs": snap.document.map { .number(Double($0.updatedAtMs)) } ?? .null
+        ])
+    }
+
+    func saveAppDocument(
+        for session: ActiveAppSession,
+        document: [String: JSONValue],
+        expectedRevision: Int?,
+        summaryUpdate: AppSummaryUpdate
+    ) async throws -> AppDocumentSaveResult {
+        try await documentStore.saveDocumentAtomically(
+            appId: session.appId,
+            document: document,
+            expectedRevision: expectedRevision,
+            summaryUpdate: summaryUpdate
+        )
+    }
+
+    func publishAppSummary(
+        for session: ActiveAppSession,
+        summary: AppSummaryInput?
+    ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64) {
+        try await documentStore.publishSummary(appId: session.appId, summary: summary)
     }
 }
 

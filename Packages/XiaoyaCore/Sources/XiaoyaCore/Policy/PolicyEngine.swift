@@ -4,6 +4,8 @@ public enum Capability: String, Sendable, Codable, Hashable, CaseIterable {
     case learningContextRead = "learning.context.read"
     case learningProgressWrite = "learning.progress.write"
     case learningTaskComplete = "learning.task.complete"
+    case appStorageRW = "app.storage.rw"
+    case appSummaryPublish = "app.summary.publish"
     case mediaAudioOutput = "media.audio.output"
     case nativeCameraVision = "native.camera.vision"
     case nativeSpeechInput = "native.speech.input"
@@ -81,23 +83,27 @@ public struct PolicyEngine: Sendable {
     public let policy: LauncherPolicy
     public let hostSupportedCapabilities: Set<Capability>
 
-    public static let defaultM0HostCapabilities: Set<Capability> = [
+    public static let defaultHostCapabilities: Set<Capability> = [
         .learningContextRead,
         .learningProgressWrite,
         .learningTaskComplete,
+        .appStorageRW,
+        .appSummaryPublish,
         .mediaAudioOutput
     ]
 
+    public static let defaultM0HostCapabilities: Set<Capability> = defaultHostCapabilities
+
     public init(
         policy: LauncherPolicy,
-        hostSupportedCapabilities: Set<Capability> = PolicyEngine.defaultM0HostCapabilities
+        hostSupportedCapabilities: Set<Capability> = PolicyEngine.defaultHostCapabilities
     ) {
         self.policy = policy
         self.hostSupportedCapabilities = hostSupportedCapabilities
     }
 
     public func isAppEnabled(id: String, version: SemVer) -> Bool {
-        guard policy.schemaVersion == XiaoyaCoreInfo.contractVersion else {
+        guard policy.schemaVersion == XiaoyaCoreInfo.policySchemaVersion else {
             return false
         }
         guard let rule = policy.apps[id], rule.enabled else {

@@ -1,0 +1,678 @@
+import Foundation
+
+public struct WallpaperPreset: Sendable, Codable, Equatable {
+    public let id: String
+    public let name: String
+    public let description: String
+
+    public init(id: String, name: String, description: String) {
+        self.id = id
+        self.name = name
+        self.description = description
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "id": .string(id),
+            "name": .string(name),
+            "description": .string(description)
+        ])
+    }
+}
+
+public struct PickedWallpaperAsset: Sendable, Codable, Equatable {
+    public let id: String
+    public let ext: String
+    public let url: String
+    public let width: Int
+    public let height: Int
+
+    public init(id: String, ext: String, url: String, width: Int, height: Int) {
+        self.id = id
+        self.ext = ext
+        self.url = url
+        self.width = width
+        self.height = height
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "id": .string(id),
+            "ext": .string(ext),
+            "url": .string(url),
+            "width": .number(Double(width)),
+            "height": .number(Double(height))
+        ])
+    }
+}
+
+public enum DesktopWallpaper: Sendable, Codable, Equatable {
+    case preset(id: String)
+    case custom(assetId: String, ext: String, url: String? = nil)
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, id, assetId, ext, url
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "preset":
+            let id = try container.decode(String.self, forKey: .id)
+            self = .preset(id: id)
+        case "custom":
+            let assetId = try container.decode(String.self, forKey: .assetId)
+            let ext = try container.decode(String.self, forKey: .ext)
+            let url = try container.decodeIfPresent(String.self, forKey: .url)
+            self = .custom(assetId: assetId, ext: ext, url: url)
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unsupported wallpaper kind: \(kind)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .preset(id):
+            try container.encode("preset", forKey: .kind)
+            try container.encode(id, forKey: .id)
+        case let .custom(assetId, ext, url):
+            try container.encode("custom", forKey: .kind)
+            try container.encode(assetId, forKey: .assetId)
+            try container.encode(ext, forKey: .ext)
+            try container.encodeIfPresent(url, forKey: .url)
+        }
+    }
+
+    public var jsonValue: JSONValue {
+        switch self {
+        case let .preset(id):
+            return .object(["kind": .string("preset"), "id": .string(id)])
+        case let .custom(assetId, ext, url):
+            var obj: [String: JSONValue] = [
+                "kind": .string("custom"),
+                "assetId": .string(assetId),
+                "ext": .string(ext)
+            ]
+            if let url {
+                obj["url"] = .string(url)
+            }
+            return .object(obj)
+        }
+    }
+
+    public static func from(json: JSONValue) -> DesktopWallpaper? {
+        guard let obj = json.objectValue, let kind = obj["kind"]?.stringValue else { return nil }
+        switch kind {
+        case "preset":
+            guard let id = obj["id"]?.stringValue else { return nil }
+            return .preset(id: id)
+        case "custom":
+            guard let assetId = obj["assetId"]?.stringValue, let ext = obj["ext"]?.stringValue else { return nil }
+            return .custom(assetId: assetId, ext: ext, url: obj["url"]?.stringValue)
+        default:
+            return nil
+        }
+    }
+}
+
+public struct DesktopWidgetSize: Sendable, Codable, Equatable, Hashable {
+    public let colSpan: Int
+    public let rowSpan: Int
+
+    public init(colSpan: Int, rowSpan: Int) {
+        self.colSpan = colSpan
+        self.rowSpan = rowSpan
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "colSpan": .number(Double(colSpan)),
+            "rowSpan": .number(Double(rowSpan))
+        ])
+    }
+}
+
+public struct WidgetCatalogEntry: Sendable, Codable, Equatable {
+    public let type: String
+    public let name: String
+    public let description: String
+    public let defaultSize: DesktopWidgetSize
+    public let allowedSizes: [DesktopWidgetSize]
+    public let allowMultiple: Bool
+
+    public init(
+        type: String,
+        name: String,
+        description: String,
+        defaultSize: DesktopWidgetSize,
+        allowedSizes: [DesktopWidgetSize],
+        allowMultiple: Bool
+    ) {
+        self.type = type
+        self.name = name
+        self.description = description
+        self.defaultSize = defaultSize
+        self.allowedSizes = allowedSizes
+        self.allowMultiple = allowMultiple
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "type": .string(type),
+            "name": .string(name),
+            "description": .string(description),
+            "defaultSize": defaultSize.jsonValue,
+            "allowedSizes": .array(allowedSizes.map(\.jsonValue)),
+            "allowMultiple": .bool(allowMultiple)
+        ])
+    }
+}
+
+public struct DesktopWidgetInstance: Sendable, Codable, Equatable {
+    public let id: String
+    public let type: String
+    public let col: Int
+    public let row: Int
+    public let colSpan: Int
+    public let rowSpan: Int
+    public let settings: [String: JSONValue]
+
+    public init(
+        id: String,
+        type: String,
+        col: Int,
+        row: Int,
+        colSpan: Int,
+        rowSpan: Int,
+        settings: [String: JSONValue] = [:]
+    ) {
+        self.id = id
+        self.type = type
+        self.col = col
+        self.row = row
+        self.colSpan = colSpan
+        self.rowSpan = rowSpan
+        self.settings = settings
+    }
+
+    public var size: DesktopWidgetSize {
+        DesktopWidgetSize(colSpan: colSpan, rowSpan: rowSpan)
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "id": .string(id),
+            "type": .string(type),
+            "col": .number(Double(col)),
+            "row": .number(Double(row)),
+            "colSpan": .number(Double(colSpan)),
+            "rowSpan": .number(Double(rowSpan)),
+            "settings": .object(settings)
+        ])
+    }
+
+    public static func from(json: JSONValue) -> DesktopWidgetInstance? {
+        guard
+            let obj = json.objectValue,
+            let id = obj["id"]?.stringValue,
+            let type = obj["type"]?.stringValue,
+            let col = obj["col"]?.intValue,
+            let row = obj["row"]?.intValue,
+            let colSpan = obj["colSpan"]?.intValue,
+            let rowSpan = obj["rowSpan"]?.intValue
+        else {
+            return nil
+        }
+        let settings = obj["settings"]?.objectValue ?? [:]
+        return DesktopWidgetInstance(
+            id: id,
+            type: type,
+            col: col,
+            row: row,
+            colSpan: colSpan,
+            rowSpan: rowSpan,
+            settings: settings
+        )
+    }
+}
+
+public struct DesktopLayout: Sendable, Codable, Equatable {
+    public static let defaultColumns = 12
+    public static let maxWidgets = 24
+    public static let maxRowIndex = 40
+
+    public let schemaVersion: Int
+    public let columns: Int
+    public let wallpaper: DesktopWallpaper
+    public let widgets: [DesktopWidgetInstance]
+
+    public init(
+        schemaVersion: Int = XiaoyaCoreInfo.desktopLayoutSchemaVersion,
+        columns: Int = DesktopLayout.defaultColumns,
+        wallpaper: DesktopWallpaper = .preset(id: DesktopCatalog.defaultPresetId),
+        widgets: [DesktopWidgetInstance]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.columns = columns
+        self.wallpaper = wallpaper
+        self.widgets = widgets
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "schemaVersion": .number(Double(schemaVersion)),
+            "columns": .number(Double(columns)),
+            "wallpaper": wallpaper.jsonValue,
+            "widgets": .array(widgets.map(\.jsonValue))
+        ])
+    }
+
+    public static func from(json: JSONValue) -> DesktopLayout? {
+        guard
+            let obj = json.objectValue,
+            let schemaVersion = obj["schemaVersion"]?.intValue,
+            let columns = obj["columns"]?.intValue,
+            let wallpaperJSON = obj["wallpaper"],
+            let wallpaper = DesktopWallpaper.from(json: wallpaperJSON),
+            case let .array(widgetValues)? = obj["widgets"]
+        else {
+            return nil
+        }
+        var widgets: [DesktopWidgetInstance] = []
+        widgets.reserveCapacity(widgetValues.count)
+        for item in widgetValues {
+            guard let widget = DesktopWidgetInstance.from(json: item) else { return nil }
+            widgets.append(widget)
+        }
+        return DesktopLayout(
+            schemaVersion: schemaVersion,
+            columns: columns,
+            wallpaper: wallpaper,
+            widgets: widgets
+        )
+    }
+}
+
+public enum DesktopCatalog {
+    public static let defaultPresetId = "morning-paper"
+
+    public static let presets: [WallpaperPreset] = [
+        WallpaperPreset(id: "morning-paper", name: "晨光暖白", description: "柔和暖白纸面，专注阅读不刺眼"),
+        WallpaperPreset(id: "forest-mist", name: "森林浅绿", description: "清新护眼浅绿，像安静的窗边书桌"),
+        WallpaperPreset(id: "sky-breeze", name: "晴空淡蓝", description: "通透明亮的淡蓝天空渐变"),
+        WallpaperPreset(id: "warm-linen", name: "纸感米黄", description: "温暖书页米黄，柔和舒缓")
+    ]
+
+    public static let presetIds: Set<String> = Set(presets.map(\.id))
+
+    public static let widgets: [WidgetCatalogEntry] = [
+        WidgetCatalogEntry(
+            type: "clock",
+            name: "通用时钟",
+            description: "显示本地时间、日期与时段问候，唤醒后自动校正",
+            defaultSize: DesktopWidgetSize(colSpan: 4, rowSpan: 2),
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 3, rowSpan: 2),
+                DesktopWidgetSize(colSpan: 4, rowSpan: 2),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 2)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
+            type: "today-tasks",
+            name: "今日任务",
+            description: "展示今日学习任务列表，点击直接开始",
+            defaultSize: DesktopWidgetSize(colSpan: 6, rowSpan: 4),
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 4, rowSpan: 4),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 4),
+                DesktopWidgetSize(colSpan: 8, rowSpan: 4)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
+            type: "app-shortcuts",
+            name: "学习工具",
+            description: "显示全部已启用应用，或放置单个应用快捷方式",
+            defaultSize: DesktopWidgetSize(colSpan: 6, rowSpan: 4),
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 3, rowSpan: 2),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 3),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 4),
+                DesktopWidgetSize(colSpan: 8, rowSpan: 4)
+            ],
+            allowMultiple: true
+        ),
+        WidgetCatalogEntry(
+            type: "app-summary",
+            name: "应用摘要卡",
+            description: "显示应用发布的进度、状态或动态计时，点击打开应用",
+            defaultSize: DesktopWidgetSize(colSpan: 4, rowSpan: 2),
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 3, rowSpan: 2),
+                DesktopWidgetSize(colSpan: 4, rowSpan: 2),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 2)
+            ],
+            allowMultiple: true
+        )
+    ]
+
+    public static let widgetsByType: [String: WidgetCatalogEntry] = Dictionary(
+        uniqueKeysWithValues: widgets.map { ($0.type, $0) }
+    )
+
+    public static let allowedCustomWallpaperExtensions: Set<String> = ["jpg", "jpeg", "png", "webp"]
+
+    public static func defaultLayout(enabledAppIds: [String]) -> DesktopLayout {
+        var widgets: [DesktopWidgetInstance] = [
+            DesktopWidgetInstance(
+                id: "widget-clock-default",
+                type: "clock",
+                col: 0,
+                row: 0,
+                colSpan: 4,
+                rowSpan: 2,
+                settings: ["showGreeting": .bool(true)]
+            )
+        ]
+
+        let summaryApps = Array(enabledAppIds.prefix(2))
+        for (index, appId) in summaryApps.enumerated() {
+            widgets.append(
+                DesktopWidgetInstance(
+                    id: "widget-summary-\(appId)",
+                    type: "app-summary",
+                    col: 4 + index * 4,
+                    row: 0,
+                    colSpan: 4,
+                    rowSpan: 2,
+                    settings: ["appId": .string(appId)]
+                )
+            )
+        }
+
+        widgets.append(
+            DesktopWidgetInstance(
+                id: "widget-tasks-default",
+                type: "today-tasks",
+                col: 0,
+                row: 2,
+                colSpan: 6,
+                rowSpan: 4,
+                settings: [:]
+            )
+        )
+        widgets.append(
+            DesktopWidgetInstance(
+                id: "widget-apps-default",
+                type: "app-shortcuts",
+                col: 6,
+                row: 2,
+                colSpan: 6,
+                rowSpan: 4,
+                settings: ["mode": .string("all")]
+            )
+        )
+
+        return DesktopLayout(
+            schemaVersion: XiaoyaCoreInfo.desktopLayoutSchemaVersion,
+            columns: DesktopLayout.defaultColumns,
+            wallpaper: .preset(id: defaultPresetId),
+            widgets: widgets
+        )
+    }
+}
+
+public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedError {
+    case unsupportedSchemaVersion(Int)
+    case invalidColumnCount(Int)
+    case tooManyWidgets(Int)
+    case invalidWallpaper(String)
+    case invalidWidgetId(String)
+    case duplicateWidgetId(String)
+    case invalidWidgetType(String)
+    case duplicateSingletonWidget(String)
+    case invalidWidgetBounds(String)
+    case unsupportedWidgetSize(type: String, colSpan: Int, rowSpan: Int)
+    case overlappingWidgets(String, String)
+    case invalidWidgetSettings(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .unsupportedSchemaVersion(v): return "Unsupported desktop schemaVersion \(v)"
+        case let .invalidColumnCount(c): return "Desktop grid columns must be \(DesktopLayout.defaultColumns), got \(c)"
+        case let .tooManyWidgets(n): return "Too many widgets (\(n) > \(DesktopLayout.maxWidgets))"
+        case let .invalidWallpaper(reason): return "Invalid wallpaper: \(reason)"
+        case let .invalidWidgetId(id): return "Invalid widget id '\(id)'"
+        case let .duplicateWidgetId(id): return "Duplicate widget id '\(id)'"
+        case let .invalidWidgetType(type): return "Invalid widget type '\(type)'"
+        case let .duplicateSingletonWidget(type): return "Widget type '\(type)' only allows a single instance"
+        case let .invalidWidgetBounds(id): return "Widget '\(id)' is out of grid bounds"
+        case let .unsupportedWidgetSize(type, w, h): return "Widget '\(type)' does not support size \(w)x\(h)"
+        case let .overlappingWidgets(a, b): return "Widgets '\(a)' and '\(b)' overlap"
+        case let .invalidWidgetSettings(reason): return "Invalid widget settings: \(reason)"
+        }
+    }
+}
+
+public enum DesktopLayoutValidator {
+    public static func isValidAssetId(_ id: String) -> Bool {
+        guard (4...64).contains(id.count) else { return false }
+        return id.allSatisfy { ch in
+            ch.isASCII && (ch.isLowercase || ch.isNumber || ch == "-")
+        }
+    }
+
+    public static func isValidWidgetIdentifier(_ raw: String) -> Bool {
+        guard (1...64).contains(raw.count) else { return false }
+        return raw.allSatisfy { ch in
+            ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")
+        }
+    }
+
+    public static func validate(_ layout: DesktopLayout) throws {
+        guard layout.schemaVersion == XiaoyaCoreInfo.desktopLayoutSchemaVersion else {
+            throw DesktopLayoutValidationError.unsupportedSchemaVersion(layout.schemaVersion)
+        }
+        guard layout.columns == DesktopLayout.defaultColumns else {
+            throw DesktopLayoutValidationError.invalidColumnCount(layout.columns)
+        }
+        guard layout.widgets.count <= DesktopLayout.maxWidgets else {
+            throw DesktopLayoutValidationError.tooManyWidgets(layout.widgets.count)
+        }
+
+        switch layout.wallpaper {
+        case let .preset(id):
+            guard DesktopCatalog.presetIds.contains(id) else {
+                throw DesktopLayoutValidationError.invalidWallpaper("Unknown preset '\(id)'")
+            }
+        case let .custom(assetId, ext, _):
+            let cleanExt = ext.lowercased()
+            guard isValidAssetId(assetId), DesktopCatalog.allowedCustomWallpaperExtensions.contains(cleanExt) else {
+                throw DesktopLayoutValidationError.invalidWallpaper("Invalid custom wallpaper reference")
+            }
+        }
+
+        var seenIds: Set<String> = []
+        var singletonTypesSeen: Set<String> = []
+
+        for widget in layout.widgets {
+            guard isValidWidgetIdentifier(widget.id) else {
+                throw DesktopLayoutValidationError.invalidWidgetId(widget.id)
+            }
+            guard seenIds.insert(widget.id).inserted else {
+                throw DesktopLayoutValidationError.duplicateWidgetId(widget.id)
+            }
+            guard isValidWidgetIdentifier(widget.type) else {
+                throw DesktopLayoutValidationError.invalidWidgetType(widget.type)
+            }
+
+            guard
+                widget.col >= 0,
+                widget.row >= 0,
+                widget.colSpan >= 1,
+                widget.rowSpan >= 1,
+                widget.col + widget.colSpan <= layout.columns,
+                widget.row + widget.rowSpan <= DesktopLayout.maxRowIndex
+            else {
+                throw DesktopLayoutValidationError.invalidWidgetBounds(widget.id)
+            }
+
+            if let entry = DesktopCatalog.widgetsByType[widget.type] {
+                if !entry.allowMultiple && !singletonTypesSeen.insert(widget.type).inserted {
+                    throw DesktopLayoutValidationError.duplicateSingletonWidget(widget.type)
+                }
+                guard entry.allowedSizes.contains(widget.size) else {
+                    throw DesktopLayoutValidationError.unsupportedWidgetSize(
+                        type: widget.type,
+                        colSpan: widget.colSpan,
+                        rowSpan: widget.rowSpan
+                    )
+                }
+                try validateSettings(for: widget)
+            } else {
+                // Preserve unknown widget types for forward compatibility with basic size bounds.
+                guard widget.colSpan <= layout.columns, widget.rowSpan <= 8 else {
+                    throw DesktopLayoutValidationError.invalidWidgetBounds(widget.id)
+                }
+            }
+        }
+
+        for i in 0..<layout.widgets.count {
+            let a = layout.widgets[i]
+            for j in (i + 1)..<layout.widgets.count {
+                let b = layout.widgets[j]
+                if rectanglesOverlap(a, b) {
+                    throw DesktopLayoutValidationError.overlappingWidgets(a.id, b.id)
+                }
+            }
+        }
+    }
+
+    private static func validateSettings(for widget: DesktopWidgetInstance) throws {
+        switch widget.type {
+        case "app-summary":
+            guard let appId = widget.settings["appId"]?.stringValue, AppRegistry.isValidAppId(appId) else {
+                throw DesktopLayoutValidationError.invalidWidgetSettings("app-summary requires valid appId")
+            }
+        case "app-shortcuts":
+            if let mode = widget.settings["mode"]?.stringValue {
+                guard mode == "all" || mode == "single" else {
+                    throw DesktopLayoutValidationError.invalidWidgetSettings("app-shortcuts mode must be all or single")
+                }
+                if mode == "single" {
+                    guard let appId = widget.settings["appId"]?.stringValue, AppRegistry.isValidAppId(appId) else {
+                        throw DesktopLayoutValidationError.invalidWidgetSettings("single app-shortcuts requires valid appId")
+                    }
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private static func rectanglesOverlap(_ a: DesktopWidgetInstance, _ b: DesktopWidgetInstance) -> Bool {
+        let horizontal = a.col < (b.col + b.colSpan) && (a.col + a.colSpan) > b.col
+        let vertical = a.row < (b.row + b.rowSpan) && (a.row + a.rowSpan) > b.row
+        return horizontal && vertical
+    }
+}
+
+public struct DesktopLoadResult: Sendable, Equatable {
+    public let layout: DesktopLayout
+    public let recoveredFromCorruption: Bool
+    public let recoveryDiagnostic: String?
+
+    public init(
+        layout: DesktopLayout,
+        recoveredFromCorruption: Bool = false,
+        recoveryDiagnostic: String? = nil
+    ) {
+        self.layout = layout
+        self.recoveredFromCorruption = recoveredFromCorruption
+        self.recoveryDiagnostic = recoveryDiagnostic
+    }
+}
+
+public protocol DesktopStoreProtocol: Sendable {
+    func loadDesktop(enabledAppIds: [String]) async -> DesktopLoadResult
+    func saveDesktop(_ layout: DesktopLayout) async throws -> DesktopLayout
+    func discardStagedWallpapers(assetIds: [String]?) async -> Int
+    func lastRecoveryDiagnostic() async -> String?
+}
+
+public actor InMemoryDesktopStore: DesktopStoreProtocol {
+    private var storedLayout: DesktopLayout?
+    private var stagedWallpapers: Set<String> = []
+    private var committedWallpapers: Set<String> = []
+    private var recoveryNotice: String?
+
+    public init(initialLayout: DesktopLayout? = nil) {
+        self.storedLayout = initialLayout
+    }
+
+    public func registerStagedWallpaper(assetId: String) {
+        stagedWallpapers.insert(assetId)
+    }
+
+    public func loadDesktop(enabledAppIds: [String]) async -> DesktopLoadResult {
+        if let storedLayout {
+            return DesktopLoadResult(
+                layout: storedLayout,
+                recoveredFromCorruption: recoveryNotice != nil,
+                recoveryDiagnostic: recoveryNotice
+            )
+        }
+        return DesktopLoadResult(layout: DesktopCatalog.defaultLayout(enabledAppIds: enabledAppIds))
+    }
+
+    public func saveDesktop(_ layout: DesktopLayout) async throws -> DesktopLayout {
+        try DesktopLayoutValidator.validate(layout)
+        let normalized: DesktopLayout
+        if case let .custom(assetId, ext, _) = layout.wallpaper {
+            guard stagedWallpapers.contains(assetId) || committedWallpapers.contains(assetId) else {
+                throw DesktopLayoutValidationError.invalidWallpaper("Referenced wallpaper asset '\(assetId)' not found")
+            }
+            stagedWallpapers.remove(assetId)
+            committedWallpapers = [assetId]
+            let cleanExt = ext.lowercased()
+            let url = "\(XiaoyaCoreInfo.launcherScheme)://\(XiaoyaCoreInfo.launcherHost)/__wallpapers/\(assetId).\(cleanExt)"
+            normalized = DesktopLayout(
+                schemaVersion: layout.schemaVersion,
+                columns: layout.columns,
+                wallpaper: .custom(assetId: assetId, ext: cleanExt, url: url),
+                widgets: layout.widgets
+            )
+        } else {
+            committedWallpapers.removeAll()
+            normalized = layout
+        }
+        stagedWallpapers.removeAll()
+        storedLayout = normalized
+        recoveryNotice = nil
+        return normalized
+    }
+
+    public func discardStagedWallpapers(assetIds: [String]?) async -> Int {
+        if let assetIds {
+            var count = 0
+            for id in assetIds where stagedWallpapers.remove(id) != nil {
+                count += 1
+            }
+            return count
+        }
+        let count = stagedWallpapers.count
+        stagedWallpapers.removeAll()
+        return count
+    }
+
+    public func lastRecoveryDiagnostic() async -> String? {
+        recoveryNotice
+    }
+}

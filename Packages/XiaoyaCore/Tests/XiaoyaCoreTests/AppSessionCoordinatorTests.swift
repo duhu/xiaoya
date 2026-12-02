@@ -184,7 +184,11 @@ struct AppSessionCoordinatorTests {
             Issue.record("Expected a loading tool")
             return
         }
-        #expect(await coordinator.handle(.parentUnlockRequested) == [.destroyAppWebView(epoch: session.epoch), .showParentAuthSheet])
+        #expect(await coordinator.handle(.parentUnlockRequested) == [
+            .destroyAppWebView(epoch: session.epoch),
+            .pruneSessionBridgeState(epoch: session.epoch),
+            .showParentAuthSheet
+        ])
         #expect(await coordinator.handle(.sessionSuspended(reason: .screenLocked)) == [.dismissParentUI])
         #expect(await coordinator.handle(.appReady(epoch: session.epoch)).isEmpty)
         _ = await coordinator.handle(.sessionResumed)

@@ -157,7 +157,7 @@ public struct AppRegistry: Sendable {
         assetRoot: URL? = nil,
         allowNativeApps: Bool = false
     ) -> Bool {
-        guard manifest.schemaVersion == XiaoyaCoreInfo.contractVersion else {
+        guard manifest.schemaVersion == XiaoyaCoreInfo.manifestSchemaVersion else {
             diagnostics.append(.init(
                 appId: manifest.id,
                 code: "UNSUPPORTED_SCHEMA",

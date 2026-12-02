@@ -100,6 +100,8 @@
           "learning.context.read",
           "learning.progress.write",
           "learning.task.complete",
+          "app.storage.rw",
+          "app.summary.publish",
           "media.audio.output",
           "native.camera.vision",
           "native.speech.input"

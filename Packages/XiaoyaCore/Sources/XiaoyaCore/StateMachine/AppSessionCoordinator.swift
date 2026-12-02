@@ -140,6 +140,7 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case sendLifecycleEventToApp(epoch: UInt64, event: HostAppLifecycleEvent)
     case retireAppWebViewAfterGrace(epoch: UInt64, graceMilliseconds: Int)
     case destroyAppWebView(epoch: UInt64)
+    case pruneSessionBridgeState(epoch: UInt64)
     case showParentAuthSheet
     case showParentConsole(grant: ParentAuthGrant)
     case dismissParentUI
@@ -326,6 +327,7 @@ public actor AppSessionCoordinator {
             activeAppRegistryEntry.removeValue(forKey: epoch)
             var effects: [CoordinatorEffect] = [
                 .destroyAppWebView(epoch: epoch),
+                .pruneSessionBridgeState(epoch: epoch),
                 .reportDiagnostic(code: "APP_LOAD_FAILED", message: "\(session.appId): \(reason)")
             ]
             effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
@@ -335,7 +337,10 @@ public actor AppSessionCoordinator {
             switch state {
             case let .loadingApp(session, homeEpoch):
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
-                var effects: [CoordinatorEffect] = [.destroyAppWebView(epoch: session.epoch)]
+                var effects: [CoordinatorEffect] = [
+                    .destroyAppWebView(epoch: session.epoch),
+                    .pruneSessionBridgeState(epoch: session.epoch)
+                ]
                 effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
                 return effects
 
@@ -355,6 +360,7 @@ public actor AppSessionCoordinator {
                     ))
                 } else {
                     effects.append(.destroyAppWebView(epoch: session.epoch))
+                    effects.append(.pruneSessionBridgeState(epoch: session.epoch))
                 }
                 effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
                 return effects
@@ -368,7 +374,7 @@ public actor AppSessionCoordinator {
 
         case let .appCloseGraceExpired(epoch):
             closingSessions.removeValue(forKey: epoch)
-            return []
+            return [.pruneSessionBridgeState(epoch: epoch)]
 
         case let .webContentTerminated(kind, epoch):
             switch (kind, state) {
@@ -409,12 +415,14 @@ public actor AppSessionCoordinator {
                     state = .loadingApp(session: rebuilt, homeEpoch: homeEpoch)
                     return [
                         .destroyAppWebView(epoch: epoch),
+                        .pruneSessionBridgeState(epoch: epoch),
                         .reportDiagnostic(code: "APP_PROCESS_REBUILD", message: "Rebuilding \(session.appId) once"),
                         .mountAppWebView(session: rebuilt, entryURL: app.entryURL)
                     ]
                 } else {
                     var effects: [CoordinatorEffect] = [
                         .destroyAppWebView(epoch: epoch),
+                        .pruneSessionBridgeState(epoch: epoch),
                         .reportDiagnostic(
                             code: "APP_PROCESS_CRASHED",
                             message: "\(session.appId) crashed repeatedly; returned to home"
@@ -425,8 +433,8 @@ public actor AppSessionCoordinator {
                 }
 
             default:
-                closingSessions.removeValue(forKey: epoch)
-                return []
+                let hadClosing = closingSessions.removeValue(forKey: epoch) != nil
+                return hadClosing ? [.pruneSessionBridgeState(epoch: epoch)] : []
             }
 
         case let .sessionSuspended(reason):
@@ -444,7 +452,7 @@ public actor AppSessionCoordinator {
                 // Cancel half-loaded app so it cannot finish loading behind a locked screen.
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
                 state = .suspended(previous: .home(homeEpoch: homeEpoch), reason: reason)
-                return [.destroyAppWebView(epoch: session.epoch)]
+                return [.destroyAppWebView(epoch: session.epoch), .pruneSessionBridgeState(epoch: session.epoch)]
 
             case let .runningApp(session, homeEpoch):
                 state = .suspended(
@@ -495,7 +503,11 @@ public actor AppSessionCoordinator {
                 // Cancel hung/in-progress app load so parent can always unlock from the toolbar.
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
                 state = .parentAuthenticating(returnTo: .home(homeEpoch: homeEpoch))
-                return [.destroyAppWebView(epoch: session.epoch), .showParentAuthSheet]
+                return [
+                    .destroyAppWebView(epoch: session.epoch),
+                    .pruneSessionBridgeState(epoch: session.epoch),
+                    .showParentAuthSheet
+                ]
             case let .runningApp(session, homeEpoch):
                 state = .parentAuthenticating(
                     returnTo: .runningApp(session: session, homeEpoch: homeEpoch)
@@ -544,6 +556,7 @@ public actor AppSessionCoordinator {
             if case let .runningApp(session, _) = returnTo {
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
                 effects.append(.destroyAppWebView(epoch: session.epoch))
+                effects.append(.pruneSessionBridgeState(epoch: session.epoch))
             }
             effects.append(.restoreSystemUIAndTerminate)
             return effects

@@ -2,11 +2,15 @@ import Foundation
 
 public enum XiaoyaCoreInfo {
     public static let contractVersion: Int = 1
+    public static let manifestSchemaVersion: Int = 1
+    public static let policySchemaVersion: Int = 1
+    public static let desktopLayoutSchemaVersion: Int = 1
+    public static let bridgeProtocolVersion: Int = 2
     public static let launcherScheme: String = "xiaoya-launcher"
     public static let launcherHost: String = "home"
     public static let appScheme: String = "xiaoya-app"
     public static let bridgeChannelName: String = "xiaoyaBridge"
-    public static let maxBridgePayloadBytes: Int = 64 * 1024
+    public static let maxBridgePayloadBytes: Int = 256 * 1024
 
     public static func homeEntryURL(path: String = "index.html") -> URL {
         URL(string: "\(launcherScheme)://\(launcherHost)/\(path)")!
