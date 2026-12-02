@@ -222,4 +222,48 @@ struct DesktopAndDocumentPlatformTests {
         let appDenied = server.serve(url: URL(string: "xiaoya-app://demo-hello/__wallpapers/staged/\(staged.id).png")!)
         #expect(appDenied.statusCode == 404 || appDenied.statusCode == 403)
     }
+
+    @Test("SchemeAssetServer supports multi-app embedded tracker and per-app connect-src CSP whitelist")
+    func multiAppEmbeddedAssetsAndConnectCSP() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xiaoya-multi-app-\(UUID().uuidString)", isDirectory: true)
+        let homeDir = dir.appendingPathComponent("home", isDirectory: true)
+        let focusDir = dir.appendingPathComponent("focus", isDirectory: true)
+        let readerDir = dir.appendingPathComponent("reader", isDirectory: true)
+        let idleDir = dir.appendingPathComponent("idle", isDirectory: true)
+        try fm.createDirectory(at: homeDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: focusDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: readerDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: idleDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        try "<h1>home</h1>".write(to: homeDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "<h1>focus</h1>".write(to: focusDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "<h1>reader</h1>".write(to: readerDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "<h1>idle</h1>".write(to: idleDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+
+        let tracker = ActiveAppTracker()
+        tracker.setEmbeddedAppIds(["focus", "reader"])
+        let resolver = StaticAssetRootResolver(
+            homeRoot: homeDir,
+            appRootsById: ["focus": focusDir, "reader": readerDir, "idle": idleDir],
+            isAppAllowed: { tracker.isAppAllowed($0) }
+        )
+        let server = SchemeAssetServer(
+            resolver: resolver,
+            connectOriginsByAppId: ["focus": ["https://hub.local", "wss://hub.local"]]
+        )
+
+        let focusResp = server.serve(url: URL(string: "xiaoya-app://focus/index.html")!)
+        #expect(focusResp.statusCode == 200)
+        #expect(focusResp.headers["Content-Security-Policy"]?.contains("connect-src 'self' https://hub.local wss://hub.local;") == true)
+
+        let readerResp = server.serve(url: URL(string: "xiaoya-app://reader/index.html")!)
+        #expect(readerResp.statusCode == 200)
+        #expect(readerResp.headers["Content-Security-Policy"]?.contains("connect-src 'self';") == true)
+
+        // Inactive app still blocked with 403
+        let idleResp = server.serve(url: URL(string: "xiaoya-app://idle/index.html")!)
+        #expect(idleResp.statusCode == 403)
+    }
 }

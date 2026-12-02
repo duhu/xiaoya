@@ -10,7 +10,7 @@ public protocol AssetRootResolving: Sendable {
 public struct StaticAssetRootResolver: AssetRootResolving {
     private let homeRoot: URL
     private let appRootsById: [String: URL]
-    private let activeAppIdProvider: @Sendable () -> String?
+    private let isAppAllowed: @Sendable (String) -> Bool
 
     public init(
         homeRoot: URL,
@@ -19,7 +19,17 @@ public struct StaticAssetRootResolver: AssetRootResolving {
     ) {
         self.homeRoot = homeRoot
         self.appRootsById = appRootsById
-        self.activeAppIdProvider = activeAppIdProvider
+        self.isAppAllowed = { activeAppIdProvider() == $0 }
+    }
+
+    public init(
+        homeRoot: URL,
+        appRootsById: [String: URL],
+        isAppAllowed: @escaping @Sendable (String) -> Bool
+    ) {
+        self.homeRoot = homeRoot
+        self.appRootsById = appRootsById
+        self.isAppAllowed = isAppAllowed
     }
 
     public func resolveRoot(forScheme scheme: String, host: String) -> URL? {
@@ -28,8 +38,8 @@ public struct StaticAssetRootResolver: AssetRootResolving {
             return host.lowercased() == XiaoyaCoreInfo.launcherHost ? homeRoot : nil
         case XiaoyaCoreInfo.appScheme:
             let appId = host.lowercased()
-            // Allow active app to read its own root, and allow home to load app icons only if needed via explicit check.
-            guard activeAppIdProvider() == appId else { return nil }
+            // Allow active fullscreen app and currently mounted desktop live-app widgets to read their own roots.
+            guard isAppAllowed(appId) else { return nil }
             return appRootsById[appId]
         default:
             return nil
@@ -54,6 +64,7 @@ public struct SchemeAssetServer: Sendable {
     private let resolver: any AssetRootResolving
     private let iconRootsById: [String: URL]
     private let wallpapersRoot: URL?
+    private let connectOriginsByAppId: [String: [String]]
 
     public static let mimeTypes: [String: String] = [
         "html": "text/html; charset=utf-8",
@@ -82,14 +93,22 @@ public struct SchemeAssetServer: Sendable {
     public static let appCSP =
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
 
+    public static func appCSP(connectOrigins: [String]) -> String {
+        guard !connectOrigins.isEmpty else { return appCSP }
+        let connectSrc = (["'self'"] + connectOrigins).joined(separator: " ")
+        return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src \(connectSrc); frame-ancestors 'none'"
+    }
+
     public init(
         resolver: any AssetRootResolving,
         iconRootsById: [String: URL] = [:],
-        wallpapersRoot: URL? = nil
+        wallpapersRoot: URL? = nil,
+        connectOriginsByAppId: [String: [String]] = [:]
     ) {
         self.resolver = resolver
         self.iconRootsById = iconRootsById
         self.wallpapersRoot = wallpapersRoot
+        self.connectOriginsByAppId = connectOriginsByAppId
     }
 
     public func serve(
@@ -164,7 +183,9 @@ public struct SchemeAssetServer: Sendable {
 
         let ext = fileURL.pathExtension.lowercased()
         let contentType = Self.mimeTypes[ext] ?? "application/octet-stream"
-        let csp = (scheme == XiaoyaCoreInfo.launcherScheme) ? Self.homeCSP : Self.appCSP
+        let csp = (scheme == XiaoyaCoreInfo.launcherScheme)
+            ? Self.homeCSP
+            : Self.appCSP(connectOrigins: connectOriginsByAppId[host] ?? [])
 
         var headers: [String: String] = [
             "Content-Type": contentType,

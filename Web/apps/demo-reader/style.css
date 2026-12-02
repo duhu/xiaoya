@@ -174,3 +174,34 @@ body {
   max-height: 180px;
   overflow: auto;
 }
+
+body.is-desktop-widget {
+  padding: 10px 12px;
+  background: transparent;
+}
+
+body.is-desktop-widget .head,
+body.is-desktop-widget section.card:last-of-type {
+  display: none;
+}
+
+body.is-desktop-widget .card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 0;
+  background: rgba(255, 254, 250, 0.92);
+}
+
+body.is-desktop-widget .page-sheet {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+body.is-desktop-widget .page-sheet h2 {
+  font-size: 17px;
+}
+
+body.is-desktop-widget .page-body {
+  font-size: 13.5px;
+  line-height: 1.6;
+}

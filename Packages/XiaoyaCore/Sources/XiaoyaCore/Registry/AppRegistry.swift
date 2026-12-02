@@ -75,6 +75,45 @@ public enum AppEntry: Sendable, Codable, Equatable {
     }
 }
 
+public struct DesktopWidgetSpec: Sendable, Codable, Equatable {
+    public let enabled: Bool
+    public let entryPath: String?
+    public let minColSpan: Int
+    public let minRowSpan: Int
+    public let defaultColSpan: Int
+    public let defaultRowSpan: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, entryPath, minColSpan, minRowSpan, defaultColSpan, defaultRowSpan
+    }
+
+    public init(
+        enabled: Bool = false,
+        entryPath: String? = nil,
+        minColSpan: Int = 3,
+        minRowSpan: Int = 3,
+        defaultColSpan: Int = 4,
+        defaultRowSpan: Int = 4
+    ) {
+        self.enabled = enabled
+        self.entryPath = entryPath
+        self.minColSpan = minColSpan
+        self.minRowSpan = minRowSpan
+        self.defaultColSpan = defaultColSpan
+        self.defaultRowSpan = defaultRowSpan
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.entryPath = try container.decodeIfPresent(String.self, forKey: .entryPath)
+        self.minColSpan = try container.decodeIfPresent(Int.self, forKey: .minColSpan) ?? 3
+        self.minRowSpan = try container.decodeIfPresent(Int.self, forKey: .minRowSpan) ?? 3
+        self.defaultColSpan = try container.decodeIfPresent(Int.self, forKey: .defaultColSpan) ?? 4
+        self.defaultRowSpan = try container.decodeIfPresent(Int.self, forKey: .defaultRowSpan) ?? 4
+    }
+}
+
 public struct LearningAppManifest: Sendable, Codable, Equatable {
     public let schemaVersion: Int
     public let id: String
@@ -86,6 +125,12 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
     public let entry: AppEntry
     public let capabilities: Set<Capability>
     public let offline: OfflineSupport
+    public let desktopWidget: DesktopWidgetSpec?
+    public let connectOrigins: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, name, version, type, category, icon, entry, capabilities, offline, desktopWidget, connectOrigins
+    }
 
     public init(
         schemaVersion: Int = 1,
@@ -97,7 +142,9 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         icon: String,
         entry: AppEntry,
         capabilities: Set<Capability>,
-        offline: OfflineSupport
+        offline: OfflineSupport,
+        desktopWidget: DesktopWidgetSpec? = nil,
+        connectOrigins: [String] = []
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -109,6 +156,24 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         self.entry = entry
         self.capabilities = capabilities
         self.offline = offline
+        self.desktopWidget = desktopWidget
+        self.connectOrigins = connectOrigins
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.version = try container.decode(String.self, forKey: .version)
+        self.type = try container.decode(AppType.self, forKey: .type)
+        self.category = try container.decode(AppCategory.self, forKey: .category)
+        self.icon = try container.decode(String.self, forKey: .icon)
+        self.entry = try container.decode(AppEntry.self, forKey: .entry)
+        self.capabilities = try container.decode(Set<Capability>.self, forKey: .capabilities)
+        self.offline = try container.decode(OfflineSupport.self, forKey: .offline)
+        self.desktopWidget = try container.decodeIfPresent(DesktopWidgetSpec.self, forKey: .desktopWidget)
+        self.connectOrigins = try container.decodeIfPresent([String].self, forKey: .connectOrigins) ?? []
     }
 }
 
@@ -121,6 +186,9 @@ public struct RegisteredApp: Sendable, Equatable {
     public let allowedOrigins: Set<NormalizedOrigin>
     public let allowPathPrefixes: [String]?
     public let effectiveCapabilities: Set<Capability>
+    public let supportsDesktopWidget: Bool
+    public let desktopWidgetEntryURL: URL?
+    public let effectiveConnectOrigins: [String]
 }
 
 public struct RegistrationDiagnostic: Sendable, Equatable {
@@ -279,6 +347,55 @@ public struct AppRegistry: Sendable {
                 forAppId: manifest.id,
                 requested: manifest.capabilities
             )
+            for rawOrigin in manifest.connectOrigins {
+                guard PolicyEngine.normalizeConnectOrigin(rawOrigin) != nil else {
+                    diagnostics.append(.init(
+                        appId: manifest.id,
+                        code: "INVALID_CONNECT_ORIGIN",
+                        message: "Invalid connectOrigin '\(rawOrigin)'"
+                    ))
+                    return false
+                }
+            }
+            let effectiveConnect = policyEngine.effectiveConnectOrigins(
+                forAppId: manifest.id,
+                requested: manifest.connectOrigins
+            )
+
+            var supportsWidget = false
+            var widgetEntryURL: URL?
+            if let widgetSpec = manifest.desktopWidget, widgetSpec.enabled,
+               policyEngine.isDesktopWidgetAllowed(forAppId: manifest.id) {
+                if let customWidgetPath = widgetSpec.entryPath {
+                    do {
+                        if let assetRoot {
+                            let resolved = try PathSanitizer.resolveStrict(
+                                relativePath: customWidgetPath,
+                                within: assetRoot,
+                                allowedExtensions: Self.allowedEntryExtensions
+                            )
+                            guard Self.isReadableAsset(resolved) else {
+                                recordDiagnostic(appId: manifest.id, code: "WIDGET_ENTRY_UNAVAILABLE", message: "Desktop widget entry is missing or unreadable")
+                                return false
+                            }
+                        }
+                        let cleanWidgetPath = try PathSanitizer.validateRelativePath(
+                            customWidgetPath,
+                            allowedExtensions: Self.allowedEntryExtensions
+                        )
+                        widgetEntryURL = XiaoyaCoreInfo.bundledAppEntryURL(appId: manifest.id, path: cleanWidgetPath)
+                    } catch {
+                        recordDiagnostic(appId: manifest.id, code: "INVALID_WIDGET_ENTRY", message: "Desktop widget entry rejected: \(error)")
+                        return false
+                    }
+                } else {
+                    var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                    comps?.queryItems = [URLQueryItem(name: "surface", value: "desktop-widget")]
+                    widgetEntryURL = comps?.url ?? url
+                }
+                supportsWidget = (widgetEntryURL != nil)
+            }
+
             appsById[manifest.id] = RegisteredApp(
                 manifest: manifest,
                 parsedVersion: parsedVersion,
@@ -287,7 +404,10 @@ public struct AppRegistry: Sendable {
                 iconRelativePath: cleanIcon,
                 allowedOrigins: [],
                 allowPathPrefixes: nil,
-                effectiveCapabilities: effective
+                effectiveCapabilities: effective,
+                supportsDesktopWidget: supportsWidget,
+                desktopWidgetEntryURL: widgetEntryURL,
+                effectiveConnectOrigins: effectiveConnect
             )
             return true
 
@@ -350,7 +470,7 @@ public struct AppRegistry: Sendable {
                 }
             }
 
-            // Third-party HTTPS sites never receive JS Bridge capabilities.
+            // Third-party HTTPS sites never receive JS Bridge capabilities or desktop widget hosting.
             appsById[manifest.id] = RegisteredApp(
                 manifest: manifest,
                 parsedVersion: parsedVersion,
@@ -359,7 +479,10 @@ public struct AppRegistry: Sendable {
                 iconRelativePath: cleanIcon,
                 allowedOrigins: origins,
                 allowPathPrefixes: rawPathPrefixes,
-                effectiveCapabilities: []
+                effectiveCapabilities: [],
+                supportsDesktopWidget: false,
+                desktopWidgetEntryURL: nil,
+                effectiveConnectOrigins: []
             )
             return true
 

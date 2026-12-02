@@ -1,6 +1,6 @@
 # 小芽可编辑桌面与通用 App 能力契约与实施计划
 
-> **状态**：Phase 1–4 已实现并通过全量自动化测试与 Debug 打包验签 · **日期**：2026-12-02 · **基线提交**：`1dfd9b7`  
+> **状态**：Phase 1–4 及阶段 A（macOS 沉浸桌面）/ 阶段 B（多 WKWebView 桌面实时应用与受控长连接）已全部实现并通过 52 项 Swift 测试（25 轮）与 Debug 打包验签 · **日期**：2026-12-02 · **基线提交**：`1dfd9b7`  
 > **覆盖范围**：[学习桌面与应用接入设计](学习桌面与应用接入设计.md) 与 [小芽宿主框架交接](小芽宿主框架交接-2026-12-02.md) 中的 **Step 1（可编辑桌面与时钟组件）+ Step 2（通用 App 私有文档、应用摘要、Bridge 缓存回收与接入诊断）**。  
 > **非本轮范围**：`dev-xiaoai` 专注 Web 迁移与家庭服务联调（Step 3）、工具页 48pt 原生返回栏改全幅隐藏栏、儿童专用账户正式部署与公证。
 
@@ -252,3 +252,17 @@ CREATE TABLE app_summaries (
 | **Phase 2 · `XiaoyaPlatform` 与宿主装配** | SQLite `v2_app_documents` + `GRDBAppDocumentStore`、`FileDesktopStore` + 壁纸校验/GC、`XiaoyaSchemeHandler` 壁纸只读路由、`LauncherBridgeService` & `HostWindowController`（含 `NSOpenPanel` 与家长面板诊断） | `swift test` 全绿：SQLite 迁移与事务回滚、损坏布局自动备份与默认回退、非法/超大图片拦截、壁纸路径逃逸拦截、取消编辑临时文件归零 |
 | **Phase 3 · 可编辑桌面与通用时钟 UI** | `Web/launcher/` 升级 Bridge v2 + 对齐高保真原型视觉 + 12 列可编辑网格 + 4 套预设壁纸 + 4 类组件（含动态 `clockAnchor` 走秒）+ 键盘/拖拽/窄屏重排 | `npm --prefix Web run check` & 新增桌面布局/时钟锚点单测全绿；本机实跑编辑保存、取消回滚、重启恢复、窄屏重排、缺图/坏配置降级 |
 | **Phase 4 · SDK、双样例 App 与全链路验收** | 升级 `@xiaoya/bridge-sdk` 与 `demo-hello`、新增 `demo-reader`、更新 `DefaultPolicy.json` 与随包镜像同步、XcodeGen 与 Debug 构建 | `swift test --maximum-repetitions 25`、Web 构建与 `--from-web-build` 同步、Xcode Debug 构建及 `codesign --verify --deep --strict`、本机同屏双 App 摘要卡与隔离实跑 |
+
+---
+
+## 7. 扩展升级记录（阶段 A + 阶段 B，已完成）
+
+在完成上述 Phase 1–4 后，结合大屏桌面交互预期追加落地了两项核心升级：
+
+1. **阶段 A · macOS 沉浸式桌面与成熟交互动效**：
+   - 引入 **GridStack 14**（`float: true` 任意留白自由定位、跟手拖动与自动平滑让位、右下角直接拖拽自由缩放、支持从底部组件库直接拖入桌面）、**Motion 14**（弹簧动效）与 **Lucide** 图标，由 Vite 打包进随包静态产物（`Ops/sync-web-assets.sh` 默认同步 `Web/dist`）。
+   - 整屏壁纸画布 + 顶部 38px 极简毛玻璃状态栏 + 底部居中悬浮毛玻璃程序坞（Dock）；支持右键空白桌面或组件唤起上下文菜单；支持 3 种组件材质（毛玻璃 / 暖白纸面 / 无框透明悬浮）、数字/指针表盘/极简时钟样式、壁纸柔和遮罩与模糊滑块，以及通过 `launcher.toggleTask` 在桌面直接勾选任务并持久化到 SQLite。
+2. **阶段 B · 原生多 WKWebView 桌面实时应用与受控长连接**：
+   - `manifest.v1.schema.json` / `policy.v1.schema.json` 新增 `desktopWidget` / `allowDesktopWidget` 与 `connectOrigins` / `allowedConnectOrigins`（严格按 `Manifest ∩ Policy` 交集放行 `http/https/ws/wss` 到该 App 专属的 `connect-src` CSP，支持 SSE/WebSocket 长连接且不放开任意公网）。
+   - `DesktopLayout` 新增 `"live-app"` 组件类型（硬上限最多 3 个并发实例）；`AppSessionCoordinator` 支持多并发桌面内嵌会话；`HostWindowController` 通过 `launcher.syncLiveWidgets` 在桌面卡片视口上叠加挂载独立隔离的原生 `WKWebView`（编辑/弹窗态自动隐藏保活不抢事件），并通过 `launcher.expandLiveWidget` / 返回首页实现 **0ms 同实例「桌面窗口 ↔ 全屏」无缝切换**（长连接与页面状态零中断）。
+   - `demo-reader` 与 `demo-hello` 均已启用桌面实时嵌入模式（`?surface=desktop-widget` 自动隐藏调试冗余区），可直接从底部组件库拖到桌面上实时操作并一键展开全屏。

@@ -38,11 +38,11 @@ open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app
 
 ## Web 检查与构建
 
-使用 Node.js 20.19 或更高的 20.x 版本，也可使用 22.12 或更新版本。源码直接同步仍可用于本地 Debug。Vite 构建按首页和每个工具分别产出相对路径资源，保留各自的内容根，用于 `WKWebView` 随包加载。
+使用 Node.js 20.19 或更高的 20.x 版本，也可使用 22.12 或更新版本。`Web/launcher` 使用 GridStack、Motion 与 Lucide 并通过 Vite 打包为随包静态资源，按首页和每个工具分别保留独立内容根供 `WKWebView` 加载。
 
 ```sh
 (cd Web && npm ci && npm run check && npm run build)
-./Ops/sync-web-assets.sh --from-web-build
+./Ops/sync-web-assets.sh
 ```
 
 ## 当前阶段

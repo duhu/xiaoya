@@ -202,6 +202,8 @@ public actor BridgeRouter {
         "launcher.pickWallpaper": .init(maxRequests: 1, windowSeconds: 2.0),
         "launcher.discardStagedWallpapers": .init(maxRequests: 2, windowSeconds: 1.0),
         "launcher.toggleTask": .init(maxRequests: 6, windowSeconds: 1.0),
+        "launcher.syncLiveWidgets": .init(maxRequests: 60, windowSeconds: 1.0),
+        "launcher.expandLiveWidget": .init(maxRequests: 2, windowSeconds: 1.0),
         "learning.getContext": .init(maxRequests: 5, windowSeconds: 1.0),
         "learning.saveProgress": .init(maxRequests: 2, windowSeconds: 1.0),
         "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0),
@@ -440,6 +442,58 @@ public actor BridgeRouter {
             } catch {
                 return (.failure(requestId: request.requestId, code: .notFound, message: "Task not found"), [])
             }
+
+        case "launcher.syncLiveWidgets":
+            guard case let .bool(visible)? = request.params["visible"],
+                  case let .array(rawSlots)? = request.params["slots"]
+            else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "visible and slots are required"), [])
+            }
+            var parsedSlots: [EmbeddedWidgetSlotSpec] = []
+            for item in rawSlots.prefix(DesktopLayout.maxLiveAppWidgets) {
+                guard let obj = item.objectValue,
+                      let widgetId = obj["widgetId"]?.stringValue,
+                      DesktopLayoutValidator.isValidWidgetIdentifier(widgetId),
+                      let appId = obj["appId"]?.stringValue,
+                      let app = registry.app(id: appId),
+                      app.supportsDesktopWidget,
+                      case let .number(x)? = obj["x"], x.isFinite,
+                      case let .number(y)? = obj["y"], y.isFinite,
+                      case let .number(width)? = obj["width"], width.isFinite, width >= 0,
+                      case let .number(height)? = obj["height"], height.isFinite, height >= 0
+                else {
+                    continue
+                }
+                let radius: Double
+                if case let .number(r)? = obj["cornerRadius"], r.isFinite, r >= 0 {
+                    radius = r
+                } else {
+                    radius = 20
+                }
+                parsedSlots.append(EmbeddedWidgetSlotSpec(
+                    widgetId: widgetId,
+                    app: app,
+                    frame: EmbeddedWidgetFrame(x: x, y: y, width: width, height: height, cornerRadius: radius)
+                ))
+            }
+            let effects = await coordinator.handle(.syncEmbeddedWidgets(visible: visible, slots: parsedSlots))
+            let activeIds = await coordinator.activeEmbeddedWidgetIds().map(JSONValue.string)
+            return (
+                .success(requestId: request.requestId, result: .object(["activeWidgetIds": .array(activeIds)])),
+                effects
+            )
+
+        case "launcher.expandLiveWidget":
+            guard let widgetId = request.params["widgetId"]?.stringValue,
+                  DesktopLayoutValidator.isValidWidgetIdentifier(widgetId)
+            else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid widgetId"), [])
+            }
+            let effects = await coordinator.handle(.expandEmbeddedWidget(widgetId: widgetId))
+            guard !effects.isEmpty else {
+                return (.failure(requestId: request.requestId, code: .notFound, message: "Live widget not active"), [])
+            }
+            return (.success(requestId: request.requestId, result: .object(["expanded": .bool(true)])), effects)
 
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for home"), [])

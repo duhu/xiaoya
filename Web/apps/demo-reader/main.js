@@ -1,5 +1,9 @@
 import { callBridge, onHostLifecycleEvent } from "./bridge.js";
 
+if (new URLSearchParams(window.location.search).get("surface") === "desktop-widget") {
+  document.body.classList.add("is-desktop-widget");
+}
+
 const BOOKS = [
   {
     id: "autumn-rain",

@@ -111,6 +111,29 @@
     "offline": {
       "type": "string",
       "enum": ["bundled", "cached", "onlineOnly"]
+    },
+    "desktopWidget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "entryPath": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/-]+\\.html?$"
+        },
+        "minColSpan": { "type": "integer", "minimum": 3, "maximum": 10, "default": 3 },
+        "minRowSpan": { "type": "integer", "minimum": 2, "maximum": 8, "default": 3 },
+        "defaultColSpan": { "type": "integer", "minimum": 3, "maximum": 10, "default": 4 },
+        "defaultRowSpan": { "type": "integer", "minimum": 2, "maximum": 8, "default": 4 }
+      }
+    },
+    "connectOrigins": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(https?|wss?)://[^/@?#]+$"
+      }
     }
   }
 }

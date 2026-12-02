@@ -29,6 +29,15 @@
         "properties": {
           "enabled": { "type": "boolean" },
           "minVersion": { "type": "string" },
+          "allowDesktopWidget": { "type": "boolean", "default": false },
+          "allowedConnectOrigins": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^(https?|wss?)://[^/@?#]+$"
+            }
+          },
           "allowedCapabilities": {
             "type": "array",
             "uniqueItems": true,

@@ -303,6 +303,7 @@ public struct DesktopWidgetInstance: Sendable, Codable, Equatable {
 public struct DesktopLayout: Sendable, Codable, Equatable {
     public static let defaultColumns = 12
     public static let maxWidgets = 24
+    public static let maxLiveAppWidgets = 3
     public static let maxRowIndex = 40
 
     public let schemaVersion: Int
@@ -448,6 +449,22 @@ public enum DesktopCatalog {
                 DesktopWidgetSize(colSpan: 6, rowSpan: 2)
             ],
             allowMultiple: true
+        ),
+        WidgetCatalogEntry(
+            type: "live-app",
+            name: "桌面实时应用",
+            description: "直接在桌面上运行完整交互 Web App，支持长连接与一键全屏展开（最多 3 个）",
+            defaultSize: DesktopWidgetSize(colSpan: 5, rowSpan: 4),
+            minColSpan: 3,
+            maxColSpan: 10,
+            minRowSpan: 3,
+            maxRowSpan: 8,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 4, rowSpan: 4),
+                DesktopWidgetSize(colSpan: 5, rowSpan: 4),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 5)
+            ],
+            allowMultiple: true
         )
     ]
 
@@ -519,6 +536,7 @@ public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedE
     case unsupportedSchemaVersion(Int)
     case invalidColumnCount(Int)
     case tooManyWidgets(Int)
+    case tooManyLiveApps(Int)
     case invalidWallpaper(String)
     case invalidWidgetId(String)
     case duplicateWidgetId(String)
@@ -534,6 +552,7 @@ public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedE
         case let .unsupportedSchemaVersion(v): return "Unsupported desktop schemaVersion \(v)"
         case let .invalidColumnCount(c): return "Desktop grid columns must be \(DesktopLayout.defaultColumns), got \(c)"
         case let .tooManyWidgets(n): return "Too many widgets (\(n) > \(DesktopLayout.maxWidgets))"
+        case let .tooManyLiveApps(n): return "Too many live desktop apps (\(n) > \(DesktopLayout.maxLiveAppWidgets))"
         case let .invalidWallpaper(reason): return "Invalid wallpaper: \(reason)"
         case let .invalidWidgetId(id): return "Invalid widget id '\(id)'"
         case let .duplicateWidgetId(id): return "Duplicate widget id '\(id)'"
@@ -598,8 +617,15 @@ public enum DesktopLayoutValidator {
 
         var seenIds: Set<String> = []
         var singletonTypesSeen: Set<String> = []
+        var liveAppCount = 0
 
         for widget in layout.widgets {
+            if widget.type == "live-app" {
+                liveAppCount += 1
+                if liveAppCount > DesktopLayout.maxLiveAppWidgets {
+                    throw DesktopLayoutValidationError.tooManyLiveApps(liveAppCount)
+                }
+            }
             guard isValidWidgetIdentifier(widget.id) else {
                 throw DesktopLayoutValidationError.invalidWidgetId(widget.id)
             }
@@ -659,9 +685,9 @@ public enum DesktopLayoutValidator {
             }
         }
         switch widget.type {
-        case "app-summary":
+        case "app-summary", "live-app":
             guard let appId = widget.settings["appId"]?.stringValue, AppRegistry.isValidAppId(appId) else {
-                throw DesktopLayoutValidationError.invalidWidgetSettings("app-summary requires valid appId")
+                throw DesktopLayoutValidationError.invalidWidgetSettings("\(widget.type) requires valid appId")
             }
         case "app-shortcuts":
             if let mode = widget.settings["mode"]?.stringValue {

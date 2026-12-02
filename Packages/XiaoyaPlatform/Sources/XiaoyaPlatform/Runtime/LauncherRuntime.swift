@@ -71,6 +71,7 @@ public enum BundledRegistryLoader {
 public final class ActiveAppTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var activeAppId: String?
+    private var embeddedAppIds: Set<String> = []
 
     public init() {}
 
@@ -84,6 +85,18 @@ public final class ActiveAppTracker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return activeAppId
+    }
+
+    public func setEmbeddedAppIds(_ appIds: Set<String>) {
+        lock.lock()
+        embeddedAppIds = appIds
+        lock.unlock()
+    }
+
+    public func isAppAllowed(_ appId: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeAppId == appId || embeddedAppIds.contains(appId)
     }
 }
 
@@ -136,7 +149,8 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
                 "version": .string(app.manifest.version),
                 "category": .string(app.manifest.category.rawValue),
                 "iconUrl": .string("\(XiaoyaCoreInfo.launcherScheme)://\(XiaoyaCoreInfo.launcherHost)/__icons/\(app.manifest.id)/\(app.iconRelativePath)"),
-                "offline": .string(app.manifest.offline.rawValue)
+                "offline": .string(app.manifest.offline.rawValue),
+                "supportsDesktopWidget": .bool(app.supportsDesktopWidget)
             ])
         }
 

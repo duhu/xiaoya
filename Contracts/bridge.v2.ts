@@ -54,6 +54,17 @@ export interface AppCardDTO {
   category: string;
   iconUrl: string;
   offline: "bundled" | "cached" | "onlineOnly";
+  supportsDesktopWidget?: boolean;
+}
+
+export interface LiveWidgetSlotDTO {
+  widgetId: string;
+  appId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cornerRadius: number;
 }
 
 export interface TaskSummaryDTO {
@@ -209,6 +220,14 @@ export interface BridgeMethodMap {
   "launcher.toggleTask": {
     params: { taskId: string; completed: boolean };
     result: { taskId: string; status: "pending" | "completed" };
+  };
+  "launcher.syncLiveWidgets": {
+    params: { visible: boolean; slots: LiveWidgetSlotDTO[] };
+    result: { activeWidgetIds: string[] };
+  };
+  "launcher.expandLiveWidget": {
+    params: { widgetId: string };
+    result: { expanded: true };
   };
   "app.ready": {
     params: { sdkVersion: string };

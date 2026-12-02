@@ -117,3 +117,20 @@ p {
   max-height: 220px;
   overflow: auto;
 }
+
+body.is-desktop-widget {
+  padding: 10px 12px;
+  background: transparent;
+}
+
+body.is-desktop-widget .head,
+body.is-desktop-widget section.card:last-of-type {
+  display: none;
+}
+
+body.is-desktop-widget .card {
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 254, 250, 0.92);
+}

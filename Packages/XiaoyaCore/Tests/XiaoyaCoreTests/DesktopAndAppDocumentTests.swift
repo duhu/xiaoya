@@ -456,4 +456,168 @@ struct DesktopAndAppDocumentTests {
         #expect(await router.trackedCompletionCount == 0)
         #expect(await router.trackedRateBucketCount == 1)
     }
+
+    @Test("Live desktop apps enforce max 3, policy connectOrigins intersection, and zero-reload expand/demote")
+    func liveEmbeddedWidgetsAndConnectOrigins() async throws {
+        let clock = MutableTestClock()
+        let coordinator = AppSessionCoordinator(clock: clock)
+        let progressStore = InMemoryProgressStore(clock: clock)
+        let desktopStore = InMemoryDesktopStore()
+        let documentStore = InMemoryAppDocumentStore(clock: clock)
+
+        var registry = AppRegistry()
+        let policy = PolicyEngine(policy: LauncherPolicy(apps: [
+            "live-focus": AppPolicyRule(
+                enabled: true,
+                allowedCapabilities: [.appStorageRW, .appSummaryPublish],
+                allowDesktopWidget: true,
+                allowedConnectOrigins: ["https://hub.local:443", "wss://hub.local", "http://127.0.0.1:8787"]
+            ),
+            "live-reader": AppPolicyRule(
+                enabled: true,
+                allowedCapabilities: [.appStorageRW, .appSummaryPublish],
+                allowDesktopWidget: true
+            ),
+            "no-widget-app": AppPolicyRule(
+                enabled: true,
+                allowedCapabilities: [.appStorageRW],
+                allowDesktopWidget: false
+            )
+        ]))
+
+        let focusManifest = LearningAppManifest(
+            id: "live-focus",
+            name: "专注",
+            version: "1.0.0",
+            type: .web,
+            category: .core,
+            icon: "icon.svg",
+            entry: .bundled(path: "index.html"),
+            capabilities: [.appStorageRW, .appSummaryPublish],
+            offline: .bundled,
+            desktopWidget: DesktopWidgetSpec(enabled: true),
+            connectOrigins: ["https://hub.local", "wss://hub.local", "https://evil.example.com"]
+        )
+        let readerManifest = LearningAppManifest(
+            id: "live-reader",
+            name: "阅读",
+            version: "1.0.0",
+            type: .web,
+            category: .textbook,
+            icon: "icon.svg",
+            entry: .bundled(path: "index.html"),
+            capabilities: [.appStorageRW, .appSummaryPublish],
+            offline: .bundled,
+            desktopWidget: DesktopWidgetSpec(enabled: true)
+        )
+        let deniedWidgetManifest = LearningAppManifest(
+            id: "no-widget-app",
+            name: "禁用桌面挂载",
+            version: "1.0.0",
+            type: .web,
+            category: .training,
+            icon: "icon.svg",
+            entry: .bundled(path: "index.html"),
+            capabilities: [.appStorageRW],
+            offline: .bundled,
+            desktopWidget: DesktopWidgetSpec(enabled: true)
+        )
+
+        let reg1 = registry.register(manifest: focusManifest, policyEngine: policy)
+        let reg2 = registry.register(manifest: readerManifest, policyEngine: policy)
+        let reg3 = registry.register(manifest: deniedWidgetManifest, policyEngine: policy)
+        #expect(reg1)
+        #expect(reg2)
+        #expect(reg3)
+
+        // Policy intersection strips unapproved connect origin and blocks allowDesktopWidget == false
+        let regFocus = try #require(registry.app(id: "live-focus"))
+        #expect(regFocus.supportsDesktopWidget == true)
+        #expect(regFocus.effectiveConnectOrigins == ["https://hub.local", "wss://hub.local"])
+        #expect(registry.app(id: "no-widget-app")?.supportsDesktopWidget == false)
+
+        // Layout validator rejects > 3 live-app widgets
+        let fourLiveApps = DesktopLayout(widgets: [
+            DesktopWidgetInstance(id: "l1", type: "live-app", col: 0, row: 0, colSpan: 3, rowSpan: 3, settings: ["appId": .string("live-focus")]),
+            DesktopWidgetInstance(id: "l2", type: "live-app", col: 3, row: 0, colSpan: 3, rowSpan: 3, settings: ["appId": .string("live-reader")]),
+            DesktopWidgetInstance(id: "l3", type: "live-app", col: 6, row: 0, colSpan: 3, rowSpan: 3, settings: ["appId": .string("live-focus")]),
+            DesktopWidgetInstance(id: "l4", type: "live-app", col: 9, row: 0, colSpan: 3, rowSpan: 3, settings: ["appId": .string("live-reader")])
+        ])
+        #expect(throws: DesktopLayoutValidationError.tooManyLiveApps(4)) {
+            try DesktopLayoutValidator.validate(fourLiveApps)
+        }
+
+        // Mount 2 concurrent embedded live widgets on desktop via launcher.syncLiveWidgets
+        let delegate = StubBridgeDelegate(store: progressStore, desktopStore: desktopStore, documentStore: documentStore)
+        let router = BridgeRouter(coordinator: coordinator, registry: registry, delegate: delegate, clock: clock)
+        let boot = await coordinator.handle(.appDidFinishLaunching)
+        guard case let .loadHomeWebView(homeEpoch, _) = boot[1] else { return }
+        let homeCtx = BridgeCallContext(
+            containerKind: .launcherHome, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.launcherScheme, originHost: XiaoyaCoreInfo.launcherHost,
+            epoch: homeEpoch, payloadByteCount: 256
+        )
+        _ = await router.route(request: .init(requestId: "hr", method: "launcher.ready"), context: homeCtx)
+
+        let sync = await router.route(
+            request: .init(
+                requestId: "sync-1",
+                method: "launcher.syncLiveWidgets",
+                params: [
+                    "visible": .bool(true),
+                    "slots": .array([
+                        .object(["widgetId": .string("w-focus"), "appId": .string("live-focus"), "x": .number(10), "y": .number(50), "width": .number(400), "height": .number(360), "cornerRadius": .number(22)]),
+                        .object(["widgetId": .string("w-reader"), "appId": .string("live-reader"), "x": .number(430), "y": .number(50), "width": .number(400), "height": .number(360), "cornerRadius": .number(22)]),
+                        .object(["widgetId": .string("w-denied"), "appId": .string("no-widget-app"), "x": .number(850), "y": .number(50), "width": .number(300), "height": .number(300)])
+                    ])
+                ]
+            ),
+            context: homeCtx
+        )
+        #expect(sync.reply.ok == true)
+        #expect(await coordinator.activeEmbeddedWidgetIds() == ["w-focus", "w-reader"])
+
+        var mountedSessions: [String: ActiveAppSession] = [:]
+        for effect in sync.effects {
+            if case let .mountEmbeddedAppWebView(wid, session, _, _, _) = effect {
+                mountedSessions[wid] = session
+            }
+        }
+        let focusSession = try #require(mountedSessions["w-focus"])
+        let readerSession = try #require(mountedSessions["w-reader"])
+
+        // Both embedded apps can save their own private documents concurrently while home stays active
+        let focusCtx = BridgeCallContext(
+            containerKind: .controlledApp, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.appScheme, originHost: "live-focus",
+            epoch: focusSession.epoch, payloadByteCount: 128
+        )
+        let readerCtx = BridgeCallContext(
+            containerKind: .controlledApp, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.appScheme, originHost: "live-reader",
+            epoch: readerSession.epoch, payloadByteCount: 128
+        )
+        #expect(await router.route(request: .init(requestId: "fr", method: "app.ready", params: ["sdkVersion": .string("2.0.0")]), context: focusCtx).reply.ok)
+        #expect(await router.route(request: .init(requestId: "rr", method: "app.ready", params: ["sdkVersion": .string("2.0.0")]), context: readerCtx).reply.ok)
+        #expect(await router.route(request: .init(requestId: "fs", method: "app.saveDocument", params: ["document": .object(["sec": .number(42)])]), context: focusCtx).reply.ok)
+        #expect(await router.route(request: .init(requestId: "rs", method: "app.saveDocument", params: ["document": .object(["page": .number(7)])]), context: readerCtx).reply.ok)
+
+        // Seamless expand preserves exact same session & epoch, and returnHome demotes without teardown
+        let expand = await router.route(
+            request: .init(requestId: "exp", method: "launcher.expandLiveWidget", params: ["widgetId": .string("w-focus")]),
+            context: homeCtx
+        )
+        #expect(expand.reply.ok == true)
+        #expect(expand.effects == [.promoteEmbeddedWidgetToFullscreen(widgetId: "w-focus", session: focusSession)])
+        #expect(await coordinator.isEmbeddedWidgetExpanded("w-focus") == true)
+
+        let demoteEffects = await coordinator.handle(.returnHomeRequested)
+        #expect(demoteEffects == [
+            .demoteFullscreenAppToEmbeddedWidget(widgetId: "w-focus", session: focusSession),
+            .refreshHomeStatus(epoch: homeEpoch)
+        ])
+        #expect(await coordinator.isEmbeddedWidgetExpanded("w-focus") == false)
+        // Session is STILL alive and writable after shrinking back to desktop!
+        #expect(await router.route(request: .init(requestId: "fs2", method: "app.saveDocument", params: ["document": .object(["sec": .number(43)])]), context: focusCtx).reply.ok)
+    }
 }

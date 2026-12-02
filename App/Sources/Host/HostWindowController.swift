@@ -54,6 +54,12 @@ final class HostWindowController: NSWindowController {
     private var homeContainer: MountedWebContainer?
     private var appContainer: MountedWebContainer?
     private var appContainerEpoch: UInt64?
+    private var embeddedContainers: [String: MountedWebContainer] = [:]
+    private var embeddedEpochs: [String: UInt64] = [:]
+    private var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
+    private var embeddedAppIds: [String: String] = [:]
+    private var lastEmbeddedVisible: Bool = true
+    private var expandedWidgetId: String?
     private var closingContainers: [UInt64: MountedWebContainer] = [:]
     private var recoveryController: NativeRecoveryViewController?
     private var activeSheetWindow: NSWindow?
@@ -307,12 +313,16 @@ final class HostWindowController: NSWindowController {
         let resolver = StaticAssetRootResolver(
             homeRoot: layout.launcherRoot,
             appRootsById: appRoots,
-            activeAppIdProvider: { tracker.currentAppId() }
+            isAppAllowed: { tracker.isAppAllowed($0) }
+        )
+        let connectOriginsByAppId = Dictionary(
+            uniqueKeysWithValues: registry.enabledApps.map { ($0.manifest.id, $0.effectiveConnectOrigins) }
         )
         let server = SchemeAssetServer(
             resolver: resolver,
             iconRootsById: appRoots,
-            wallpapersRoot: fileDesktopStore?.wallpapersDirectory
+            wallpapersRoot: fileDesktopStore?.wallpapersDirectory,
+            connectOriginsByAppId: connectOriginsByAppId
         )
         self.schemeHandler = XiaoyaSchemeHandler(server: server)
 
@@ -376,6 +386,49 @@ final class HostWindowController: NSWindowController {
             container.teardown()
         }
         closingContainers.removeAll()
+    }
+
+    private func teardownAllEmbeddedContainers() {
+        for (_, container) in embeddedContainers {
+            container.teardown()
+        }
+        embeddedContainers.removeAll()
+        embeddedEpochs.removeAll()
+        embeddedFrames.removeAll()
+        embeddedAppIds.removeAll()
+        expandedWidgetId = nil
+        activeAppTracker.setEmbeddedAppIds([])
+    }
+
+    private func nsRect(for frame: EmbeddedWidgetFrame) -> NSRect {
+        let areaHeight = webContainerArea.bounds.height
+        return NSRect(
+            x: CGFloat(frame.x),
+            y: areaHeight - CGFloat(frame.y + frame.height),
+            width: CGFloat(frame.width),
+            height: CGFloat(frame.height)
+        )
+    }
+
+    private func applyEmbeddedFrame(widgetId: String, visible: Bool) {
+        guard expandedWidgetId != widgetId,
+              let container = embeddedContainers[widgetId],
+              let frame = embeddedFrames[widgetId] else { return }
+        let webView = container.webView
+        webView.autoresizingMask = []
+        webView.frame = nsRect(for: frame)
+        webView.wantsLayer = true
+        webView.layer?.cornerRadius = CGFloat(frame.cornerRadius)
+        webView.layer?.masksToBounds = true
+        let hasUsableSize = frame.width >= 24 && frame.height >= 24
+        let isForegroundAppBlocking = (appContainer != nil) || (expandedWidgetId != nil)
+        webView.isHidden = !visible || !hasUsableSize || isForegroundAppBlocking
+    }
+
+    private func setAllEmbeddedContainersVisible(_ visible: Bool) {
+        for widgetId in embeddedContainers.keys {
+            applyEmbeddedFrame(widgetId: widgetId, visible: visible)
+        }
     }
 
     private func apply(effects: [CoordinatorEffect]) {
@@ -446,6 +499,7 @@ final class HostWindowController: NSWindowController {
                 appContainer = nil
                 appContainerEpoch = session.epoch
                 activeAppTracker.setActiveAppId(session.appId)
+                setAllEmbeddedContainersVisible(false)
                 let policy: NavigationPolicyConfig = {
                     switch session.containerKind {
                     case .controlledApp:
@@ -497,10 +551,81 @@ final class HostWindowController: NSWindowController {
                 mountFill(container.webView, inside: webContainerArea)
                 container.webView.load(URLRequest(url: entryURL))
 
+            case let .mountEmbeddedAppWebView(widgetId, session, entryURL, frame, visible):
+                if let old = embeddedContainers.removeValue(forKey: widgetId) {
+                    old.teardown()
+                }
+                lastEmbeddedVisible = visible
+                embeddedEpochs[widgetId] = session.epoch
+                embeddedFrames[widgetId] = frame
+                embeddedAppIds[widgetId] = session.appId
+                activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
+
+                let container = WebContainerFactory.makeContainer(
+                    policy: .controlledApp(appId: session.appId),
+                    epoch: session.epoch,
+                    schemeHandler: schemeHandler,
+                    router: router,
+                    isDevMode: isDevFeaturesEnabled,
+                    onEffects: { [weak self] eff in self?.apply(effects: eff) },
+                    onProcessTerminated: { [weak self] kind, ep in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            let res = await self.coordinator.handle(.webContentTerminated(kind: kind, epoch: ep))
+                            self.apply(effects: res)
+                        }
+                    },
+                    onNavigationFailed: { [weak self] _, ep, _ in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            let res = await self.coordinator.handle(.webContentTerminated(kind: .controlledApp, epoch: ep))
+                            self.apply(effects: res)
+                        }
+                    }
+                )
+                embeddedContainers[widgetId] = container
+                let webView = container.webView
+                webView.translatesAutoresizingMaskIntoConstraints = true
+                webContainerArea.addSubview(webView)
+                applyEmbeddedFrame(widgetId: widgetId, visible: visible)
+                webView.load(URLRequest(url: entryURL))
+
+            case let .updateEmbeddedAppWebViewFrame(widgetId, frame, visible):
+                lastEmbeddedVisible = visible
+                embeddedFrames[widgetId] = frame
+                applyEmbeddedFrame(widgetId: widgetId, visible: visible)
+
+            case let .promoteEmbeddedWidgetToFullscreen(widgetId, session):
+                guard let container = embeddedContainers[widgetId] else { break }
+                expandedWidgetId = widgetId
+                homeContainer?.webView.isHidden = true
+                for (otherId, otherContainer) in embeddedContainers where otherId != widgetId {
+                    otherContainer.webView.isHidden = true
+                }
+                appTitleLabel.stringValue = registry.app(id: session.appId)?.manifest.name ?? session.appId
+                toolbarHeightConstraint.constant = 48
+                contentHost.layoutSubtreeIfNeeded()
+                let webView = container.webView
+                webView.layer?.cornerRadius = 0
+                webView.frame = webContainerArea.bounds
+                webView.autoresizingMask = [.width, .height]
+                webView.isHidden = false
+
+            case let .demoteFullscreenAppToEmbeddedWidget(widgetId, _):
+                expandedWidgetId = nil
+                toolbarHeightConstraint.constant = 0
+                contentHost.layoutSubtreeIfNeeded()
+                homeContainer?.webView.isHidden = false
+                applyEmbeddedFrame(widgetId: widgetId, visible: lastEmbeddedVisible)
+                setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+
             case let .sendLifecycleEventToApp(epoch, event):
                 let targetWebView: WKWebView? = {
                     if appContainerEpoch == epoch {
                         return appContainer?.webView
+                    }
+                    if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }) {
+                        return embeddedContainers[widgetId]?.webView
                     }
                     return closingContainers[epoch]?.webView
                 }()
@@ -536,9 +661,18 @@ final class HostWindowController: NSWindowController {
                     appContainer = nil
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
+                    toolbarHeightConstraint.constant = 0
+                    homeContainer?.webView.isHidden = false
+                    setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                } else if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }),
+                          let retiring = embeddedContainers.removeValue(forKey: widgetId) {
+                    embeddedEpochs.removeValue(forKey: widgetId)
+                    embeddedFrames.removeValue(forKey: widgetId)
+                    embeddedAppIds.removeValue(forKey: widgetId)
+                    activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
+                    retiring.webView.isHidden = true
+                    closingContainers[epoch] = retiring
                 }
-                toolbarHeightConstraint.constant = 0
-                homeContainer?.webView.isHidden = false
 
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(graceMilliseconds))
@@ -559,6 +693,22 @@ final class HostWindowController: NSWindowController {
                     activeAppTracker.setActiveAppId(nil)
                     toolbarHeightConstraint.constant = 0
                     homeContainer?.webView.isHidden = false
+                    setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                }
+                if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }) {
+                    embeddedEpochs.removeValue(forKey: widgetId)
+                    embeddedFrames.removeValue(forKey: widgetId)
+                    embeddedAppIds.removeValue(forKey: widgetId)
+                    activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
+                    if let container = embeddedContainers.removeValue(forKey: widgetId) {
+                        container.teardown()
+                    }
+                    if expandedWidgetId == widgetId {
+                        expandedWidgetId = nil
+                        toolbarHeightConstraint.constant = 0
+                        homeContainer?.webView.isHidden = false
+                        setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                    }
                 }
                 if let closing = closingContainers.removeValue(forKey: epoch) {
                     closing.teardown()
@@ -748,6 +898,7 @@ final class HostWindowController: NSWindowController {
 
             case .restoreSystemUIAndTerminate:
                 syncLoopTask?.cancel()
+                teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
                 kioskController.deactivateAndRestore()
                 onAuthorizeTermination()
@@ -761,6 +912,7 @@ final class HostWindowController: NSWindowController {
                 appContainer?.teardown()
                 appContainer = nil
                 appContainerEpoch = nil
+                teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
                 activeAppTracker.setActiveAppId(nil)
                 toolbarHeightConstraint.constant = 0

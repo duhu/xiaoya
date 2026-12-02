@@ -15,15 +15,38 @@ public struct AppPolicyRule: Sendable, Codable, Equatable {
     public let enabled: Bool
     public let minVersion: String?
     public let allowedCapabilities: Set<Capability>
+    public let allowDesktopWidget: Bool
+    public let allowedConnectOrigins: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case minVersion
+        case allowedCapabilities
+        case allowDesktopWidget
+        case allowedConnectOrigins
+    }
 
     public init(
         enabled: Bool,
         minVersion: String? = nil,
-        allowedCapabilities: Set<Capability> = []
+        allowedCapabilities: Set<Capability> = [],
+        allowDesktopWidget: Bool = false,
+        allowedConnectOrigins: [String] = []
     ) {
         self.enabled = enabled
         self.minVersion = minVersion
         self.allowedCapabilities = allowedCapabilities
+        self.allowDesktopWidget = allowDesktopWidget
+        self.allowedConnectOrigins = allowedConnectOrigins
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try container.decode(Bool.self, forKey: .enabled)
+        self.minVersion = try container.decodeIfPresent(String.self, forKey: .minVersion)
+        self.allowedCapabilities = try container.decode(Set<Capability>.self, forKey: .allowedCapabilities)
+        self.allowDesktopWidget = try container.decodeIfPresent(Bool.self, forKey: .allowDesktopWidget) ?? false
+        self.allowedConnectOrigins = try container.decodeIfPresent([String].self, forKey: .allowedConnectOrigins) ?? []
     }
 }
 
@@ -128,5 +151,47 @@ public struct PolicyEngine: Sendable {
         return requested
             .intersection(rule.allowedCapabilities)
             .intersection(hostSupportedCapabilities)
+    }
+
+    public func isDesktopWidgetAllowed(forAppId appId: String) -> Bool {
+        guard let rule = policy.apps[appId], rule.enabled else {
+            return false
+        }
+        return rule.allowDesktopWidget
+    }
+
+    public func effectiveConnectOrigins(
+        forAppId appId: String,
+        requested: [String]
+    ) -> [String] {
+        guard let rule = policy.apps[appId], rule.enabled else {
+            return []
+        }
+        let policySet = Set(rule.allowedConnectOrigins.compactMap(Self.normalizeConnectOrigin))
+        let requestedSet = Set(requested.compactMap(Self.normalizeConnectOrigin))
+        return requestedSet.intersection(policySet).sorted()
+    }
+
+    /// Strict origin normalizer for controlled app `connect-src` (http/https/ws/wss, no userinfo/path/query/fragment).
+    public static func normalizeConnectOrigin(_ raw: String) -> String? {
+        guard let comps = URLComponents(string: raw),
+              let scheme = comps.scheme?.lowercased(),
+              ["http", "https", "ws", "wss"].contains(scheme),
+              let host = comps.host?.lowercased(),
+              !host.isEmpty,
+              comps.user == nil,
+              comps.password == nil,
+              comps.path.isEmpty,
+              comps.query == nil,
+              comps.fragment == nil
+        else {
+            return nil
+        }
+        let defaultPort: Int = (scheme == "https" || scheme == "wss") ? 443 : 80
+        let port = comps.port ?? defaultPort
+        if port == defaultPort {
+            return "\(scheme)://\(host)"
+        }
+        return "\(scheme)://\(host):\(port)"
     }
 }

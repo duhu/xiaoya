@@ -108,12 +108,42 @@ public enum HostAppLifecycleEvent: Sendable, Equatable {
     case willClose(appSessionId: UUID, deadlineMs: Int)
 }
 
+public struct EmbeddedWidgetFrame: Sendable, Codable, Equatable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let cornerRadius: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double, cornerRadius: Double = 22) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.cornerRadius = cornerRadius
+    }
+}
+
+public struct EmbeddedWidgetSlotSpec: Sendable, Equatable {
+    public let widgetId: String
+    public let app: RegisteredApp
+    public let frame: EmbeddedWidgetFrame
+
+    public init(widgetId: String, app: RegisteredApp, frame: EmbeddedWidgetFrame) {
+        self.widgetId = widgetId
+        self.app = app
+        self.frame = frame
+    }
+}
+
 public enum CoordinatorEvent: Sendable, Equatable {
     case appDidFinishLaunching
     case enterRecoveryMode(failure: RecoveryFailure)
     case homeReady(epoch: UInt64)
     case homeBootTimedOut(epoch: UInt64)
     case openAppRequested(app: RegisteredApp, taskId: String?)
+    case syncEmbeddedWidgets(visible: Bool, slots: [EmbeddedWidgetSlotSpec])
+    case expandEmbeddedWidget(widgetId: String)
     case appReady(epoch: UInt64)
     case appLoadFailed(epoch: UInt64, reason: String)
     case returnHomeRequested
@@ -137,6 +167,10 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case notifySupervisorReady
     case refreshHomeStatus(epoch: UInt64)
     case mountAppWebView(session: ActiveAppSession, entryURL: URL)
+    case mountEmbeddedAppWebView(widgetId: String, session: ActiveAppSession, entryURL: URL, frame: EmbeddedWidgetFrame, visible: Bool)
+    case updateEmbeddedAppWebViewFrame(widgetId: String, frame: EmbeddedWidgetFrame, visible: Bool)
+    case promoteEmbeddedWidgetToFullscreen(widgetId: String, session: ActiveAppSession)
+    case demoteFullscreenAppToEmbeddedWidget(widgetId: String, session: ActiveAppSession)
     case sendLifecycleEventToApp(epoch: UInt64, event: HostAppLifecycleEvent)
     case retireAppWebViewAfterGrace(epoch: UInt64, graceMilliseconds: Int)
     case destroyAppWebView(epoch: UInt64)
@@ -161,10 +195,21 @@ public actor AppSessionCoordinator {
     public private(set) var state: LifecycleState
     private var nextEpoch: UInt64 = 0
     private var activeAppRegistryEntry: [UInt64: RegisteredApp] = [:]
+    private var embeddedSessions: [String: ActiveAppSession] = [:]
+    private var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
+    private var expandedWidgetId: String?
     private var closingSessions: [UInt64: ClosingSessionEntry] = [:]
     private var homeNeedsReloadOnReturn: Bool = false
     private let closeGraceMilliseconds: Int
     private let clock: any ClockProviding
+
+    public func activeEmbeddedWidgetIds() -> [String] {
+        embeddedSessions.keys.sorted()
+    }
+
+    public func isEmbeddedWidgetExpanded(_ widgetId: String) -> Bool {
+        expandedWidgetId == widgetId
+    }
 
     public init(
         clock: any ClockProviding = SystemClock(),
@@ -220,6 +265,8 @@ public actor AppSessionCoordinator {
         case let .loadingApp(session, _),
              let .runningApp(session, _):
             return session.epoch == epoch ? session : nil
+        case .home:
+            return embeddedSessions.values.first { $0.epoch == epoch }
         default:
             return nil
         }
@@ -260,8 +307,11 @@ public actor AppSessionCoordinator {
             homeNeedsReloadOnReturn = false
             closingSessions.removeAll()
             activeAppRegistryEntry.removeAll()
+            expandedWidgetId = nil
+            var effects = teardownAllEmbeddedSessions()
             state = .recovery(failure: failure)
-            return [.showNativeRecoveryScreen(failure: failure)]
+            effects.append(.showNativeRecoveryScreen(failure: failure))
+            return effects
 
         case let .homeReady(epoch):
             guard case let .booting(currentEpoch, _, _) = state, currentEpoch == epoch else {
@@ -313,12 +363,99 @@ public actor AppSessionCoordinator {
                 return []
             }
 
-        case let .appReady(epoch):
-            guard case let .loadingApp(session, homeEpoch) = state, session.epoch == epoch else {
+        case let .syncEmbeddedWidgets(visible, slots):
+            guard case .home = state else { return [] }
+            var effects: [CoordinatorEffect] = []
+
+            var validSlots: [EmbeddedWidgetSlotSpec] = []
+            var seenWidgetIds: Set<String> = []
+            for slot in slots {
+                guard validSlots.count < DesktopLayout.maxLiveAppWidgets else { break }
+                guard seenWidgetIds.insert(slot.widgetId).inserted else { continue }
+                guard slot.app.supportsDesktopWidget, slot.app.desktopWidgetEntryURL != nil else { continue }
+                validSlots.append(slot)
+            }
+
+            let targetByWidgetId = Dictionary(uniqueKeysWithValues: validSlots.map { ($0.widgetId, $0) })
+
+            // Retire removed or app-changed embedded sessions with bounded close grace.
+            for widgetId in embeddedSessions.keys.sorted() {
+                guard let existing = embeddedSessions[widgetId] else { continue }
+                if let replacement = targetByWidgetId[widgetId], replacement.app.manifest.id == existing.appId {
+                    continue
+                }
+                embeddedSessions.removeValue(forKey: widgetId)
+                embeddedFrames.removeValue(forKey: widgetId)
+                activeAppRegistryEntry.removeValue(forKey: existing.epoch)
+                if closeGraceMilliseconds > 0 {
+                    let expires = clock.now().addingTimeInterval(Double(closeGraceMilliseconds) / 1000.0)
+                    closingSessions[existing.epoch] = ClosingSessionEntry(session: existing, expiresAt: expires)
+                    effects.append(.sendLifecycleEventToApp(
+                        epoch: existing.epoch,
+                        event: .willClose(appSessionId: existing.appSessionId, deadlineMs: closeGraceMilliseconds)
+                    ))
+                    effects.append(.retireAppWebViewAfterGrace(
+                        epoch: existing.epoch,
+                        graceMilliseconds: closeGraceMilliseconds
+                    ))
+                } else {
+                    effects.append(.destroyAppWebView(epoch: existing.epoch))
+                    effects.append(.pruneSessionBridgeState(epoch: existing.epoch))
+                }
+            }
+
+            // Mount new or update existing embedded sessions.
+            for slot in validSlots {
+                if embeddedSessions[slot.widgetId] != nil {
+                    embeddedFrames[slot.widgetId] = slot.frame
+                    effects.append(.updateEmbeddedAppWebViewFrame(
+                        widgetId: slot.widgetId,
+                        frame: slot.frame,
+                        visible: visible
+                    ))
+                } else if let entryURL = slot.app.desktopWidgetEntryURL {
+                    let epoch = allocateEpoch()
+                    let session = ActiveAppSession(
+                        epoch: epoch,
+                        appId: slot.app.manifest.id,
+                        appVersion: slot.app.manifest.version,
+                        taskId: nil,
+                        containerKind: .controlledApp,
+                        grantedCapabilities: slot.app.effectiveCapabilities,
+                        startedAt: clock.now(),
+                        recoveryAttempts: 0
+                    )
+                    embeddedSessions[slot.widgetId] = session
+                    embeddedFrames[slot.widgetId] = slot.frame
+                    activeAppRegistryEntry[epoch] = slot.app
+                    effects.append(.mountEmbeddedAppWebView(
+                        widgetId: slot.widgetId,
+                        session: session,
+                        entryURL: entryURL,
+                        frame: slot.frame,
+                        visible: visible
+                    ))
+                }
+            }
+            return effects
+
+        case let .expandEmbeddedWidget(widgetId):
+            guard case let .home(homeEpoch) = state, let session = embeddedSessions[widgetId] else {
                 return []
             }
+            expandedWidgetId = widgetId
             state = .runningApp(session: session, homeEpoch: homeEpoch)
-            return [.sendLifecycleEventToApp(epoch: epoch, event: .resume(appSessionId: session.appSessionId))]
+            return [.promoteEmbeddedWidgetToFullscreen(widgetId: widgetId, session: session)]
+
+        case let .appReady(epoch):
+            if case let .loadingApp(session, homeEpoch) = state, session.epoch == epoch {
+                state = .runningApp(session: session, homeEpoch: homeEpoch)
+                return [.sendLifecycleEventToApp(epoch: epoch, event: .resume(appSessionId: session.appSessionId))]
+            }
+            if case .home = state, let embedded = embeddedSessions.values.first(where: { $0.epoch == epoch }) {
+                return [.sendLifecycleEventToApp(epoch: epoch, event: .resume(appSessionId: embedded.appSessionId))]
+            }
+            return []
 
         case let .appLoadFailed(epoch, reason):
             guard case let .loadingApp(session, homeEpoch) = state, session.epoch == epoch else {
@@ -345,6 +482,14 @@ public actor AppSessionCoordinator {
                 return effects
 
             case let .runningApp(session, homeEpoch):
+                if let widgetId = expandedWidgetId, embeddedSessions[widgetId]?.epoch == session.epoch {
+                    expandedWidgetId = nil
+                    var effects: [CoordinatorEffect] = [
+                        .demoteFullscreenAppToEmbeddedWidget(widgetId: widgetId, session: session)
+                    ]
+                    effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
+                    return effects
+                }
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
                 var effects: [CoordinatorEffect] = []
                 if session.containerKind == .controlledApp && closeGraceMilliseconds > 0 {
@@ -398,6 +543,22 @@ public actor AppSessionCoordinator {
                  (.controlledApp, let .runningApp(session, homeEpoch)) where session.epoch == epoch,
                  (.thirdPartyWeb, let .loadingApp(session, homeEpoch)) where session.epoch == epoch,
                  (.thirdPartyWeb, let .runningApp(session, homeEpoch)) where session.epoch == epoch:
+                if let widgetId = expandedWidgetId, embeddedSessions[widgetId]?.epoch == epoch {
+                    expandedWidgetId = nil
+                    embeddedSessions.removeValue(forKey: widgetId)
+                    embeddedFrames.removeValue(forKey: widgetId)
+                    activeAppRegistryEntry.removeValue(forKey: epoch)
+                    var effects: [CoordinatorEffect] = [
+                        .destroyAppWebView(epoch: epoch),
+                        .pruneSessionBridgeState(epoch: epoch),
+                        .reportDiagnostic(
+                            code: "EMBEDDED_WIDGET_CRASHED",
+                            message: "Expanded desktop widget \(session.appId) terminated; returned to home"
+                        )
+                    ]
+                    effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
+                    return effects
+                }
                 let app = activeAppRegistryEntry.removeValue(forKey: epoch)
                 if session.recoveryAttempts < 1, let app {
                     let newEpoch = allocateEpoch()
@@ -433,6 +594,19 @@ public actor AppSessionCoordinator {
                 }
 
             default:
+                if let (widgetId, embedded) = embeddedSessions.first(where: { $0.value.epoch == epoch }) {
+                    embeddedSessions.removeValue(forKey: widgetId)
+                    embeddedFrames.removeValue(forKey: widgetId)
+                    activeAppRegistryEntry.removeValue(forKey: epoch)
+                    return [
+                        .destroyAppWebView(epoch: epoch),
+                        .pruneSessionBridgeState(epoch: epoch),
+                        .reportDiagnostic(
+                            code: "EMBEDDED_WIDGET_CRASHED",
+                            message: "Desktop widget \(embedded.appId) terminated"
+                        )
+                    ]
+                }
                 let hadClosing = closingSessions.removeValue(forKey: epoch) != nil
                 return hadClosing ? [.pruneSessionBridgeState(epoch: epoch)] : []
             }
@@ -446,7 +620,14 @@ public actor AppSessionCoordinator {
 
             case let .home(homeEpoch):
                 state = .suspended(previous: .home(homeEpoch: homeEpoch), reason: reason)
-                return []
+                return embeddedSessions.values
+                    .sorted { $0.epoch < $1.epoch }
+                    .map {
+                        .sendLifecycleEventToApp(
+                            epoch: $0.epoch,
+                            event: .suspend(appSessionId: $0.appSessionId, reason: reason.rawValue)
+                        )
+                    }
 
             case let .loadingApp(session, homeEpoch):
                 // Cancel half-loaded app so it cannot finish loading behind a locked screen.
@@ -480,7 +661,13 @@ public actor AppSessionCoordinator {
             guard case let .suspended(previous, _) = state else { return [] }
             switch previous {
             case let .home(homeEpoch):
-                return transitionToHomeOrReload(homeEpoch: homeEpoch)
+                var effects = transitionToHomeOrReload(homeEpoch: homeEpoch)
+                if case .home = state {
+                    effects.append(contentsOf: embeddedSessions.values
+                        .sorted { $0.epoch < $1.epoch }
+                        .map { .sendLifecycleEventToApp(epoch: $0.epoch, event: .resume(appSessionId: $0.appSessionId)) })
+                }
+                return effects
             case let .runningApp(session, homeEpoch):
                 state = .runningApp(session: session, homeEpoch: homeEpoch)
                 return [.sendLifecycleEventToApp(epoch: session.epoch, event: .resume(appSessionId: session.appSessionId))]
@@ -552,11 +739,15 @@ public actor AppSessionCoordinator {
                 return []
             }
             closingSessions.removeAll()
+            expandedWidgetId = nil
             var effects: [CoordinatorEffect] = [.dismissParentUI]
+            effects.append(contentsOf: teardownAllEmbeddedSessions())
             if case let .runningApp(session, _) = returnTo {
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
-                effects.append(.destroyAppWebView(epoch: session.epoch))
-                effects.append(.pruneSessionBridgeState(epoch: session.epoch))
+                if !effects.contains(.destroyAppWebView(epoch: session.epoch)) {
+                    effects.append(.destroyAppWebView(epoch: session.epoch))
+                    effects.append(.pruneSessionBridgeState(epoch: session.epoch))
+                }
             }
             effects.append(.restoreSystemUIAndTerminate)
             return effects
@@ -580,15 +771,29 @@ public actor AppSessionCoordinator {
         }
     }
 
+    private func teardownAllEmbeddedSessions() -> [CoordinatorEffect] {
+        let sessions = embeddedSessions.values.sorted { $0.epoch < $1.epoch }
+        embeddedSessions.removeAll()
+        embeddedFrames.removeAll()
+        var effects: [CoordinatorEffect] = []
+        for session in sessions {
+            activeAppRegistryEntry.removeValue(forKey: session.epoch)
+            effects.append(.destroyAppWebView(epoch: session.epoch))
+            effects.append(.pruneSessionBridgeState(epoch: session.epoch))
+        }
+        return effects
+    }
+
     private func transitionToHomeOrReload(homeEpoch: UInt64) -> [CoordinatorEffect] {
         if homeNeedsReloadOnReturn || homeEpoch == 0 {
             homeNeedsReloadOnReturn = false
+            expandedWidgetId = nil
+            var effects = teardownAllEmbeddedSessions()
             let newEpoch = allocateEpoch()
             state = .booting(homeEpoch: newEpoch, startedAt: clock.now(), homeRecoveryAttempts: 0)
-            return [
-                .mountNativeBootScreen,
-                .loadHomeWebView(epoch: newEpoch, url: XiaoyaCoreInfo.homeEntryURL())
-            ]
+            effects.append(.mountNativeBootScreen)
+            effects.append(.loadHomeWebView(epoch: newEpoch, url: XiaoyaCoreInfo.homeEntryURL()))
+            return effects
         }
         state = .home(homeEpoch: homeEpoch)
         return [.refreshHomeStatus(epoch: homeEpoch)]

@@ -14,5 +14,12 @@
     "app.storage.rw",
     "app.summary.publish"
   ],
-  "offline": "bundled"
+  "offline": "bundled",
+  "desktopWidget": {
+    "enabled": true,
+    "minColSpan": 4,
+    "minRowSpan": 3,
+    "defaultColSpan": 5,
+    "defaultRowSpan": 4
+  }
 }

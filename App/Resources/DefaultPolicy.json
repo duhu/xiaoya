@@ -5,6 +5,7 @@
   "apps": {
     "demo-hello": {
       "enabled": true,
+      "allowDesktopWidget": true,
       "allowedCapabilities": [
         "learning.context.read",
         "learning.progress.write",
@@ -15,6 +16,7 @@
     },
     "demo-reader": {
       "enabled": true,
+      "allowDesktopWidget": true,
       "allowedCapabilities": [
         "app.storage.rw",
         "app.summary.publish"
