@@ -5,10 +5,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hostController: HostWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let isKioskMode = CommandLine.arguments.contains("--kiosk")
+        let args = CommandLine.arguments
+        let isKioskMode = args.contains("--kiosk")
+        let isSupervised = args.contains("--supervised")
+        let isRecoveryMode = args.contains("--recovery")
         setupMainMenu(allowDirectQuit: !isKioskMode)
 
-        let controller = HostWindowController(isKioskMode: isKioskMode)
+        let controller = HostWindowController(
+            isKioskMode: isKioskMode,
+            isSupervised: isSupervised,
+            startInRecoveryMode: isRecoveryMode
+        )
         self.hostController = controller
         controller.start()
         NSApp.activate(ignoringOtherApps: true)

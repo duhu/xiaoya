@@ -6,6 +6,7 @@
 
 - 上游需求与验收基线：[Kids-Launcher-技术设计.md](Kids-Launcher-技术设计.md)
 - 可编码架构与接口设计：[docs/架构设计.md](docs/架构设计.md)
+- 运维、部署与恢复手册：[docs/运维与恢复手册.md](docs/运维与恢复手册.md)
 - 跨端协议契约：[Contracts/](Contracts/)
 
 ## 快速验证与运行（M1 单进程 Kiosk 与离线安全底座）

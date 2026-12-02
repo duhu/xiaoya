@@ -156,23 +156,32 @@ final class ParentPinSheetController: NSViewController {
 final class ParentConsoleSheetController: NSViewController {
     private let grant: ParentAuthGrant
     private let summaryText: String
+    private let noticeText: String?
     private let onToggleOffline: () -> Void
     private let onSimulateFailure: () -> Void
+    private let onRegisterLaunchAgent: () -> Void
+    private let onOpenLoginSettings: () -> Void
     private let onResumeLearning: () -> Void
     private let onExitToDesktop: () -> Void
 
     init(
         grant: ParentAuthGrant,
         summaryText: String,
+        noticeText: String? = nil,
         onToggleOffline: @escaping () -> Void,
         onSimulateFailure: @escaping () -> Void,
+        onRegisterLaunchAgent: @escaping () -> Void,
+        onOpenLoginSettings: @escaping () -> Void,
         onResumeLearning: @escaping () -> Void,
         onExitToDesktop: @escaping () -> Void
     ) {
         self.grant = grant
         self.summaryText = summaryText
+        self.noticeText = noticeText
         self.onToggleOffline = onToggleOffline
         self.onSimulateFailure = onSimulateFailure
+        self.onRegisterLaunchAgent = onRegisterLaunchAgent
+        self.onOpenLoginSettings = onOpenLoginSettings
         self.onResumeLearning = onResumeLearning
         self.onExitToDesktop = onExitToDesktop
         super.init(nibName: nil, bundle: nil)
@@ -184,12 +193,12 @@ final class ParentConsoleSheetController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 490, height: 280))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 530, height: 340))
 
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
+        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: "家长管理面板（授权有效至 \(grant.expiresAt.formatted(date: .omitted, time: .shortened))）")
@@ -198,6 +207,22 @@ final class ParentConsoleSheetController: NSViewController {
         let info = NSTextField(wrappingLabelWithString: summaryText)
         info.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         info.textColor = .secondaryLabelColor
+
+        stack.addArrangedSubview(title)
+        stack.addArrangedSubview(info)
+
+        if let noticeText, !noticeText.isEmpty {
+            let notice = NSTextField(wrappingLabelWithString: noticeText)
+            notice.font = .systemFont(ofSize: 12, weight: .semibold)
+            notice.textColor = .systemOrange
+            stack.addArrangedSubview(notice)
+        }
+
+        let agentRow = NSStackView()
+        agentRow.orientation = .horizontal
+        agentRow.spacing = 10
+        agentRow.addArrangedSubview(NSButton(title: "注册登录监督 (SMAppService)", target: self, action: #selector(handleRegisterAgent)))
+        agentRow.addArrangedSubview(NSButton(title: "打开系统登录项设置", target: self, action: #selector(handleOpenLoginSettings)))
 
         let devRow = NSStackView()
         devRow.orientation = .horizontal
@@ -210,12 +235,11 @@ final class ParentConsoleSheetController: NSViewController {
         actionRow.spacing = 10
         let resumeBtn = NSButton(title: "返回学习模式", target: self, action: #selector(handleResume))
         resumeBtn.keyEquivalent = "\r"
-        let exitBtn = NSButton(title: "退出学习模式（关闭 App）", target: self, action: #selector(handleExit))
+        let exitBtn = NSButton(title: "退出学习模式（进入维护）", target: self, action: #selector(handleExit))
         actionRow.addArrangedSubview(resumeBtn)
         actionRow.addArrangedSubview(exitBtn)
 
-        stack.addArrangedSubview(title)
-        stack.addArrangedSubview(info)
+        stack.addArrangedSubview(agentRow)
         stack.addArrangedSubview(devRow)
         stack.addArrangedSubview(actionRow)
 
@@ -230,6 +254,8 @@ final class ParentConsoleSheetController: NSViewController {
 
     @objc private func handleToggleOffline() { onToggleOffline() }
     @objc private func handleSimulateFailure() { onSimulateFailure() }
+    @objc private func handleRegisterAgent() { onRegisterLaunchAgent() }
+    @objc private func handleOpenLoginSettings() { onOpenLoginSettings() }
     @objc private func handleResume() { onResumeLearning() }
     @objc private func handleExit() { onExitToDesktop() }
 }

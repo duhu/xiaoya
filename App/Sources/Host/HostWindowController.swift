@@ -6,18 +6,23 @@ import XiaoyaPlatform
 @MainActor
 final class HostWindowController: NSWindowController {
     private let isKioskMode: Bool
+    private let isSupervised: Bool
+    private let startInRecoveryMode: Bool
     private let coordinator = AppSessionCoordinator()
     private let activeAppTracker = ActiveAppTracker()
     private let database: XiaoyaDatabase
     private let progressStore: any ProgressStoreProtocol
     private let adminStore: AdminPolicyStore
     private let pinVerifier: ParentPinVerifier
+    private let launchAgentManager = LaunchAgentServiceManager()
+    private let supervisorClient: any SupervisorClientProtocol
     private let backend: MockLearningBackend
     private var registry = AppRegistry()
     private var policySource: ResolvedPolicyResult.PolicySource = .bundledDefault
     private var router: BridgeRouter!
     private var schemeHandler: XiaoyaSchemeHandler!
     private var kioskController: KioskController!
+    private var lastParentNotice: String?
 
     private let contentHost = NSView()
     private let appToolbar = NSView()
@@ -32,9 +37,18 @@ final class HostWindowController: NSWindowController {
     private var activeSheetWindow: NSWindow?
     private var bootTimeoutTask: Task<Void, Never>?
 
-    init(isKioskMode: Bool) {
+    init(
+        isKioskMode: Bool,
+        isSupervised: Bool = false,
+        startInRecoveryMode: Bool = false
+    ) {
         self.isKioskMode = isKioskMode
+        self.isSupervised = isSupervised
+        self.startInRecoveryMode = startInRecoveryMode
         self.adminStore = Self.resolveAdminPolicyStore()
+        self.supervisorClient = SupervisorXPCClient(
+            requiredTeamId: ProcessInfo.processInfo.environment["XIAOYA_REQUIRED_TEAM_ID"]
+        )
         do {
             self.database = try XiaoyaDatabase.openPersistent()
         } catch {
@@ -58,7 +72,7 @@ final class HostWindowController: NSWindowController {
             ? (NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 800))
             : NSRect(x: 120, y: 120, width: 1180, height: 760)
         let window = KioskWindow(contentRect: initialRect, styleMask: styleMask, backing: .buffered, defer: false)
-        window.title = isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (M1 Dev)"
+        window.title = isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (M2 Dev)"
         window.minSize = NSSize(width: 900, height: 600)
         window.collectionBehavior = [.fullScreenNone]
         super.init(window: window)
@@ -97,6 +111,17 @@ final class HostWindowController: NSWindowController {
         kioskController.activate()
 
         Task {
+            if startInRecoveryMode {
+                let failure = RecoveryFailure(
+                    code: "SUPERVISOR_RECOVERY_MODE",
+                    summary: "XiaoyaSupervisor 检测到多次异常退出，已切换至原生恢复界面等待家长处理。",
+                    occurredAt: Date(),
+                    canRetry: true
+                )
+                mountRecoveryScreen(failure: failure)
+                bootOverlay.isHidden = true
+                return
+            }
             let effects = await coordinator.handle(.appDidFinishLaunching)
             apply(effects: effects)
         }
@@ -270,6 +295,13 @@ final class HostWindowController: NSWindowController {
                 bootOverlay.isHidden = true
                 removeRecoveryScreen()
                 homeContainer?.webView.isHidden = false
+                let launchToken = ProcessInfo.processInfo.environment[XiaoyaSupervisorConstants.launchTokenEnvKey] ?? ""
+                if isSupervised || launchAgentManager.status() == .enabled {
+                    let client = self.supervisorClient
+                    Task {
+                        _ = await client.reportLauncherReady(launchToken: launchToken)
+                    }
+                }
 
             case let .mountAppWebView(session, entryURL):
                 appContainer?.teardown()
@@ -378,17 +410,21 @@ final class HostWindowController: NSWindowController {
                 dismissActiveSheet()
                 let appNames = registry.enabledApps.map { "\($0.manifest.id) (v\($0.manifest.version))" }.joined(separator: ", ")
                 let hasAdminPin = adminStore.loadParentAuthRecord() != nil
+                let agentStatus = launchAgentManager.status()
                 let summary = """
-                运行模式：\(isKioskMode ? "Kiosk" : "Dev 普通窗口")
+                运行模式：\(isKioskMode ? "Kiosk" : "Dev 普通窗口")\(isSupervised ? "（受监督）" : "")
                 策略来源：\(policySource.rawValue)
                 家长 PIN：\(hasAdminPin ? "已配置管理员 PBKDF2 凭证" : "未配置（仅 Dev 调试兜底）")
+                登录监督 (SMAppService)：\(agentStatus.rawValue)
                 已启用工具：\(appNames.isEmpty ? "无" : appNames)
-                外接屏数量：\(NSScreen.screens.count)
-                注册诊断条数：\(registry.diagnostics.count)
+                外接屏数量：\(NSScreen.screens.count) · GUI会话：\(GuiSessionIdentifier.currentSessionId())
                 """
+                let notice = lastParentNotice
+                lastParentNotice = nil
                 let vc = ParentConsoleSheetController(
                     grant: grant,
                     summaryText: summary,
+                    noticeText: notice,
                     onToggleOffline: { [weak self] in
                         guard let self else { return }
                         Task { @MainActor in
@@ -414,10 +450,26 @@ final class HostWindowController: NSWindowController {
                             }
                         }
                     },
+                    onRegisterLaunchAgent: { [weak self] in
+                        guard let self else { return }
+                        do {
+                            try self.launchAgentManager.register()
+                            self.lastParentNotice = "已请求注册 LaunchAgent，当前状态：\(self.launchAgentManager.status().rawValue)"
+                        } catch {
+                            self.lastParentNotice = "注册失败：\(error.localizedDescription)"
+                        }
+                        self.apply(effects: [.showParentConsole(grant: grant)])
+                    },
+                    onOpenLoginSettings: { [weak self] in
+                        self?.launchAgentManager.openLoginItemsSettings()
+                    },
                     onResumeLearning: { [weak self] in
                         guard let self else { return }
                         self.dismissActiveSheet()
                         Task { @MainActor in
+                            if self.isSupervised || self.launchAgentManager.status() == .enabled {
+                                _ = await self.supervisorClient.resumeLearning(operationId: UUID().uuidString)
+                            }
                             let res = await self.coordinator.handle(.parentResumeLearningRequested)
                             self.apply(effects: res)
                         }
@@ -437,10 +489,34 @@ final class HostWindowController: NSWindowController {
                 dismissActiveSheet()
 
             case let .requestSupervisorMaintenance(operationId):
-                // M1 single-process mode confirms locally; M2 wires this to Supervisor XPC.
-                Task { @MainActor in
-                    let res = await self.coordinator.handle(.maintenanceConfirmed(operationId: operationId))
-                    self.apply(effects: res)
+                let requiresSupervisorAck = isSupervised || (launchAgentManager.status() == .enabled)
+                if !requiresSupervisorAck {
+                    Task { @MainActor in
+                        let res = await self.coordinator.handle(.maintenanceConfirmed(operationId: operationId))
+                        self.apply(effects: res)
+                    }
+                } else {
+                    let client = self.supervisorClient
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let outcome = await client.enterMaintenanceWithConfirmation(
+                            operationId: operationId.uuidString,
+                            reason: "parent_exit"
+                        )
+                        switch outcome {
+                        case .confirmed:
+                            let res = await self.coordinator.handle(.maintenanceConfirmed(operationId: operationId))
+                            self.apply(effects: res)
+                        case let .rejected(code):
+                            self.lastParentNotice = "监督进程拒绝进入维护态（\(code)），未退出学习模式。"
+                            let res = await self.coordinator.handle(.maintenanceFailedOrUnknown(operationId: operationId, message: code))
+                            self.apply(effects: res)
+                        case let .unreachableOrUnknown(msg):
+                            self.lastParentNotice = "未收到监督进程确认：\(msg)"
+                            let res = await self.coordinator.handle(.maintenanceFailedOrUnknown(operationId: operationId, message: msg))
+                            self.apply(effects: res)
+                        }
+                    }
                 }
 
             case .restoreSystemUIAndTerminate:
@@ -459,6 +535,14 @@ final class HostWindowController: NSWindowController {
 
             case let .reportDiagnostic(code, message):
                 NSLog("[XiaoyaLauncher][%@] %@", code, message)
+                if code == "MAINTENANCE_UNCONFIRMED" {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if case let .parentConsole(grant, _) = await self.coordinator.state {
+                            self.apply(effects: [.showParentConsole(grant: grant)])
+                        }
+                    }
+                }
             }
         }
     }

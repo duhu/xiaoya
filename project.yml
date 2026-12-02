@@ -35,6 +35,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher
         PRODUCT_NAME: XiaoyaLauncher
         ENABLE_HARDENED_RUNTIME: YES
+    postCompileScripts:
+      - name: Embed XiaoyaSupervisor and LaunchAgent Plist
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/XiaoyaSupervisor
+          - $(SRCROOT)/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/XiaoyaSupervisor
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist
+        script: |
+          set -eu
+          mkdir -p "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}"
+          mkdir -p "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents"
+          cp -f "${BUILT_PRODUCTS_DIR}/XiaoyaSupervisor" "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
+          chmod 755 "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
+          SIGN_ID="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+          if [ -z "$SIGN_ID" ]; then
+            SIGN_ID="${CODE_SIGN_IDENTITY:--}"
+          fi
+          codesign --force --sign "$SIGN_ID" --identifier "cn.pang.xiaoya.supervisor" --timestamp=none \
+            "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
+          cp -f "${SRCROOT}/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist" \
+            "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist"
     dependencies:
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore
@@ -53,6 +75,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.supervisor
         PRODUCT_NAME: XiaoyaSupervisor
         ENABLE_HARDENED_RUNTIME: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        INFOPLIST_KEY_CFBundleIdentifier: cn.pang.xiaoya.supervisor
     dependencies:
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore
+      - package: XiaoyaLauncherWorkspace
+        product: XiaoyaPlatform
