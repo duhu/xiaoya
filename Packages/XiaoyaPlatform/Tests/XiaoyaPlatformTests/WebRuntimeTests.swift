@@ -150,7 +150,18 @@ struct WebRuntimeTests {
         let demo = loaded.registry.app(id: "demo-hello")
         #expect(demo != nil)
         #expect(demo?.entryURL.absoluteString == "xiaoya-app://demo-hello/index.html")
-        #expect(demo?.effectiveCapabilities == [.learningContextRead, .learningProgressWrite, .learningTaskComplete])
+        #expect(demo?.effectiveCapabilities == [
+            .learningContextRead,
+            .learningProgressWrite,
+            .learningTaskComplete,
+            .appStorageRW,
+            .appSummaryPublish
+        ])
+
+        let reader = loaded.registry.app(id: "demo-reader")
+        #expect(reader != nil)
+        #expect(reader?.entryURL.absoluteString == "xiaoya-app://demo-reader/index.html")
+        #expect(reader?.effectiveCapabilities == [.appStorageRW, .appSummaryPublish])
     }
 
     @Test("Scheme task cancellation retires the original token without touching a replacement")

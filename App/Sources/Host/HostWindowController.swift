@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 import XiaoyaCore
 import XiaoyaPlatform
@@ -25,6 +26,9 @@ final class HostWindowController: NSWindowController {
     private let database: XiaoyaDatabase
     private let persistentDatabaseError: String?
     private let progressStore: any ProgressStoreProtocol
+    private let documentStore: any AppDocumentStoreProtocol
+    private let desktopStore: any DesktopStoreProtocol
+    private let fileDesktopStore: FileDesktopStore?
     private let syncCoordinator: OutboxSyncCoordinator
     private let adminStore: AdminPolicyStore
     private let pinVerifier: ParentPinVerifier
@@ -102,12 +106,20 @@ final class HostWindowController: NSWindowController {
         }
 
         self.progressStore = GRDBProgressStore(database: self.database)
+        self.documentStore = GRDBAppDocumentStore(database: self.database)
+        if let fileStore = try? FileDesktopStore() {
+            self.fileDesktopStore = fileStore
+            self.desktopStore = fileStore
+        } else {
+            self.fileDesktopStore = nil
+            self.desktopStore = InMemoryDesktopStore()
+        }
         self.pinVerifier = ParentPinVerifier(database: self.database)
         self.backend = MockLearningBackend(
             health: .online,
             tasks: [
                 RemoteTaskDTO(taskId: "task-warmup-1", title: "完成热身练习 5 步", subject: "综合", appId: "demo-hello", status: "pending", revision: 1),
-                RemoteTaskDTO(taskId: "task-reading-2", title: "课外自由阅读 20 分钟", subject: "语文", appId: nil, status: "pending", revision: 1)
+                RemoteTaskDTO(taskId: "task-reading-2", title: "课外自由阅读 20 分钟", subject: "语文", appId: "demo-reader", status: "pending", revision: 1)
             ]
         )
         self.syncCoordinator = OutboxSyncCoordinator(store: self.progressStore, backend: self.backend)
@@ -297,14 +309,24 @@ final class HostWindowController: NSWindowController {
             appRootsById: appRoots,
             activeAppIdProvider: { tracker.currentAppId() }
         )
-        let server = SchemeAssetServer(resolver: resolver, iconRootsById: appRoots)
+        let server = SchemeAssetServer(
+            resolver: resolver,
+            iconRootsById: appRoots,
+            wallpapersRoot: fileDesktopStore?.wallpapersDirectory
+        )
         self.schemeHandler = XiaoyaSchemeHandler(server: server)
 
         let bridgeService = LauncherBridgeService(
             registry: self.registry,
             store: self.progressStore,
             backend: self.backend,
-            syncCoordinator: self.syncCoordinator
+            syncCoordinator: self.syncCoordinator,
+            documentStore: self.documentStore,
+            desktopStore: self.desktopStore,
+            wallpaperPicker: { [weak self] in
+                guard let self else { return nil }
+                return try await self.presentWallpaperPicker()
+            }
         )
         self.router = BridgeRouter(
             coordinator: self.coordinator,
@@ -521,7 +543,8 @@ final class HostWindowController: NSWindowController {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(graceMilliseconds))
                     guard let self else { return }
-                    _ = await self.coordinator.handle(.appCloseGraceExpired(epoch: epoch))
+                    let graceEffects = await self.coordinator.handle(.appCloseGraceExpired(epoch: epoch))
+                    self.apply(effects: graceEffects)
                     if let expired = self.closingContainers.removeValue(forKey: epoch) {
                         expired.teardown()
                         self.dispatchStatusChangedToHome()
@@ -539,6 +562,12 @@ final class HostWindowController: NSWindowController {
                 }
                 if let closing = closingContainers.removeValue(forKey: epoch) {
                     closing.teardown()
+                }
+
+            case let .pruneSessionBridgeState(epoch):
+                let bridgeRouter = self.router
+                Task {
+                    await bridgeRouter?.pruneClosedSession(epoch: epoch)
                 }
 
             case .showParentAuthSheet:
@@ -589,6 +618,16 @@ final class HostWindowController: NSWindowController {
                 """
                 if let diag = policyDiagnostic {
                     summary += "\n策略告警：\(diag)"
+                }
+                if !registry.diagnostics.isEmpty {
+                    let diagText = registry.diagnostics
+                        .prefix(6)
+                        .map { "[\($0.code)] \($0.appId ?? "-")：\($0.message)" }
+                        .joined(separator: "；")
+                    summary += "\n应用注册诊断：\(diagText)"
+                }
+                if let desktopDiag = fileDesktopStore?.latestRecoveryDiagnosticSnapshot() {
+                    summary += "\n桌面配置诊断：\(desktopDiag)"
                 }
                 let notice = lastParentNotice
                 lastParentNotice = nil
@@ -778,6 +817,29 @@ final class HostWindowController: NSWindowController {
     private func removeRecoveryScreen() {
         recoveryController?.view.removeFromSuperview()
         recoveryController = nil
+    }
+
+    private func presentWallpaperPicker() async throws -> PickedWallpaperAsset? {
+        guard let hostWindow = window, let fileDesktopStore else { return nil }
+        let selectedURL: URL? = await withCheckedContinuation { continuation in
+            let panel = NSOpenPanel()
+            panel.title = "选择学习桌面壁纸"
+            panel.message = "支持 JPEG、PNG、WebP 图片（不超过 15 MB，最大 8K 分辨率）"
+            panel.prompt = "预览壁纸"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.allowedContentTypes = [.jpeg, .png, .webP]
+            panel.beginSheetModal(for: hostWindow) { response in
+                if response == .OK {
+                    continuation.resume(returning: panel.url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+        guard let selectedURL else { return nil }
+        return try await fileDesktopStore.stageWallpaper(from: selectedURL)
     }
 
     private func presentSheet(_ viewController: NSViewController) {

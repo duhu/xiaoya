@@ -53,6 +53,7 @@ public struct SchemeHTTPResponse: Sendable, Equatable {
 public struct SchemeAssetServer: Sendable {
     private let resolver: any AssetRootResolving
     private let iconRootsById: [String: URL]
+    private let wallpapersRoot: URL?
 
     public static let mimeTypes: [String: String] = [
         "html": "text/html; charset=utf-8",
@@ -81,9 +82,14 @@ public struct SchemeAssetServer: Sendable {
     public static let appCSP =
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
 
-    public init(resolver: any AssetRootResolving, iconRootsById: [String: URL] = [:]) {
+    public init(
+        resolver: any AssetRootResolving,
+        iconRootsById: [String: URL] = [:],
+        wallpapersRoot: URL? = nil
+    ) {
         self.resolver = resolver
         self.iconRootsById = iconRootsById
+        self.wallpapersRoot = wallpapersRoot
     }
 
     public func serve(
@@ -104,9 +110,12 @@ public struct SchemeAssetServer: Sendable {
         let trimmedRelPath = rawPath.hasPrefix("/") ? String(rawPath.dropFirst()) : rawPath
         let relPath = trimmedRelPath.isEmpty ? "index.html" : trimmedRelPath
 
-        // Special read-only icon mount for launcher home: xiaoya-launcher://home/__icons/<appId>/<iconPath>
+        // Special read-only mounts for launcher home:
+        // 1) xiaoya-launcher://home/__icons/<appId>/<iconPath>
+        // 2) xiaoya-launcher://home/__wallpapers/<fileName or staged/fileName>
         let resolvedRoot: URL
         let targetRelPath: String
+        var allowedExtensions = Set(Self.mimeTypes.keys)
         if scheme == XiaoyaCoreInfo.launcherScheme && host == XiaoyaCoreInfo.launcherHost && relPath.hasPrefix("__icons/") {
             let suffix = String(relPath.dropFirst("__icons/".count))
             let parts = suffix.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
@@ -115,6 +124,13 @@ public struct SchemeAssetServer: Sendable {
             }
             resolvedRoot = iconRoot
             targetRelPath = String(parts[1])
+        } else if scheme == XiaoyaCoreInfo.launcherScheme && host == XiaoyaCoreInfo.launcherHost && relPath.hasPrefix("__wallpapers/") {
+            guard let wallpapersRoot else {
+                return errorResponse(status: 404, message: "Not Found")
+            }
+            resolvedRoot = wallpapersRoot
+            targetRelPath = String(relPath.dropFirst("__wallpapers/".count))
+            allowedExtensions = DesktopCatalog.allowedCustomWallpaperExtensions
         } else {
             guard let root = resolver.resolveRoot(forScheme: scheme, host: host) else {
                 return errorResponse(status: 403, message: "Forbidden")
@@ -123,7 +139,6 @@ public struct SchemeAssetServer: Sendable {
             targetRelPath = relPath
         }
 
-        let allowedExtensions = Set(Self.mimeTypes.keys)
         let fileURL: URL
         do {
             fileURL = try PathSanitizer.resolveStrict(

@@ -111,6 +111,30 @@ public final class XiaoyaDatabase: Sendable {
                 );
                 """)
         }
+        migrator.registerMigration("v2_app_documents") { db in
+            try db.execute(sql: """
+                CREATE TABLE app_documents (
+                    app_id           TEXT PRIMARY KEY,
+                    revision         INTEGER NOT NULL DEFAULT 1,
+                    payload_json     TEXT NOT NULL,
+                    updated_at_ms    INTEGER NOT NULL
+                );
+
+                CREATE TABLE app_summaries (
+                    app_id           TEXT PRIMARY KEY,
+                    title            TEXT NOT NULL,
+                    subtitle         TEXT,
+                    badge            TEXT,
+                    tone             TEXT NOT NULL DEFAULT 'neutral',
+                    progress_current INTEGER,
+                    progress_total   INTEGER,
+                    clock_mode       TEXT,
+                    clock_target_ms  INTEGER,
+                    clock_label      TEXT,
+                    updated_at_ms    INTEGER NOT NULL
+                );
+                """)
+        }
         return migrator
     }
 }

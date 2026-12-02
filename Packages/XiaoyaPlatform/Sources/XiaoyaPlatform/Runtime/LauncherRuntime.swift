@@ -90,19 +90,28 @@ public final class ActiveAppTracker: @unchecked Sendable {
 public actor LauncherBridgeService: BridgeServiceDelegate {
     private let registry: AppRegistry
     private let store: any ProgressStoreProtocol
+    private let documentStore: any AppDocumentStoreProtocol
+    private let desktopStore: any DesktopStoreProtocol
     private let backend: any LearningBackendProtocol
     private let syncCoordinator: OutboxSyncCoordinator
+    private let wallpaperPicker: @Sendable () async throws -> PickedWallpaperAsset?
 
     public init(
         registry: AppRegistry,
         store: any ProgressStoreProtocol,
         backend: any LearningBackendProtocol,
-        syncCoordinator: OutboxSyncCoordinator? = nil
+        syncCoordinator: OutboxSyncCoordinator? = nil,
+        documentStore: any AppDocumentStoreProtocol = InMemoryAppDocumentStore(),
+        desktopStore: any DesktopStoreProtocol = InMemoryDesktopStore(),
+        wallpaperPicker: @escaping @Sendable () async throws -> PickedWallpaperAsset? = { nil }
     ) {
         self.registry = registry
         self.store = store
+        self.documentStore = documentStore
+        self.desktopStore = desktopStore
         self.backend = backend
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
+        self.wallpaperPicker = wallpaperPicker
     }
 
     public func launcherStatusPayload() async -> JSONValue {
@@ -116,7 +125,11 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             tasks = (try? await store.loadTaskSnapshots()) ?? []
         }
 
-        let appCards: [JSONValue] = registry.enabledApps.map { app in
+        let enabledApps = registry.enabledApps
+        let enabledAppIds = enabledApps.map(\.manifest.id)
+        let summaries = (try? await documentStore.loadSummaries(forAppIds: enabledAppIds)) ?? [:]
+
+        let appCards: [JSONValue] = enabledApps.map { app in
             .object([
                 "id": .string(app.manifest.id),
                 "name": .string(app.manifest.name),
@@ -140,13 +153,58 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             return .object(obj)
         }
 
+        var summaryMap: [String: JSONValue] = [:]
+        for (appId, summary) in summaries {
+            summaryMap[appId] = summary.jsonValue
+        }
+
+        let diagnosticItems: [JSONValue] = registry.diagnostics.map { diag in
+            var obj: [String: JSONValue] = [
+                "code": .string(diag.code),
+                "message": .string(diag.message)
+            ]
+            if let appId = diag.appId {
+                obj["appId"] = .string(appId)
+            }
+            return .object(obj)
+        }
+
         return .object([
             "online": .bool(health == .online),
             "backendState": .string(health.rawValue),
             "pendingSyncCount": .number(Double(pending)),
             "apps": .array(appCards),
-            "tasks": .array(taskItems)
+            "tasks": .array(taskItems),
+            "appSummaries": .object(summaryMap),
+            "diagnostics": .array(diagnosticItems)
         ])
+    }
+
+    public func desktopPayload() async -> JSONValue {
+        let enabledAppIds = registry.enabledApps.map(\.manifest.id)
+        let loaded = await desktopStore.loadDesktop(enabledAppIds: enabledAppIds)
+        var obj: [String: JSONValue] = [
+            "layout": loaded.layout.jsonValue,
+            "presets": .array(DesktopCatalog.presets.map(\.jsonValue)),
+            "widgetCatalog": .array(DesktopCatalog.widgets.map(\.jsonValue)),
+            "recoveredFromCorruption": .bool(loaded.recoveredFromCorruption)
+        ]
+        if let diagnostic = loaded.recoveryDiagnostic {
+            obj["recoveryDiagnostic"] = .string(diagnostic)
+        }
+        return .object(obj)
+    }
+
+    public func saveDesktop(layout: DesktopLayout) async throws -> DesktopLayout {
+        try await desktopStore.saveDesktop(layout)
+    }
+
+    public func pickWallpaper() async throws -> PickedWallpaperAsset? {
+        try await wallpaperPicker()
+    }
+
+    public func discardStagedWallpapers(assetIds: [String]?) async -> Int {
+        await desktopStore.discardStagedWallpapers(assetIds: assetIds)
     }
 
     public func learningContextPayload(for session: ActiveAppSession) async -> JSONValue {
@@ -195,5 +253,37 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         )
         _ = await syncCoordinator.drainReadyEvents()
         return event.eventId
+    }
+
+    public func appDocumentPayload(for session: ActiveAppSession) async throws -> JSONValue {
+        let snapshot = try await documentStore.loadDocumentAndSummary(appId: session.appId)
+        return .object([
+            "appId": .string(session.appId),
+            "revision": .number(Double(snapshot.document?.revision ?? 0)),
+            "document": snapshot.document.map { .object($0.document) } ?? .null,
+            "summary": snapshot.summary?.jsonValue ?? .null,
+            "updatedAtMs": snapshot.document.map { .number(Double($0.updatedAtMs)) } ?? .null
+        ])
+    }
+
+    public func saveAppDocument(
+        for session: ActiveAppSession,
+        document: [String: JSONValue],
+        expectedRevision: Int?,
+        summaryUpdate: AppSummaryUpdate
+    ) async throws -> AppDocumentSaveResult {
+        try await documentStore.saveDocumentAtomically(
+            appId: session.appId,
+            document: document,
+            expectedRevision: expectedRevision,
+            summaryUpdate: summaryUpdate
+        )
+    }
+
+    public func publishAppSummary(
+        for session: ActiveAppSession,
+        summary: AppSummaryInput?
+    ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64) {
+        try await documentStore.publishSummary(appId: session.appId, summary: summary)
     }
 }

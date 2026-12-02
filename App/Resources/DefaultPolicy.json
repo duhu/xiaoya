@@ -8,7 +8,16 @@
       "allowedCapabilities": [
         "learning.context.read",
         "learning.progress.write",
-        "learning.task.complete"
+        "learning.task.complete",
+        "app.storage.rw",
+        "app.summary.publish"
+      ]
+    },
+    "demo-reader": {
+      "enabled": true,
+      "allowedCapabilities": [
+        "app.storage.rw",
+        "app.summary.publish"
       ]
     }
   }
