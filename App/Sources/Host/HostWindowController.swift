@@ -163,6 +163,7 @@ final class HostWindowController: NSWindowController {
     private var policyDiagnostic: String?
     private var router: BridgeRouter!
     private var schemeHandler: XiaoyaSchemeHandler!
+    private var loopbackServer: LoopbackAppServer!
     private var kioskController: KioskController!
     private var lastParentNotice: String?
 
@@ -449,6 +450,7 @@ final class HostWindowController: NSWindowController {
             connectOriginsByAppId: connectOriginsByAppId
         )
         self.schemeHandler = XiaoyaSchemeHandler(server: server)
+        self.loopbackServer = LoopbackAppServer(assetServer: server)
 
         let bridgeService = LauncherBridgeService(
             registry: self.registry,
@@ -594,6 +596,44 @@ final class HostWindowController: NSWindowController {
         hostView.setHoverRevealEnabled(!hidden)
     }
 
+    private func resolveControlledAppTarget(
+        appId: String,
+        entryURL: URL,
+        capabilities: Set<Capability>
+    ) -> (policy: NavigationPolicyConfig, loadURL: URL, authCookie: HTTPCookie?) {
+        if let endpoint = try? loopbackServer.ensureEndpoint(forAppId: appId),
+           let cookie = endpoint.makeHTTPCookie() {
+            let path = entryURL.path.isEmpty ? "/index.html" : entryURL.path
+            return (
+                policy: .controlledAppLoopback(
+                    appId: appId,
+                    port: endpoint.port,
+                    allowedMediaCaptureCapabilities: capabilities
+                ),
+                loadURL: endpoint.entryURL(path: path),
+                authCookie: cookie
+            )
+        }
+        return (
+            policy: .controlledApp(appId: appId, allowedMediaCaptureCapabilities: capabilities),
+            loadURL: entryURL,
+            authCookie: nil
+        )
+    }
+
+    private func loadWebView(_ webView: WKWebView, url: URL, authCookie: HTTPCookie?) {
+        if let authCookie {
+            Task { @MainActor [weak webView] in
+                guard let webView else { return }
+                await webView.configuration.websiteDataStore.httpCookieStore.setCookie(authCookie)
+                guard webView.superview != nil else { return }
+                webView.load(URLRequest(url: url))
+            }
+        } else {
+            webView.load(URLRequest(url: url))
+        }
+    }
+
     private func setAllEmbeddedContainersVisible(_ visible: Bool) {
         for widgetId in embeddedContainers.keys {
             applyEmbeddedFrame(widgetId: widgetId, visible: visible)
@@ -670,25 +710,30 @@ final class HostWindowController: NSWindowController {
                 activeAppTracker.setActiveAppId(session.appId)
                 setAllEmbeddedContainersVisible(false)
                 let registered = registry.app(id: session.appId)
-                let policy: NavigationPolicyConfig = {
+                let resolvedTarget: (policy: NavigationPolicyConfig, loadURL: URL, authCookie: HTTPCookie?) = {
                     switch session.containerKind {
                     case .controlledApp:
-                        return .controlledApp(
+                        return resolveControlledAppTarget(
                             appId: session.appId,
-                            allowedMediaCaptureCapabilities: registered?.effectiveCapabilities ?? []
+                            entryURL: entryURL,
+                            capabilities: registered?.effectiveCapabilities ?? []
                         )
                     case .thirdPartyWeb:
-                        return .thirdPartyWeb(
-                            allowedOrigins: registered?.allowedOrigins ?? [],
-                            allowPathPrefixes: registered?.allowPathPrefixes
+                        return (
+                            policy: .thirdPartyWeb(
+                                allowedOrigins: registered?.allowedOrigins ?? [],
+                                allowPathPrefixes: registered?.allowPathPrefixes
+                            ),
+                            loadURL: entryURL,
+                            authCookie: nil
                         )
                     case .launcherHome:
-                        return .launcherHome()
+                        return (policy: .launcherHome(), loadURL: entryURL, authCookie: nil)
                     }
                 }()
 
                 let container = WebContainerFactory.makeContainer(
-                    policy: policy,
+                    policy: resolvedTarget.policy,
                     epoch: session.epoch,
                     schemeHandler: schemeHandler,
                     router: router,
@@ -721,7 +766,7 @@ final class HostWindowController: NSWindowController {
                 appTitleLabel.stringValue = registry.app(id: session.appId)?.manifest.name ?? session.appId
                 toolbarHeightConstraint.constant = 48
                 mountFill(container.webView, inside: webContainerArea)
-                container.webView.load(URLRequest(url: entryURL))
+                loadWebView(container.webView, url: resolvedTarget.loadURL, authCookie: resolvedTarget.authCookie)
 
             case let .mountEmbeddedAppWebView(widgetId, session, entryURL, frame, visible):
                 if let old = embeddedContainers.removeValue(forKey: widgetId) {
@@ -737,11 +782,13 @@ final class HostWindowController: NSWindowController {
                 activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
 
                 let embeddedCaps = registry.app(id: session.appId)?.effectiveCapabilities ?? []
+                let embeddedTarget = resolveControlledAppTarget(
+                    appId: session.appId,
+                    entryURL: entryURL,
+                    capabilities: embeddedCaps
+                )
                 let container = WebContainerFactory.makeContainer(
-                    policy: .controlledApp(
-                        appId: session.appId,
-                        allowedMediaCaptureCapabilities: embeddedCaps
-                    ),
+                    policy: embeddedTarget.policy,
                     epoch: session.epoch,
                     schemeHandler: schemeHandler,
                     router: router,
@@ -770,7 +817,7 @@ final class HostWindowController: NSWindowController {
                 embeddedHostViews[widgetId] = hostView
                 webContainerArea.addSubview(hostView)
                 applyEmbeddedFrame(widgetId: widgetId, visible: visible)
-                container.webView.load(URLRequest(url: entryURL))
+                loadWebView(container.webView, url: embeddedTarget.loadURL, authCookie: embeddedTarget.authCookie)
 
             case let .updateEmbeddedAppWebViewFrame(widgetId, frame, visible):
                 lastEmbeddedVisible = visible
@@ -1098,6 +1145,7 @@ final class HostWindowController: NSWindowController {
                 syncLoopTask?.cancel()
                 teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
+                loopbackServer?.stopAll()
                 kioskController.deactivateAndRestore()
                 onAuthorizeTermination()
                 NSApp.terminate(nil)

@@ -8,6 +8,7 @@ import XiaoyaCore
 public final class BridgeGateway: NSObject, WKScriptMessageHandlerWithReply {
     private weak var expectedWebView: WKWebView?
     private let containerKind: ContainerKind
+    private let policy: NavigationPolicyConfig?
     private let epoch: UInt64
     private let router: BridgeRouter
     private let onEffects: @MainActor ([CoordinatorEffect]) -> Void
@@ -15,11 +16,13 @@ public final class BridgeGateway: NSObject, WKScriptMessageHandlerWithReply {
 
     public init(
         containerKind: ContainerKind,
+        policy: NavigationPolicyConfig? = nil,
         epoch: UInt64,
         router: BridgeRouter,
         onEffects: @escaping @MainActor ([CoordinatorEffect]) -> Void
     ) {
         self.containerKind = containerKind
+        self.policy = policy
         self.epoch = epoch
         self.router = router
         self.onEffects = onEffects
@@ -51,8 +54,27 @@ public final class BridgeGateway: NSObject, WKScriptMessageHandlerWithReply {
 
         let isMainFrame = message.frameInfo.isMainFrame
         let securityOrigin = message.frameInfo.securityOrigin
-        let originScheme = securityOrigin.protocol.lowercased()
-        let originHost = securityOrigin.host.lowercased()
+        let rawOriginScheme = securityOrigin.protocol.lowercased()
+        let rawOriginHost = securityOrigin.host.lowercased()
+        let rawOriginPort = securityOrigin.port
+
+        let originScheme: String
+        let originHost: String
+        if containerKind == .controlledApp,
+           let policy,
+           let expectedPort = policy.expectedPort,
+           let appId = policy.appId {
+            guard rawOriginScheme == policy.expectedScheme,
+                  rawOriginHost == policy.expectedHost,
+                  rawOriginPort == expectedPort else {
+                return (encodeReply(.failure(requestId: "", code: .forbidden, message: "Loopback origin mismatch")), nil)
+            }
+            originScheme = XiaoyaCoreInfo.appScheme
+            originHost = appId
+        } else {
+            originScheme = rawOriginScheme
+            originHost = rawOriginHost
+        }
 
         guard JSONSerialization.isValidJSONObject(message.body) else {
             return (encodeReply(.failure(requestId: "", code: .badRequest, message: "Body must be JSON object")), nil)

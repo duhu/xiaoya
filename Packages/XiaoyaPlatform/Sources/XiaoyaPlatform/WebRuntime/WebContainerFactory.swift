@@ -52,11 +52,14 @@ public enum WebContainerFactory {
             gateway = gw
 
         case .controlledApp:
-            // Per-app isolated persistent WebKit store (macOS 14+) so external apps retain
-            // localStorage/IndexedDB across restarts without requiring custom bridge code.
-            let storeId = AppDataStoreIdentity.uuid(forAppId: policy.expectedHost)
+            // Per-app isolated persistent WebKit store (macOS 14+) keyed strictly by logical appId
+            // (never by "127.0.0.1") so apps stay isolated under both scheme and loopback runtimes.
+            let storeKey = policy.appId ?? policy.expectedHost
+            let storeId = AppDataStoreIdentity.uuid(forAppId: storeKey)
             config.websiteDataStore = WKWebsiteDataStore(forIdentifier: storeId)
-            config.setURLSchemeHandler(schemeHandler, forURLScheme: XiaoyaCoreInfo.appScheme)
+            if policy.expectedScheme == XiaoyaCoreInfo.appScheme {
+                config.setURLSchemeHandler(schemeHandler, forURLScheme: XiaoyaCoreInfo.appScheme)
+            }
             let envScript = WKUserScript(
                 source: HostDisplayModeScript.bootstrapScriptSource(
                     mode: initialDisplayMode,
@@ -68,6 +71,7 @@ public enum WebContainerFactory {
             config.userContentController.addUserScript(envScript)
             let gw = BridgeGateway(
                 containerKind: .controlledApp,
+                policy: policy,
                 epoch: epoch,
                 router: router,
                 onEffects: onEffects

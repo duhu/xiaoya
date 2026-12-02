@@ -4,8 +4,10 @@ import XiaoyaCore
 
 public struct NavigationPolicyConfig: Sendable, Equatable {
     public let containerKind: ContainerKind
+    public let appId: String?
     public let expectedScheme: String
     public let expectedHost: String
+    public let expectedPort: Int?
     public let allowedHTTPSOrigins: Set<NormalizedOrigin>
     public let allowPathPrefixes: [String]?
     public let allowedMediaCaptureCapabilities: Set<Capability>
@@ -13,8 +15,10 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
     public static func launcherHome() -> NavigationPolicyConfig {
         NavigationPolicyConfig(
             containerKind: .launcherHome,
+            appId: nil,
             expectedScheme: XiaoyaCoreInfo.launcherScheme,
             expectedHost: XiaoyaCoreInfo.launcherHost,
+            expectedPort: nil,
             allowedHTTPSOrigins: [],
             allowPathPrefixes: nil,
             allowedMediaCaptureCapabilities: []
@@ -25,10 +29,30 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
         appId: String,
         allowedMediaCaptureCapabilities: Set<Capability> = []
     ) -> NavigationPolicyConfig {
+        let normalizedId = appId.lowercased()
+        return NavigationPolicyConfig(
+            containerKind: .controlledApp,
+            appId: normalizedId,
+            expectedScheme: XiaoyaCoreInfo.appScheme,
+            expectedHost: normalizedId,
+            expectedPort: nil,
+            allowedHTTPSOrigins: [],
+            allowPathPrefixes: nil,
+            allowedMediaCaptureCapabilities: allowedMediaCaptureCapabilities
+        )
+    }
+
+    public static func controlledAppLoopback(
+        appId: String,
+        port: UInt16,
+        allowedMediaCaptureCapabilities: Set<Capability> = []
+    ) -> NavigationPolicyConfig {
         NavigationPolicyConfig(
             containerKind: .controlledApp,
-            expectedScheme: XiaoyaCoreInfo.appScheme,
-            expectedHost: appId.lowercased(),
+            appId: appId.lowercased(),
+            expectedScheme: "http",
+            expectedHost: "127.0.0.1",
+            expectedPort: Int(port),
             allowedHTTPSOrigins: [],
             allowPathPrefixes: nil,
             allowedMediaCaptureCapabilities: allowedMediaCaptureCapabilities
@@ -41,8 +65,10 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
     ) -> NavigationPolicyConfig {
         NavigationPolicyConfig(
             containerKind: .thirdPartyWeb,
+            appId: nil,
             expectedScheme: "https",
             expectedHost: "",
+            expectedPort: nil,
             allowedHTTPSOrigins: allowedOrigins,
             allowPathPrefixes: allowPathPrefixes,
             allowedMediaCaptureCapabilities: []
@@ -83,6 +109,11 @@ public enum NavigationDecisionEvaluator {
             guard url.host?.lowercased() == policy.expectedHost else {
                 return .deny(reason: "Unexpected host '\(url.host ?? "")'")
             }
+            if let expectedPort = policy.expectedPort {
+                guard url.port == expectedPort else {
+                    return .deny(reason: "Unexpected port '\(url.port.map(String.init) ?? "none")'")
+                }
+            }
             return .allow
 
         case .thirdPartyWeb:
@@ -108,6 +139,7 @@ public enum NavigationDecisionEvaluator {
     public static func evaluateMediaCapture(
         originScheme: String,
         originHost: String,
+        originPort: Int? = nil,
         requestsCamera: Bool,
         requestsMicrophone: Bool,
         policy: NavigationPolicyConfig
@@ -118,6 +150,11 @@ public enum NavigationDecisionEvaluator {
         guard originScheme.lowercased() == policy.expectedScheme,
               originHost.lowercased() == policy.expectedHost else {
             return false
+        }
+        if let expectedPort = policy.expectedPort {
+            guard originPort == expectedPort else {
+                return false
+            }
         }
         guard requestsCamera || requestsMicrophone else {
             return false
@@ -264,6 +301,7 @@ public final class XiaoyaWebViewDelegate: NSObject, WKNavigationDelegate, WKUIDe
         let allowed = NavigationDecisionEvaluator.evaluateMediaCapture(
             originScheme: origin.protocol,
             originHost: origin.host,
+            originPort: origin.port == 0 ? nil : origin.port,
             requestsCamera: requestsCamera,
             requestsMicrophone: requestsMicrophone,
             policy: policy

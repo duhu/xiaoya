@@ -289,6 +289,136 @@ struct WebRuntimeTests {
         #expect(fullscreenUpdate.contains("lifecycle.displayModeChanged"))
     }
 
+    @Test("LoopbackAppServer enforces Host + HttpOnly cookie gate, serves CSP & 206 Range, and isolates ports")
+    func loopbackAppServerEndToEndSecurityAndStreaming() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("xiaoya-loopback-\(UUID().uuidString)", isDirectory: true)
+        let homeDir = tmp.appendingPathComponent("home", isDirectory: true)
+        let appDir = tmp.appendingPathComponent("focus-timer", isDirectory: true)
+        try fm.createDirectory(at: homeDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: appDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        try Data("<!DOCTYPE html><h1>Secure Loopback</h1>".utf8).write(to: appDir.appendingPathComponent("index.html"))
+        try Data("0123456789ABCDEF".utf8).write(to: appDir.appendingPathComponent("clip.wav"))
+
+        let resolver = StaticAssetRootResolver(
+            homeRoot: homeDir,
+            appRootsById: ["focus-timer": appDir],
+            isAppAllowed: { $0 == "focus-timer" }
+        )
+        let assetServer = SchemeAssetServer(
+            resolver: resolver,
+            connectOriginsByAppId: ["focus-timer": ["http://127.0.0.1:8090"]]
+        )
+        let loopback = LoopbackAppServer(assetServer: assetServer)
+        defer { loopback.stopAll() }
+
+        let endpoint = try loopback.ensureEndpoint(forAppId: "focus-timer")
+        #expect(endpoint.port >= 1024)
+        let cookie = try #require(endpoint.makeHTTPCookie())
+        #expect(cookie.isHTTPOnly == true)
+        #expect(cookie.sameSitePolicy == .sameSiteStrict)
+        #expect(cookie.domain == "127.0.0.1")
+        #expect(cookie.path == "/")
+
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config)
+
+        // 1. Missing cookie -> 403 Forbidden
+        let noCookieReq = URLRequest(url: endpoint.entryURL(path: "/index.html"))
+        let (unauthData, unauthResp) = try await session.data(for: noCookieReq)
+        #expect((unauthResp as? HTTPURLResponse)?.statusCode == 403)
+        #expect(unauthData.isEmpty)
+
+        // 2. Wrong cookie token -> 403 Forbidden
+        var badCookieReq = URLRequest(url: endpoint.entryURL(path: "/index.html"))
+        badCookieReq.setValue("\(endpoint.authCookieName)=deadbeef", forHTTPHeaderField: "Cookie")
+        let (_, badResp) = try await session.data(for: badCookieReq)
+        #expect((badResp as? HTTPURLResponse)?.statusCode == 403)
+
+        // 3. Valid cookie -> 200 OK with strict CSP including connectOrigins
+        var goodReq = URLRequest(url: endpoint.entryURL(path: "/index.html"))
+        goodReq.setValue("\(endpoint.authCookieName)=\(endpoint.authToken)", forHTTPHeaderField: "Cookie")
+        let (goodData, goodResp) = try await session.data(for: goodReq)
+        let goodHTTP = try #require(goodResp as? HTTPURLResponse)
+        #expect(goodHTTP.statusCode == 200)
+        #expect(String(data: goodData, encoding: .utf8)?.contains("Secure Loopback") == true)
+        let csp = goodHTTP.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
+        #expect(csp.contains("connect-src 'self' http://127.0.0.1:8090;"))
+        #expect(goodHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
+
+        // 4. Byte-range request -> 206 Partial Content
+        var rangeReq = URLRequest(url: endpoint.entryURL(path: "/clip.wav"))
+        rangeReq.setValue("\(endpoint.authCookieName)=\(endpoint.authToken)", forHTTPHeaderField: "Cookie")
+        rangeReq.setValue("bytes=0-4", forHTTPHeaderField: "Range")
+        let (rangeData, rangeResp) = try await session.data(for: rangeReq)
+        let rangeHTTP = try #require(rangeResp as? HTTPURLResponse)
+        #expect(rangeHTTP.statusCode == 206)
+        #expect(String(data: rangeData, encoding: .utf8) == "01234")
+        #expect(rangeHTTP.value(forHTTPHeaderField: "Content-Range") == "bytes 0-4/16")
+
+        // 5. Codec blocks DNS rebinding Host mismatch and non-GET/HEAD methods
+        let rebindReq = LoopbackHTTPCodec.ParsedRequest(
+            method: "GET",
+            targetPath: "/index.html",
+            headers: [
+                "host": "evil.example:\(endpoint.port)",
+                "cookie": "\(endpoint.authCookieName)=\(endpoint.authToken)"
+            ]
+        )
+        #expect(LoopbackHTTPCodec.handleRequest(rebindReq, endpoint: endpoint, assetServer: assetServer).statusCode == 403)
+
+        let postReq = LoopbackHTTPCodec.ParsedRequest(
+            method: "POST",
+            targetPath: "/index.html",
+            headers: [
+                "host": "127.0.0.1:\(endpoint.port)",
+                "cookie": "\(endpoint.authCookieName)=\(endpoint.authToken)"
+            ]
+        )
+        #expect(LoopbackHTTPCodec.handleRequest(postReq, endpoint: endpoint, assetServer: assetServer).statusCode == 405)
+
+        // 6. Loopback Navigation & MediaCapture strictly enforce exact port isolation
+        let loopbackPolicy = NavigationPolicyConfig.controlledAppLoopback(
+            appId: "focus-timer",
+            port: endpoint.port,
+            allowedMediaCaptureCapabilities: [.mediaMicCapture, .mediaCameraCapture]
+        )
+        #expect(NavigationDecisionEvaluator.evaluate(
+            url: endpoint.entryURL(path: "/index.html"),
+            isMainFrame: true,
+            policy: loopbackPolicy
+        ) == .allow)
+        if case .deny = NavigationDecisionEvaluator.evaluate(
+            url: URL(string: "http://127.0.0.1:8090/admin")!,
+            isMainFrame: true,
+            policy: loopbackPolicy
+        ) {
+            // expected
+        } else {
+            Issue.record("Must deny navigation to different port on 127.0.0.1")
+        }
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "http",
+            originHost: "127.0.0.1",
+            originPort: Int(endpoint.port),
+            requestsCamera: true,
+            requestsMicrophone: true,
+            policy: loopbackPolicy
+        ) == true)
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "http",
+            originHost: "127.0.0.1",
+            originPort: 8090,
+            requestsCamera: true,
+            requestsMicrophone: true,
+            policy: loopbackPolicy
+        ) == false)
+    }
+
     @Test("Bundled app discovery diagnoses bad manifests and missing resources")
     func bundledRegistryRejectsInvalidResources() throws {
         let fm = FileManager.default
