@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>专注计时</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Compact Status Bar -->
+    <header class="top-strip">
+      <div class="brand-chip">
+        <span class="brand-dot" id="brand-dot"></span>
+        <span id="header-title">小芽专注计时</span>
+      </div>
+      <div class="top-right">
+        <span class="star-chip hidden" id="star-chip">★ 0</span>
+        <button class="conn-pill" id="btn-conn" type="button" title="家庭服务连接与补传设置">
+          <span class="conn-dot"></span>
+          <span id="conn-text">本机离线</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- SCREEN 1: SETUP -->
+    <section class="screen" id="screen-setup">
+      <div class="setup-grid">
+        <div class="card setup-card">
+          <div class="section-kicker">开启一轮专注</div>
+          <div class="field-row">
+            <label class="field-label" for="input-goal">学习目标</label>
+            <input class="goal-input" id="input-goal" type="text" maxlength="32" value="专注学习" placeholder="写下这一轮要完成的事" />
+          </div>
+          <div class="quick-goals" id="quick-goals">
+            <button type="button" class="chip-btn" data-goal="数学口算">数学口算</button>
+            <button type="button" class="chip-btn" data-goal="语文阅读">语文阅读</button>
+            <button type="button" class="chip-btn" data-goal="英语背词">英语背词</button>
+            <button type="button" class="chip-btn" data-goal="作业练习">作业练习</button>
+          </div>
+
+          <div class="field-row">
+            <span class="field-label">专注时长</span>
+            <div class="dur-row" id="dur-row">
+              <button type="button" class="dur-chip" data-mins="10">10分</button>
+              <button type="button" class="dur-chip active" data-mins="20">20分</button>
+              <button type="button" class="dur-chip" data-mins="30">30分</button>
+              <button type="button" class="dur-chip" data-mins="40">40分</button>
+              <label class="dur-custom">
+                <input id="input-minutes" type="number" min="1" max="180" value="20" aria-label="自定义分钟" />分
+              </label>
+            </div>
+          </div>
+
+          <button class="btn-start" id="btn-start" type="button">开始 20 分钟专注</button>
+        </div>
+
+        <!-- Fullscreen Companion Column (auto-hides in compact desktop widget size) -->
+        <aside class="setup-aside">
+          <div class="card quote-card">
+            <div class="section-kicker">小芽陪伴</div>
+            <p class="quote-text" id="quote-text">每一次安静坐下来，小树都会悄悄长出一片新叶子。</p>
+          </div>
+          <div class="card history-card">
+            <div class="history-head">
+              <span class="section-kicker">最近专注记录</span>
+              <span class="pending-tag hidden" id="setup-pending-tag">待同步 0</span>
+            </div>
+            <div class="history-list" id="history-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SCREEN 2: ACTIVE FOCUS -->
+    <section class="screen hidden" id="screen-active">
+      <div class="active-layout">
+        <div class="ring-col">
+          <div class="active-goal-bar">
+            <span class="active-goal-name" id="active-goal-name">专注学习</span>
+            <button class="btn-mini" id="btn-extend-5" type="button">+5 分钟</button>
+          </div>
+
+          <div class="ring-stage" id="ring-stage" title="轻点圆环快速切换 专注中 / 走神了">
+            <canvas id="ring-canvas" width="320" height="320"></canvas>
+            <div class="ring-center">
+              <span class="state-badge" id="ring-state-badge">专注中</span>
+              <div class="ring-clock" id="ring-clock">20:00</div>
+              <div class="ring-sub" id="ring-sub">已进行 00:00</div>
+            </div>
+          </div>
+
+          <div class="controls-bar">
+            <button type="button" class="state-btn s0 active" data-fstate="0"><span class="dot"></span>专注中</button>
+            <button type="button" class="state-btn s1" data-fstate="1"><span class="dot"></span>走神了</button>
+            <button type="button" class="state-btn s2" data-fstate="2"><span class="dot"></span>等一下</button>
+            <button type="button" class="btn-finish" id="btn-finish">结束本轮</button>
+            <button type="button" class="btn-ghost" id="btn-cancel">取消</button>
+          </div>
+        </div>
+
+        <!-- Live Stats Column (shown in fullscreen / wide widget) -->
+        <aside class="stats-col">
+          <div class="card stats-card">
+            <div class="section-kicker">实时状态</div>
+            <div class="stat-hero">
+              <span class="stat-big" id="stat-focus">00:00</span>
+              <span class="stat-ratio" id="stat-ratio">100%</span>
+            </div>
+            <div class="stat-caption">有效专注时长与专注度</div>
+            <div class="stat-divider"></div>
+            <div class="stat-pair">
+              <div>
+                <div class="stat-k">走神了</div>
+                <div class="stat-v amber" id="stat-distracted">00:00</div>
+              </div>
+              <div>
+                <div class="stat-k">等一下</div>
+                <div class="stat-v sky" id="stat-interrupted">00:00</div>
+              </div>
+            </div>
+            <div class="stat-divider"></div>
+            <div class="stat-k">实时三色轨迹</div>
+            <div class="live-bar" id="live-rainbow-bar"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SCREEN 3: REVIEW -->
+    <section class="screen hidden" id="screen-review">
+      <div class="card review-card">
+        <div class="review-head">
+          <div>
+            <h2 class="review-title" id="rev-title">太棒啦！本轮专注完成</h2>
+            <p class="review-sub" id="rev-sub">小芽收获了 +0 点基础成长能量</p>
+          </div>
+          <span class="energy-pill" id="rev-energy-pill">+0 能量</span>
+        </div>
+
+        <div class="rev-metrics">
+          <div class="metric-box">
+            <span class="metric-k">有效专注</span>
+            <strong class="metric-v green" id="rev-focus">00:00</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-k">专注度</span>
+            <strong class="metric-v" id="rev-ratio">100%</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-k">最长连贯</span>
+            <strong class="metric-v" id="rev-longest">00:00</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-k">走神 / 中断</span>
+            <strong class="metric-v amber" id="rev-lapses">0 / 00:00</strong>
+          </div>
+        </div>
+
+        <div class="rainbow-block">
+          <div class="rainbow-bar" id="rev-rainbow-bar"></div>
+          <div class="rainbow-legend">
+            <span><i class="swatch s0"></i>专注</span>
+            <span><i class="swatch s1"></i>走神</span>
+            <span><i class="swatch s2"></i>等一下</span>
+          </div>
+        </div>
+
+        <div class="rev-sync-row">
+          <span class="rev-sync-msg" id="rev-sync-msg">本机复盘已保存</span>
+          <div class="rev-actions">
+            <button type="button" class="btn-outline hidden" id="btn-retry-sync">立即补传</button>
+            <button type="button" class="btn-start sm" id="btn-new-round">再来一轮</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- GAP RECOVERY MODAL -->
+    <div class="modal-backdrop hidden" id="modal-gap" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>发现未完成的专注计时</h3>
+        <p id="gap-desc">页面离开了一段时间，这段时间怎么计算？</p>
+        <div class="modal-stack">
+          <button type="button" class="btn-start sm" id="btn-gap-interrupted">将离开时段记为「等一下」并继续</button>
+          <button type="button" class="btn-outline" id="btn-gap-ignore">忽略离开时段，从离开前继续</button>
+          <button type="button" class="btn-outline" id="btn-gap-finish">按离开前的时间直接结束并复盘</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- HOME SERVICE CONNECTION MODAL -->
+    <div class="modal-backdrop hidden" id="modal-conn" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3>家庭服务连接与同步</h3>
+          <button type="button" class="btn-mini" id="btn-close-conn">关闭</button>
+        </div>
+        <p class="modal-hint">未连接家庭服务时，所有专注计时与复盘均可完全离线运行，连接后将按原会话 ID 自动幂等补传。</p>
+        <label class="field-label" for="select-server-preset">快捷地址</label>
+        <select class="goal-input" id="select-server-preset"></select>
+        <label class="field-label" for="input-server-url">家庭服务地址（须在策略允许列表内）</label>
+        <input class="goal-input" id="input-server-url" type="url" placeholder="例如 http://bam.home:8090" />
+        <label class="field-label" for="input-auth-token">配对口令（可选）</label>
+        <input class="goal-input" id="input-auth-token" type="password" placeholder="如家庭服务未开启鉴权可留空" />
+        <div class="modal-foot">
+          <span class="modal-status" id="conn-modal-status">待同步：0 条</span>
+          <button type="button" class="btn-start sm" id="btn-save-conn">保存并连接</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

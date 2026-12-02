@@ -266,3 +266,21 @@ CREATE TABLE app_summaries (
    - `manifest.v1.schema.json` / `policy.v1.schema.json` 新增 `desktopWidget` / `allowDesktopWidget` 与 `connectOrigins` / `allowedConnectOrigins`（严格按 `Manifest ∩ Policy` 交集放行 `http/https/ws/wss` 到该 App 专属的 `connect-src` CSP，支持 SSE/WebSocket 长连接且不放开任意公网）。
    - `DesktopLayout` 新增 `"live-app"` 组件类型（硬上限最多 3 个并发实例）；`AppSessionCoordinator` 支持多并发桌面内嵌会话；`HostWindowController` 通过 `launcher.syncLiveWidgets` 在桌面卡片视口上叠加挂载独立隔离的原生 `WKWebView`（编辑/弹窗态自动隐藏保活不抢事件），并通过 `launcher.expandLiveWidget` / 返回首页实现 **0ms 同实例「桌面窗口 ↔ 全屏」无缝切换**（长连接与页面状态零中断）。
    - `demo-reader` 与 `demo-hello` 均已启用桌面实时嵌入模式（`?surface=desktop-widget` 自动隐藏调试冗余区），可直接从底部组件库拖到桌面上实时操作并一键展开全屏。
+
+---
+
+## 8. 第三步落地记录：首款正式业务 App `focus-timer`（专注计时）
+
+将相邻工作区 `dev-xiaoai` 的专注计时与复盘体验完整抽离为随包独立 Web App `Web/apps/focus-timer/`（并打包同步至 `App/Resources/BundledWeb/Apps/focus-timer/`），验证桌面实时窗口、0ms 全屏展开、离线复盘与受控长连接全链路：
+
+1. **三态计时与成长能量规则（1:1 对齐 iPad / Android `FocusTimer.swift`）**：
+   - 支持设置目标与时长（快捷标签 + 10/15/20/25/30/45 分钟）、Canvas 彩色三态进度圆环（专注 / 走神 / 中断）、实时彩虹条、`+5 分钟` 续时与超时自动转正计时（`+MM:SS`）。
+   - 严格沿用 60 秒分钟格规则（`>= 25s` 成格、`focus > 0 && focus >= distracted && focus >= interrupted` 得 `+1` 能量，单轮封顶 60 格）、`< 3s` 误触切回自动合并到前一段、`created` 记会话开始时间戳。
+   - 单调时钟 + 墙钟双基线：休眠/锁屏触发宿主 `lifecycle.suspend` / `lifecycle.resume` 时自动将已确认离开时段标为「中断」；异常关闭重启出现 `> 30s` 未验证空白时弹出显式确认框（标为中断 / 忽略空白 / 按离开前时间结束并复盘）。
+2. **纯离线优先 + 家庭服务幂等补传与受控长连接**：
+   - 在 `manifest.json` 与 `App/Resources/DefaultPolicy.json` 中按白名单交集放行 `http://127.0.0.1:8090`、`http://localhost:8090`、`http://bam.home:8090`、`https://bam.home`。
+   - 未连服务或断网时 100% 离线运行：本机复盘、最近 20 条历史、进行中会话与待同步队列（`pendingOutbox`）通过 Bridge v2 `app.saveDocument` 持久化在宿主 SQLite，并实时发布桌面 `clockAnchor` 摘要。
+   - 配置家庭服务地址后，按稳定 `sessionId` 幂等补传 `POST /api/v1/sessions` 与作业回写 `POST /api/v1/homework/items/:id`（分别跟踪 `sessionSynced` / `homeworkSynced`，绝不丢弃临时失败记录）；实时通道优先尝试 SSE `/api/v1/events`，遇到 CORS 拦截或断网时自动无缝降级为心跳保活与指令拉取（`POST /api/v1/device/heartbeat`）。
+3. **默认桌面形态与响应式双视图**：
+   - `DesktopCatalog.defaultLayout` 与桌面「重置默认」在 `focus-timer` 启用时，默认于右侧直接挂一块 `5×4` 的「专注计时 · 实时窗口」（`live-app`），左侧搭配无框透明大时钟与今日任务，右下角放置次应用摘要卡。
+   - `focus-timer` 通过 CSS 视口断点响应式自适应紧凑桌面卡片与全屏双栏界面，点击卡片右上角全屏按钮可在同一 `WKWebView` 实例上 0ms 无缝展开与还原。

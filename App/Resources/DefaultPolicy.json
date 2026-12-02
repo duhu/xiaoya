@@ -21,6 +21,21 @@
         "app.storage.rw",
         "app.summary.publish"
       ]
+    },
+    "focus-timer": {
+      "enabled": true,
+      "allowDesktopWidget": true,
+      "allowedConnectOrigins": [
+        "http://127.0.0.1:8090",
+        "http://localhost:8090",
+        "http://bam.home:8090",
+        "https://bam.home"
+      ],
+      "allowedCapabilities": [
+        "app.storage.rw",
+        "app.summary.publish",
+        "media.audio.output"
+      ]
     }
   }
 }

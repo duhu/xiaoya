@@ -1571,6 +1571,7 @@ async function saveEditMode() {
 function resetDraftToDefault() {
   if (!state.isEditing) return;
   const enabledIds = state.apps.map((a) => a.id);
+  const focusApp = state.apps.find((a) => a.id === "focus-timer" && a.supportsDesktopWidget);
   const widgets = [
     {
       id: "widget-clock-default",
@@ -1582,26 +1583,59 @@ function resetDraftToDefault() {
       settings: { showGreeting: true, clockStyle: "digital", surface: "clear" },
     },
   ];
-  enabledIds.slice(0, 2).forEach((appId, idx) => {
+  if (focusApp) {
     widgets.push({
-      id: `widget-summary-${appId}`,
-      type: "app-summary",
-      col: 8,
-      row: idx * 2,
-      colSpan: 4,
-      rowSpan: 2,
-      settings: { appId, surface: "glass" },
+      id: "widget-tasks-default",
+      type: "today-tasks",
+      col: 0,
+      row: 2,
+      colSpan: 6,
+      rowSpan: 4,
+      settings: { surface: "glass" },
     });
-  });
-  widgets.push({
-    id: "widget-tasks-default",
-    type: "today-tasks",
-    col: 0,
-    row: 2,
-    colSpan: 5,
-    rowSpan: 4,
-    settings: { surface: "glass" },
-  });
+    widgets.push({
+      id: "widget-live-focus-timer",
+      type: "live-app",
+      col: 7,
+      row: 0,
+      colSpan: 5,
+      rowSpan: 4,
+      settings: { appId: "focus-timer", surface: "glass" },
+    });
+    const secondary = enabledIds.find((id) => id !== "focus-timer");
+    if (secondary) {
+      widgets.push({
+        id: `widget-summary-${secondary}`,
+        type: "app-summary",
+        col: 7,
+        row: 4,
+        colSpan: 5,
+        rowSpan: 2,
+        settings: { appId: secondary, surface: "glass" },
+      });
+    }
+  } else {
+    enabledIds.slice(0, 2).forEach((appId, idx) => {
+      widgets.push({
+        id: `widget-summary-${appId}`,
+        type: "app-summary",
+        col: 8,
+        row: idx * 2,
+        colSpan: 4,
+        rowSpan: 2,
+        settings: { appId, surface: "glass" },
+      });
+    });
+    widgets.push({
+      id: "widget-tasks-default",
+      type: "today-tasks",
+      col: 0,
+      row: 2,
+      colSpan: 5,
+      rowSpan: 4,
+      settings: { surface: "glass" },
+    });
+  }
   state.draftLayout = {
     schemaVersion: 1,
     columns: 12,

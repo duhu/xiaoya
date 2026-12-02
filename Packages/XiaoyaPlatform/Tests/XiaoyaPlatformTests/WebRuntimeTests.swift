@@ -162,6 +162,18 @@ struct WebRuntimeTests {
         #expect(reader != nil)
         #expect(reader?.entryURL.absoluteString == "xiaoya-app://demo-reader/index.html")
         #expect(reader?.effectiveCapabilities == [.appStorageRW, .appSummaryPublish])
+
+        let focus = loaded.registry.app(id: "focus-timer")
+        #expect(focus != nil)
+        #expect(focus?.entryURL.absoluteString == "xiaoya-app://focus-timer/index.html")
+        #expect(focus?.supportsDesktopWidget == true)
+        #expect(focus?.effectiveCapabilities == [.appStorageRW, .appSummaryPublish, .mediaAudioOutput])
+        #expect(focus?.effectiveConnectOrigins == [
+            "http://127.0.0.1:8090",
+            "http://bam.home:8090",
+            "http://localhost:8090",
+            "https://bam.home"
+        ])
     }
 
     @Test("Scheme task cancellation retires the original token without touching a replacement")

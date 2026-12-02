@@ -492,35 +492,79 @@ public enum DesktopCatalog {
             )
         ]
 
-        let summaryApps = Array(enabledAppIds.prefix(2))
-        for (index, appId) in summaryApps.enumerated() {
+        if enabledAppIds.contains("focus-timer") {
             widgets.append(
                 DesktopWidgetInstance(
-                    id: "widget-summary-\(appId)",
-                    type: "app-summary",
-                    col: 8,
-                    row: index * 2,
-                    colSpan: 4,
-                    rowSpan: 2,
+                    id: "widget-tasks-default",
+                    type: "today-tasks",
+                    col: 0,
+                    row: 2,
+                    colSpan: 6,
+                    rowSpan: 4,
+                    settings: ["surface": .string("glass")]
+                )
+            )
+            widgets.append(
+                DesktopWidgetInstance(
+                    id: "widget-live-focus-timer",
+                    type: "live-app",
+                    col: 7,
+                    row: 0,
+                    colSpan: 5,
+                    rowSpan: 4,
                     settings: [
-                        "appId": .string(appId),
+                        "appId": .string("focus-timer"),
                         "surface": .string("glass")
                     ]
                 )
             )
-        }
+            if let secondaryAppId = enabledAppIds.first(where: { $0 != "focus-timer" }) {
+                widgets.append(
+                    DesktopWidgetInstance(
+                        id: "widget-summary-\(secondaryAppId)",
+                        type: "app-summary",
+                        col: 7,
+                        row: 4,
+                        colSpan: 5,
+                        rowSpan: 2,
+                        settings: [
+                            "appId": .string(secondaryAppId),
+                            "surface": .string("glass")
+                        ]
+                    )
+                )
+            }
+        } else {
+            let summaryApps = Array(enabledAppIds.prefix(2))
+            for (index, appId) in summaryApps.enumerated() {
+                widgets.append(
+                    DesktopWidgetInstance(
+                        id: "widget-summary-\(appId)",
+                        type: "app-summary",
+                        col: 8,
+                        row: index * 2,
+                        colSpan: 4,
+                        rowSpan: 2,
+                        settings: [
+                            "appId": .string(appId),
+                            "surface": .string("glass")
+                        ]
+                    )
+                )
+            }
 
-        widgets.append(
-            DesktopWidgetInstance(
-                id: "widget-tasks-default",
-                type: "today-tasks",
-                col: 0,
-                row: 2,
-                colSpan: 5,
-                rowSpan: 4,
-                settings: ["surface": .string("glass")]
+            widgets.append(
+                DesktopWidgetInstance(
+                    id: "widget-tasks-default",
+                    type: "today-tasks",
+                    col: 0,
+                    row: 2,
+                    colSpan: 5,
+                    rowSpan: 4,
+                    settings: ["surface": .string("glass")]
+                )
             )
-        )
+        }
 
         return DesktopLayout(
             schemaVersion: XiaoyaCoreInfo.desktopLayoutSchemaVersion,

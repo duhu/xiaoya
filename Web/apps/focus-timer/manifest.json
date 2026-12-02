@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "focus-timer",
+  "name": "专注计时",
+  "version": "1.0.0",
+  "type": "web",
+  "category": "core",
+  "icon": "icon.svg",
+  "entry": {
+    "kind": "bundled",
+    "path": "index.html"
+  },
+  "capabilities": [
+    "app.storage.rw",
+    "app.summary.publish",
+    "media.audio.output"
+  ],
+  "offline": "bundled",
+  "desktopWidget": {
+    "enabled": true,
+    "minColSpan": 4,
+    "minRowSpan": 3,
+    "defaultColSpan": 5,
+    "defaultRowSpan": 4
+  },
+  "connectOrigins": [
+    "http://127.0.0.1:8090",
+    "http://localhost:8090",
+    "http://bam.home:8090",
+    "https://bam.home"
+  ]
+}

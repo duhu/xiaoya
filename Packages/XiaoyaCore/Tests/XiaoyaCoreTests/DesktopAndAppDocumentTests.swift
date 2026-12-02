@@ -162,6 +162,10 @@ struct DesktopAndAppDocumentTests {
         let validDefault = DesktopCatalog.defaultLayout(enabledAppIds: ["focus-sample", "pdf-sample"])
         try DesktopLayoutValidator.validate(validDefault)
 
+        let focusDefault = DesktopCatalog.defaultLayout(enabledAppIds: ["focus-timer", "demo-reader"])
+        try DesktopLayoutValidator.validate(focusDefault)
+        #expect(focusDefault.widgets.contains { $0.type == "live-app" && $0.settings["appId"] == .string("focus-timer") })
+
         // Overlapping widgets rejected
         let overlapping = DesktopLayout(widgets: [
             DesktopWidgetInstance(id: "w1", type: "clock", col: 0, row: 0, colSpan: 4, rowSpan: 2),

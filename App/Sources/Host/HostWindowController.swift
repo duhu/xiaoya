@@ -124,6 +124,7 @@ final class HostWindowController: NSWindowController {
         self.backend = MockLearningBackend(
             health: .online,
             tasks: [
+                RemoteTaskDTO(taskId: "task-focus-0", title: "数学口算专注 15 分钟", subject: "数学", appId: "focus-timer", status: "pending", revision: 1),
                 RemoteTaskDTO(taskId: "task-warmup-1", title: "完成热身练习 5 步", subject: "综合", appId: "demo-hello", status: "pending", revision: 1),
                 RemoteTaskDTO(taskId: "task-reading-2", title: "课外自由阅读 20 分钟", subject: "语文", appId: "demo-reader", status: "pending", revision: 1)
             ]
