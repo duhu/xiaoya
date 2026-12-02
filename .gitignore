@@ -14,6 +14,9 @@ build/
 *.mobileprovision
 parent-auth.json
 
+# Downloaded third-party source tarballs (restore via ./Ops/fetch-deps.sh)
+ThirdParty/
+
 # Web build artifacts
 Web/node_modules/
 Web/**/node_modules/

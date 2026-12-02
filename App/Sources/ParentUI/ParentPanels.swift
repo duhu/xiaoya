@@ -1,19 +1,31 @@
 import AppKit
 import XiaoyaCore
+import XiaoyaPlatform
 
-/// Native AppKit modal sheet for parent PIN authentication (M0 dev PIN `2468`; replaced by
-/// AdminPolicyStore + PBKDF2 verifier in M1).
+/// Native AppKit modal sheet for parent PIN authentication backed by `ParentPinVerifier` (PBKDF2 + SQLite lockout).
 @MainActor
 final class ParentPinSheetController: NSViewController {
-    static let devPlaceholderPin = "2468"
-
-    private let onSubmit: (Bool) -> Void
+    private let verifier: ParentPinVerifier
+    private let authRecord: ParentAuthRecord?
+    private let allowDevFallback: Bool
+    private let onAuthenticated: () -> Void
     private let onCancel: () -> Void
-    private let pinField = NSSecureTextField()
-    private let errorLabel = NSTextField(labelWithString: "")
 
-    init(onSubmit: @escaping (Bool) -> Void, onCancel: @escaping () -> Void) {
-        self.onSubmit = onSubmit
+    private let pinField = NSSecureTextField()
+    private let errorLabel = NSTextField(wrappingLabelWithString: "")
+    private let unlockButton = NSButton(title: "解锁", target: nil, action: nil)
+
+    init(
+        verifier: ParentPinVerifier,
+        authRecord: ParentAuthRecord?,
+        allowDevFallback: Bool,
+        onAuthenticated: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.verifier = verifier
+        self.authRecord = authRecord
+        self.allowDevFallback = allowDevFallback
+        self.onAuthenticated = onAuthenticated
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
     }
@@ -24,7 +36,7 @@ final class ParentPinSheetController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 190))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 410, height: 210))
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -35,13 +47,21 @@ final class ParentPinSheetController: NSViewController {
         let title = NSTextField(labelWithString: "家长验证（原生面板）")
         title.font = .systemFont(ofSize: 17, weight: .bold)
 
-        let hint = NSTextField(labelWithString: "请输入家长 PIN（M0 调试默认：2468）")
+        let hintText: String
+        if authRecord != nil {
+            hintText = "请输入管理员配置的家长 PIN（PBKDF2 离线校验 + 递增防爆破）"
+        } else if allowDevFallback {
+            hintText = "未检测到管理员 parent-auth.json，当前 --dev 模式允许临时调试 PIN：2468"
+        } else {
+            hintText = "尚未配置管理员家长 PIN，请先在管理员账户运行 Ops/set-parent-pin.sh"
+        }
+        let hint = NSTextField(wrappingLabelWithString: hintText)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
 
-        pinField.placeholderString = "输入 PIN"
+        pinField.placeholderString = "输入家长 PIN"
         pinField.translatesAutoresizingMaskIntoConstraints = false
-        pinField.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        pinField.widthAnchor.constraint(equalToConstant: 356).isActive = true
 
         errorLabel.font = .systemFont(ofSize: 12)
         errorLabel.textColor = .systemRed
@@ -52,11 +72,14 @@ final class ParentPinSheetController: NSViewController {
 
         let cancelBtn = NSButton(title: "取消", target: self, action: #selector(handleCancel))
         cancelBtn.keyEquivalent = "\u{1b}"
-        let okBtn = NSButton(title: "解锁", target: self, action: #selector(handleUnlock))
-        okBtn.keyEquivalent = "\r"
+
+        unlockButton.target = self
+        unlockButton.action = #selector(handleUnlock)
+        unlockButton.keyEquivalent = "\r"
+        unlockButton.isEnabled = (authRecord != nil) || allowDevFallback
 
         buttons.addArrangedSubview(cancelBtn)
-        buttons.addArrangedSubview(okBtn)
+        buttons.addArrangedSubview(unlockButton)
 
         stack.addArrangedSubview(title)
         stack.addArrangedSubview(hint)
@@ -81,10 +104,45 @@ final class ParentPinSheetController: NSViewController {
     @objc private func handleUnlock() {
         let entered = pinField.stringValue
         pinField.stringValue = ""
-        if entered == Self.devPlaceholderPin {
-            onSubmit(true)
-        } else {
-            errorLabel.stringValue = "PIN 不正确，请重试。"
+
+        if authRecord == nil && allowDevFallback {
+            if entered == "2468" {
+                onAuthenticated()
+            } else {
+                errorLabel.stringValue = "调试 PIN 不正确（默认 2468）。"
+            }
+            return
+        }
+
+        unlockButton.isEnabled = false
+        errorLabel.stringValue = "正在校验…"
+        let record = authRecord
+        let verifier = self.verifier
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let outcome = try await verifier.verify(pin: entered, against: record)
+                self.unlockButton.isEnabled = true
+                switch outcome {
+                case .authenticated:
+                    self.errorLabel.stringValue = ""
+                    self.onAuthenticated()
+                case let .invalidPin(failedCount, lockoutSeconds):
+                    if let lockoutSeconds {
+                        self.errorLabel.stringValue = "PIN 不正确（累计 \(failedCount) 次），请等待 \(lockoutSeconds) 秒后重试。"
+                    } else {
+                        self.errorLabel.stringValue = "PIN 不正确（已失败 \(failedCount) 次）。"
+                    }
+                case let .lockedOut(remainingSeconds):
+                    self.errorLabel.stringValue = "尝试过于频繁，请 \(remainingSeconds) 秒后再试。"
+                case .notConfigured:
+                    self.errorLabel.stringValue = "未配置有效家长凭证，请在管理员账户初始化。"
+                }
+            } catch {
+                self.unlockButton.isEnabled = true
+                self.errorLabel.stringValue = "校验过程异常，请重试。"
+            }
         }
     }
 
@@ -126,7 +184,7 @@ final class ParentConsoleSheetController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 490, height: 280))
 
         let stack = NSStackView()
         stack.orientation = .vertical

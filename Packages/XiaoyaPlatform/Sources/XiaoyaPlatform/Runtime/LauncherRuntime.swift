@@ -17,12 +17,16 @@ public struct LoadedRegistryBundle: Sendable {
     public let registry: AppRegistry
     public let appRootsById: [String: URL]
     public let policy: LauncherPolicy
+    public let policySource: ResolvedPolicyResult.PolicySource
 }
 
 public enum BundledRegistryLoader {
-    public static func load(layout: BundledAssetsLayout) throws -> LoadedRegistryBundle {
-        let policyData = try Data(contentsOf: layout.defaultPolicyURL)
-        let policy = try JSONDecoder().decode(LauncherPolicy.self, from: policyData)
+    public static func load(
+        layout: BundledAssetsLayout,
+        adminStore: AdminPolicyStore = AdminPolicyStore()
+    ) throws -> LoadedRegistryBundle {
+        let resolved = try adminStore.loadEffectivePolicy(fallbackBundledURL: layout.defaultPolicyURL)
+        let policy = resolved.policy
         let policyEngine = PolicyEngine(policy: policy)
 
         var registry = AppRegistry()
@@ -49,7 +53,12 @@ public enum BundledRegistryLoader {
             }
         }
 
-        return LoadedRegistryBundle(registry: registry, appRootsById: appRoots, policy: policy)
+        return LoadedRegistryBundle(
+            registry: registry,
+            appRootsById: appRoots,
+            policy: policy,
+            policySource: resolved.source
+        )
     }
 }
 
@@ -74,12 +83,12 @@ public final class ActiveAppTracker: @unchecked Sendable {
 
 public actor LauncherBridgeService: BridgeServiceDelegate {
     private let registry: AppRegistry
-    private let store: InMemoryProgressStore
+    private let store: any ProgressStoreProtocol
     private let backend: any LearningBackendProtocol
 
     public init(
         registry: AppRegistry,
-        store: InMemoryProgressStore,
+        store: any ProgressStoreProtocol,
         backend: any LearningBackendProtocol
     ) {
         self.registry = registry
@@ -89,8 +98,14 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
 
     public func launcherStatusPayload() async -> JSONValue {
         let health = await backend.checkHealth()
-        let pending = await store.pendingOutboxCount()
-        let tasks = (try? await backend.fetchTodayTasks(sinceRevision: nil)) ?? []
+        let pending = (try? await store.pendingOutboxCount()) ?? 0
+        let tasks: [RemoteTaskDTO]
+        if health == .online, let remoteTasks = try? await backend.fetchTodayTasks(sinceRevision: nil) {
+            try? await store.saveTaskSnapshots(remoteTasks)
+            tasks = remoteTasks
+        } else {
+            tasks = (try? await store.loadTaskSnapshots()) ?? []
+        }
 
         let appCards: [JSONValue] = registry.enabledApps.map { app in
             .object([
@@ -126,7 +141,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     }
 
     public func learningContextPayload(for session: ActiveAppSession) async -> JSONValue {
-        let cp = await store.checkpoint(appId: session.appId, taskId: session.taskId)
+        let cp = try? await store.checkpoint(appId: session.appId, taskId: session.taskId)
         var obj: [String: JSONValue] = [
             "appId": .string(session.appId),
             "lastRevision": .number(Double(cp?.localRevision ?? 0))
@@ -145,16 +160,15 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         checkpoint: [String: JSONValue],
         clientRevision: Int
     ) async throws -> (savedRevision: Int, synced: Bool) {
-        let saved = await store.saveProgressAtomically(
+        let saved = try await store.saveProgressAtomically(
             appId: session.appId,
             taskId: session.taskId,
             appVersion: session.appVersion,
             checkpoint: checkpoint
         )
-        // Best-effort immediate sync in M0; stays local_saved when offline.
         var synced = false
         if let ack = try? await backend.submitOutboxEvent(saved.event), ack.accepted {
-            await store.markAcked(eventId: saved.event.eventId)
+            try? await store.markAcked(eventId: saved.event.eventId)
             synced = true
         }
         return (saved.checkpoint.localRevision, synced)
@@ -165,7 +179,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         summary: [String: JSONValue],
         durationSec: Int
     ) async throws -> String {
-        let saved = await store.saveProgressAtomically(
+        let saved = try await store.saveProgressAtomically(
             appId: session.appId,
             taskId: session.taskId,
             appVersion: session.appVersion,
@@ -176,7 +190,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             ]
         )
         if let ack = try? await backend.submitOutboxEvent(saved.event), ack.accepted {
-            await store.markAcked(eventId: saved.event.eventId)
+            try? await store.markAcked(eventId: saved.event.eventId)
         }
         return saved.event.eventId
     }

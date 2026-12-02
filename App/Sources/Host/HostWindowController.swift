@@ -8,11 +8,16 @@ final class HostWindowController: NSWindowController {
     private let isKioskMode: Bool
     private let coordinator = AppSessionCoordinator()
     private let activeAppTracker = ActiveAppTracker()
-    private let progressStore = InMemoryProgressStore()
+    private let database: XiaoyaDatabase
+    private let progressStore: any ProgressStoreProtocol
+    private let adminStore: AdminPolicyStore
+    private let pinVerifier: ParentPinVerifier
     private let backend: MockLearningBackend
     private var registry = AppRegistry()
+    private var policySource: ResolvedPolicyResult.PolicySource = .bundledDefault
     private var router: BridgeRouter!
     private var schemeHandler: XiaoyaSchemeHandler!
+    private var kioskController: KioskController!
 
     private let contentHost = NSView()
     private let appToolbar = NSView()
@@ -26,10 +31,18 @@ final class HostWindowController: NSWindowController {
     private var recoveryController: NativeRecoveryViewController?
     private var activeSheetWindow: NSWindow?
     private var bootTimeoutTask: Task<Void, Never>?
-    private var savedPresentationOptions: NSApplication.PresentationOptions?
 
     init(isKioskMode: Bool) {
         self.isKioskMode = isKioskMode
+        self.adminStore = Self.resolveAdminPolicyStore()
+        do {
+            self.database = try XiaoyaDatabase.openPersistent()
+        } catch {
+            NSLog("[XiaoyaLauncher] Failed to open persistent SQLite, falling back to in-memory: %@", error.localizedDescription)
+            self.database = try! XiaoyaDatabase.openInMemory()
+        }
+        self.progressStore = GRDBProgressStore(database: self.database)
+        self.pinVerifier = ParentPinVerifier(database: self.database)
         self.backend = MockLearningBackend(
             health: .online,
             tasks: [
@@ -44,11 +57,30 @@ final class HostWindowController: NSWindowController {
         let initialRect = isKioskMode
             ? (NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 800))
             : NSRect(x: 120, y: 120, width: 1180, height: 760)
-        let window = NSWindow(contentRect: initialRect, styleMask: styleMask, backing: .buffered, defer: false)
-        window.title = isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (M0 Dev)"
+        let window = KioskWindow(contentRect: initialRect, styleMask: styleMask, backing: .buffered, defer: false)
+        window.title = isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (M1 Dev)"
         window.minSize = NSSize(width: 900, height: 600)
         window.collectionBehavior = [.fullScreenNone]
         super.init(window: window)
+
+        self.kioskController = KioskController(
+            isKioskMode: isKioskMode,
+            primaryWindow: window,
+            onSuspend: { [weak self] reason in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let effects = await self.coordinator.handle(.sessionSuspended(reason: reason))
+                    self.apply(effects: effects)
+                }
+            },
+            onResume: { [weak self] in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let effects = await self.coordinator.handle(.sessionResumed)
+                    self.apply(effects: effects)
+                }
+            }
+        )
 
         configureLayout()
         bootstrapRuntime()
@@ -60,26 +92,23 @@ final class HostWindowController: NSWindowController {
     }
 
     func start() {
-        if isKioskMode {
-            savedPresentationOptions = NSApp.presentationOptions
-            NSApp.presentationOptions = [
-                .hideDock,
-                .hideMenuBar,
-                .disableProcessSwitching,
-                .disableForceQuit,
-                .disableHideApplication
-            ]
-            if let screenFrame = NSScreen.main?.frame {
-                window?.setFrame(screenFrame, display: true)
-            }
-        }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        kioskController.activate()
 
         Task {
             let effects = await coordinator.handle(.appDidFinishLaunching)
             apply(effects: effects)
         }
+    }
+
+    private static func resolveAdminPolicyStore() -> AdminPolicyStore {
+        if let idx = CommandLine.arguments.firstIndex(of: "--admin-dir"),
+           idx + 1 < CommandLine.arguments.count {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+            return AdminPolicyStore(adminDirectory: dir)
+        }
+        return AdminPolicyStore()
     }
 
     private func configureLayout() {
@@ -145,8 +174,9 @@ final class HostWindowController: NSWindowController {
     private func bootstrapRuntime() {
         let layout = resolveBundledAssetsLayout()
         var appRoots: [String: URL] = [:]
-        if let loaded = try? BundledRegistryLoader.load(layout: layout) {
+        if let loaded = try? BundledRegistryLoader.load(layout: layout, adminStore: adminStore) {
             self.registry = loaded.registry
+            self.policySource = loaded.policySource
             appRoots = loaded.appRootsById
         }
 
@@ -315,9 +345,13 @@ final class HostWindowController: NSWindowController {
 
             case .showParentAuthSheet:
                 dismissActiveSheet()
+                let record = adminStore.loadParentAuthRecord()
                 let vc = ParentPinSheetController(
-                    onSubmit: { [weak self] ok in
-                        guard let self, ok else { return }
+                    verifier: pinVerifier,
+                    authRecord: record,
+                    allowDevFallback: !isKioskMode,
+                    onAuthenticated: { [weak self] in
+                        guard let self else { return }
                         self.dismissActiveSheet()
                         let grant = ParentAuthGrant(
                             issuedAt: Date(),
@@ -343,9 +377,13 @@ final class HostWindowController: NSWindowController {
             case let .showParentConsole(grant):
                 dismissActiveSheet()
                 let appNames = registry.enabledApps.map { "\($0.manifest.id) (v\($0.manifest.version))" }.joined(separator: ", ")
+                let hasAdminPin = adminStore.loadParentAuthRecord() != nil
                 let summary = """
                 运行模式：\(isKioskMode ? "Kiosk" : "Dev 普通窗口")
+                策略来源：\(policySource.rawValue)
+                家长 PIN：\(hasAdminPin ? "已配置管理员 PBKDF2 凭证" : "未配置（仅 Dev 调试兜底）")
                 已启用工具：\(appNames.isEmpty ? "无" : appNames)
+                外接屏数量：\(NSScreen.screens.count)
                 注册诊断条数：\(registry.diagnostics.count)
                 """
                 let vc = ParentConsoleSheetController(
@@ -399,16 +437,14 @@ final class HostWindowController: NSWindowController {
                 dismissActiveSheet()
 
             case let .requestSupervisorMaintenance(operationId):
-                // M0 single-process mode confirms locally; M2 replaces this with Supervisor XPC confirmation.
+                // M1 single-process mode confirms locally; M2 wires this to Supervisor XPC.
                 Task { @MainActor in
                     let res = await self.coordinator.handle(.maintenanceConfirmed(operationId: operationId))
                     self.apply(effects: res)
                 }
 
             case .restoreSystemUIAndTerminate:
-                if let savedPresentationOptions {
-                    NSApp.presentationOptions = savedPresentationOptions
-                }
+                kioskController.deactivateAndRestore()
                 NSApp.terminate(nil)
 
             case let .showNativeRecoveryScreen(failure):

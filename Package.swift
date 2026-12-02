@@ -16,6 +16,9 @@ let package = Package(
             targets: ["XiaoyaPlatform"]
         )
     ],
+    dependencies: [
+        .package(path: "ThirdParty/GRDB.swift")
+    ],
     targets: [
         .target(
             name: "XiaoyaCore",
@@ -26,7 +29,10 @@ let package = Package(
         ),
         .target(
             name: "XiaoyaPlatform",
-            dependencies: ["XiaoyaCore"],
+            dependencies: [
+                "XiaoyaCore",
+                .product(name: "GRDB", package: "GRDB.swift")
+            ],
             path: "Packages/XiaoyaPlatform/Sources/XiaoyaPlatform",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
@@ -42,7 +48,11 @@ let package = Package(
         ),
         .testTarget(
             name: "XiaoyaPlatformTests",
-            dependencies: ["XiaoyaCore", "XiaoyaPlatform"],
+            dependencies: [
+                "XiaoyaCore",
+                "XiaoyaPlatform",
+                .product(name: "GRDB", package: "GRDB.swift")
+            ],
             path: "Packages/XiaoyaPlatform/Tests/XiaoyaPlatformTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)

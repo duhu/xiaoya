@@ -118,16 +118,42 @@ public struct OutboxAckResult: Sendable, Equatable {
     }
 }
 
+public protocol ProgressStoreProtocol: Sendable {
+    func checkpoint(appId: String, taskId: String?) async throws -> ProgressCheckpoint?
+    func pendingOutboxCount() async throws -> Int
+    func saveProgressAtomically(
+        appId: String,
+        taskId: String?,
+        appVersion: String,
+        checkpoint: [String: JSONValue]
+    ) async throws -> (checkpoint: ProgressCheckpoint, event: OutboxEvent)
+    func nextReadyEventsPerAggregate() async throws -> [OutboxEvent]
+    func markAcked(eventId: String) async throws
+    func markTransientFailure(eventId: String, error: String, backoffSeconds: TimeInterval) async throws
+    func markPermanentFailure(eventId: String, error: String) async throws
+    func saveTaskSnapshots(_ tasks: [RemoteTaskDTO]) async throws
+    func loadTaskSnapshots() async throws -> [RemoteTaskDTO]
+}
+
 /// Pure in-memory transactional store implementing the exact Outbox invariants tested in M0
 /// before GRDB SQLite WAL backs it in M1.
-public actor InMemoryProgressStore {
+public actor InMemoryProgressStore: ProgressStoreProtocol {
     private var checkpoints: [String: ProgressCheckpoint] = [:]
     private var outbox: [OutboxEvent] = []
+    private var taskSnapshots: [RemoteTaskDTO] = []
     private var nextSeq: Int64 = 0
     private let clock: any ClockProviding
 
     public init(clock: any ClockProviding = SystemClock()) {
         self.clock = clock
+    }
+
+    public func saveTaskSnapshots(_ tasks: [RemoteTaskDTO]) {
+        self.taskSnapshots = tasks
+    }
+
+    public func loadTaskSnapshots() -> [RemoteTaskDTO] {
+        taskSnapshots
     }
 
     public func checkpoint(appId: String, taskId: String?) -> ProgressCheckpoint? {
