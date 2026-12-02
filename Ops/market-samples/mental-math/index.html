@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>口算小达人</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="mm-shell">
+    <header class="mm-topbar">
+      <div class="mm-brand">
+        <span class="mm-badge">口算小达人</span>
+        <span class="mm-stats" id="mm-stats">今日 0 题 · 连对 0</span>
+      </div>
+      <div class="mm-controls" id="mm-controls">
+        <div class="mm-level-group" role="tablist" aria-label="口算难度">
+          <button type="button" class="mm-pill active" data-level="add20">20内加减</button>
+          <button type="button" class="mm-pill" data-level="add100">100内加减</button>
+          <button type="button" class="mm-pill" data-level="mul9">九九乘法</button>
+        </div>
+        <button type="button" class="mm-sound-btn" id="btn-sound" title="开关音效">🔊</button>
+      </div>
+    </header>
+
+    <section class="mm-stage">
+      <div class="mm-card">
+        <div class="mm-question-row">
+          <div class="mm-question" id="mm-question">7 + 8 = ?</div>
+          <div class="mm-feedback" id="mm-feedback">选出正确答案吧！</div>
+        </div>
+        <div class="mm-choices" id="mm-choices"></div>
+      </div>
+    </section>
+
+    <footer class="mm-footer">
+      <div class="mm-progress-wrap">
+        <div class="mm-progress-label" id="mm-goal-label">今日目标：0 / 15 题</div>
+        <div class="mm-progress-track">
+          <div class="mm-progress-fill" id="mm-progress-fill"></div>
+        </div>
+      </div>
+      <div class="mm-best" id="mm-best">最高连对：0</div>
+    </footer>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

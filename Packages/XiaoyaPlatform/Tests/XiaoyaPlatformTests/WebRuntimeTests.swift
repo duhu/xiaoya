@@ -613,4 +613,45 @@ struct WebRuntimeTests {
             _ = try AppMarketFeedClient.validateFeedOrDownloadURL("file:///etc/passwd")
         }
     }
+
+    @Test("XiaoyaAgentPromptBuilder generates self-contained external Agent prompt respecting all spec tiers and options")
+    func agentPromptBuilderGeneratesCompliantPrompt() {
+        let fullPrompt = XiaoyaAgentPromptBuilder.build()
+        #expect(fullPrompt.contains("\"schemaVersion\": 1"))
+        #expect(fullPrompt.contains("additionalProperties: false"))
+        #expect(fullPrompt.contains("html[data-xiaoya-mode=\"widget\"]"))
+        #expect(fullPrompt.contains("app.saveDocument"))
+        #expect(fullPrompt.contains("app.publishSummary"))
+        #expect(fullPrompt.contains(".xiaoyaapp"))
+        #expect(fullPrompt.contains("零内联脚本"))
+        #expect(!fullPrompt.contains("media.camera.capture\"\n"))
+
+        let customPrompt = XiaoyaAgentPromptBuilder.build(
+            options: XiaoyaAgentPromptOptions(
+                appIdea: "小学古诗词背诵闯关助手",
+                tier: .full,
+                includeDesktopWidget: true,
+                includeAudioOutput: true,
+                includeBridgeStorageAndSummary: true,
+                includeMediaCapture: true
+            )
+        )
+        #expect(customPrompt.contains("小学古诗词背诵闯关助手"))
+        #expect(customPrompt.contains("\"media.mic.capture\""))
+        #expect(customPrompt.contains("\"media.camera.capture\""))
+        #expect(customPrompt.contains("NotFoundError"))
+
+        let staticPrompt = XiaoyaAgentPromptBuilder.build(
+            options: XiaoyaAgentPromptOptions(
+                tier: .staticWeb,
+                includeDesktopWidget: false,
+                includeAudioOutput: false,
+                includeBridgeStorageAndSummary: false,
+                includeMediaCapture: false
+            )
+        )
+        #expect(staticPrompt.contains("Tier 1"))
+        #expect(!staticPrompt.contains("app.saveDocument"))
+        #expect(staticPrompt.contains("零内联脚本"))
+    }
 }

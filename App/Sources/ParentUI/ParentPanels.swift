@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import XiaoyaCore
 import XiaoyaPlatform
 
@@ -207,6 +208,7 @@ struct ParentSystemDiagnostics: Equatable {
 enum ParentCenterTab: String, CaseIterable, Identifiable {
     case market = "应用市场"
     case installed = "已装应用"
+    case aiPrompt = "AI 开发提示词"
     case settings = "系统与安全"
     case diagnostics = "运行诊断"
 
@@ -216,6 +218,7 @@ enum ParentCenterTab: String, CaseIterable, Identifiable {
         switch self {
         case .market: return "square.grid.2x2.fill"
         case .installed: return "app.badge.checkmark.fill"
+        case .aiPrompt: return "sparkles"
         case .settings: return "gearshape.2.fill"
         case .diagnostics: return "waveform.path.ecg"
         }
@@ -238,6 +241,10 @@ final class ParentCenterViewModel: ObservableObject {
     @Published var feedItems: [AppMarketCatalogItem] = []
     @Published var isFetchingFeed: Bool = false
     @Published var downloadingItemId: String?
+    @Published var promptOptions = XiaoyaAgentPromptOptions()
+    @Published var justCopiedPrompt: Bool = false
+
+    private var copiedResetTask: Task<Void, Never>?
 
     let grant: ParentAuthGrant
     let showDevControls: Bool
@@ -379,6 +386,53 @@ final class ParentCenterViewModel: ObservableObject {
     func revealInstalledFolderInFinder() {
         try? FileManager.default.createDirectory(at: installedAppsFolderURL, withIntermediateDirectories: true)
         NSWorkspace.shared.open(installedAppsFolderURL)
+    }
+
+    var generatedAgentPrompt: String {
+        XiaoyaAgentPromptBuilder.build(options: promptOptions)
+    }
+
+    func copyAgentPromptToClipboard(fromMarketShortcut: Bool = false) {
+        let prompt = generatedAgentPrompt
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(prompt, forType: .string)
+
+        justCopiedPrompt = true
+        noticeIsError = false
+        noticeBanner = fromMarketShortcut
+            ? "已复制「小芽外部 Agent 应用开发提示词」（约 \(prompt.count) 字），可直接发给任意 AI Agent；也可切到左侧「AI 开发提示词」自定义需求。"
+            : "已复制「小芽外部 Agent 应用开发提示词」（约 \(prompt.count) 字）到剪贴板，发给其他 AI Agent 即可按规范开发并打包 .xiaoyaapp。"
+
+        copiedResetTask?.cancel()
+        copiedResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            self?.justCopiedPrompt = false
+        }
+    }
+
+    func saveAgentPromptToMarkdown() {
+        let panel = NSSavePanel()
+        panel.title = "导出小芽 Agent 应用开发提示词"
+        panel.nameFieldStringValue = "xiaoya-agent-app-prompt.md"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try generatedAgentPrompt.write(to: url, atomically: true, encoding: .utf8)
+                noticeIsError = false
+                noticeBanner = "已导出开发提示词到：\(url.lastPathComponent)"
+            } catch {
+                noticeIsError = true
+                noticeBanner = "导出失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func applyLocalTestFeedPreset() {
+        feedURL = "http://127.0.0.1:8788/market-feed.json"
+        fetchRemoteFeed()
     }
 }
 
@@ -611,6 +665,7 @@ private struct ParentCenterView: View {
                 switch vm.selectedTab {
                 case .market: marketView
                 case .installed: installedAppsView
+                case .aiPrompt: aiPromptView
                 case .settings: settingsView
                 case .diagnostics: diagnosticsView
                 }
@@ -665,6 +720,23 @@ private struct ParentCenterView: View {
                         .buttonStyle(.plain)
 
                         Button {
+                            vm.copyAgentPromptToClipboard(fromMarketShortcut: true)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: vm.justCopiedPrompt ? "checkmark.circle.fill" : "sparkles")
+                                    .font(.system(size: 11))
+                                Text(vm.justCopiedPrompt ? "已复制开发提示词" : "一键复制 Agent 提示词")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.18))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 showFeedConfig.toggle()
                             }
@@ -693,11 +765,31 @@ private struct ParentCenterView: View {
                 // Optional Remote/LAN App Source Config
                 if showFeedConfig {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("远程 / 局域网应用源（apps-feed.json）")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(ParentTheme.ink)
+                        HStack {
+                            Text("远程 / 局域网应用源（market-feed.json）")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ParentTheme.ink)
+                            Spacer()
+                            Button {
+                                vm.applyLocalTestFeedPreset()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bolt.horizontal.circle.fill")
+                                        .font(.system(size: 11))
+                                    Text("填入本机测试源并同步")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(ParentTheme.accentSoft)
+                                .foregroundStyle(ParentTheme.accent)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(vm.isFetchingFeed)
+                        }
                         HStack(spacing: 10) {
-                            TextField("例如：http://bam.home:8090/apps-feed.json", text: $vm.feedURL)
+                            TextField("例如：http://127.0.0.1:8788/market-feed.json", text: $vm.feedURL)
                                 .textFieldStyle(.roundedBorder)
                             Button {
                                 vm.fetchRemoteFeed()
@@ -710,7 +802,7 @@ private struct ParentCenterView: View {
                             }
                             .disabled(vm.isFetchingFeed)
                         }
-                        Text("下载安装包时自动校验 SHA-256，并在安装前仍经过家长权限审批与 CSP 门禁。")
+                        Text("下载安装包时自动校验 SHA-256，并在安装前仍经过家长权限审批与 CSP 门禁。本机调试可运行 node Ops/market-feed.mjs serve。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(ParentTheme.muted)
                     }
@@ -893,6 +985,22 @@ private struct ParentCenterView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(ParentTheme.muted)
                 .lineLimit(2)
+
+            HStack(spacing: 6) {
+                pillTag(categoryDisplayName(item.category), tint: ParentTheme.accent)
+                if item.supportsDesktopWidget {
+                    pillTag("桌面实时", tint: Color(red: 0.06, green: 0.52, blue: 0.35))
+                }
+                if let sha = item.sha256, !sha.isEmpty {
+                    pillTag("SHA-256 校验", tint: .blue)
+                }
+                Spacer()
+                if let bytes = item.sizeBytes, bytes > 0 {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(ParentTheme.muted)
+                }
+            }
         }
         .padding(14)
         .background(ParentTheme.card)
@@ -1162,7 +1270,141 @@ private struct ParentCenterView: View {
         }
     }
 
-    // MARK: Tab 3 - System & Security Settings
+    // MARK: Tab 3 - External AI Agent App Development Prompt Studio
+    private var aiPromptView: some View {
+        let promptText = vm.generatedAgentPrompt
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("AI 共创 · 外部 Agent 应用开发提示词")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(ParentTheme.ink)
+                            pillTag("自包含规范 v1.1", tint: ParentTheme.accent)
+                        }
+                        Text("一键复制发给 Claude Code / Cursor / Codex / Gemini 等任意 AI Agent，无需小芽源码即可按规范独立开发并打包出可直接导入的 .xiaoyaapp 应用。")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(ParentTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        vm.copyAgentPromptToClipboard()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: vm.justCopiedPrompt ? "checkmark.circle.fill" : "doc.on.doc.fill")
+                                .font(.system(size: 13))
+                            Text(vm.justCopiedPrompt ? "已复制到剪贴板" : "一键复制提示词")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(vm.justCopiedPrompt ? Color(red: 0.06, green: 0.56, blue: 0.36) : ParentTheme.accent)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Quick Customizer Card
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("定制本次开发要求（选填，留空则自动带通用需求占位符）")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ParentTheme.ink)
+                        Spacer()
+                        Button("恢复默认") {
+                            vm.promptOptions = XiaoyaAgentPromptOptions()
+                        }
+                        .controlSize(.small)
+                        Button("导出为 .md…") {
+                            vm.saveAgentPromptToMarkdown()
+                        }
+                        .controlSize(.small)
+                    }
+
+                    TextField(
+                        "例如：做一个小学三年级英语单词听写与闪卡小工具，支持语音朗读、拼写打卡和每日 10 词目标…",
+                        text: $vm.promptOptions.appIdea,
+                        axis: .vertical
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(2...4)
+
+                    HStack(spacing: 12) {
+                        Text("接入档位：")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(ParentTheme.muted)
+                        Picker("", selection: $vm.promptOptions.tier) {
+                            ForEach(XiaoyaAgentPromptTier.allCases) { tier in
+                                Text(tier.displayName).tag(tier)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+
+                    HStack(spacing: 14) {
+                        Toggle("桌面实时卡片", isOn: $vm.promptOptions.includeDesktopWidget)
+                            .toggleStyle(.checkbox)
+                        Toggle("音频/语音播放", isOn: $vm.promptOptions.includeAudioOutput)
+                            .toggleStyle(.checkbox)
+                        if vm.promptOptions.tier == .full {
+                            Toggle("SQLite 存储与摘要卡 (Bridge v2)", isOn: $vm.promptOptions.includeBridgeStorageAndSummary)
+                                .toggleStyle(.checkbox)
+                        }
+                        Toggle("麦克风 / 摄像头", isOn: $vm.promptOptions.includeMediaCapture)
+                            .toggleStyle(.checkbox)
+                    }
+                    .font(.system(size: 12))
+                }
+                .padding(16)
+                .background(ParentTheme.card)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
+
+                // Live Prompt Preview Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.document")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(ParentTheme.accent)
+                            Text("完整提示词实时预览")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(ParentTheme.ink)
+                        }
+                        Spacer()
+                        Text("约 \(promptText.count) 字符 · 已涵盖 manifest / CSP / 排版 / Bridge v2 / .xiaoyaapp 打包")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ParentTheme.muted)
+                    }
+
+                    ScrollView {
+                        Text(promptText)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(ParentTheme.ink.opacity(0.92))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding(12)
+                    }
+                    .frame(height: 290)
+                    .background(Color(red: 0.968, green: 0.976, blue: 0.964))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ParentTheme.border))
+                }
+                .padding(16)
+                .background(ParentTheme.card)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
+            }
+            .padding(22)
+        }
+    }
+
+    // MARK: Tab 4 - System & Security Settings
     private var settingsView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "mental-math",
+  "name": "口算小达人",
+  "version": "1.0.0",
+  "type": "web",
+  "category": "training",
+  "icon": "icon.svg",
+  "entry": {
+    "kind": "bundled",
+    "path": "index.html"
+  },
+  "capabilities": [
+    "app.storage.rw",
+    "app.summary.publish",
+    "media.audio.output"
+  ],
+  "offline": "bundled",
+  "desktopWidget": {
+    "enabled": true,
+    "minColSpan": 4,
+    "minRowSpan": 3,
+    "defaultColSpan": 5,
+    "defaultRowSpan": 4
+  }
+}

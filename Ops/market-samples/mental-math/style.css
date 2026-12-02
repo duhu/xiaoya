@@ -1,0 +1,257 @@
+:root {
+  --bg: #f6f8f4;
+  --card: #ffffff;
+  --ink: #15352d;
+  --muted: #5a7269;
+  --accent: #0b6e4f;
+  --accent-soft: #e4f5ec;
+  --warn: #d97706;
+  --danger: #dc2626;
+  --border: rgba(21, 53, 45, 0.1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at top right, #e9f6ef 0%, var(--bg) 56%, #f9f6ee 100%);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mm-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(12px, 2.5vw, 24px);
+  gap: clamp(10px, 2vh, 18px);
+}
+
+.mm-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+html[data-xiaoya-mode="widget"] .mm-topbar {
+  padding-right: var(--xiaoya-corner-inset-right, 44px);
+}
+
+.mm-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mm-badge {
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.mm-stats {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.mm-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mm-level-group {
+  display: inline-flex;
+  background: rgba(21, 53, 45, 0.06);
+  padding: 3px;
+  border-radius: 999px;
+  gap: 2px;
+}
+
+.mm-pill {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.mm-pill.active {
+  background: var(--card);
+  color: var(--accent);
+  box-shadow: 0 2px 6px rgba(11, 110, 79, 0.12);
+}
+
+.mm-sound-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  cursor: pointer;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mm-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mm-card {
+  width: 100%;
+  max-width: 680px;
+  height: 100%;
+  max-height: 440px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 12px 28px rgba(18, 48, 38, 0.07);
+  padding: clamp(14px, 3vw, 28px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(10px, 2vh, 20px);
+}
+
+.mm-question-row {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mm-question {
+  font-size: clamp(28px, 6vw, 56px);
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-feedback {
+  font-size: clamp(12px, 1.8vw, 15px);
+  font-weight: 600;
+  color: var(--muted);
+  min-height: 20px;
+}
+
+.mm-feedback.ok {
+  color: var(--accent);
+}
+
+.mm-feedback.err {
+  color: var(--danger);
+}
+
+.mm-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(8px, 1.8vw, 14px);
+}
+
+.mm-choice-btn {
+  min-height: clamp(44px, 9vh, 72px);
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  background: #fbfdfb;
+  color: var(--ink);
+  font-size: clamp(19px, 3.2vw, 28px);
+  font-weight: 750;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-choice-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
+.mm-choice-btn.correct {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.mm-choice-btn.wrong {
+  border-color: var(--danger);
+  background: #fee2e2;
+  color: var(--danger);
+}
+
+.mm-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.mm-progress-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mm-progress-label,
+.mm-best {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.mm-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(11, 110, 79, 0.12);
+  overflow: hidden;
+}
+
+.mm-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0b6e4f, #34d399);
+  transition: width 0.25s ease;
+}
+
+html[data-xiaoya-mode="widget"] .mm-shell {
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+html[data-xiaoya-mode="widget"] .mm-card {
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+
+html[data-xiaoya-mode="widget"] .mm-pill {
+  padding: 4px 8px;
+  font-size: 11px;
+}
