@@ -20,6 +20,7 @@ import {
 } from "lucide";
 
 import { callBridge, onHostLifecycleEvent } from "./bridge.js";
+import { initDabingDesktopPet } from "./dabing-pet.js";
 import { describeConnection } from "./status.js";
 import {
   GRID_COLUMNS,
@@ -1600,6 +1601,7 @@ function enterEditMode(openGallery = false) {
     }
     state.stagedAssetIds = [];
     state.selectedWidgetId = state.draftLayout.widgets[0]?.id || null;
+    dabingPet?.setEditingDesktop(true);
     rebuildGridFromLayout();
     animate(editPillBarEl, { y: [-12, 0], opacity: [0, 1] }, { type: "spring", stiffness: 420, damping: 28 });
   }
@@ -1615,6 +1617,7 @@ async function cancelEditMode() {
   state.stagedAssetIds = [];
   closePopovers();
   setGalleryOpen(false);
+  dabingPet?.setEditingDesktop(false);
   rebuildGridFromLayout();
   if (toDiscard.length > 0) {
     await callBridge("launcher.discardStagedWallpapers", { assetIds: toDiscard }).catch(() => {});
@@ -1837,6 +1840,8 @@ async function refreshStatus() {
     state.appsById = new Map(state.apps.map((a) => [a.id, a]));
     state.tasks = status.tasks || [];
     state.appSummaries = status.appSummaries || {};
+    const focusSummary = state.appSummaries["focus-timer"];
+    dabingPet?.setFocusActive(focusSummary?.clockAnchor?.mode === "countdown");
     state.diagnostics = status.diagnostics || [];
 
     if (!state.grid) {
@@ -1891,10 +1896,28 @@ onHostLifecycleEvent((event) => {
   }
 });
 
+let dabingPet = null;
+
 async function boot() {
   hydrateStaticIcons();
   updateLiveClocks();
   setInterval(updateLiveClocks, 1_000);
+
+  const btnTogglePet = document.getElementById("btn-toggle-pet");
+  dabingPet = initDabingDesktopPet({
+    onVisibilityChange: (visible) => {
+      if (btnTogglePet) {
+        btnTogglePet.style.opacity = visible ? "1" : "0.62";
+      }
+    },
+  });
+  if (btnTogglePet) {
+    btnTogglePet.style.opacity = dabingPet.isVisible() ? "1" : "0.62";
+    btnTogglePet.addEventListener("click", () => {
+      dabingPet?.toggleVisible();
+    });
+  }
+
   try {
     await callBridge("launcher.ready", {});
     await loadDesktopConfig();

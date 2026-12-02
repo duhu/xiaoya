@@ -254,6 +254,12 @@ public final class LoopbackAppServer: @unchecked Sendable {
         listener?.cancel()
     }
 
+    public func activeEndpointsSnapshot() -> [String: UInt16] {
+        lock.lock()
+        defer { lock.unlock() }
+        return endpointsByAppId.mapValues(\.port)
+    }
+
     public func endpoint(forAppId appId: String) -> LoopbackAppEndpoint? {
         let key = appId.lowercased()
         lock.lock()

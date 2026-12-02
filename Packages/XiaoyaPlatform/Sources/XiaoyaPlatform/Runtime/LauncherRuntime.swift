@@ -13,11 +13,25 @@ public struct BundledAssetsLayout: Sendable {
     }
 }
 
+public struct DiscoveredAppEntry: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let manifest: LearningAppManifest
+    public let assetRoot: URL
+    public let iconFileURL: URL?
+    public let isEnabled: Bool
+    public let isInstalled: Bool
+    public let isBundled: Bool
+    public let allowDesktopWidget: Bool
+    public let effectiveCapabilities: Set<Capability>
+    public let effectiveConnectOrigins: [String]
+}
+
 public struct LoadedRegistryBundle: Sendable {
     public let registry: AppRegistry
     public let appRootsById: [String: URL]
     public let bundledAppIds: Set<String>
     public let installedAppIds: Set<String>
+    public let discoveredApps: [DiscoveredAppEntry]
     public let policy: LauncherPolicy
     public let policySource: ResolvedPolicyResult.PolicySource
     public let policyDiagnostic: String?
@@ -33,14 +47,18 @@ public enum BundledRegistryLoader {
         var effectivePolicy = resolved.policy
 
         var installedDirsById: [String: URL] = [:]
+        let bundledDirsById = discoverAppDirectories(under: layout.appsRoot)
+        let allKnownDirIds = Set(bundledDirsById.keys)
+
         if let installedAppManager {
             installedDirsById = discoverAppDirectories(under: installedAppManager.installedAppsRoot)
+            let validOverrideIds = allKnownDirIds.union(installedDirsById.keys)
             if resolved.source != .adminCorruptFailClosed {
                 let installedRules = installedAppManager.loadInstalledPolicyRules()
                 if !installedRules.isEmpty {
                     var mergedApps = effectivePolicy.apps
                     for (appId, installedRule) in installedRules {
-                        guard installedDirsById[appId] != nil else { continue }
+                        guard validOverrideIds.contains(appId) else { continue }
                         // Respect explicit admin disable if an admin policy file intentionally blocked this appId.
                         if resolved.source == .adminDirectory,
                            let adminRule = effectivePolicy.apps[appId],
@@ -64,24 +82,27 @@ public enum BundledRegistryLoader {
         var appRoots: [String: URL] = [:]
         var installedAppIds: Set<String> = []
         var bundledAppIds: Set<String> = []
+        var discoveredById: [String: (manifest: LearningAppManifest, root: URL, isInstalled: Bool)] = [:]
 
         // 1. Register parent-installed apps first so higher/updated installed packages cleanly override bundled copies.
         for (_, dir) in installedDirsById.sorted(by: { $0.key < $1.key }) {
+            if let manifest = decodeManifestIfValid(in: dir) {
+                discoveredById[manifest.id] = (manifest, dir, true)
+                installedAppIds.insert(manifest.id)
+            }
             if let registeredId = registerAppDirectory(dir, registry: &registry, policyEngine: policyEngine) {
                 appRoots[registeredId] = dir
-                installedAppIds.insert(registeredId)
             }
         }
 
         // 2. Register bundled apps (skipping any appId already overridden by an installed package).
-        let bundledDirsById = discoverAppDirectories(under: layout.appsRoot)
         for (_, dir) in bundledDirsById.sorted(by: { $0.key < $1.key }) {
-            let manifestURL = dir.appendingPathComponent("manifest.json")
-            guard FileManager.default.fileExists(atPath: manifestURL.path) else { continue }
-            if let containedURL = try? PathSanitizer.resolveStrict(relativePath: "manifest.json", within: dir),
-               let manifest = try? JSONDecoder().decode(LearningAppManifest.self, from: Data(contentsOf: containedURL)) {
+            if let manifest = decodeManifestIfValid(in: dir) {
                 bundledAppIds.insert(manifest.id)
-                if appRoots[manifest.id] != nil {
+                if discoveredById[manifest.id] == nil {
+                    discoveredById[manifest.id] = (manifest, dir, false)
+                }
+                if appRoots[manifest.id] != nil || installedAppIds.contains(manifest.id) {
                     continue
                 }
             }
@@ -90,15 +111,56 @@ public enum BundledRegistryLoader {
             }
         }
 
+        let discoveredApps: [DiscoveredAppEntry] = discoveredById.values
+            .sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }
+            .map { item in
+                let id = item.manifest.id
+                let reg = registry.app(id: id)
+                let iconURL = try? PathSanitizer.resolveStrict(
+                    relativePath: item.manifest.icon,
+                    within: item.root,
+                    allowedExtensions: ["svg", "png", "webp"]
+                )
+                let policyRule = effectivePolicy.apps[id]
+                return DiscoveredAppEntry(
+                    id: id,
+                    manifest: item.manifest,
+                    assetRoot: item.root,
+                    iconFileURL: iconURL,
+                    isEnabled: reg != nil,
+                    isInstalled: item.isInstalled,
+                    isBundled: bundledAppIds.contains(id),
+                    allowDesktopWidget: policyRule?.allowDesktopWidget ?? false,
+                    effectiveCapabilities: reg?.effectiveCapabilities ?? policyEngine.effectiveCapabilities(
+                        forAppId: id,
+                        requested: item.manifest.capabilities
+                    ),
+                    effectiveConnectOrigins: reg?.effectiveConnectOrigins ?? policyEngine.effectiveConnectOrigins(
+                        forAppId: id,
+                        requested: item.manifest.connectOrigins
+                    )
+                )
+            }
+
         return LoadedRegistryBundle(
             registry: registry,
             appRootsById: appRoots,
             bundledAppIds: bundledAppIds,
             installedAppIds: installedAppIds,
+            discoveredApps: discoveredApps,
             policy: effectivePolicy,
             policySource: resolved.source,
             policyDiagnostic: resolved.diagnosticMessage
         )
+    }
+
+    private static func decodeManifestIfValid(in dir: URL) -> LearningAppManifest? {
+        guard let containedURL = try? PathSanitizer.resolveStrict(relativePath: "manifest.json", within: dir),
+              let data = try? Data(contentsOf: containedURL),
+              let manifest = try? JSONDecoder().decode(LearningAppManifest.self, from: data) else {
+            return nil
+        }
+        return manifest
     }
 
     private static func discoverAppDirectories(under root: URL) -> [String: URL] {

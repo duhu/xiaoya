@@ -591,5 +591,26 @@ struct WebRuntimeTests {
         #expect(try manager.uninstall(appId: "math-lab") == true)
         loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
         #expect(loaded.registry.app(id: "math-lab") == nil)
+
+        // 6. Policy override can disable & re-enable apps while keeping them visible in discoveredApps
+        let stagedAgain = try manager.inspectPackage(at: srcV1)
+        try manager.commitInstall(stagedAgain)
+        try manager.setPolicyOverride(
+            appId: "math-lab",
+            rule: AppPolicyRule(enabled: false, allowedCapabilities: [.appStorageRW], allowDesktopWidget: false)
+        )
+        loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
+        #expect(loaded.registry.app(id: "math-lab") == nil)
+        let disabledEntry = loaded.discoveredApps.first { $0.id == "math-lab" }
+        #expect(disabledEntry != nil)
+        #expect(disabledEntry?.isEnabled == false)
+
+        // 7. AppMarketFeedClient persists config & validates URLs cleanly
+        let feedClient = AppMarketFeedClient(storageRoot: storageRoot)
+        try feedClient.saveConfig(AppMarketFeedConfig(feedURL: "http://bam.home:8090/apps-feed.json"))
+        #expect(feedClient.loadConfig().feedURL == "http://bam.home:8090/apps-feed.json")
+        #expect(throws: AppMarketFeedError.self) {
+            _ = try AppMarketFeedClient.validateFeedOrDownloadURL("file:///etc/passwd")
+        }
     }
 }

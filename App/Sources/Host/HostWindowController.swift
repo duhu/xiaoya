@@ -155,6 +155,7 @@ final class HostWindowController: NSWindowController {
     private let adminStore: AdminPolicyStore
     private let assetsLayout: BundledAssetsLayout
     private let installedAppManager = InstalledAppManager()
+    private let marketFeedClient = AppMarketFeedClient()
     private let pinVerifier: ParentPinVerifier
     private let launchAgentManager = LaunchAgentServiceManager()
     private let supervisorClient: any SupervisorClientProtocol
@@ -162,6 +163,8 @@ final class HostWindowController: NSWindowController {
     private var registry = AppRegistry()
     private var bundledAppIds: Set<String> = []
     private var installedAppIds: Set<String> = []
+    private var discoveredApps: [DiscoveredAppEntry] = []
+    private var activeParentCenterVM: ParentCenterViewModel?
     private var effectivePolicy = LauncherPolicy(apps: [:])
     private var policySource: ResolvedPolicyResult.PolicySource = .bundledDefault
     private var policyDiagnostic: String?
@@ -443,6 +446,7 @@ final class HostWindowController: NSWindowController {
             self.registry = loaded.registry
             self.bundledAppIds = loaded.bundledAppIds
             self.installedAppIds = loaded.installedAppIds
+            self.discoveredApps = loaded.discoveredApps
             self.effectivePolicy = loaded.policy
             self.policySource = loaded.policySource
             self.policyDiagnostic = loaded.policyDiagnostic
@@ -529,6 +533,7 @@ final class HostWindowController: NSWindowController {
             self.registry = loaded.registry
             self.bundledAppIds = loaded.bundledAppIds
             self.installedAppIds = loaded.installedAppIds
+            self.discoveredApps = loaded.discoveredApps
             self.effectivePolicy = loaded.policy
             self.policySource = loaded.policySource
             self.policyDiagnostic = loaded.policyDiagnostic
@@ -539,78 +544,133 @@ final class HostWindowController: NSWindowController {
             await bridgeService.updateRegistry(loaded.registry)
             await router.updateRegistry(loaded.registry)
 
-            if let notice {
-                lastParentNotice = notice
-            }
             dispatchStatusChangedToHome()
-            if let grant {
+            if let vm = activeParentCenterVM {
+                vm.update(
+                    managedApps: buildManagedAppRows(),
+                    diagnostics: buildSystemDiagnostics(),
+                    notice: notice,
+                    isError: false
+                )
+            } else if let grant {
+                if let notice { lastParentNotice = notice }
                 apply(effects: [.showParentConsole(grant: grant)])
             }
         } catch {
-            if let grant {
+            if let vm = activeParentCenterVM {
+                vm.update(
+                    managedApps: buildManagedAppRows(),
+                    diagnostics: buildSystemDiagnostics(),
+                    notice: "重载应用目录失败：\(error.localizedDescription)",
+                    isError: true
+                )
+            } else if let grant {
                 lastParentNotice = "重载应用目录失败：\(error.localizedDescription)"
                 apply(effects: [.showParentConsole(grant: grant)])
             }
         }
     }
 
+    private func buildSystemDiagnostics() -> ParentSystemDiagnostics {
+        let hasAdminPin = adminStore.loadParentAuthRecord() != nil
+        let endpoints = loopbackServer.activeEndpointsSnapshot()
+            .sorted { $0.key < $1.key }
+            .map { (appId: $0.key, port: $0.value) }
+        return ParentSystemDiagnostics(
+            runModeText: "\(isKioskMode ? "Kiosk 全屏学习模式" : "Dev 普通窗口模式")\(isSupervised ? "（受监督）" : "")",
+            policySourceText: policySource.rawValue,
+            pinStatusText: hasAdminPin
+                ? "已配置管理员 PBKDF2 凭证"
+                : (isDevFeaturesEnabled ? "未配置（Dev 模式调试 PIN: 2468）" : "未配置（需管理员初始化）"),
+            launchAgentStatusText: launchAgentManager.status().rawValue,
+            screenCount: NSScreen.screens.count,
+            guiSessionId: "\(GuiSessionIdentifier.currentSessionId())",
+            policyDiagnostic: policyDiagnostic,
+            registrationDiagnostics: registry.diagnostics.map { "[\($0.code)] \($0.appId ?? "-")：\($0.message)" },
+            desktopDiagnostic: fileDesktopStore?.latestRecoveryDiagnosticSnapshot(),
+            loopbackEndpoints: endpoints
+        )
+    }
+
     private func buildManagedAppRows() -> [ManagedAppRowModel] {
-        registry.enabledApps
-            .sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }
-            .map { app in
-                let id = app.manifest.id
-                let installed = installedAppIds.contains(id)
-                let bundled = bundledAppIds.contains(id)
-                let sourceLabel: String
-                if installed && bundled {
-                    sourceLabel = "已升级覆盖内置"
-                } else if installed {
-                    sourceLabel = "已安装"
-                } else {
-                    sourceLabel = "系统内置"
-                }
-                return ManagedAppRowModel(
-                    id: id,
-                    name: app.manifest.name,
-                    version: app.manifest.version,
-                    sourceLabel: sourceLabel,
-                    isInstalled: installed,
-                    hasRollback: installedAppManager.hasRollback(appId: id)
+        let ports = loopbackServer.activeEndpointsSnapshot()
+        return discoveredApps.map { entry in
+            let id = entry.id
+            let sourceLabel: String
+            if entry.isInstalled && entry.isBundled {
+                sourceLabel = "已升级覆盖内置"
+            } else if entry.isInstalled {
+                sourceLabel = "已安装"
+            } else {
+                sourceLabel = "系统内置"
+            }
+            let widgetSizeSummary: String? = entry.manifest.desktopWidget.flatMap { spec in
+                guard spec.enabled else { return nil }
+                return "默认 \(spec.defaultColSpan)×\(spec.defaultRowSpan)（最小 \(spec.minColSpan)×\(spec.minRowSpan)）"
+            }
+            return ManagedAppRowModel(
+                id: id,
+                name: entry.manifest.name,
+                version: entry.manifest.version,
+                category: entry.manifest.category,
+                iconFileURL: entry.iconFileURL,
+                sourceLabel: sourceLabel,
+                isEnabled: entry.isEnabled,
+                isInstalled: entry.isInstalled,
+                isBundled: entry.isBundled,
+                hasRollback: installedAppManager.hasRollback(appId: id),
+                supportsDesktopWidgetManifest: entry.manifest.desktopWidget?.enabled == true,
+                allowDesktopWidget: entry.allowDesktopWidget,
+                capabilities: entry.effectiveCapabilities.sorted { $0.rawValue < $1.rawValue },
+                connectOrigins: entry.effectiveConnectOrigins,
+                loopbackPort: ports[id],
+                widgetSizeSummary: widgetSizeSummary
+            )
+        }
+    }
+
+    private func handleToggleAppPolicy(appId: String, enabled: Bool?, allowDesktopWidget: Bool?, grant: ParentAuthGrant) {
+        guard let entry = discoveredApps.first(where: { $0.id == appId }) else { return }
+        let existingRule = effectivePolicy.apps[appId]
+        let nextEnabled = enabled ?? (existingRule?.enabled ?? entry.isEnabled)
+        let nextWidget = allowDesktopWidget ?? (existingRule?.allowDesktopWidget ?? entry.allowDesktopWidget)
+        let updatedRule = AppPolicyRule(
+            enabled: nextEnabled,
+            minVersion: existingRule?.minVersion,
+            allowedCapabilities: existingRule?.allowedCapabilities ?? entry.manifest.capabilities,
+            allowDesktopWidget: nextWidget,
+            allowedConnectOrigins: existingRule?.allowedConnectOrigins ?? entry.manifest.connectOrigins
+        )
+        do {
+            try installedAppManager.setPolicyOverride(appId: appId, rule: updatedRule)
+            if !nextEnabled || !nextWidget {
+                stopRunningInstances(forAppId: appId)
+            }
+            let statusDesc = nextEnabled
+                ? (nextWidget ? "已启用并允许桌面实时运行" : "已启用（仅全屏打开）")
+                : "已停用（已从儿童端隐藏）"
+            Task { @MainActor in
+                await self.reloadInstalledAppsRuntime(
+                    reopenParentConsole: grant,
+                    notice: "「\(entry.manifest.name)」\(statusDesc)"
                 )
             }
+        } catch {
+            activeParentCenterVM?.update(
+                managedApps: buildManagedAppRows(),
+                diagnostics: buildSystemDiagnostics(),
+                notice: "更新策略失败：\(error.localizedDescription)",
+                isError: true
+            )
+        }
     }
 
-    private func presentAlert(
-        title: String,
-        message: String,
-        style: NSAlert.Style = .informational,
-        buttons: [String] = ["好"]
-    ) -> NSApplication.ModalResponse {
-        let alert = NSAlert()
-        alert.alertStyle = style
-        alert.messageText = title
-        alert.informativeText = message
-        for title in buttons {
-            alert.addButton(withTitle: title)
+    private func inspectAndInstallPackage(at selectedURL: URL, cleanupSourceAfter: Bool = false, grant: ParentAuthGrant) {
+        defer {
+            if cleanupSourceAfter {
+                try? FileManager.default.removeItem(at: selectedURL)
+            }
         }
-        return alert.runModal()
-    }
-
-    private func handleInstallOrUpdateLocalApp(grant: ParentAuthGrant) {
-        let panel = NSOpenPanel()
-        panel.title = "选择要安装或更新的小芽应用（目录 / .zip / .xiaoyaapp）"
-        panel.message = "支持外部构建好的应用文件夹，或打包好的 .zip / .xiaoyaapp 单文件应用包。"
-        panel.prompt = "校验并预览权限"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        var types: [UTType] = [.folder, .zip]
-        if let xiaoyaPkg = UTType(filenameExtension: "xiaoyaapp") {
-            types.append(xiaoyaPkg)
-        }
-        panel.allowedContentTypes = types
-
-        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
 
         let inspection: StagedAppInspection
         do {
@@ -688,6 +748,40 @@ final class HostWindowController: NSWindowController {
             installedAppManager.discardStaged(inspection)
             _ = presentAlert(title: "安装失败", message: error.localizedDescription, style: .critical)
         }
+    }
+
+    private func presentAlert(
+        title: String,
+        message: String,
+        style: NSAlert.Style = .informational,
+        buttons: [String] = ["好"]
+    ) -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = title
+        alert.informativeText = message
+        for title in buttons {
+            alert.addButton(withTitle: title)
+        }
+        return alert.runModal()
+    }
+
+    private func handleInstallOrUpdateLocalApp(grant: ParentAuthGrant) {
+        let panel = NSOpenPanel()
+        panel.title = "选择要安装或更新的小芽应用（目录 / .zip / .xiaoyaapp）"
+        panel.message = "支持外部构建好的应用文件夹，或打包好的 .zip / .xiaoyaapp 单文件应用包。"
+        panel.prompt = "校验并预览权限"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.folder, .zip]
+        if let xiaoyaPkg = UTType(filenameExtension: "xiaoyaapp") {
+            types.append(xiaoyaPkg)
+        }
+        panel.allowedContentTypes = types
+
+        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+        inspectAndInstallPackage(at: selectedURL, cleanupSourceAfter: false, grant: grant)
     }
 
     private func handleRollbackInstalledApp(appId: String, grant: ParentAuthGrant) {
@@ -1274,41 +1368,36 @@ final class HostWindowController: NSWindowController {
                 presentSheet(vc)
 
             case let .showParentConsole(grant):
-                dismissActiveSheet()
-                let appNames = registry.enabledApps.map { "\($0.manifest.id) (v\($0.manifest.version))" }.joined(separator: ", ")
-                let hasAdminPin = adminStore.loadParentAuthRecord() != nil
-                let agentStatus = launchAgentManager.status()
-                var summary = """
-                运行模式：\(isKioskMode ? "Kiosk" : "Dev 普通窗口")\(isSupervised ? "（受监督）" : "")
-                策略来源：\(policySource.rawValue)
-                家长 PIN：\(hasAdminPin ? "已配置管理员 PBKDF2 凭证" : (isDevFeaturesEnabled ? "未配置（仅 Dev 调试兜底）" : "未配置（需管理员初始化）"))
-                登录监督 (SMAppService)：\(agentStatus.rawValue)
-                已启用工具：\(appNames.isEmpty ? "无" : appNames)
-                外接屏数量：\(NSScreen.screens.count) · GUI会话：\(GuiSessionIdentifier.currentSessionId())
-                """
-                if let diag = policyDiagnostic {
-                    summary += "\n策略告警：\(diag)"
-                }
-                if !registry.diagnostics.isEmpty {
-                    let diagText = registry.diagnostics
-                        .prefix(6)
-                        .map { "[\($0.code)] \($0.appId ?? "-")：\($0.message)" }
-                        .joined(separator: "；")
-                    summary += "\n应用注册诊断：\(diagText)"
-                }
-                if let desktopDiag = fileDesktopStore?.latestRecoveryDiagnosticSnapshot() {
-                    summary += "\n桌面配置诊断：\(desktopDiag)"
-                }
                 let notice = lastParentNotice
                 lastParentNotice = nil
-                let vc = ParentConsoleSheetController(
+                if let existingVM = activeParentCenterVM, activeSheetWindow != nil {
+                    existingVM.update(
+                        managedApps: buildManagedAppRows(),
+                        diagnostics: buildSystemDiagnostics(),
+                        notice: notice
+                    )
+                    break
+                }
+                dismissActiveSheet()
+                let vm = ParentCenterViewModel(
                     grant: grant,
-                    summaryText: summary,
-                    noticeText: notice,
                     managedApps: buildManagedAppRows(),
+                    diagnostics: buildSystemDiagnostics(),
+                    noticeText: notice,
                     showDevControls: isDevFeaturesEnabled,
-                    onInstallOrUpdateApp: { [weak self] in
+                    installedAppsFolderURL: installedAppManager.installedAppsRoot,
+                    feedClient: marketFeedClient,
+                    onInstallOrUpdateLocal: { [weak self] in
                         self?.handleInstallOrUpdateLocalApp(grant: grant)
+                    },
+                    onInstallDownloadedPackage: { [weak self] tempURL in
+                        self?.inspectAndInstallPackage(at: tempURL, cleanupSourceAfter: true, grant: grant)
+                    },
+                    onToggleAppEnabled: { [weak self] appId, enabled in
+                        self?.handleToggleAppPolicy(appId: appId, enabled: enabled, allowDesktopWidget: nil, grant: grant)
+                    },
+                    onToggleAppDesktopWidget: { [weak self] appId, allowWidget in
+                        self?.handleToggleAppPolicy(appId: appId, enabled: nil, allowDesktopWidget: allowWidget, grant: grant)
                     },
                     onRollbackApp: { [weak self] appId in
                         self?.handleRollbackInstalledApp(appId: appId, grant: grant)
@@ -1326,6 +1415,11 @@ final class HostWindowController: NSWindowController {
                                 _ = await self.syncCoordinator.drainReadyEvents()
                             }
                             self.dispatchStatusChangedToHome()
+                            self.activeParentCenterVM?.update(
+                                managedApps: self.buildManagedAppRows(),
+                                diagnostics: self.buildSystemDiagnostics(),
+                                notice: nextHealth == .online ? "已切换为模拟在线状态" : "已切换为模拟离线状态"
+                            )
                         }
                     },
                     onSimulateFailure: { [weak self] in
@@ -1348,17 +1442,24 @@ final class HostWindowController: NSWindowController {
                         do {
                             try self.launchAgentManager.register()
                             let status = self.launchAgentManager.status()
-                            self.lastParentNotice = "已请求注册 LaunchAgent，当前状态：\(status.rawValue)"
-                            // Notify newly spawned XiaoyaSupervisor that the running Launcher instance is already ready.
+                            self.activeParentCenterVM?.update(
+                                managedApps: self.buildManagedAppRows(),
+                                diagnostics: self.buildSystemDiagnostics(),
+                                notice: "已请求注册 LaunchAgent，当前状态：\(status.rawValue)"
+                            )
                             let client = self.supervisorClient
                             let token = ProcessInfo.processInfo.environment[XiaoyaSupervisorConstants.launchTokenEnvKey] ?? ""
                             Task {
                                 _ = await client.reportLauncherReady(launchToken: token)
                             }
                         } catch {
-                            self.lastParentNotice = "注册失败：\(error.localizedDescription)"
+                            self.activeParentCenterVM?.update(
+                                managedApps: self.buildManagedAppRows(),
+                                diagnostics: self.buildSystemDiagnostics(),
+                                notice: "注册失败：\(error.localizedDescription)",
+                                isError: true
+                            )
                         }
-                        self.apply(effects: [.showParentConsole(grant: grant)])
                     },
                     onOpenLoginSettings: { [weak self] in
                         self?.launchAgentManager.openLoginItemsSettings()
@@ -1390,6 +1491,8 @@ final class HostWindowController: NSWindowController {
                         }
                     }
                 )
+                activeParentCenterVM = vm
+                let vc = ParentConsoleSheetController(viewModel: vm)
                 presentSheet(vc)
 
             case .dismissParentUI:
@@ -1534,6 +1637,7 @@ final class HostWindowController: NSWindowController {
     }
 
     private func dismissActiveSheet() {
+        activeParentCenterVM = nil
         guard let hostWindow = window, let sheet = activeSheetWindow else { return }
         hostWindow.endSheet(sheet)
         activeSheetWindow = nil

@@ -115,6 +115,19 @@ public struct InstalledAppManager: Sendable {
         try payload.write(to: installedPolicyURL, options: .atomic)
     }
 
+    public func setPolicyOverride(appId: String, rule: AppPolicyRule) throws {
+        var rules = loadInstalledPolicyRules()
+        rules[appId] = rule
+        try saveInstalledPolicyRules(rules)
+    }
+
+    public func removePolicyOverride(appId: String) throws {
+        var rules = loadInstalledPolicyRules()
+        if rules.removeValue(forKey: appId) != nil {
+            try saveInstalledPolicyRules(rules)
+        }
+    }
+
     public func cleanupStaleStaging() {
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: nil) else { return }

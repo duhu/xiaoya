@@ -1565,3 +1565,180 @@ body.gallery-open .dock-wrap {
     padding: 12px 12px 20px;
   }
 }
+
+
+/* =========================================================================
+   Dabing Desktop Companion Pet (Corner Virtual Pet)
+   ========================================================================= */
+.dabing-pet-root {
+  position: fixed;
+  z-index: 26;
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 0.22s ease, transform 0.2s ease;
+}
+
+.dabing-pet-root.hidden {
+  display: none;
+}
+
+.dabing-pet-root.editing-muted {
+  opacity: 0.26;
+  pointer-events: none;
+}
+
+.dabing-pet-root.dragging {
+  cursor: grabbing;
+  transform: scale(1.04);
+}
+
+.dabing-canvas {
+  display: block;
+  pointer-events: auto;
+  cursor: grab;
+  filter: drop-shadow(0 8px 16px rgba(20, 48, 36, 0.14));
+}
+
+.dabing-pet-root.dragging .dabing-canvas {
+  cursor: grabbing;
+}
+
+.dabing-bubble {
+  position: absolute;
+  bottom: calc(100% - 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 224px;
+  min-width: 112px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(20, 53, 45, 0.12);
+  box-shadow: 0 10px 24px rgba(18, 44, 34, 0.14);
+  color: #14352d;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+  white-space: normal;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.dabing-bubble.hidden {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+}
+
+.dabing-status-pill {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(20, 53, 45, 0.10);
+  color: #1f473b;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.dabing-pet-root.hovered .dabing-status-pill {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.dabing-actions {
+  margin-top: -8px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(20, 53, 45, 0.12);
+  box-shadow: 0 8px 20px rgba(18, 44, 34, 0.13);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.dabing-pet-root.hovered .dabing-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.dabing-act-btn {
+  border: 0;
+  background: transparent;
+  color: #1f473b;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.dabing-act-btn:hover {
+  background: rgba(11, 110, 79, 0.12);
+  color: #0b6e4f;
+}
+
+.dabing-scarf-tray {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(20, 53, 45, 0.12);
+  box-shadow: 0 8px 20px rgba(18, 44, 34, 0.14);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.dabing-scarf-tray.hidden {
+  display: none;
+}
+
+.dabing-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: var(--swatch-color, #5c7c93);
+  box-shadow: 0 0 0 1px rgba(20, 53, 45, 0.18);
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+
+.dabing-swatch:hover {
+  transform: scale(1.18);
+}
+
+.dabing-swatch.active {
+  box-shadow: 0 0 0 2px #0b6e4f;
+  transform: scale(1.15);
+}
