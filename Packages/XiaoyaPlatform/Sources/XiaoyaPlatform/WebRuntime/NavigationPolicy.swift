@@ -1,0 +1,173 @@
+import Foundation
+import WebKit
+import XiaoyaCore
+
+public struct NavigationPolicyConfig: Sendable, Equatable {
+    public let containerKind: ContainerKind
+    public let expectedScheme: String
+    public let expectedHost: String
+    public let allowedHTTPSOrigins: Set<NormalizedOrigin>
+
+    public static func launcherHome() -> NavigationPolicyConfig {
+        NavigationPolicyConfig(
+            containerKind: .launcherHome,
+            expectedScheme: XiaoyaCoreInfo.launcherScheme,
+            expectedHost: XiaoyaCoreInfo.launcherHost,
+            allowedHTTPSOrigins: []
+        )
+    }
+
+    public static func controlledApp(appId: String) -> NavigationPolicyConfig {
+        NavigationPolicyConfig(
+            containerKind: .controlledApp,
+            expectedScheme: XiaoyaCoreInfo.appScheme,
+            expectedHost: appId.lowercased(),
+            allowedHTTPSOrigins: []
+        )
+    }
+
+    public static func thirdPartyWeb(allowedOrigins: Set<NormalizedOrigin>) -> NavigationPolicyConfig {
+        NavigationPolicyConfig(
+            containerKind: .thirdPartyWeb,
+            expectedScheme: "https",
+            expectedHost: "",
+            allowedHTTPSOrigins: allowedOrigins
+        )
+    }
+}
+
+public enum NavigationDecision: Sendable, Equatable {
+    case allow
+    case deny(reason: String)
+}
+
+/// Pure testable navigation rule evaluator.
+public enum NavigationDecisionEvaluator {
+    public static func evaluate(
+        url: URL?,
+        isMainFrame: Bool,
+        policy: NavigationPolicyConfig
+    ) -> NavigationDecision {
+        guard let url, let scheme = url.scheme?.lowercased() else {
+            return .deny(reason: "Missing URL or scheme")
+        }
+
+        // Reject dangerous / external schemes unconditionally.
+        let blockedSchemes: Set<String> = ["file", "javascript", "tel", "mailto", "itms-apps", "data"]
+        if blockedSchemes.contains(scheme) {
+            return .deny(reason: "Blocked scheme: \(scheme)")
+        }
+
+        switch policy.containerKind {
+        case .launcherHome, .controlledApp:
+            guard isMainFrame else {
+                return .deny(reason: "Subframes are disallowed in first-party containers")
+            }
+            guard scheme == policy.expectedScheme else {
+                return .deny(reason: "Unexpected scheme '\(scheme)'")
+            }
+            guard url.host?.lowercased() == policy.expectedHost else {
+                return .deny(reason: "Unexpected host '\(url.host ?? "")'")
+            }
+            return .allow
+
+        case .thirdPartyWeb:
+            guard let origin = NormalizedOrigin(url: url, requireHTTPS: true) else {
+                return .deny(reason: "Non-HTTPS or invalid URL")
+            }
+            guard policy.allowedHTTPSOrigins.contains(origin) else {
+                return .deny(reason: "Origin \(origin) not in allowedOrigins")
+            }
+            return .allow
+        }
+    }
+}
+
+@MainActor
+public final class XiaoyaWebViewDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private let policy: NavigationPolicyConfig
+    private let epoch: UInt64
+    private let onProcessTerminated: @MainActor (ContainerKind, UInt64) -> Void
+    private let onNavigationFailed: @MainActor (ContainerKind, UInt64, String) -> Void
+    private let onThirdPartyFinished: (@MainActor (UInt64) -> Void)?
+
+    public init(
+        policy: NavigationPolicyConfig,
+        epoch: UInt64,
+        onProcessTerminated: @escaping @MainActor (ContainerKind, UInt64) -> Void,
+        onNavigationFailed: @escaping @MainActor (ContainerKind, UInt64, String) -> Void,
+        onThirdPartyFinished: (@MainActor (UInt64) -> Void)? = nil
+    ) {
+        self.policy = policy
+        self.epoch = epoch
+        self.onProcessTerminated = onProcessTerminated
+        self.onNavigationFailed = onNavigationFailed
+        self.onThirdPartyFinished = onThirdPartyFinished
+        super.init()
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        let isMain = navigationAction.targetFrame?.isMainFrame ?? true
+        let decision = NavigationDecisionEvaluator.evaluate(
+            url: navigationAction.request.url,
+            isMainFrame: isMain,
+            policy: policy
+        )
+        switch decision {
+        case .allow:
+            return .allow
+        case .deny:
+            return .cancel
+        }
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if policy.containerKind == .thirdPartyWeb {
+            onThirdPartyFinished?(epoch)
+        }
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        onNavigationFailed(policy.containerKind, epoch, error.localizedDescription)
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        onNavigationFailed(policy.containerKind, epoch, error.localizedDescription)
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onProcessTerminated(policy.containerKind, epoch)
+    }
+
+    // Disallow popups / target=_blank.
+    public func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        nil
+    }
+
+    // Disallow file upload dialogs by default.
+    public func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> [URL]? {
+        nil
+    }
+
+    // Deny camera/microphone capture from Web by default.
+    public func webView(
+        _ webView: WKWebView,
+        decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+        initiatedBy frame: WKFrameInfo,
+        type: WKMediaCaptureType
+    ) async -> WKPermissionDecision {
+        .deny
+    }
+}

@@ -1,0 +1,154 @@
+import Foundation
+import Testing
+@testable import XiaoyaCore
+@testable import XiaoyaPlatform
+
+@Suite("XiaoyaPlatform WebRuntime Integration")
+struct WebRuntimeTests {
+    @Test("SchemeAssetServer serves 200 with CSP, supports 206 Range, and isolates apps & symlinks")
+    func schemeAssetServerSecurityAndRanges() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("xiaoya-scheme-test-\(UUID().uuidString)")
+        let homeDir = base.appendingPathComponent("home", isDirectory: true)
+        let appDir = base.appendingPathComponent("demo-hello", isDirectory: true)
+        let otherAppDir = base.appendingPathComponent("other-app", isDirectory: true)
+        let secretFile = base.appendingPathComponent("secret.html")
+
+        try fm.createDirectory(at: homeDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: appDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: otherAppDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "<h1>Home</h1>".write(to: homeDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "0123456789".write(to: appDir.appendingPathComponent("data.json"), atomically: true, encoding: .utf8)
+        try "<svg></svg>".write(to: appDir.appendingPathComponent("icon.svg"), atomically: true, encoding: .utf8)
+        try "secret".write(to: secretFile, atomically: true, encoding: .utf8)
+        try "other".write(to: otherAppDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: appDir.appendingPathComponent("escape.html"), withDestinationURL: secretFile)
+
+        let tracker = ActiveAppTracker()
+        tracker.setActiveAppId("demo-hello")
+        let resolver = StaticAssetRootResolver(
+            homeRoot: homeDir,
+            appRootsById: ["demo-hello": appDir, "other-app": otherAppDir],
+            activeAppIdProvider: { tracker.currentAppId() }
+        )
+        let server = SchemeAssetServer(resolver: resolver, iconRootsById: ["demo-hello": appDir])
+
+        // 1. Home HTML -> 200 with strict CSP & nosniff
+        let homeResp = server.serve(url: URL(string: "xiaoya-launcher://home/index.html")!)
+        #expect(homeResp.statusCode == 200)
+        #expect(homeResp.headers["X-Content-Type-Options"] == "nosniff")
+        #expect(homeResp.headers["Cache-Control"] == "no-store")
+        #expect(homeResp.headers["Content-Security-Policy"]?.contains("connect-src 'none'") == true)
+
+        // 2. Range request -> 206 Partial Content
+        let rangeResp = server.serve(
+            url: URL(string: "xiaoya-app://demo-hello/data.json")!,
+            rangeHeader: "bytes=2-5"
+        )
+        #expect(rangeResp.statusCode == 206)
+        #expect(rangeResp.headers["Content-Range"] == "bytes 2-5/10")
+        #expect(String(data: rangeResp.body, encoding: .utf8) == "2345")
+
+        // 3. Unsatisfiable range -> 416
+        let badRange = server.serve(
+            url: URL(string: "xiaoya-app://demo-hello/data.json")!,
+            rangeHeader: "bytes=99-120"
+        )
+        #expect(badRange.statusCode == 416)
+
+        // 4. Cross-app access denied (403)
+        let crossApp = server.serve(url: URL(string: "xiaoya-app://other-app/index.html")!)
+        #expect(crossApp.statusCode == 403)
+
+        // 5. Symlink escape denied (403)
+        let symlinkResp = server.serve(url: URL(string: "xiaoya-app://demo-hello/escape.html")!)
+        #expect(symlinkResp.statusCode == 403)
+
+        // 6. POST rejected (405)
+        let postResp = server.serve(url: URL(string: "xiaoya-launcher://home/index.html")!, method: "POST")
+        #expect(postResp.statusCode == 405)
+
+        // 7. Home read-only icon mount works even when no app is active
+        tracker.setActiveAppId(nil)
+        let iconResp = server.serve(url: URL(string: "xiaoya-launcher://home/__icons/demo-hello/icon.svg")!)
+        #expect(iconResp.statusCode == 200)
+        #expect(iconResp.headers["Content-Type"] == "image/svg+xml")
+    }
+
+    @Test("NavigationDecisionEvaluator enforces container origins and blocks dangerous schemes")
+    func navigationDecisions() {
+        let homePolicy = NavigationPolicyConfig.launcherHome()
+        #expect(NavigationDecisionEvaluator.evaluate(
+            url: URL(string: "xiaoya-launcher://home/index.html"),
+            isMainFrame: true,
+            policy: homePolicy
+        ) == .allow)
+
+        // Subframe blocked in first-party containers
+        if case .deny = NavigationDecisionEvaluator.evaluate(
+            url: URL(string: "xiaoya-launcher://home/index.html"),
+            isMainFrame: false,
+            policy: homePolicy
+        ) {
+            // expected
+        } else {
+            Issue.record("Subframes must be denied in launcherHome")
+        }
+
+        // Dangerous schemes blocked
+        for blocked in ["file:///etc/passwd", "javascript:alert(1)", "mailto:a@b.com", "https://example.com"] {
+            if case .deny = NavigationDecisionEvaluator.evaluate(
+                url: URL(string: blocked),
+                isMainFrame: true,
+                policy: homePolicy
+            ) {
+                // expected
+            } else {
+                Issue.record("Expected \(blocked) to be denied")
+            }
+        }
+
+        // Third-party HTTPS allowlist
+        let origin = NormalizedOrigin(originString: "https://learn.example.com")!
+        let tpPolicy = NavigationPolicyConfig.thirdPartyWeb(allowedOrigins: [origin])
+        #expect(NavigationDecisionEvaluator.evaluate(
+            url: URL(string: "https://learn.example.com/page"),
+            isMainFrame: true,
+            policy: tpPolicy
+        ) == .allow)
+        if case .deny = NavigationDecisionEvaluator.evaluate(
+            url: URL(string: "https://evil.example.com/page"),
+            isMainFrame: true,
+            policy: tpPolicy
+        ) {
+            // expected
+        } else {
+            Issue.record("Unlisted third-party origin must be denied")
+        }
+    }
+
+    @Test("BundledRegistryLoader loads real BundledWeb demo-hello manifest and policy")
+    func bundledDemoAppLoadsEndToEnd() throws {
+        // Locate repo root from this test file path.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // XiaoyaPlatformTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // XiaoyaPlatform
+            .deletingLastPathComponent() // Packages
+            .deletingLastPathComponent() // dev-xiaoya
+
+        let layout = BundledAssetsLayout(
+            launcherRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Launcher", isDirectory: true),
+            appsRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Apps", isDirectory: true),
+            defaultPolicyURL: repoRoot.appendingPathComponent("App/Resources/DefaultPolicy.json")
+        )
+        let loaded = try BundledRegistryLoader.load(layout: layout)
+        #expect(loaded.registry.diagnostics.isEmpty)
+        let demo = loaded.registry.app(id: "demo-hello")
+        #expect(demo != nil)
+        #expect(demo?.entryURL.absoluteString == "xiaoya-app://demo-hello/index.html")
+        #expect(demo?.effectiveCapabilities == [.learningContextRead, .learningProgressWrite, .learningTaskComplete])
+    }
+}

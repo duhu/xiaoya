@@ -1,0 +1,177 @@
+import AppKit
+import XiaoyaCore
+
+/// Native AppKit modal sheet for parent PIN authentication (M0 dev PIN `2468`; replaced by
+/// AdminPolicyStore + PBKDF2 verifier in M1).
+@MainActor
+final class ParentPinSheetController: NSViewController {
+    static let devPlaceholderPin = "2468"
+
+    private let onSubmit: (Bool) -> Void
+    private let onCancel: () -> Void
+    private let pinField = NSSecureTextField()
+    private let errorLabel = NSTextField(labelWithString: "")
+
+    init(onSubmit: @escaping (Bool) -> Void, onCancel: @escaping () -> Void) {
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 190))
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = NSTextField(labelWithString: "家长验证（原生面板）")
+        title.font = .systemFont(ofSize: 17, weight: .bold)
+
+        let hint = NSTextField(labelWithString: "请输入家长 PIN（M0 调试默认：2468）")
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = .secondaryLabelColor
+
+        pinField.placeholderString = "输入 PIN"
+        pinField.translatesAutoresizingMaskIntoConstraints = false
+        pinField.widthAnchor.constraint(equalToConstant: 320).isActive = true
+
+        errorLabel.font = .systemFont(ofSize: 12)
+        errorLabel.textColor = .systemRed
+
+        let buttons = NSStackView()
+        buttons.orientation = .horizontal
+        buttons.spacing = 10
+
+        let cancelBtn = NSButton(title: "取消", target: self, action: #selector(handleCancel))
+        cancelBtn.keyEquivalent = "\u{1b}"
+        let okBtn = NSButton(title: "解锁", target: self, action: #selector(handleUnlock))
+        okBtn.keyEquivalent = "\r"
+
+        buttons.addArrangedSubview(cancelBtn)
+        buttons.addArrangedSubview(okBtn)
+
+        stack.addArrangedSubview(title)
+        stack.addArrangedSubview(hint)
+        stack.addArrangedSubview(pinField)
+        stack.addArrangedSubview(errorLabel)
+        stack.addArrangedSubview(buttons)
+
+        root.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 22)
+        ])
+        self.view = root
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(pinField)
+    }
+
+    @objc private func handleUnlock() {
+        let entered = pinField.stringValue
+        pinField.stringValue = ""
+        if entered == Self.devPlaceholderPin {
+            onSubmit(true)
+        } else {
+            errorLabel.stringValue = "PIN 不正确，请重试。"
+        }
+    }
+
+    @objc private func handleCancel() {
+        pinField.stringValue = ""
+        onCancel()
+    }
+}
+
+@MainActor
+final class ParentConsoleSheetController: NSViewController {
+    private let grant: ParentAuthGrant
+    private let summaryText: String
+    private let onToggleOffline: () -> Void
+    private let onSimulateFailure: () -> Void
+    private let onResumeLearning: () -> Void
+    private let onExitToDesktop: () -> Void
+
+    init(
+        grant: ParentAuthGrant,
+        summaryText: String,
+        onToggleOffline: @escaping () -> Void,
+        onSimulateFailure: @escaping () -> Void,
+        onResumeLearning: @escaping () -> Void,
+        onExitToDesktop: @escaping () -> Void
+    ) {
+        self.grant = grant
+        self.summaryText = summaryText
+        self.onToggleOffline = onToggleOffline
+        self.onSimulateFailure = onSimulateFailure
+        self.onResumeLearning = onResumeLearning
+        self.onExitToDesktop = onExitToDesktop
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = NSTextField(labelWithString: "家长管理面板（授权有效至 \(grant.expiresAt.formatted(date: .omitted, time: .shortened))）")
+        title.font = .systemFont(ofSize: 16, weight: .bold)
+
+        let info = NSTextField(wrappingLabelWithString: summaryText)
+        info.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        info.textColor = .secondaryLabelColor
+
+        let devRow = NSStackView()
+        devRow.orientation = .horizontal
+        devRow.spacing = 10
+        devRow.addArrangedSubview(NSButton(title: "切换模拟在线/离线", target: self, action: #selector(handleToggleOffline)))
+        devRow.addArrangedSubview(NSButton(title: "模拟故障恢复页", target: self, action: #selector(handleSimulateFailure)))
+
+        let actionRow = NSStackView()
+        actionRow.orientation = .horizontal
+        actionRow.spacing = 10
+        let resumeBtn = NSButton(title: "返回学习模式", target: self, action: #selector(handleResume))
+        resumeBtn.keyEquivalent = "\r"
+        let exitBtn = NSButton(title: "退出学习模式（关闭 App）", target: self, action: #selector(handleExit))
+        actionRow.addArrangedSubview(resumeBtn)
+        actionRow.addArrangedSubview(exitBtn)
+
+        stack.addArrangedSubview(title)
+        stack.addArrangedSubview(info)
+        stack.addArrangedSubview(devRow)
+        stack.addArrangedSubview(actionRow)
+
+        root.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 22)
+        ])
+        self.view = root
+    }
+
+    @objc private func handleToggleOffline() { onToggleOffline() }
+    @objc private func handleSimulateFailure() { onSimulateFailure() }
+    @objc private func handleResume() { onResumeLearning() }
+    @objc private func handleExit() { onExitToDesktop() }
+}

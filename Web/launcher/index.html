@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>小芽学习桌面</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 23V12" />
+            <path d="M14 14C14 8.5 9.8 5.5 5 6c.4 4.8 3.6 8 9 8Z" />
+            <path d="M14 12C14 7.5 17.8 4.8 23 5c-.4 4.6-3.4 7.4-9 7Z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">小芽学习桌面</h1>
+          <p class="brand-sub" id="date-label">正在准备今天的学习计划…</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="clock" id="clock-label">--:--</div>
+        <div class="status-pill" id="sync-pill">连接检测中</div>
+        <button class="btn-ghost" id="btn-refresh" type="button">刷新</button>
+        <button class="btn-parent" id="btn-parent" type="button">家长入口</button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="panel tasks-panel">
+        <div class="panel-head">
+          <h2>今日学习任务</h2>
+          <span class="hint" id="task-count">0 项</span>
+        </div>
+        <div class="task-list" id="task-list"></div>
+      </section>
+
+      <section class="panel apps-panel">
+        <div class="panel-head">
+          <h2>学习工具箱</h2>
+          <span class="hint" id="app-count">0 个可用</span>
+        </div>
+        <div class="app-grid" id="app-grid"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span id="toast-label">本地学习桌面就绪（scheme: xiaoya-launcher://home）</span>
+    </footer>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

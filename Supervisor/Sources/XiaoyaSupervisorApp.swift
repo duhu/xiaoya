@@ -2,7 +2,7 @@ import Foundation
 import XiaoyaCore
 
 @main
-struct XiaoyaSupervisorBootstrap {
+enum XiaoyaSupervisorMain {
     static func main() {
         print("XiaoyaSupervisor M0 bootstrap - contract version \(XiaoyaCoreInfo.contractVersion)")
     }

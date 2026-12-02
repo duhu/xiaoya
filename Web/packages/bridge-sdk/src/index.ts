@@ -1,0 +1,80 @@
+import type {
+  BridgeMethod,
+  BridgeMethodMap,
+  BridgeReply,
+  BridgeRequest,
+  HostLifecycleEvent,
+} from "../../../Contracts/bridge.v1";
+
+declare global {
+  interface Window {
+    webkit?: {
+      messageHandlers?: {
+        xiaoyaBridge?: {
+          postMessage(body: unknown): Promise<BridgeReply>;
+        };
+      };
+    };
+    __xiaoyaHostDispatch?: (event: HostLifecycleEvent) => void;
+  }
+}
+
+export class XiaoyaBridgeError extends Error {
+  readonly code: string;
+  constructor(code: string, message?: string) {
+    super(message || code);
+    this.name = "XiaoyaBridgeError";
+    this.code = code;
+  }
+}
+
+function makeRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+export async function callBridge<M extends BridgeMethod>(
+  method: M,
+  params: BridgeMethodMap[M]["params"]
+): Promise<BridgeMethodMap[M]["result"]> {
+  const handler = window.webkit?.messageHandlers?.xiaoyaBridge;
+  if (!handler) {
+    throw new XiaoyaBridgeError("UNAVAILABLE", "xiaoyaBridge is not mounted");
+  }
+  const req: BridgeRequest<M> = {
+    v: 1,
+    requestId: makeRequestId(),
+    method,
+    params,
+  };
+  const reply = await handler.postMessage(req);
+  if (!reply || !reply.ok) {
+    const err = reply && !reply.ok ? reply.error : { code: "INTERNAL_ERROR" };
+    throw new XiaoyaBridgeError(err.code, err.message);
+  }
+  return reply.result as BridgeMethodMap[M]["result"];
+}
+
+const listeners = new Set<(event: HostLifecycleEvent) => void>();
+
+export function onHostLifecycleEvent(
+  listener: (event: HostLifecycleEvent) => void
+): () => void {
+  listeners.add(listener);
+  if (!window.__xiaoyaHostDispatch) {
+    window.__xiaoyaHostDispatch = (event) => {
+      for (const fn of listeners) {
+        try {
+          fn(event);
+        } catch {
+          // Keep dispatch resilient across listeners.
+        }
+      }
+    };
+  }
+  return () => {
+    listeners.delete(listener);
+  };
+}

@@ -25,6 +25,9 @@ targets:
       - path: App/Sources
       - path: App/Resources/DefaultPolicy.json
         buildPhase: resources
+      - path: App/Resources/BundledWeb
+        type: folder
+        buildPhase: resources
     info:
       path: App/Resources/Info.plist
     settings:
@@ -35,6 +38,8 @@ targets:
     dependencies:
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore
+      - package: XiaoyaLauncherWorkspace
+        product: XiaoyaPlatform
       - target: XiaoyaSupervisor
         embed: false
 

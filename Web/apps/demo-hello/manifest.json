@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-hello",
+  "name": "热身练习演示",
+  "version": "1.0.0",
+  "type": "web",
+  "category": "training",
+  "icon": "icon.svg",
+  "entry": {
+    "kind": "bundled",
+    "path": "index.html"
+  },
+  "capabilities": [
+    "learning.context.read",
+    "learning.progress.write",
+    "learning.task.complete"
+  ],
+  "offline": "bundled"
+}

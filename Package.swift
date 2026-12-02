@@ -10,6 +10,10 @@ let package = Package(
         .library(
             name: "XiaoyaCore",
             targets: ["XiaoyaCore"]
+        ),
+        .library(
+            name: "XiaoyaPlatform",
+            targets: ["XiaoyaPlatform"]
         )
     ],
     targets: [
@@ -20,10 +24,26 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        .target(
+            name: "XiaoyaPlatform",
+            dependencies: ["XiaoyaCore"],
+            path: "Packages/XiaoyaPlatform/Sources/XiaoyaPlatform",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .testTarget(
             name: "XiaoyaCoreTests",
             dependencies: ["XiaoyaCore"],
             path: "Packages/XiaoyaCore/Tests/XiaoyaCoreTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .testTarget(
+            name: "XiaoyaPlatformTests",
+            dependencies: ["XiaoyaCore", "XiaoyaPlatform"],
+            path: "Packages/XiaoyaPlatform/Tests/XiaoyaPlatformTests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
