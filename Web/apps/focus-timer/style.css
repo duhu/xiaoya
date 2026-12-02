@@ -760,21 +760,78 @@ button {
    ========================================================================= */
 @media (max-width: 680px), (max-height: 500px) {
   .app-shell {
-    padding: 10px 12px 12px;
-    gap: 8px;
-    background: rgba(255, 254, 250, 0.88);
+    padding: 8px 10px 10px;
+    gap: 6px;
+    background: rgba(255, 254, 250, 0.92);
+  }
+
+  .top-strip {
+    min-height: 24px;
+  }
+
+  .brand-chip {
+    font-size: 12.5px;
+  }
+
+  .conn-pill {
+    padding: 3px 9px;
+    font-size: 11px;
   }
 
   .card {
-    padding: 12px 14px;
-    border-radius: 16px;
+    padding: 10px 12px;
+    border-radius: 15px;
     box-shadow: none;
+  }
+
+  .setup-card {
+    gap: 7px;
+  }
+
+  .setup-card .section-kicker {
+    display: none;
+  }
+
+  .field-row {
+    gap: 4px;
+  }
+
+  .field-label {
+    font-size: 11px;
+  }
+
+  .goal-input {
+    padding: 6px 10px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
+
+  .quick-goals,
+  .dur-row {
+    gap: 5px;
+  }
+
+  .chip-btn,
+  .dur-chip {
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+
+  .dur-custom {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+
+  .btn-start {
+    padding: 8px 14px;
+    font-size: 13.5px;
+    border-radius: 11px;
   }
 
   .setup-grid,
   .active-layout {
     grid-template-columns: 1fr;
-    gap: 10px;
+    gap: 8px;
   }
 
   .setup-aside,
@@ -782,13 +839,30 @@ button {
     display: none;
   }
 
+  .ring-col {
+    gap: 6px;
+  }
+
+  .active-goal-name {
+    font-size: 14px;
+  }
+
   .ring-stage {
-    width: 182px;
-    height: 182px;
+    width: 148px;
+    height: 148px;
   }
 
   .ring-clock {
-    font-size: 36px;
+    font-size: 30px;
+  }
+
+  .ring-sub {
+    font-size: 10.5px;
+  }
+
+  .state-badge {
+    font-size: 10.5px;
+    padding: 2px 8px;
   }
 
   .controls-bar {
@@ -796,16 +870,50 @@ button {
   }
 
   .state-btn,
-  .btn-finish {
-    padding: 5px 10px;
-    font-size: 12px;
+  .btn-finish,
+  .btn-ghost {
+    padding: 4px 9px;
+    font-size: 11.5px;
   }
 
   .rev-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .metric-box {
+    padding: 8px 10px;
+  }
+
+  .metric-v {
+    font-size: 15px;
   }
 
   .review-title {
-    font-size: 17px;
+    font-size: 16px;
+  }
+
+  .review-sub {
+    font-size: 12px;
+  }
+}
+
+@media (min-width: 580px) and (max-height: 500px) {
+  .active-layout {
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 12px;
+  }
+
+  .stats-col {
+    display: block;
+  }
+
+  .stats-card {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+
+  .stat-big {
+    font-size: 24px;
   }
 }

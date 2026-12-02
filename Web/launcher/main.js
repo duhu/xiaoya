@@ -1063,7 +1063,25 @@ function renderDock() {
    =========================================================================== */
 function buildGalleryItems() {
   const firstAppId = state.apps[0]?.id;
-  const items = [
+  const items = [];
+
+  // Put interactive live desktop apps at the very front so users never confuse them with read-only summary cards!
+  const sortedApps = [...state.apps].sort((a, b) => (a.id === "focus-timer" ? -1 : b.id === "focus-timer" ? 1 : 0));
+  for (const app of sortedApps) {
+    if (app.supportsDesktopWidget) {
+      items.push({
+        label: `${app.name} · 实时运行`,
+        type: "live-app",
+        colSpan: 5,
+        rowSpan: 4,
+        previewBig: "⚡ 桌面直接运行",
+        previewSub: "完整交互 · 可一键全屏展开",
+        settings: { appId: app.id, surface: "glass" },
+      });
+    }
+  }
+
+  items.push(
     {
       label: "透明大时钟",
       type: "clock",
@@ -1099,31 +1117,20 @@ function buildGalleryItems() {
       previewBig: `${state.apps.length} 应用`,
       previewSub: "全部已启用工具网格",
       settings: { mode: "all", surface: "glass" },
-    },
-  ];
+    }
+  );
 
-  for (const app of state.apps) {
+  for (const app of sortedApps) {
     const sum = state.appSummaries[app.id];
     items.push({
-      label: `${app.name}摘要`,
+      label: `${app.name} · 精简摘要卡`,
       type: "app-summary",
       colSpan: 4,
       rowSpan: 2,
       previewBig: sum?.badge || app.name.slice(0, 4),
-      previewSub: sum?.subtitle || "点击直达 · 实时摘要",
+      previewSub: sum?.subtitle || "只读状态卡 · 点击打开全屏",
       settings: { appId: app.id, surface: "glass" },
     });
-    if (app.supportsDesktopWidget) {
-      items.push({
-        label: `${app.name} · 实时窗口`,
-        type: "live-app",
-        colSpan: 5,
-        rowSpan: 4,
-        previewBig: "⚡ 实时交互",
-        previewSub: "桌面直接运行 · 支持全屏展开",
-        settings: { appId: app.id, surface: "glass" },
-      });
-    }
   }
 
   if (firstAppId) {
@@ -1266,6 +1273,43 @@ function updateWidgetSetting(widgetId, patch, immediateSave = false) {
   }
 }
 
+function switchAppWidgetMode(widgetId, targetType) {
+  const targetLayout = state.isEditing ? state.draftLayout : state.savedLayout;
+  if (!targetLayout) return;
+  const widget = targetLayout.widgets.find((w) => w.id === widgetId);
+  if (!widget || widget.type === targetType) return;
+  if (targetType === "live-app") {
+    const liveCount = targetLayout.widgets.filter((w) => w.type === "live-app").length;
+    if (liveCount >= 3) {
+      showToast("桌面最多同时运行 3 个实时交互应用");
+      return;
+    }
+  }
+  const targetEntry = state.catalogByType.get(targetType);
+  if (targetEntry) {
+    widget.colSpan = Math.min(targetEntry.maxColSpan, Math.max(targetEntry.minColSpan, widget.colSpan));
+    widget.rowSpan = Math.min(targetEntry.maxRowSpan, Math.max(targetEntry.minRowSpan, widget.rowSpan));
+    widget.col = Math.min(widget.col, Math.max(0, GRID_COLUMNS - widget.colSpan));
+  }
+  widget.type = targetType;
+  closePopovers();
+  rebuildGridFromLayout();
+  if (state.isEditing) {
+    syncDraftCoordsFromGrid();
+    renderGallery();
+    showToast(targetType === "live-app" ? "已切换为桌面实时运行窗口（点击「完成」保存）" : "已切换为精简摘要卡（点击「完成」保存）");
+  } else {
+    callBridge("launcher.saveDesktop", { layout: state.savedLayout })
+      .then((res) => {
+        if (res?.layout) state.savedLayout = res.layout;
+        showToast(targetType === "live-app" ? "已切换为桌面实时运行窗口" : "已切换为精简摘要卡");
+      })
+      .catch((err) => {
+        showToast(`切换展示形态失败：${err.code ?? "ERR"} (${err.message})`);
+      });
+  }
+}
+
 function openInspectorForWidget(widgetId, anchorRect) {
   closePopovers();
   const layout = activeLayout();
@@ -1286,6 +1330,32 @@ function openInspectorForWidget(widgetId, anchorRect) {
   closeBtn.addEventListener("click", closePopovers);
   head.append(title, closeBtn);
   inspectorPopoverEl.appendChild(head);
+
+  // 0. Quick mode switch between live-app and app-summary for apps supporting desktop widgets
+  if (widget.type === "app-summary" || widget.type === "live-app") {
+    const boundApp = widget.settings?.appId ? state.appsById.get(widget.settings.appId) : null;
+    if (boundApp?.supportsDesktopWidget) {
+      const modeBlock = document.createElement("div");
+      const modeLabel = document.createElement("div");
+      modeLabel.className = "pop-label";
+      modeLabel.textContent = "桌面展示形态";
+      const modeSeg = document.createElement("div");
+      modeSeg.className = "segmented";
+      for (const [val, text] of [
+        ["live-app", "⚡ 实时运行"],
+        ["app-summary", "精简摘要卡"],
+      ]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `seg-btn${widget.type === val ? " active" : ""}`;
+        b.textContent = text;
+        b.addEventListener("click", () => switchAppWidgetMode(widgetId, val));
+        modeSeg.appendChild(b);
+      }
+      modeBlock.append(modeLabel, modeSeg);
+      inspectorPopoverEl.appendChild(modeBlock);
+    }
+  }
 
   // 1. Surface material selector (Glass / Paper / Clear)
   const surfBlock = document.createElement("div");
