@@ -8,6 +8,7 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
     public let expectedHost: String
     public let allowedHTTPSOrigins: Set<NormalizedOrigin>
     public let allowPathPrefixes: [String]?
+    public let allowedMediaCaptureCapabilities: Set<Capability>
 
     public static func launcherHome() -> NavigationPolicyConfig {
         NavigationPolicyConfig(
@@ -15,17 +16,22 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
             expectedScheme: XiaoyaCoreInfo.launcherScheme,
             expectedHost: XiaoyaCoreInfo.launcherHost,
             allowedHTTPSOrigins: [],
-            allowPathPrefixes: nil
+            allowPathPrefixes: nil,
+            allowedMediaCaptureCapabilities: []
         )
     }
 
-    public static func controlledApp(appId: String) -> NavigationPolicyConfig {
+    public static func controlledApp(
+        appId: String,
+        allowedMediaCaptureCapabilities: Set<Capability> = []
+    ) -> NavigationPolicyConfig {
         NavigationPolicyConfig(
             containerKind: .controlledApp,
             expectedScheme: XiaoyaCoreInfo.appScheme,
             expectedHost: appId.lowercased(),
             allowedHTTPSOrigins: [],
-            allowPathPrefixes: nil
+            allowPathPrefixes: nil,
+            allowedMediaCaptureCapabilities: allowedMediaCaptureCapabilities
         )
     }
 
@@ -38,7 +44,8 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
             expectedScheme: "https",
             expectedHost: "",
             allowedHTTPSOrigins: allowedOrigins,
-            allowPathPrefixes: allowPathPrefixes
+            allowPathPrefixes: allowPathPrefixes,
+            allowedMediaCaptureCapabilities: []
         )
     }
 }
@@ -96,6 +103,32 @@ public enum NavigationDecisionEvaluator {
             }
             return .allow
         }
+    }
+
+    public static func evaluateMediaCapture(
+        originScheme: String,
+        originHost: String,
+        requestsCamera: Bool,
+        requestsMicrophone: Bool,
+        policy: NavigationPolicyConfig
+    ) -> Bool {
+        guard policy.containerKind == .controlledApp else {
+            return false
+        }
+        guard originScheme.lowercased() == policy.expectedScheme,
+              originHost.lowercased() == policy.expectedHost else {
+            return false
+        }
+        guard requestsCamera || requestsMicrophone else {
+            return false
+        }
+        if requestsCamera && !policy.allowedMediaCaptureCapabilities.contains(.mediaCameraCapture) {
+            return false
+        }
+        if requestsMicrophone && !policy.allowedMediaCaptureCapabilities.contains(.mediaMicCapture) {
+            return false
+        }
+        return true
     }
 
     public static func isIgnorableCancellationError(_ error: any Error) -> Bool {
@@ -205,13 +238,36 @@ public final class XiaoyaWebViewDelegate: NSObject, WKNavigationDelegate, WKUIDe
         nil
     }
 
-    // Deny camera/microphone capture from Web by default.
+    // Gate camera/microphone capture from Web strictly by controlledApp effectiveCapabilities.
     public func webView(
         _ webView: WKWebView,
         decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
         initiatedBy frame: WKFrameInfo,
         type: WKMediaCaptureType
     ) async -> WKPermissionDecision {
-        .deny
+        let requestsCamera: Bool
+        let requestsMicrophone: Bool
+        switch type {
+        case .camera:
+            requestsCamera = true
+            requestsMicrophone = false
+        case .microphone:
+            requestsCamera = false
+            requestsMicrophone = true
+        case .cameraAndMicrophone:
+            requestsCamera = true
+            requestsMicrophone = true
+        @unknown default:
+            return .deny
+        }
+
+        let allowed = NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: origin.protocol,
+            originHost: origin.host,
+            requestsCamera: requestsCamera,
+            requestsMicrophone: requestsMicrophone,
+            policy: policy
+        )
+        return allowed ? .grant : .deny
     }
 }

@@ -167,7 +167,13 @@ struct WebRuntimeTests {
         #expect(focus != nil)
         #expect(focus?.entryURL.absoluteString == "xiaoya-app://focus-timer/index.html")
         #expect(focus?.supportsDesktopWidget == true)
-        #expect(focus?.effectiveCapabilities == [.appStorageRW, .appSummaryPublish, .mediaAudioOutput])
+        #expect(focus?.effectiveCapabilities == [
+            .appStorageRW,
+            .appSummaryPublish,
+            .mediaAudioOutput,
+            .mediaMicCapture,
+            .mediaCameraCapture
+        ])
         #expect(focus?.effectiveConnectOrigins == [
             "http://127.0.0.1:8090",
             "http://bam.home:8090",
@@ -189,6 +195,78 @@ struct WebRuntimeTests {
         #expect(!registry.finishAndCheckActive(id, expectedToken: original))
         #expect(registry.finishAndCheckActive(id, expectedToken: replacement))
         #expect(registry.activeCount == 0)
+    }
+
+    @Test("Media capture permissions are strictly gated by controlledApp origin and policy capabilities")
+    func mediaCapturePermissionGate() {
+        let grantedPolicy = NavigationPolicyConfig.controlledApp(
+            appId: "focus-timer",
+            allowedMediaCaptureCapabilities: [.mediaMicCapture, .mediaCameraCapture]
+        )
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "xiaoya-app",
+            originHost: "focus-timer",
+            requestsCamera: true,
+            requestsMicrophone: false,
+            policy: grantedPolicy
+        ) == true)
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "xiaoya-app",
+            originHost: "focus-timer",
+            requestsCamera: true,
+            requestsMicrophone: true,
+            policy: grantedPolicy
+        ) == true)
+
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "xiaoya-app",
+            originHost: "demo-hello",
+            requestsCamera: true,
+            requestsMicrophone: false,
+            policy: grantedPolicy
+        ) == false)
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "https",
+            originHost: "focus-timer",
+            requestsCamera: false,
+            requestsMicrophone: true,
+            policy: grantedPolicy
+        ) == false)
+
+        let micOnly = NavigationPolicyConfig.controlledApp(
+            appId: "focus-timer",
+            allowedMediaCaptureCapabilities: [.mediaMicCapture]
+        )
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "xiaoya-app",
+            originHost: "focus-timer",
+            requestsCamera: false,
+            requestsMicrophone: true,
+            policy: micOnly
+        ) == true)
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "xiaoya-app",
+            originHost: "focus-timer",
+            requestsCamera: true,
+            requestsMicrophone: false,
+            policy: micOnly
+        ) == false)
+
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "xiaoya-launcher",
+            originHost: "home",
+            requestsCamera: false,
+            requestsMicrophone: true,
+            policy: .launcherHome()
+        ) == false)
+        let origin = NormalizedOrigin(url: URL(string: "https://example.edu")!, requireHTTPS: true)!
+        #expect(NavigationDecisionEvaluator.evaluateMediaCapture(
+            originScheme: "https",
+            originHost: "example.edu",
+            requestsCamera: true,
+            requestsMicrophone: true,
+            policy: .thirdPartyWeb(allowedOrigins: [origin])
+        ) == false)
     }
 
     @Test("Bundled app discovery diagnoses bad manifests and missing resources")

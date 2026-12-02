@@ -26,6 +26,8 @@ export type Capability =
   | "app.storage.rw"
   | "app.summary.publish"
   | "media.audio.output"
+  | "media.mic.capture"
+  | "media.camera.capture"
   | "native.camera.vision"
   | "native.speech.input";
 

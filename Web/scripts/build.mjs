@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { build } from "vite";
@@ -18,11 +19,12 @@ function assetPath(root, name) {
 }
 
 async function buildPage(root, entry, outDir) {
+  const publicPath = join(root, "public");
   await build({
     root,
     base: "./",
     configFile: false,
-    publicDir: false,
+    publicDir: existsSync(publicPath) ? publicPath : false,
     build: {
       target: "safari18",
       outDir,

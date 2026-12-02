@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "focus-timer",
-  "name": "专注计时",
+  "name": "小米成长",
   "version": "1.0.0",
   "type": "web",
   "category": "core",
@@ -13,7 +13,9 @@
   "capabilities": [
     "app.storage.rw",
     "app.summary.publish",
-    "media.audio.output"
+    "media.audio.output",
+    "media.mic.capture",
+    "media.camera.capture"
   ],
   "offline": "bundled",
   "desktopWidget": {

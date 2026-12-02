@@ -501,12 +501,15 @@ final class HostWindowController: NSWindowController {
                 appContainerEpoch = session.epoch
                 activeAppTracker.setActiveAppId(session.appId)
                 setAllEmbeddedContainersVisible(false)
+                let registered = registry.app(id: session.appId)
                 let policy: NavigationPolicyConfig = {
                     switch session.containerKind {
                     case .controlledApp:
-                        return .controlledApp(appId: session.appId)
+                        return .controlledApp(
+                            appId: session.appId,
+                            allowedMediaCaptureCapabilities: registered?.effectiveCapabilities ?? []
+                        )
                     case .thirdPartyWeb:
-                        let registered = registry.app(id: session.appId)
                         return .thirdPartyWeb(
                             allowedOrigins: registered?.allowedOrigins ?? [],
                             allowPathPrefixes: registered?.allowPathPrefixes
@@ -562,8 +565,12 @@ final class HostWindowController: NSWindowController {
                 embeddedAppIds[widgetId] = session.appId
                 activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
 
+                let embeddedCaps = registry.app(id: session.appId)?.effectiveCapabilities ?? []
                 let container = WebContainerFactory.makeContainer(
-                    policy: .controlledApp(appId: session.appId),
+                    policy: .controlledApp(
+                        appId: session.appId,
+                        allowedMediaCaptureCapabilities: embeddedCaps
+                    ),
                     epoch: session.epoch,
                     schemeHandler: schemeHandler,
                     router: router,

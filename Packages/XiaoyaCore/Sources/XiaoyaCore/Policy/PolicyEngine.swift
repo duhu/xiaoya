@@ -7,6 +7,8 @@ public enum Capability: String, Sendable, Codable, Hashable, CaseIterable {
     case appStorageRW = "app.storage.rw"
     case appSummaryPublish = "app.summary.publish"
     case mediaAudioOutput = "media.audio.output"
+    case mediaMicCapture = "media.mic.capture"
+    case mediaCameraCapture = "media.camera.capture"
     case nativeCameraVision = "native.camera.vision"
     case nativeSpeechInput = "native.speech.input"
 }
@@ -112,7 +114,9 @@ public struct PolicyEngine: Sendable {
         .learningTaskComplete,
         .appStorageRW,
         .appSummaryPublish,
-        .mediaAudioOutput
+        .mediaAudioOutput,
+        .mediaMicCapture,
+        .mediaCameraCapture
     ]
 
     public static let defaultM0HostCapabilities: Set<Capability> = defaultHostCapabilities
