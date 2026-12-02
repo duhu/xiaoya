@@ -119,6 +119,7 @@ public struct RegisteredApp: Sendable, Equatable {
     public let entryURL: URL
     public let iconRelativePath: String
     public let allowedOrigins: Set<NormalizedOrigin>
+    public let allowPathPrefixes: [String]?
     public let effectiveCapabilities: Set<Capability>
 }
 
@@ -273,11 +274,12 @@ public struct AppRegistry: Sendable {
                 entryURL: url,
                 iconRelativePath: cleanIcon,
                 allowedOrigins: [],
+                allowPathPrefixes: nil,
                 effectiveCapabilities: effective
             )
             return true
 
-        case (.web, let .https(url, rawOrigins, _)):
+        case (.web, let .https(url, rawOrigins, rawPathPrefixes)):
             guard let entryOrigin = NormalizedOrigin(url: url, requireHTTPS: true) else {
                 diagnostics.append(.init(
                     appId: manifest.id,
@@ -307,6 +309,35 @@ public struct AppRegistry: Sendable {
                 return false
             }
 
+            if let rawPathPrefixes {
+                guard !rawPathPrefixes.isEmpty else {
+                    diagnostics.append(.init(
+                        appId: manifest.id,
+                        code: "INVALID_PATH_PREFIX",
+                        message: "allowPathPrefixes must not be empty when specified"
+                    ))
+                    return false
+                }
+                for prefix in rawPathPrefixes {
+                    guard prefix.hasPrefix("/"), PathSanitizer.normalizedURLPathSegments(prefix) != nil else {
+                        diagnostics.append(.init(
+                            appId: manifest.id,
+                            code: "INVALID_PATH_PREFIX",
+                            message: "Invalid path prefix '\(prefix)'"
+                        ))
+                        return false
+                    }
+                }
+                guard PathSanitizer.urlPath(url.path, matchesAllowedPrefixes: rawPathPrefixes) else {
+                    diagnostics.append(.init(
+                        appId: manifest.id,
+                        code: "ENTRY_PATH_NOT_ALLOWED",
+                        message: "Entry URL path '\(url.path)' does not match allowPathPrefixes"
+                    ))
+                    return false
+                }
+            }
+
             // Third-party HTTPS sites never receive JS Bridge capabilities.
             appsById[manifest.id] = RegisteredApp(
                 manifest: manifest,
@@ -315,6 +346,7 @@ public struct AppRegistry: Sendable {
                 entryURL: url,
                 iconRelativePath: cleanIcon,
                 allowedOrigins: origins,
+                allowPathPrefixes: rawPathPrefixes,
                 effectiveCapabilities: []
             )
             return true

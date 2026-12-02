@@ -69,6 +69,52 @@ public enum PathSanitizer {
         }
         return candidate
     }
+
+    /// Splits a URL path into normalized segments while rejecting `..`, backslashes, and null bytes.
+    /// Returns `nil` if the path contains invalid or traversal sequences.
+    public static func normalizedURLPathSegments(_ rawPath: String) -> [String]? {
+        if rawPath.unicodeScalars.contains("\0") || rawPath.contains("\\") {
+            return nil
+        }
+        let decoded = rawPath.removingPercentEncoding ?? rawPath
+        if decoded.unicodeScalars.contains("\0") || decoded.contains("\\") {
+            return nil
+        }
+        if !rawPath.isEmpty && !rawPath.hasPrefix("/") {
+            return nil
+        }
+        let rawSegments = decoded.split(separator: "/", omittingEmptySubsequences: false)
+        var result: [String] = []
+        for seg in rawSegments {
+            if seg.isEmpty || seg == "." {
+                continue
+            }
+            if seg == ".." {
+                return nil
+            }
+            result.append(String(seg))
+        }
+        return result
+    }
+
+    /// Segment-aware URL path prefix check (e.g. `/lesson` matches `/lesson` and `/lesson/1`, but NOT `/lesson-admin`).
+    public static func urlPath(_ rawPath: String, matchesAllowedPrefixes prefixes: [String]) -> Bool {
+        guard !prefixes.isEmpty else { return false }
+        let normalizedInput = rawPath.isEmpty ? "/" : rawPath
+        guard let targetSegments = normalizedURLPathSegments(normalizedInput) else {
+            return false
+        }
+        for prefix in prefixes {
+            guard prefix.hasPrefix("/"), let prefixSegments = normalizedURLPathSegments(prefix) else {
+                continue
+            }
+            if targetSegments.count >= prefixSegments.count &&
+                Array(targetSegments.prefix(prefixSegments.count)) == prefixSegments {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 public struct NormalizedOrigin: Sendable, Hashable, CustomStringConvertible {

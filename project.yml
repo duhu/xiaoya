@@ -16,6 +16,8 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "15.0"
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Automatic
+    XIAOYA_REQUIRED_TEAM_ID: ""
+    XIAOYA_ALLOW_ADHOC_RELEASE: "0"
 
 targets:
   XiaoyaLauncher:
@@ -30,6 +32,9 @@ targets:
         buildPhase: resources
     info:
       path: App/Resources/Info.plist
+      properties:
+        XiaoyaRequiredTeamIdentifier: "$(XIAOYA_REQUIRED_TEAM_ID)"
+        XiaoyaAllowAdHocRelease: "$(XIAOYA_ALLOW_ADHOC_RELEASE)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher
@@ -53,8 +58,13 @@ targets:
           if [ -z "$SIGN_ID" ]; then
             SIGN_ID="${CODE_SIGN_IDENTITY:--}"
           fi
-          codesign --force --sign "$SIGN_ID" --identifier "cn.pang.xiaoya.supervisor" --timestamp=none \
-            "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
+          if [ "$SIGN_ID" = "-" ]; then
+            codesign --force --sign "-" --identifier "cn.pang.xiaoya.supervisor" --timestamp=none \
+              "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
+          else
+            codesign --force --sign "$SIGN_ID" --identifier "cn.pang.xiaoya.supervisor" --options runtime \
+              "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
+          fi
           cp -f "${SRCROOT}/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist" \
             "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist"
     dependencies:
@@ -70,13 +80,17 @@ targets:
     platform: macOS
     sources:
       - path: Supervisor/Sources
+    info:
+      path: Supervisor/Resources/Info.plist
+      properties:
+        XiaoyaRequiredTeamIdentifier: "$(XIAOYA_REQUIRED_TEAM_ID)"
+        XiaoyaAllowAdHocRelease: "$(XIAOYA_ALLOW_ADHOC_RELEASE)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.supervisor
         PRODUCT_NAME: XiaoyaSupervisor
         ENABLE_HARDENED_RUNTIME: YES
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
-        INFOPLIST_KEY_CFBundleIdentifier: cn.pang.xiaoya.supervisor
     dependencies:
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore

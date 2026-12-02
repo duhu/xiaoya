@@ -45,8 +45,10 @@ public enum JSONValue: Sendable, Equatable, Codable {
     }
 
     public var intValue: Int? {
-        if case let .number(n) = self, n.rounded() == n { return Int(n) }
-        return nil
+        guard case let .number(n) = self, n.isFinite, n.rounded() == n else {
+            return nil
+        }
+        return Int(exactly: n)
     }
 
     public var objectValue: [String: JSONValue]? {
@@ -166,13 +168,15 @@ public actor BridgeRouter {
     private let delegate: any BridgeServiceDelegate
     private let clock: any ClockProviding
     private var rateHistory: [String: [Date]] = [:]
+    private var taskCompletionByEpoch: [UInt64: Task<String, any Error>] = [:]
 
     private static let rateRules: [String: RateLimitRule] = [
         "launcher.getStatus": .init(maxRequests: 5, windowSeconds: 1.0),
         "launcher.openApp": .init(maxRequests: 2, windowSeconds: 1.0),
         "launcher.requestParentUnlock": .init(maxRequests: 1, windowSeconds: 2.0),
         "learning.getContext": .init(maxRequests: 5, windowSeconds: 1.0),
-        "learning.saveProgress": .init(maxRequests: 2, windowSeconds: 1.0)
+        "learning.saveProgress": .init(maxRequests: 2, windowSeconds: 1.0),
+        "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0)
     ]
 
     public init(
@@ -282,7 +286,14 @@ public actor BridgeRouter {
         request: BridgeRequest,
         context: BridgeCallContext
     ) async -> (BridgeReply, [CoordinatorEffect]) {
-        guard let session = await coordinator.validateActiveAppSession(epoch: context.epoch) else {
+        let isGraceWriteMethod = (request.method == "learning.saveProgress" || request.method == "learning.finishTask")
+        let resolvedSession: ActiveAppSession?
+        if isGraceWriteMethod {
+            resolvedSession = await coordinator.validateWritableAppSession(epoch: context.epoch)
+        } else {
+            resolvedSession = await coordinator.validateActiveAppSession(epoch: context.epoch)
+        }
+        guard let session = resolvedSession else {
             return (.failure(requestId: request.requestId, code: .staleSession), [])
         }
         guard
@@ -328,6 +339,9 @@ public actor BridgeRouter {
             else {
                 return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid progress params"), [])
             }
+            guard await coordinator.validateWritableAppSession(epoch: session.epoch, consumeCloseGrace: true) != nil else {
+                return (.failure(requestId: request.requestId, code: .staleSession), [])
+            }
             do {
                 let res = try await delegate.saveProgress(
                     for: session,
@@ -359,12 +373,11 @@ public actor BridgeRouter {
             else {
                 return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid finishTask params"), [])
             }
+            guard await coordinator.validateWritableAppSession(epoch: session.epoch, consumeCloseGrace: true) != nil else {
+                return (.failure(requestId: request.requestId, code: .staleSession), [])
+            }
             do {
-                let eventId = try await delegate.finishTask(
-                    for: session,
-                    summary: summary,
-                    durationSec: durationSec
-                )
+                let eventId = try await recordCompletion(for: session, summary: summary, durationSec: durationSec)
                 return (
                     .success(
                         requestId: request.requestId,
@@ -382,5 +395,25 @@ public actor BridgeRouter {
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for app"), [])
         }
+    }
+
+    private func recordCompletion(
+        for session: ActiveAppSession,
+        summary: [String: JSONValue],
+        durationSec: Int
+    ) async throws -> String {
+        if let existing = taskCompletionByEpoch[session.epoch] {
+            return try await existing.value
+        }
+        let task = Task {
+            do {
+                return try await delegate.finishTask(for: session, summary: summary, durationSec: durationSec)
+            } catch {
+                taskCompletionByEpoch.removeValue(forKey: session.epoch)
+                throw error
+            }
+        }
+        taskCompletionByEpoch[session.epoch] = task
+        return try await task.value
     }
 }

@@ -144,11 +144,48 @@ struct WebRuntimeTests {
             appsRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Apps", isDirectory: true),
             defaultPolicyURL: repoRoot.appendingPathComponent("App/Resources/DefaultPolicy.json")
         )
-        let loaded = try BundledRegistryLoader.load(layout: layout)
+        let unusedAdminDir = FileManager.default.temporaryDirectory.appendingPathComponent("xiaoya-test-admin-\(UUID().uuidString)")
+        let loaded = try BundledRegistryLoader.load(layout: layout, adminStore: AdminPolicyStore(adminDirectory: unusedAdminDir))
         #expect(loaded.registry.diagnostics.isEmpty)
         let demo = loaded.registry.app(id: "demo-hello")
         #expect(demo != nil)
         #expect(demo?.entryURL.absoluteString == "xiaoya-app://demo-hello/index.html")
         #expect(demo?.effectiveCapabilities == [.learningContextRead, .learningProgressWrite, .learningTaskComplete])
+    }
+
+    @Test("Scheme task cancellation retires the original token without touching a replacement")
+    func cancelledSchemeTaskIsRemoved() {
+        let registry = SchemeTaskRegistry()
+        let identifierOwner = NSObject()
+        let id = ObjectIdentifier(identifierOwner)
+        let original = registry.register(id)
+        registry.cancelAndRemove(id)
+        #expect(original.isCancelled)
+        #expect(registry.activeCount == 0)
+        let replacement = registry.register(id)
+        #expect(!registry.finishAndCheckActive(id, expectedToken: original))
+        #expect(registry.finishAndCheckActive(id, expectedToken: replacement))
+        #expect(registry.activeCount == 0)
+    }
+
+    @Test("Navigation enforces configured paths and ignores cancellation only")
+    func navigationPathRestrictionsAndCancellation() throws {
+        let origin = try #require(NormalizedOrigin(originString: "https://learn.example.com"))
+        let policy = NavigationPolicyConfig.thirdPartyWeb(
+            allowedOrigins: [origin], allowPathPrefixes: ["/lesson"]
+        )
+        #expect(NavigationDecisionEvaluator.evaluate(
+            url: URL(string: "https://learn.example.com/lesson/part-1"), isMainFrame: true, policy: policy
+        ) == .allow)
+        for blocked in ["https://learn.example.com/account", "https://learn.example.com/lesson-notes"] {
+            guard case .deny = NavigationDecisionEvaluator.evaluate(
+                url: URL(string: blocked), isMainFrame: true, policy: policy
+            ) else {
+                Issue.record("Expected a URL outside the configured path to be denied")
+                continue
+            }
+        }
+        #expect(NavigationDecisionEvaluator.isIgnorableCancellationError(URLError(.cancelled)))
+        #expect(!NavigationDecisionEvaluator.isIgnorableCancellationError(URLError(.timedOut)))
     }
 }

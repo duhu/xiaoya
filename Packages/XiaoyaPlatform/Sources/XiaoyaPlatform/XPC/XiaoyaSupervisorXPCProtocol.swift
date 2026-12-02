@@ -15,31 +15,31 @@ public enum XiaoyaSupervisorConstants {
     /// Called by XiaoyaLauncher once its home WebView reports `launcher.ready`.
     func reportLauncherReady(
         launchToken: String,
-        reply: @escaping (_ ok: Bool, _ errorCode: String?) -> Void
+        reply: @escaping @Sendable (_ ok: Bool, _ errorCode: String?) -> Void
     )
 
     /// Called after native parent PIN verification to pause relaunching in the current GUI session.
     func requestEnterMaintenance(
         operationId: String,
         reason: String,
-        reply: @escaping (_ confirmed: Bool, _ state: String, _ errorCode: String?) -> Void
+        reply: @escaping @Sendable (_ confirmed: Bool, _ state: String, _ errorCode: String?) -> Void
     )
 
     /// Queries authoritative state for `operationId` when `requestEnterMaintenance` times out or disconnects.
     func queryMaintenanceStatus(
         operationId: String,
-        reply: @escaping (_ isMaintenance: Bool, _ confirmedOperationId: String?, _ state: String) -> Void
+        reply: @escaping @Sendable (_ isMaintenance: Bool, _ confirmedOperationId: String?, _ state: String) -> Void
     )
 
     /// Resumes learning supervision and clears accumulated crash/failure counts.
     func requestResumeLearning(
         operationId: String,
-        reply: @escaping (_ confirmed: Bool, _ errorCode: String?) -> Void
+        reply: @escaping @Sendable (_ confirmed: Bool, _ errorCode: String?) -> Void
     )
 
     /// Returns a UTF-8 JSON snapshot of `SupervisorDiagnosticsDTO`.
     func getDiagnostics(
-        reply: @escaping (_ jsonUTF8: Data) -> Void
+        reply: @escaping @Sendable (_ jsonUTF8: Data) -> Void
     )
 }
 
@@ -117,8 +117,9 @@ public struct MaintenanceStateFileStore: Sendable {
             try fm.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let data = try JSONEncoder().encode(record)
             let tmp = parent.appendingPathComponent(".\(fileURL.lastPathComponent).tmp-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: tmp) }
             try data.write(to: tmp, options: [.atomic])
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path)
             _ = try fm.replaceItemAt(fileURL, withItemAt: tmp)
         } else {
             if fm.fileExists(atPath: fileURL.path) {

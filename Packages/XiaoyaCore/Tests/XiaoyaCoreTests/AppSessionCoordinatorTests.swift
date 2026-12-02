@@ -75,13 +75,24 @@ struct AppSessionCoordinatorTests {
 
         // App becomes ready
         let appReadyEffects = await coordinator.handle(.appReady(epoch: session.epoch))
-        #expect(appReadyEffects == [.sendLifecycleEventToApp(epoch: session.epoch, event: "resume")])
+        #expect(appReadyEffects == [
+            .sendLifecycleEventToApp(epoch: session.epoch, event: .resume(appSessionId: session.appSessionId))
+        ])
 
-        // Return home destroys app webview
+        // Return home sends typed willClose + retires app WebView after bounded 200ms grace window
         let retEffects = await coordinator.handle(.returnHomeRequested)
         #expect(retEffects == [
-            .sendLifecycleEventToApp(epoch: session.epoch, event: "willClose"),
-            .destroyAppWebView(epoch: session.epoch)
+            .sendLifecycleEventToApp(
+                epoch: session.epoch,
+                event: .willClose(
+                    appSessionId: session.appSessionId,
+                    deadlineMs: AppSessionCoordinator.defaultCloseGraceMilliseconds
+                )
+            ),
+            .retireAppWebViewAfterGrace(
+                epoch: session.epoch,
+                graceMilliseconds: AppSessionCoordinator.defaultCloseGraceMilliseconds
+            )
         ])
         #expect(await coordinator.state == .home(homeEpoch: homeEpoch))
 
@@ -127,6 +138,69 @@ struct AppSessionCoordinatorTests {
         } else {
             Issue.record("Expected native recovery state after repeated home crash")
         }
+    }
+
+    @Test("Native recovery startup supports parent unlock and retry")
+    func nativeRecoveryStartup() async {
+        let clock = MutableTestClock()
+        let coordinator = AppSessionCoordinator(clock: clock)
+        let failure = RecoveryFailure(code: "SUPERVISOR_RECOVERY_MODE", summary: "Startup failed", occurredAt: clock.now(), canRetry: true)
+        #expect(await coordinator.handle(.enterRecoveryMode(failure: failure)) == [.showNativeRecoveryScreen(failure: failure)])
+        #expect(await coordinator.handle(.parentUnlockRequested) == [.showParentAuthSheet])
+        #expect(await coordinator.handle(.parentAuthCancelledOrFailed).contains(.showNativeRecoveryScreen(failure: failure)))
+        let effects = await coordinator.handle(.recoveryRetryRequested)
+        #expect(effects.first == .mountNativeBootScreen)
+        #expect(effects.contains(.loadHomeWebView(epoch: 1, url: XiaoyaCoreInfo.homeEntryURL())))
+    }
+
+    @Test("Home is rebuilt after its WebContent terminates while a tool is active")
+    func hiddenHomeCrashLoadsOnReturn() async throws {
+        let coordinator = AppSessionCoordinator()
+        _ = await coordinator.handle(.appDidFinishLaunching)
+        let homeEpoch = try #require(await coordinator.currentHomeEpoch())
+        _ = await coordinator.handle(.homeReady(epoch: homeEpoch))
+        let opened = await coordinator.handle(.openAppRequested(app: sampleApp(), taskId: nil))
+        guard case let .mountAppWebView(session, _) = opened.first else {
+            Issue.record("Expected a tool view")
+            return
+        }
+        _ = await coordinator.handle(.appReady(epoch: session.epoch))
+        _ = await coordinator.handle(.webContentTerminated(kind: .launcherHome, epoch: homeEpoch))
+        let returning = await coordinator.handle(.returnHomeRequested)
+        let newHomeEpoch = try #require(await coordinator.currentHomeEpoch())
+        #expect(newHomeEpoch != homeEpoch)
+        #expect(returning.contains(.loadHomeWebView(epoch: newHomeEpoch, url: XiaoyaCoreInfo.homeEntryURL())))
+    }
+
+    @Test("Parent unlock cancels a loading tool and a screen lock dismisses the prompt")
+    func unlockWhileToolLoads() async throws {
+        let coordinator = AppSessionCoordinator()
+        _ = await coordinator.handle(.appDidFinishLaunching)
+        let homeEpoch = try #require(await coordinator.currentHomeEpoch())
+        _ = await coordinator.handle(.homeReady(epoch: homeEpoch))
+        let opened = await coordinator.handle(.openAppRequested(app: sampleApp(), taskId: nil))
+        guard case let .mountAppWebView(session, _) = opened.first else {
+            Issue.record("Expected a loading tool")
+            return
+        }
+        #expect(await coordinator.handle(.parentUnlockRequested) == [.destroyAppWebView(epoch: session.epoch), .showParentAuthSheet])
+        #expect(await coordinator.handle(.sessionSuspended(reason: .screenLocked)) == [.dismissParentUI])
+        #expect(await coordinator.handle(.appReady(epoch: session.epoch)).isEmpty)
+        _ = await coordinator.handle(.sessionResumed)
+        #expect(await coordinator.state == .home(homeEpoch: homeEpoch))
+    }
+
+    @Test("Lock during home boot invalidates previous ready and restarts loading after unlock")
+    func screenLockDuringHomeBoot() async throws {
+        let coordinator = AppSessionCoordinator()
+        _ = await coordinator.handle(.appDidFinishLaunching)
+        let epoch = try #require(await coordinator.currentHomeEpoch())
+        _ = await coordinator.handle(.sessionSuspended(reason: .screenLocked))
+        #expect(await coordinator.handle(.homeReady(epoch: epoch)).isEmpty)
+        let effects = await coordinator.handle(.sessionResumed)
+        let newEpoch = try #require(await coordinator.currentHomeEpoch())
+        #expect(newEpoch != epoch)
+        #expect(effects.contains(.loadHomeWebView(epoch: newEpoch, url: XiaoyaCoreInfo.homeEntryURL())))
     }
 
     @Test("Locking screen revokes parent console; exit requires supervisor maintenance confirmation")

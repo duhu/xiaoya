@@ -154,9 +154,44 @@ struct StorageAndSecurityTests {
         #expect(res2.source == .adminDirectory)
         #expect(res2.policy.apps["demo-hello"]?.enabled == false)
 
+        // A present but invalid administrator policy must never re-enable bundled apps.
+        try Data(#"{"schemaVersion":2,"apps":{}}"#.utf8).write(to: store.policyFileURL)
+        let invalid = try store.loadEffectivePolicy(fallbackBundledURL: bundledPolicyURL)
+        #expect(invalid.source == .adminCorruptFailClosed)
+        #expect(invalid.policy.apps.isEmpty)
+        try Data("invalid JSON".utf8).write(to: store.policyFileURL)
+        let corrupt = try store.loadEffectivePolicy(fallbackBundledURL: bundledPolicyURL)
+        #expect(corrupt.source == .adminCorruptFailClosed)
+        #expect(corrupt.policy.apps.isEmpty)
+
         // Parent auth record written & loaded
         let authRecord = try #require(ParentPinVerifier.makeRecord(pin: "654321", iterations: 100_000))
         try JSONEncoder().encode(authRecord).write(to: store.parentAuthFileURL)
         #expect(store.loadParentAuthRecord()?.hashBase64 == authRecord.hashBase64)
+    }
+
+    @Test("A persisted task completion retains its existing progress checkpoint")
+    func taskCompletionPreservesCheckpoint() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xiaoya-completion-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("completion.sqlite")
+        let store = GRDBProgressStore(database: try XiaoyaDatabase.openPersistent(at: url))
+        let progress = try await store.saveProgressAtomically(
+            appId: "demo-hello", taskId: "task-1", appVersion: "1.0.0", checkpoint: ["page": .number(5)]
+        )
+        let persistedProgress = try #require(await store.checkpoint(appId: "demo-hello", taskId: "task-1"))
+        let completion = try await store.recordTaskCompletedAtomically(
+            appId: "demo-hello", taskId: "task-1", appVersion: "1.0.0", summary: ["finished": .bool(true)], durationSec: 30
+        )
+
+        let reopened = GRDBProgressStore(database: try XiaoyaDatabase.openPersistent(at: url))
+        #expect(try await reopened.checkpoint(appId: "demo-hello", taskId: "task-1") == persistedProgress)
+        #expect(try await reopened.nextReadyEventsPerAggregate().map(\.eventId) == [progress.event.eventId])
+        try await reopened.markAcked(eventId: progress.event.eventId)
+        let pending = try await reopened.nextReadyEventsPerAggregate()
+        #expect(pending.map(\.eventId) == [completion.eventId])
+        #expect(pending.first?.eventType == .taskCompleted)
     }
 }

@@ -15,11 +15,10 @@ enum XiaoyaSupervisorMain {
             exit(1)
         }
 
-        let teamId = ProcessInfo.processInfo.environment["XIAOYA_REQUIRED_TEAM_ID"]
         let engine = SupervisorEngine(
             appBundleURL: appURL,
             maintenanceStore: MaintenanceStateFileStore(fileURL: maintenanceURL),
-            requiredTeamId: teamId
+            trust: CodeSignVerifier.resolvePeerTrust()
         )
 
         signal(SIGTERM, SIG_IGN)

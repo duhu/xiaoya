@@ -153,6 +153,29 @@ struct RegistryAndPolicyTests {
         }
     }
 
+    @Test("Policy decodes optional defaults and rejects invalid grant lifetimes")
+    func policyDefaultsAndGrantLifetime() throws {
+        let decoder = JSONDecoder()
+        let defaults = try decoder.decode(LauncherPolicy.self, from: Data(#"{"schemaVersion":1,"apps":{}}"#.utf8))
+        #expect(defaults.kioskEnabledByDefault)
+        #expect(defaults.parentGrantTtlSeconds == LauncherPolicy.defaultGrantTtlSeconds)
+        for invalid in [59, 1801] {
+            let json = "{\"schemaVersion\":1,\"parentGrantTtlSeconds\":\(invalid),\"apps\":{}}"
+            #expect(throws: DecodingError.self) {
+                try decoder.decode(LauncherPolicy.self, from: Data(json.utf8))
+            }
+        }
+    }
+
+    @Test("URL scope matches whole path segments")
+    func allowedURLPathPrefixes() {
+        let prefixes = ["/lesson"]
+        #expect(PathSanitizer.urlPath("/lesson", matchesAllowedPrefixes: prefixes))
+        #expect(PathSanitizer.urlPath("/lesson/topic", matchesAllowedPrefixes: prefixes))
+        #expect(!PathSanitizer.urlPath("/lesson-archive", matchesAllowedPrefixes: prefixes))
+        #expect(!PathSanitizer.urlPath("/lesson/../outside", matchesAllowedPrefixes: prefixes))
+    }
+
     @Test("Third-party HTTPS apps get zero capabilities and require matching allowed origin")
     func thirdPartyHTTPSAppIsolation() {
         var registry = AppRegistry()

@@ -47,6 +47,39 @@ struct SupervisorPlatformTests {
         }
     }
 
+    @Test("Peer trust prefers signed configuration, then the local Team ID, and denies Ad-Hoc Release by default")
+    func peerTrustResolution() {
+        let teamIdKey = CodeSignVerifier.infoPlistTeamIdKey
+        let optInKey = CodeSignVerifier.infoPlistAllowAdHocReleaseKey
+        let signed = StaticCodeIdentity(bundleIdentifier: "helper", teamIdentifier: "TEAM123456", isAdHocSigned: false)
+        let adHoc = StaticCodeIdentity(bundleIdentifier: "helper", teamIdentifier: nil, isAdHocSigned: true)
+        #expect(CodeSignVerifier.resolvePeerTrust(
+            infoDictionary: [teamIdKey: " TEAM987654 "], selfIdentity: signed, isDebugBuild: false
+        ) == .requireTeam("TEAM987654"))
+        #expect(CodeSignVerifier.resolvePeerTrust(
+            infoDictionary: [teamIdKey: "$(XIAOYA_REQUIRED_TEAM_ID)"], selfIdentity: signed, isDebugBuild: false
+        ) == .requireTeam("TEAM123456"))
+        #expect(CodeSignVerifier.resolvePeerTrust(
+            infoDictionary: [:], selfIdentity: adHoc, isDebugBuild: true
+        ) == .allowAdHocIdentifierOnly)
+        let rejected = CodeSignVerifier.resolvePeerTrust(infoDictionary: [:], selfIdentity: adHoc, isDebugBuild: false)
+        #expect(rejected == .rejectUntrustedReleaseBuild)
+        #expect(CodeSignVerifier.xpcRequirementString(bundleIdentifier: "helper", trust: rejected) == nil)
+        #expect(CodeSignVerifier.resolvePeerTrust(
+            infoDictionary: [optInKey: "1"], selfIdentity: adHoc, isDebugBuild: false
+        ) == .allowAdHocIdentifierOnly)
+    }
+
+    @Test("Running code verification uses the process signing identifier")
+    func runningIdentityVerification() throws {
+        let ownIdentifier = try #require(CodeSignVerifier.inspectSelfCode()?.bundleIdentifier)
+        let pid = ProcessInfo.processInfo.processIdentifier
+        try CodeSignVerifier.verifyRunningProcess(pid: pid, expectedBundleId: ownIdentifier, trust: .allowAdHocIdentifierOnly)
+        #expect(throws: CodeSignVerificationError.self) {
+            try CodeSignVerifier.verifyRunningProcess(pid: pid, expectedBundleId: "unexpected.identifier", trust: .allowAdHocIdentifierOnly)
+        }
+    }
+
     @Test("MaintenanceStateFileStore atomically persists, reloads, and clears records")
     func maintenanceFileStoreRoundTrip() throws {
         let fm = FileManager.default

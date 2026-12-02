@@ -249,26 +249,63 @@ public struct SchemeAssetServer: Sendable {
     }
 }
 
-private final class SchemeCancellationTracker: @unchecked Sendable {
+final class SchemeTaskToken: @unchecked Sendable {
     private let lock = NSLock()
-    private var cancelledTaskIds: Set<ObjectIdentifier> = []
+    private var cancelled: Bool = false
 
-    func cancel(_ taskId: ObjectIdentifier) {
+    var isCancelled: Bool {
         lock.lock()
-        cancelledTaskIds.insert(taskId)
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func markCancelled() {
+        lock.lock()
+        cancelled = true
         lock.unlock()
     }
+}
 
-    func isCancelled(_ taskId: ObjectIdentifier) -> Bool {
+final class SchemeTaskRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var activeTokens: [ObjectIdentifier: SchemeTaskToken] = [:]
+
+    var activeCount: Int {
         lock.lock()
         defer { lock.unlock() }
-        return cancelledTaskIds.contains(taskId)
+        return activeTokens.count
     }
 
-    func consumeCancellation(_ taskId: ObjectIdentifier) -> Bool {
+    func register(_ taskId: ObjectIdentifier) -> SchemeTaskToken {
+        let token = SchemeTaskToken()
+        lock.lock()
+        activeTokens[taskId] = token
+        lock.unlock()
+        return token
+    }
+
+    func cancelAndRemove(_ taskId: ObjectIdentifier) {
+        lock.lock()
+        let token = activeTokens.removeValue(forKey: taskId)
+        lock.unlock()
+        token?.markCancelled()
+    }
+
+    /// Removes `token` only if it is still the registered instance for `taskId` (immune to ABA pointer reuse).
+    func finishAndCheckActive(_ taskId: ObjectIdentifier, expectedToken: SchemeTaskToken) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return cancelledTaskIds.remove(taskId) != nil
+        if expectedToken.isCancelled {
+            if activeTokens[taskId] === expectedToken {
+                activeTokens.removeValue(forKey: taskId)
+            }
+            return false
+        }
+        if activeTokens[taskId] === expectedToken {
+            activeTokens.removeValue(forKey: taskId)
+            return true
+        }
+        return false
     }
 }
 
@@ -276,7 +313,7 @@ private final class SchemeCancellationTracker: @unchecked Sendable {
 public final class XiaoyaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
     private let server: SchemeAssetServer
     private let queue = DispatchQueue(label: "cn.pang.xiaoya.scheme-handler", qos: .userInitiated)
-    private let tracker = SchemeCancellationTracker()
+    let taskRegistry = SchemeTaskRegistry()
 
     public init(server: SchemeAssetServer) {
         self.server = server
@@ -284,23 +321,24 @@ public final class XiaoyaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked
     }
 
     public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        let taskId = ObjectIdentifier(urlSchemeTask as AnyObject)
         let request = urlSchemeTask.request
         guard let url = request.url else {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
+        let taskId = ObjectIdentifier(urlSchemeTask as AnyObject)
+        let token = taskRegistry.register(taskId)
         let method = request.httpMethod ?? "GET"
         let range = request.value(forHTTPHeaderField: "Range")
         let server = self.server
-        let tracker = self.tracker
+        let registry = self.taskRegistry
 
         nonisolated(unsafe) let task = urlSchemeTask
         queue.async {
-            guard !tracker.isCancelled(taskId) else { return }
+            guard !token.isCancelled else { return }
             let result = server.serve(url: url, method: method, rangeHeader: range)
             DispatchQueue.main.async {
-                guard !tracker.consumeCancellation(taskId) else { return }
+                guard registry.finishAndCheckActive(taskId, expectedToken: token) else { return }
                 let response = HTTPURLResponse(
                     url: url,
                     statusCode: result.statusCode,
@@ -322,6 +360,6 @@ public final class XiaoyaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked
     }
 
     public func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        tracker.cancel(ObjectIdentifier(urlSchemeTask as AnyObject))
+        taskRegistry.cancelAndRemove(ObjectIdentifier(urlSchemeTask as AnyObject))
     }
 }

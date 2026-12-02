@@ -33,10 +33,22 @@ public struct ParentAuthRecord: Sendable, Codable, Equatable {
 public struct ResolvedPolicyResult: Sendable {
     public let policy: LauncherPolicy
     public let source: PolicySource
+    public let diagnosticMessage: String?
 
-    public enum PolicySource: String, Sendable {
+    public enum PolicySource: String, Sendable, Equatable {
         case adminDirectory = "admin_directory"
+        case adminCorruptFailClosed = "admin_corrupt_fail_closed"
         case bundledDefault = "bundled_default"
+    }
+
+    public init(
+        policy: LauncherPolicy,
+        source: PolicySource,
+        diagnosticMessage: String? = nil
+    ) {
+        self.policy = policy
+        self.source = source
+        self.diagnosticMessage = diagnosticMessage
     }
 }
 
@@ -67,14 +79,40 @@ public struct AdminPolicyStore: Sendable {
     }
 
     public func loadEffectivePolicy(fallbackBundledURL: URL) throws -> ResolvedPolicyResult {
-        if let adminData = try? Data(contentsOf: policyFileURL),
-           let adminPolicy = try? JSONDecoder().decode(LauncherPolicy.self, from: adminData),
-           adminPolicy.schemaVersion == XiaoyaCoreInfo.contractVersion {
-            return ResolvedPolicyResult(policy: adminPolicy, source: .adminDirectory)
+        if FileManager.default.fileExists(atPath: policyFileURL.path) {
+            do {
+                let adminData = try Data(contentsOf: policyFileURL)
+                let adminPolicy = try JSONDecoder().decode(LauncherPolicy.self, from: adminData)
+                guard adminPolicy.schemaVersion == XiaoyaCoreInfo.contractVersion else {
+                    return failClosedResult(
+                        reason: "Unsupported schemaVersion \(adminPolicy.schemaVersion) in \(policyFileURL.path)"
+                    )
+                }
+                return ResolvedPolicyResult(policy: adminPolicy, source: .adminDirectory)
+            } catch {
+                // Fail-closed: never fall back to a permissive bundled policy when an admin policy.json exists.
+                return failClosedResult(
+                    reason: "Failed to parse \(policyFileURL.path): \(error.localizedDescription)"
+                )
+            }
         }
         let bundledData = try Data(contentsOf: fallbackBundledURL)
         let bundledPolicy = try JSONDecoder().decode(LauncherPolicy.self, from: bundledData)
         return ResolvedPolicyResult(policy: bundledPolicy, source: .bundledDefault)
+    }
+
+    private func failClosedResult(reason: String) -> ResolvedPolicyResult {
+        let lockedPolicy = LauncherPolicy(
+            schemaVersion: XiaoyaCoreInfo.contractVersion,
+            kioskEnabledByDefault: true,
+            parentGrantTtlSeconds: LauncherPolicy.defaultGrantTtlSeconds,
+            apps: [:]
+        )
+        return ResolvedPolicyResult(
+            policy: lockedPolicy,
+            source: .adminCorruptFailClosed,
+            diagnosticMessage: reason
+        )
     }
 
     public func loadParentAuthRecord() -> ParentAuthRecord? {

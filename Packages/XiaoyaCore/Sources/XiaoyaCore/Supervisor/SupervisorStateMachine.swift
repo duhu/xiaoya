@@ -25,6 +25,7 @@ public enum SupervisorEvent: Sendable, Equatable {
     case supervisorStarted(currentGuiSessionId: UInt32, persistedMaintenance: MaintenanceRecord?)
     case launcherReportedReady(launchToken: String)
     case launcherBootTimedOut(launchToken: String)
+    case stalledLauncherCouldNotTerminate
     case launcherProcessExited(unexpected: Bool)
     case enterMaintenanceRequested(operationId: String, reason: String, currentGuiSessionId: UInt32)
     case resumeLearningRequested(operationId: String)
@@ -88,6 +89,11 @@ public struct SupervisorStateMachine: Sendable {
             guard state == .learning || state == .recovering else { return [] }
             return handleLauncherFailure(reason: "Launcher did not report ready before timeout")
 
+        case .stalledLauncherCouldNotTerminate:
+            guard state == .recovering || state == .recovery else { return [] }
+            state = .recovery
+            return [.notifyAdminInterventionRequired(reason: "Timed-out Launcher could not be stopped")]
+
         case .launcherProcessExited:
             switch state {
             case .maintenance:
@@ -130,9 +136,28 @@ public struct SupervisorStateMachine: Sendable {
         }
     }
 
+    /// Publishes a maintenance transition only after its record is durable.
+    public mutating func handle(
+        _ event: SupervisorEvent,
+        persistMaintenance: (MaintenanceRecord?) throws -> Void
+    ) throws -> [SupervisorEffect] {
+        var proposed = self
+        let effects = proposed.handle(event)
+        var remaining: [SupervisorEffect] = []
+        for effect in effects {
+            if case let .persistMaintenance(record) = effect {
+                try persistMaintenance(record)
+            } else {
+                remaining.append(effect)
+            }
+        }
+        self = proposed
+        return remaining
+    }
+
     public func queryMaintenance(operationId: String) -> (isMaintenance: Bool, confirmedOperationId: String?, state: SupervisorState) {
         let confirmed = maintenanceRecord?.operationId
-        let matches = state == .maintenance && (confirmed == operationId || confirmed != nil)
+        let matches = state == .maintenance && confirmed == operationId
         return (matches, confirmed, state)
     }
 

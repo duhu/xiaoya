@@ -3,26 +3,35 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hostController: HostWindowController?
+    private var isKioskMode: Bool = false
+    private var allowAuthorizedTermination: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
-        let isKioskMode = args.contains("--kiosk")
-        let isSupervised = args.contains("--supervised")
-        let isRecoveryMode = args.contains("--recovery")
-        setupMainMenu(allowDirectQuit: !isKioskMode)
+        let launchConfig = HostWindowController.resolveLaunchConfiguration(arguments: args)
+        self.isKioskMode = launchConfig.isKioskMode
+        setupMainMenu(allowDirectQuit: !launchConfig.isKioskMode)
 
         let controller = HostWindowController(
-            isKioskMode: isKioskMode,
-            isSupervised: isSupervised,
-            startInRecoveryMode: isRecoveryMode
+            launchConfig: launchConfig,
+            onAuthorizeTermination: { [weak self] in
+                self?.allowAuthorizedTermination = true
+            }
         )
         self.hostController = controller
         controller.start()
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !isKioskMode || allowAuthorizedTermination {
+            return .terminateNow
+        }
+        return .terminateCancel
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        !isKioskMode
     }
 
     private func setupMainMenu(allowDirectQuit: Bool) {

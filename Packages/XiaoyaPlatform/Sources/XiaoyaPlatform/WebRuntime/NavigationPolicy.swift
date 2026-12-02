@@ -7,13 +7,15 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
     public let expectedScheme: String
     public let expectedHost: String
     public let allowedHTTPSOrigins: Set<NormalizedOrigin>
+    public let allowPathPrefixes: [String]?
 
     public static func launcherHome() -> NavigationPolicyConfig {
         NavigationPolicyConfig(
             containerKind: .launcherHome,
             expectedScheme: XiaoyaCoreInfo.launcherScheme,
             expectedHost: XiaoyaCoreInfo.launcherHost,
-            allowedHTTPSOrigins: []
+            allowedHTTPSOrigins: [],
+            allowPathPrefixes: nil
         )
     }
 
@@ -22,16 +24,21 @@ public struct NavigationPolicyConfig: Sendable, Equatable {
             containerKind: .controlledApp,
             expectedScheme: XiaoyaCoreInfo.appScheme,
             expectedHost: appId.lowercased(),
-            allowedHTTPSOrigins: []
+            allowedHTTPSOrigins: [],
+            allowPathPrefixes: nil
         )
     }
 
-    public static func thirdPartyWeb(allowedOrigins: Set<NormalizedOrigin>) -> NavigationPolicyConfig {
+    public static func thirdPartyWeb(
+        allowedOrigins: Set<NormalizedOrigin>,
+        allowPathPrefixes: [String]? = nil
+    ) -> NavigationPolicyConfig {
         NavigationPolicyConfig(
             containerKind: .thirdPartyWeb,
             expectedScheme: "https",
             expectedHost: "",
-            allowedHTTPSOrigins: allowedOrigins
+            allowedHTTPSOrigins: allowedOrigins,
+            allowPathPrefixes: allowPathPrefixes
         )
     }
 }
@@ -78,8 +85,22 @@ public enum NavigationDecisionEvaluator {
             guard policy.allowedHTTPSOrigins.contains(origin) else {
                 return .deny(reason: "Origin \(origin) not in allowedOrigins")
             }
+            let normalizedPath = url.path.isEmpty ? "/" : url.path
+            guard PathSanitizer.normalizedURLPathSegments(normalizedPath) != nil else {
+                return .deny(reason: "Invalid or traversal URL path")
+            }
+            if let prefixes = policy.allowPathPrefixes {
+                guard PathSanitizer.urlPath(normalizedPath, matchesAllowedPrefixes: prefixes) else {
+                    return .deny(reason: "Path '\(normalizedPath)' not in allowPathPrefixes")
+                }
+            }
             return .allow
         }
+    }
+
+    public static func isIgnorableCancellationError(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
 }
 
@@ -124,6 +145,27 @@ public final class XiaoyaWebViewDelegate: NSObject, WKNavigationDelegate, WKUIDe
         }
     }
 
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+        // Block file downloads / unrenderable binary attachments.
+        guard navigationResponse.canShowMIMEType else {
+            return .cancel
+        }
+        let decision = NavigationDecisionEvaluator.evaluate(
+            url: navigationResponse.response.url,
+            isMainFrame: navigationResponse.isForMainFrame,
+            policy: policy
+        )
+        switch decision {
+        case .allow:
+            return .allow
+        case .deny:
+            return .cancel
+        }
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if policy.containerKind == .thirdPartyWeb {
             onThirdPartyFinished?(epoch)
@@ -131,10 +173,12 @@ public final class XiaoyaWebViewDelegate: NSObject, WKNavigationDelegate, WKUIDe
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        guard !NavigationDecisionEvaluator.isIgnorableCancellationError(error) else { return }
         onNavigationFailed(policy.containerKind, epoch, error.localizedDescription)
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        guard !NavigationDecisionEvaluator.isIgnorableCancellationError(error) else { return }
         onNavigationFailed(policy.containerKind, epoch, error.localizedDescription)
     }
 

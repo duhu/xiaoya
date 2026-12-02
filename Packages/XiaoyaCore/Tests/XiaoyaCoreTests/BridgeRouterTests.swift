@@ -4,6 +4,7 @@ import Testing
 
 actor StubBridgeDelegate: BridgeServiceDelegate {
     let store: InMemoryProgressStore
+    private(set) var completionCount = 0
     init(store: InMemoryProgressStore) {
         self.store = store
     }
@@ -35,27 +36,32 @@ actor StubBridgeDelegate: BridgeServiceDelegate {
         summary: [String: JSONValue],
         durationSec: Int
     ) async throws -> String {
-        "evt-\(session.appId)-\(durationSec)"
+        completionCount += 1
+        await Task.yield()
+        return "evt-\(session.appId)-\(durationSec)"
     }
 }
 
 @Suite("BridgeRouter Security & Capabilities")
 struct BridgeRouterTests {
-    private func makeFixture() async -> (
+    private func makeFixture(allowCompletion: Bool = false) async -> (
         coordinator: AppSessionCoordinator,
         router: BridgeRouter,
         store: InMemoryProgressStore,
         clock: MutableTestClock,
-        homeEpoch: UInt64
+        homeEpoch: UInt64,
+        delegate: StubBridgeDelegate
     ) {
         let clock = MutableTestClock()
         let coordinator = AppSessionCoordinator(clock: clock)
         let store = InMemoryProgressStore(clock: clock)
         var registry = AppRegistry()
+        var capabilities: Set<Capability> = [.learningContextRead, .learningProgressWrite]
+        if allowCompletion { capabilities.insert(.learningTaskComplete) }
         let policy = PolicyEngine(policy: LauncherPolicy(apps: [
             "demo-hello": AppPolicyRule(
                 enabled: true,
-                allowedCapabilities: [.learningContextRead, .learningProgressWrite] // note: no finishTask
+                allowedCapabilities: capabilities
             )
         ]))
         let manifest = LearningAppManifest(
@@ -71,10 +77,11 @@ struct BridgeRouterTests {
         )
         _ = registry.register(manifest: manifest, policyEngine: policy)
 
+        let delegate = StubBridgeDelegate(store: store)
         let router = BridgeRouter(
             coordinator: coordinator,
             registry: registry,
-            delegate: StubBridgeDelegate(store: store),
+            delegate: delegate,
             clock: clock
         )
 
@@ -82,7 +89,99 @@ struct BridgeRouterTests {
         guard case let .loadHomeWebView(homeEpoch, _) = boot[1] else {
             fatalError("Expected loadHomeWebView")
         }
-        return (coordinator, router, store, clock, homeEpoch)
+        return (coordinator, router, store, clock, homeEpoch, delegate)
+    }
+
+    private func openTool(router: BridgeRouter, homeEpoch: UInt64) async throws -> BridgeCallContext {
+        let home = BridgeCallContext(
+            containerKind: .launcherHome, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.launcherScheme, originHost: XiaoyaCoreInfo.launcherHost,
+            epoch: homeEpoch, payloadByteCount: 64
+        )
+        _ = await router.route(request: .init(requestId: "ready", method: "launcher.ready"), context: home)
+        let opened = await router.route(
+            request: .init(requestId: "open", method: "launcher.openApp", params: ["appId": .string("demo-hello")]),
+            context: home
+        )
+        guard case let .mountAppWebView(session, _) = opened.effects.first else {
+            throw TestFixtureError.toolDidNotOpen
+        }
+        let app = BridgeCallContext(
+            containerKind: .controlledApp, isMainFrame: true, originScheme: XiaoyaCoreInfo.appScheme,
+            originHost: session.appId, epoch: session.epoch, payloadByteCount: 64
+        )
+        let ready = await router.route(
+            request: .init(requestId: "app-ready", method: "app.ready", params: ["sdkVersion": .string("1.0.0")]),
+            context: app
+        )
+        try #require(ready.reply.ok)
+        return app
+    }
+
+    private enum TestFixtureError: Error {
+        case toolDidNotOpen
+    }
+
+    @Test("Bridge rejects out-of-range progress and completion integers")
+    func rejectsOutOfRangeIntegers() async throws {
+        let fixture = await makeFixture(allowCompletion: true)
+        let app = try await openTool(router: fixture.router, homeEpoch: fixture.homeEpoch)
+        let progress = await fixture.router.route(
+            request: .init(requestId: "progress", method: "learning.saveProgress",
+                           params: ["checkpoint": .object(["page": .number(1)]), "clientRevision": .number(1e20)]),
+            context: app
+        )
+        let finish = await fixture.router.route(
+            request: .init(requestId: "finish", method: "learning.finishTask",
+                           params: ["summary": .object([:]), "durationSec": .number(Double(Int.max))]),
+            context: app
+        )
+        #expect(progress.reply.error?.code == .badRequest)
+        #expect(finish.reply.error?.code == .badRequest)
+        #expect(await fixture.store.pendingOutboxCount() == 0)
+        #expect(await fixture.delegate.completionCount == 0)
+    }
+
+    @Test("Concurrent completions for the same app session share one event")
+    func concurrentCompletionIsIdempotent() async throws {
+        let fixture = await makeFixture(allowCompletion: true)
+        let app = try await openTool(router: fixture.router, homeEpoch: fixture.homeEpoch)
+        let params: [String: JSONValue] = ["summary": .object([:]), "durationSec": .number(12)]
+        async let one = fixture.router.route(
+            request: .init(requestId: "first", method: "learning.finishTask", params: params), context: app
+        )
+        async let two = fixture.router.route(
+            request: .init(requestId: "second", method: "learning.finishTask", params: params), context: app
+        )
+        let (first, second) = await (one, two)
+        #expect(first.reply.ok && second.reply.ok)
+        #expect(first.reply.result == second.reply.result)
+        #expect(await fixture.delegate.completionCount == 1)
+    }
+
+    @Test("Returning home allows one final write and closes the window after 200 ms")
+    func closingGraceIsBounded() async throws {
+        let fixture = await makeFixture()
+        let app = try await openTool(router: fixture.router, homeEpoch: fixture.homeEpoch)
+        let returning = await fixture.coordinator.handle(.returnHomeRequested)
+        #expect(returning.contains(.retireAppWebViewAfterGrace(epoch: app.epoch, graceMilliseconds: 200)))
+        let params: [String: JSONValue] = ["checkpoint": .object(["page": .number(1)]), "clientRevision": .number(0)]
+        let first = await fixture.router.route(
+            request: .init(requestId: "final", method: "learning.saveProgress", params: params), context: app
+        )
+        let repeated = await fixture.router.route(
+            request: .init(requestId: "repeated", method: "learning.saveProgress", params: params), context: app
+        )
+        #expect(first.reply.ok)
+        #expect(repeated.reply.error?.code == .staleSession)
+
+        let nextApp = try await openTool(router: fixture.router, homeEpoch: fixture.homeEpoch)
+        _ = await fixture.coordinator.handle(.returnHomeRequested)
+        fixture.clock.advance(by: 0.201)
+        let late = await fixture.router.route(
+            request: .init(requestId: "late", method: "learning.saveProgress", params: params), context: nextApp
+        )
+        #expect(late.reply.error?.code == .staleSession)
     }
 
     @Test("Rejects third-party container, subframes, oversized payloads, and bad version")

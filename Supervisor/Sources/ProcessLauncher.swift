@@ -3,58 +3,57 @@ import Foundation
 import XiaoyaCore
 import XiaoyaPlatform
 
+enum LauncherStartResult: Sendable {
+    case attachedExisting(pid_t)
+    case launchedNew(pid_t)
+    case failed(String)
+}
+
 /// Launches the signed single-instance `XiaoyaLauncher.app` and observes its termination.
 final class ProcessLauncher: @unchecked Sendable {
     let appBundleURL: URL
-    let requiredTeamId: String?
-    private var onLauncherExited: (@Sendable () -> Void)?
+    private let trust: SigningTrustResolution
     private var terminationObserver: NSObjectProtocol?
 
-    init(
-        appBundleURL: URL,
-        requiredTeamId: String? = nil
-    ) {
-        self.appBundleURL = appBundleURL
-        self.requiredTeamId = requiredTeamId
-    }
-
-    func setOnLauncherExited(_ handler: @escaping @Sendable () -> Void) {
-        self.onLauncherExited = handler
+    init(appBundleURL: URL, trust: SigningTrustResolution) {
+        self.appBundleURL = appBundleURL.standardizedFileURL.resolvingSymlinksInPath()
+        self.trust = trust
     }
 
     static func resolveEnclosingAppURL() -> URL {
+        #if DEBUG
         if let idx = CommandLine.arguments.firstIndex(of: "--app-path"),
            idx + 1 < CommandLine.arguments.count {
             return URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
         }
-        // When embedded inside XiaoyaLauncher.app/Contents/MacOS/XiaoyaSupervisor,
-        // climb up 3 levels to reach XiaoyaLauncher.app.
-        let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.resolvingSymlinksInPath()
-        let candidate = execURL
-            .deletingLastPathComponent() // MacOS
-            .deletingLastPathComponent() // Contents
-            .deletingLastPathComponent() // XiaoyaLauncher.app
-        if candidate.pathExtension == "app" && FileManager.default.fileExists(atPath: candidate.path) {
-            return candidate
+        #endif
+        if let executable = Bundle.main.executableURL {
+            let candidate = executable.standardizedFileURL.resolvingSymlinksInPath()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            if candidate.pathExtension == "app",
+               Bundle(url: candidate)?.bundleIdentifier == XiaoyaSupervisorConstants.launcherBundleId {
+                return candidate
+            }
         }
         return URL(fileURLWithPath: XiaoyaSupervisorConstants.installedAppPath, isDirectory: true)
     }
 
-    func startObservingTermination() {
+    func startObservingTermination(onExit: @escaping @Sendable (pid_t) -> Void) {
         guard terminationObserver == nil else { return }
         terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: nil,
             queue: nil
-        ) { [weak self] note in
+        ) { note in
             guard
-                let self,
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                 app.bundleIdentifier == XiaoyaSupervisorConstants.launcherBundleId
             else {
                 return
             }
-            self.onLauncherExited?()
+            onExit(app.processIdentifier)
         }
     }
 
@@ -65,32 +64,41 @@ final class ProcessLauncher: @unchecked Sendable {
         }
     }
 
-    func isLauncherRunning() -> Bool {
-        let running = NSRunningApplication.runningApplications(
-            withBundleIdentifier: XiaoyaSupervisorConstants.launcherBundleId
-        )
-        return running.contains { !$0.isTerminated }
+    func terminateRunningLauncher(pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid), verifyRunningApp(app) else {
+            return false
+        }
+        return app.forceTerminate()
     }
 
-    /// Validates static code signature and opens a single instance of `XiaoyaLauncher.app`.
-    func launch(launchToken: String, recoveryMode: Bool, completion: @escaping @Sendable (Bool, String?) -> Void) {
-        if isLauncherRunning() {
-            completion(true, nil)
-            return
-        }
+    func isRunning(pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return matchesInstalledApp(app)
+    }
 
+    /// Launches or attaches to a verified instance of the installed app.
+    func launch(
+        launchToken: String,
+        recoveryMode: Bool,
+        completion: @escaping @Sendable (LauncherStartResult) -> Void
+    ) {
         do {
             _ = try CodeSignVerifier.verifyStaticBundle(
                 at: appBundleURL,
                 expectedBundleId: XiaoyaSupervisorConstants.launcherBundleId,
-                requiredTeamId: requiredTeamId,
-                requireStrictValidation: requiredTeamId != nil
+                trust: trust
             )
         } catch {
-            completion(false, "Signature validation failed for \(appBundleURL.path): \(error)")
+            completion(.failed("Signature validation failed for \(appBundleURL.path): \(error)"))
             return
         }
 
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: XiaoyaSupervisorConstants.launcherBundleId)
+        if let existing = running.first(where: verifyRunningApp) {
+            completion(.attachedExisting(existing.processIdentifier))
+            return
+        }
+        let requestTime = Date()
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         config.createsNewApplicationInstance = false
@@ -105,12 +113,37 @@ final class ProcessLauncher: @unchecked Sendable {
 
         NSWorkspace.shared.openApplication(at: appBundleURL, configuration: config) { runningApp, error in
             if let error {
-                completion(false, error.localizedDescription)
-            } else if runningApp != nil {
-                completion(true, nil)
+                completion(.failed(error.localizedDescription))
+            } else if let runningApp, self.verifyRunningApp(runningApp) {
+                let pid = runningApp.processIdentifier
+                if let launchDate = runningApp.launchDate, launchDate < requestTime {
+                    completion(.attachedExisting(pid))
+                } else {
+                    completion(.launchedNew(pid))
+                }
             } else {
-                completion(false, "openApplication returned nil without error")
+                completion(.failed("openApplication did not return a verified instance of the installed app"))
             }
+        }
+    }
+
+    private func matchesInstalledApp(_ app: NSRunningApplication) -> Bool {
+        !app.isTerminated &&
+            app.bundleIdentifier == XiaoyaSupervisorConstants.launcherBundleId &&
+            app.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path == appBundleURL.path
+    }
+
+    private func verifyRunningApp(_ app: NSRunningApplication) -> Bool {
+        guard matchesInstalledApp(app) else { return false }
+        do {
+            try CodeSignVerifier.verifyRunningProcess(
+                pid: app.processIdentifier,
+                expectedBundleId: XiaoyaSupervisorConstants.launcherBundleId,
+                trust: trust
+            )
+            return !app.isTerminated
+        } catch {
+            return false
         }
     }
 }

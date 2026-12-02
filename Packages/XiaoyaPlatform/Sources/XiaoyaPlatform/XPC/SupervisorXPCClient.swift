@@ -61,28 +61,30 @@ public struct LaunchAgentServiceManager: Sendable {
 /// Thread-safe XPC client connecting `XiaoyaLauncher.app` to `XiaoyaSupervisor` via MachService.
 public final class SupervisorXPCClient: SupervisorClientProtocol, @unchecked Sendable {
     private let machServiceName: String
-    private let requiredTeamId: String?
+    private let trust: SigningTrustResolution
     private let timeoutSeconds: TimeInterval
 
     public init(
         machServiceName: String = XiaoyaSupervisorConstants.machServiceName,
-        requiredTeamId: String? = nil,
+        trust: SigningTrustResolution = CodeSignVerifier.resolvePeerTrust(),
         timeoutSeconds: TimeInterval = 3.0
     ) {
         self.machServiceName = machServiceName
-        self.requiredTeamId = requiredTeamId
+        self.trust = trust
         self.timeoutSeconds = timeoutSeconds
     }
 
-    private func makeConnection() -> NSXPCConnection {
+    private func makeUnresumedConnection() -> NSXPCConnection? {
+        guard let req = CodeSignVerifier.xpcRequirementString(
+            bundleIdentifier: XiaoyaSupervisorConstants.supervisorBundleId,
+            trust: trust
+        ) else {
+            NSLog("[XiaoyaLauncher] Refusing XPC connection: untrusted Release signing configuration")
+            return nil
+        }
         let conn = NSXPCConnection(machServiceName: machServiceName, options: [])
         conn.remoteObjectInterface = NSXPCInterface(with: XiaoyaSupervisorXPCProtocol.self)
-        let req = CodeSignVerifier.xpcRequirementString(
-            bundleIdentifier: XiaoyaSupervisorConstants.supervisorBundleId,
-            teamIdentifier: requiredTeamId
-        )
         conn.setCodeSigningRequirement(req)
-        conn.resume()
         return conn
     }
 
@@ -101,7 +103,7 @@ public final class SupervisorXPCClient: SupervisorClientProtocol, @unchecked Sen
             defaultValue: .unreachableOrUnknown(message: "XPC timeout or disconnected")
         ) { proxy, finish in
             proxy.requestEnterMaintenance(operationId: operationId, reason: reason) { confirmed, state, errorCode in
-                if confirmed {
+                if confirmed, state == SupervisorState.maintenance.rawValue {
                     finish(.confirmed(state: state))
                 } else {
                     finish(.rejected(errorCode: errorCode ?? "REJECTED"))
@@ -114,8 +116,8 @@ public final class SupervisorXPCClient: SupervisorClientProtocol, @unchecked Sen
             let queried: MaintenanceRequestResult = await withXPC(
                 defaultValue: .unreachableOrUnknown(message: "监督进程未响应状态查询，请重试或切换管理员账户维护。")
             ) { proxy, finish in
-                proxy.queryMaintenanceStatus(operationId: operationId) { isMaintenance, _, state in
-                    if isMaintenance {
+                proxy.queryMaintenanceStatus(operationId: operationId) { isMaintenance, confirmedOperationId, state in
+                    if isMaintenance, confirmedOperationId == operationId, state == SupervisorState.maintenance.rawValue {
                         finish(.confirmed(state: state))
                     } else {
                         finish(.unreachableOrUnknown(message: "监督进程当前状态为 \(state)，未确认进入维护态。"))
@@ -149,7 +151,10 @@ public final class SupervisorXPCClient: SupervisorClientProtocol, @unchecked Sen
         defaultValue: T,
         operation: @escaping @Sendable (any XiaoyaSupervisorXPCProtocol, @escaping @Sendable (T) -> Void) -> Void
     ) async -> T {
-        nonisolated(unsafe) let conn = makeConnection()
+        guard let rawConn = makeUnresumedConnection() else {
+            return defaultValue
+        }
+        nonisolated(unsafe) let conn = rawConn
         let timeout = self.timeoutSeconds
 
         return await withCheckedContinuation { continuation in
@@ -168,12 +173,14 @@ public final class SupervisorXPCClient: SupervisorClientProtocol, @unchecked Sen
                 continuation.resume(returning: value)
             }
 
+            // Configure handlers strictly BEFORE calling resume() per NSXPCConnection contract.
             conn.invalidationHandler = {
                 complete(defaultValue)
             }
             conn.interruptionHandler = {
                 complete(defaultValue)
             }
+            conn.resume()
 
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
                 complete(defaultValue)

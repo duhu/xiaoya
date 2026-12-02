@@ -127,6 +127,13 @@ public protocol ProgressStoreProtocol: Sendable {
         appVersion: String,
         checkpoint: [String: JSONValue]
     ) async throws -> (checkpoint: ProgressCheckpoint, event: OutboxEvent)
+    func recordTaskCompletedAtomically(
+        appId: String,
+        taskId: String?,
+        appVersion: String,
+        summary: [String: JSONValue],
+        durationSec: Int
+    ) async throws -> OutboxEvent
     func nextReadyEventsPerAggregate() async throws -> [OutboxEvent]
     func markAcked(eventId: String) async throws
     func markTransientFailure(eventId: String, error: String, backoffSeconds: TimeInterval) async throws
@@ -209,6 +216,46 @@ public actor InMemoryProgressStore: ProgressStoreProtocol {
         return (saved, event)
     }
 
+    /// Appends a `task.completed` Outbox event without overwriting `progress_checkpoints.checkpoint`.
+    @discardableResult
+    public func recordTaskCompletedAtomically(
+        appId: String,
+        taskId: String?,
+        appVersion: String,
+        summary: [String: JSONValue],
+        durationSec: Int
+    ) -> OutboxEvent {
+        let now = clock.now()
+        let key = ProgressCheckpoint.key(appId: appId, taskId: taskId)
+        if let existing = checkpoints[key], existing.syncState == .synced {
+            checkpoints[key] = ProgressCheckpoint(
+                appId: existing.appId,
+                taskId: existing.taskId,
+                appVersion: existing.appVersion,
+                localRevision: existing.localRevision,
+                checkpoint: existing.checkpoint,
+                syncState: .localSaved,
+                updatedAt: existing.updatedAt
+            )
+        }
+        nextSeq += 1
+        let event = OutboxEvent(
+            seq: nextSeq,
+            eventType: .taskCompleted,
+            aggregateKey: key,
+            appId: appId,
+            taskId: taskId,
+            appVersion: appVersion,
+            payload: [
+                "durationSec": .number(Double(durationSec)),
+                "summary": .object(summary)
+            ],
+            occurredAt: now
+        )
+        outbox.append(event)
+        return event
+    }
+
     /// Returns the earliest ready pending event per `aggregateKey` so each task syncs strictly in order.
     public func nextReadyEventsPerAggregate() -> [OutboxEvent] {
         let now = clock.now()
@@ -253,5 +300,129 @@ public actor InMemoryProgressStore: ProgressStoreProtocol {
         guard let idx = outbox.firstIndex(where: { $0.eventId == eventId }) else { return }
         outbox[idx].status = .failedPermanent
         outbox[idx].lastError = error
+    }
+}
+
+public struct OutboxDrainResult: Sendable, Equatable {
+    public let ackedEventIds: Set<String>
+    public let quarantinedEventIds: Set<String>
+    public let pausedForAuth: Bool
+
+    public init(
+        ackedEventIds: Set<String> = [],
+        quarantinedEventIds: Set<String> = [],
+        pausedForAuth: Bool = false
+    ) {
+        self.ackedEventIds = ackedEventIds
+        self.quarantinedEventIds = quarantinedEventIds
+        self.pausedForAuth = pausedForAuth
+    }
+}
+
+/// Serialized Outbox consumer ensuring strict per-aggregate FIFO delivery, permanent 4xx quarantine,
+/// auth-failure queue pause, and bounded exponential backoff for transient errors.
+public actor OutboxSyncCoordinator {
+    private let store: any ProgressStoreProtocol
+    private let backend: any LearningBackendProtocol
+    private let baseBackoffSeconds: TimeInterval
+    private let maxBackoffSeconds: TimeInterval
+    private var activeDrain: Task<OutboxDrainResult, Never>?
+
+    public init(
+        store: any ProgressStoreProtocol,
+        backend: any LearningBackendProtocol,
+        baseBackoffSeconds: TimeInterval = 5.0,
+        maxBackoffSeconds: TimeInterval = 300.0
+    ) {
+        self.store = store
+        self.backend = backend
+        self.baseBackoffSeconds = baseBackoffSeconds
+        self.maxBackoffSeconds = maxBackoffSeconds
+    }
+
+    @discardableResult
+    public func drainReadyEvents(maxRounds: Int = 64) async -> OutboxDrainResult {
+        if let activeDrain {
+            return await activeDrain.value
+        }
+        let task = Task { await performDrain(maxRounds: max(0, maxRounds)) }
+        activeDrain = task
+        let result = await task.value
+        activeDrain = nil
+        return result
+    }
+
+    private func performDrain(maxRounds: Int) async -> OutboxDrainResult {
+        var acked: Set<String> = []
+        var quarantined: Set<String> = []
+
+        for _ in 0..<maxRounds {
+            guard let batch = try? await store.nextReadyEventsPerAggregate(), !batch.isEmpty else {
+                break
+            }
+            var madeProgress = false
+
+            for event in batch {
+                do {
+                    let ack = try await backend.submitOutboxEvent(event)
+                    if ack.accepted && ack.eventId == event.eventId {
+                        try await store.markAcked(eventId: event.eventId)
+                        acked.insert(event.eventId)
+                        madeProgress = true
+                    } else {
+                        let backoff = computeBackoff(retryCount: event.retryCount)
+                        try? await store.markTransientFailure(
+                            eventId: event.eventId,
+                            error: "Backend rejected without permanent flag",
+                            backoffSeconds: backoff
+                        )
+                    }
+                } catch let err as BackendError {
+                    switch err {
+                    case .unauthorized:
+                        // Pause entire Outbox drain until parent re-authenticates device.
+                        return OutboxDrainResult(
+                            ackedEventIds: acked,
+                            quarantinedEventIds: quarantined,
+                            pausedForAuth: true
+                        )
+                    case let .permanentRejection(reason):
+                        try? await store.markPermanentFailure(eventId: event.eventId, error: reason)
+                        quarantined.insert(event.eventId)
+                        madeProgress = true
+                    case .offline, .serverError, .notFound:
+                        let backoff = computeBackoff(retryCount: event.retryCount)
+                        try? await store.markTransientFailure(
+                            eventId: event.eventId,
+                            error: "\(err)",
+                            backoffSeconds: backoff
+                        )
+                    }
+                } catch {
+                    let backoff = computeBackoff(retryCount: event.retryCount)
+                    try? await store.markTransientFailure(
+                        eventId: event.eventId,
+                        error: error.localizedDescription,
+                        backoffSeconds: backoff
+                    )
+                }
+            }
+
+            if !madeProgress {
+                break
+            }
+        }
+
+        return OutboxDrainResult(
+            ackedEventIds: acked,
+            quarantinedEventIds: quarantined,
+            pausedForAuth: false
+        )
+    }
+
+    private func computeBackoff(retryCount: Int) -> TimeInterval {
+        let shift = min(max(retryCount, 0), 10)
+        let raw = baseBackoffSeconds * Double(1 << shift)
+        return min(raw, maxBackoffSeconds)
     }
 }

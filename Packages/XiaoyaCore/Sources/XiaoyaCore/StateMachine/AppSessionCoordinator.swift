@@ -102,14 +102,22 @@ public enum LifecycleState: Sendable, Equatable {
     case recovery(failure: RecoveryFailure)
 }
 
+public enum HostAppLifecycleEvent: Sendable, Equatable {
+    case resume(appSessionId: UUID)
+    case suspend(appSessionId: UUID, reason: String)
+    case willClose(appSessionId: UUID, deadlineMs: Int)
+}
+
 public enum CoordinatorEvent: Sendable, Equatable {
     case appDidFinishLaunching
+    case enterRecoveryMode(failure: RecoveryFailure)
     case homeReady(epoch: UInt64)
     case homeBootTimedOut(epoch: UInt64)
     case openAppRequested(app: RegisteredApp, taskId: String?)
     case appReady(epoch: UInt64)
     case appLoadFailed(epoch: UInt64, reason: String)
     case returnHomeRequested
+    case appCloseGraceExpired(epoch: UInt64)
     case webContentTerminated(kind: ContainerKind, epoch: UInt64)
     case sessionSuspended(reason: SuspendReason)
     case sessionResumed
@@ -128,7 +136,8 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case loadHomeWebView(epoch: UInt64, url: URL)
     case notifySupervisorReady
     case mountAppWebView(session: ActiveAppSession, entryURL: URL)
-    case sendLifecycleEventToApp(epoch: UInt64, event: String)
+    case sendLifecycleEventToApp(epoch: UInt64, event: HostAppLifecycleEvent)
+    case retireAppWebViewAfterGrace(epoch: UInt64, graceMilliseconds: Int)
     case destroyAppWebView(epoch: UInt64)
     case showParentAuthSheet
     case showParentConsole(grant: ParentAuthGrant)
@@ -140,13 +149,27 @@ public enum CoordinatorEffect: Sendable, Equatable {
 }
 
 public actor AppSessionCoordinator {
+    public static let defaultCloseGraceMilliseconds: Int = 200
+
+    private struct ClosingSessionEntry: Sendable {
+        let session: ActiveAppSession
+        let expiresAt: Date
+    }
+
     public private(set) var state: LifecycleState
     private var nextEpoch: UInt64 = 0
     private var activeAppRegistryEntry: [UInt64: RegisteredApp] = [:]
+    private var closingSessions: [UInt64: ClosingSessionEntry] = [:]
+    private var homeNeedsReloadOnReturn: Bool = false
+    private let closeGraceMilliseconds: Int
     private let clock: any ClockProviding
 
-    public init(clock: any ClockProviding = SystemClock()) {
+    public init(
+        clock: any ClockProviding = SystemClock(),
+        closeGraceMilliseconds: Int = AppSessionCoordinator.defaultCloseGraceMilliseconds
+    ) {
         self.clock = clock
+        self.closeGraceMilliseconds = closeGraceMilliseconds
         self.state = .booting(homeEpoch: 0, startedAt: clock.now(), homeRecoveryAttempts: 0)
     }
 
@@ -200,10 +223,30 @@ public actor AppSessionCoordinator {
         }
     }
 
+    /// Validates sessions allowed to write a final checkpoint/completion, including the bounded
+    /// background grace window right after `returnHomeRequested`.
+    public func validateWritableAppSession(epoch: UInt64, consumeCloseGrace: Bool = false) -> ActiveAppSession? {
+        if let active = validateActiveAppSession(epoch: epoch) {
+            return active
+        }
+        if let closing = closingSessions[epoch] {
+            if clock.now() < closing.expiresAt {
+                if consumeCloseGrace {
+                    closingSessions.removeValue(forKey: epoch)
+                }
+                return closing.session
+            } else {
+                closingSessions.removeValue(forKey: epoch)
+            }
+        }
+        return nil
+    }
+
     @discardableResult
     public func handle(_ event: CoordinatorEvent) -> [CoordinatorEffect] {
         switch event {
         case .appDidFinishLaunching:
+            homeNeedsReloadOnReturn = false
             let epoch = allocateEpoch()
             state = .booting(homeEpoch: epoch, startedAt: clock.now(), homeRecoveryAttempts: 0)
             return [
@@ -211,10 +254,18 @@ public actor AppSessionCoordinator {
                 .loadHomeWebView(epoch: epoch, url: XiaoyaCoreInfo.homeEntryURL())
             ]
 
+        case let .enterRecoveryMode(failure):
+            homeNeedsReloadOnReturn = false
+            closingSessions.removeAll()
+            activeAppRegistryEntry.removeAll()
+            state = .recovery(failure: failure)
+            return [.showNativeRecoveryScreen(failure: failure)]
+
         case let .homeReady(epoch):
             guard case let .booting(currentEpoch, _, _) = state, currentEpoch == epoch else {
                 return []
             }
+            homeNeedsReloadOnReturn = false
             state = .home(homeEpoch: epoch)
             return [.notifySupervisorReady]
 
@@ -265,33 +316,47 @@ public actor AppSessionCoordinator {
                 return []
             }
             state = .runningApp(session: session, homeEpoch: homeEpoch)
-            return [.sendLifecycleEventToApp(epoch: epoch, event: "resume")]
+            return [.sendLifecycleEventToApp(epoch: epoch, event: .resume(appSessionId: session.appSessionId))]
 
         case let .appLoadFailed(epoch, reason):
             guard case let .loadingApp(session, homeEpoch) = state, session.epoch == epoch else {
                 return []
             }
             activeAppRegistryEntry.removeValue(forKey: epoch)
-            state = .home(homeEpoch: homeEpoch)
-            return [
+            var effects: [CoordinatorEffect] = [
                 .destroyAppWebView(epoch: epoch),
                 .reportDiagnostic(code: "APP_LOAD_FAILED", message: "\(session.appId): \(reason)")
             ]
+            effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
+            return effects
 
         case .returnHomeRequested:
             switch state {
             case let .loadingApp(session, homeEpoch):
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
-                state = .home(homeEpoch: homeEpoch)
-                return [.destroyAppWebView(epoch: session.epoch)]
+                var effects: [CoordinatorEffect] = [.destroyAppWebView(epoch: session.epoch)]
+                effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
+                return effects
 
             case let .runningApp(session, homeEpoch):
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
-                state = .home(homeEpoch: homeEpoch)
-                return [
-                    .sendLifecycleEventToApp(epoch: session.epoch, event: "willClose"),
-                    .destroyAppWebView(epoch: session.epoch)
-                ]
+                var effects: [CoordinatorEffect] = []
+                if session.containerKind == .controlledApp && closeGraceMilliseconds > 0 {
+                    let expires = clock.now().addingTimeInterval(Double(closeGraceMilliseconds) / 1000.0)
+                    closingSessions[session.epoch] = ClosingSessionEntry(session: session, expiresAt: expires)
+                    effects.append(.sendLifecycleEventToApp(
+                        epoch: session.epoch,
+                        event: .willClose(appSessionId: session.appSessionId, deadlineMs: closeGraceMilliseconds)
+                    ))
+                    effects.append(.retireAppWebViewAfterGrace(
+                        epoch: session.epoch,
+                        graceMilliseconds: closeGraceMilliseconds
+                    ))
+                } else {
+                    effects.append(.destroyAppWebView(epoch: session.epoch))
+                }
+                effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
+                return effects
 
             case .home:
                 return []
@@ -300,6 +365,10 @@ public actor AppSessionCoordinator {
                 return []
             }
 
+        case let .appCloseGraceExpired(epoch):
+            closingSessions.removeValue(forKey: epoch)
+            return []
+
         case let .webContentTerminated(kind, epoch):
             switch (kind, state) {
             case (.launcherHome, let .booting(homeEpoch, _, attempts)) where homeEpoch == epoch:
@@ -307,6 +376,16 @@ public actor AppSessionCoordinator {
 
             case (.launcherHome, let .home(homeEpoch)) where homeEpoch == epoch:
                 return handleHomeProcessTermination(attempts: 0)
+
+            case (.launcherHome, _) where currentHomeEpoch() == epoch:
+                // Home WebContent died in the background while an app, parent sheet, or suspension was active.
+                homeNeedsReloadOnReturn = true
+                return [
+                    .reportDiagnostic(
+                        code: "HOME_BG_PROCESS_TERMINATED",
+                        message: "Background home WebContent terminated; scheduled reload upon returning home"
+                    )
+                ]
 
             case (.controlledApp, let .loadingApp(session, homeEpoch)) where session.epoch == epoch,
                  (.controlledApp, let .runningApp(session, homeEpoch)) where session.epoch == epoch,
@@ -333,32 +412,50 @@ public actor AppSessionCoordinator {
                         .mountAppWebView(session: rebuilt, entryURL: app.entryURL)
                     ]
                 } else {
-                    state = .home(homeEpoch: homeEpoch)
-                    return [
+                    var effects: [CoordinatorEffect] = [
                         .destroyAppWebView(epoch: epoch),
                         .reportDiagnostic(
                             code: "APP_PROCESS_CRASHED",
                             message: "\(session.appId) crashed repeatedly; returned to home"
                         )
                     ]
+                    effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
+                    return effects
                 }
 
             default:
+                closingSessions.removeValue(forKey: epoch)
                 return []
             }
 
         case let .sessionSuspended(reason):
             switch state {
+            case let .booting(homeEpoch, _, _):
+                homeNeedsReloadOnReturn = true
+                state = .suspended(previous: .home(homeEpoch: homeEpoch), reason: reason)
+                return []
+
             case let .home(homeEpoch):
                 state = .suspended(previous: .home(homeEpoch: homeEpoch), reason: reason)
                 return []
+
+            case let .loadingApp(session, homeEpoch):
+                // Cancel half-loaded app so it cannot finish loading behind a locked screen.
+                activeAppRegistryEntry.removeValue(forKey: session.epoch)
+                state = .suspended(previous: .home(homeEpoch: homeEpoch), reason: reason)
+                return [.destroyAppWebView(epoch: session.epoch)]
 
             case let .runningApp(session, homeEpoch):
                 state = .suspended(
                     previous: .runningApp(session: session, homeEpoch: homeEpoch),
                     reason: reason
                 )
-                return [.sendLifecycleEventToApp(epoch: session.epoch, event: "suspend")]
+                return [
+                    .sendLifecycleEventToApp(
+                        epoch: session.epoch,
+                        event: .suspend(appSessionId: session.appSessionId, reason: reason.rawValue)
+                    )
+                ]
 
             case let .parentAuthenticating(returnTo),
                  let .parentConsole(_, returnTo):
@@ -374,11 +471,10 @@ public actor AppSessionCoordinator {
             guard case let .suspended(previous, _) = state else { return [] }
             switch previous {
             case let .home(homeEpoch):
-                state = .home(homeEpoch: homeEpoch)
-                return []
+                return transitionToHomeOrReload(homeEpoch: homeEpoch)
             case let .runningApp(session, homeEpoch):
                 state = .runningApp(session: session, homeEpoch: homeEpoch)
-                return [.sendLifecycleEventToApp(epoch: session.epoch, event: "resume")]
+                return [.sendLifecycleEventToApp(epoch: session.epoch, event: .resume(appSessionId: session.appSessionId))]
             case let .recovery(failure):
                 state = .recovery(failure: failure)
                 return [.showNativeRecoveryScreen(failure: failure)]
@@ -386,9 +482,19 @@ public actor AppSessionCoordinator {
 
         case .parentUnlockRequested:
             switch state {
+            case let .booting(homeEpoch, _, _):
+                // Allow parent unlock even if home is still booting; reload home if cancelled/resumed.
+                homeNeedsReloadOnReturn = true
+                state = .parentAuthenticating(returnTo: .home(homeEpoch: homeEpoch))
+                return [.showParentAuthSheet]
             case let .home(homeEpoch):
                 state = .parentAuthenticating(returnTo: .home(homeEpoch: homeEpoch))
                 return [.showParentAuthSheet]
+            case let .loadingApp(session, homeEpoch):
+                // Cancel hung/in-progress app load so parent can always unlock from the toolbar.
+                activeAppRegistryEntry.removeValue(forKey: session.epoch)
+                state = .parentAuthenticating(returnTo: .home(homeEpoch: homeEpoch))
+                return [.destroyAppWebView(epoch: session.epoch), .showParentAuthSheet]
             case let .runningApp(session, homeEpoch):
                 state = .parentAuthenticating(
                     returnTo: .runningApp(session: session, homeEpoch: homeEpoch)
@@ -432,6 +538,7 @@ public actor AppSessionCoordinator {
             guard case let .enteringMaintenance(pendingId, _, returnTo) = state, pendingId == operationId else {
                 return []
             }
+            closingSessions.removeAll()
             var effects: [CoordinatorEffect] = [.dismissParentUI]
             if case let .runningApp(session, _) = returnTo {
                 activeAppRegistryEntry.removeValue(forKey: session.epoch)
@@ -449,6 +556,7 @@ public actor AppSessionCoordinator {
 
         case .recoveryRetryRequested:
             guard case .recovery = state else { return [] }
+            homeNeedsReloadOnReturn = false
             let epoch = allocateEpoch()
             state = .booting(homeEpoch: epoch, startedAt: clock.now(), homeRecoveryAttempts: 0)
             return [
@@ -456,6 +564,20 @@ public actor AppSessionCoordinator {
                 .loadHomeWebView(epoch: epoch, url: XiaoyaCoreInfo.homeEntryURL())
             ]
         }
+    }
+
+    private func transitionToHomeOrReload(homeEpoch: UInt64) -> [CoordinatorEffect] {
+        if homeNeedsReloadOnReturn || homeEpoch == 0 {
+            homeNeedsReloadOnReturn = false
+            let newEpoch = allocateEpoch()
+            state = .booting(homeEpoch: newEpoch, startedAt: clock.now(), homeRecoveryAttempts: 0)
+            return [
+                .mountNativeBootScreen,
+                .loadHomeWebView(epoch: newEpoch, url: XiaoyaCoreInfo.homeEntryURL())
+            ]
+        }
+        state = .home(homeEpoch: homeEpoch)
+        return []
     }
 
     private func handleHomeProcessTermination(attempts: Int) -> [CoordinatorEffect] {
@@ -486,7 +608,7 @@ public actor AppSessionCoordinator {
         var effects: [CoordinatorEffect] = dismissParent ? [.dismissParentUI] : []
         switch returnTo {
         case let .home(homeEpoch):
-            state = .home(homeEpoch: homeEpoch)
+            effects.append(contentsOf: transitionToHomeOrReload(homeEpoch: homeEpoch))
         case let .runningApp(session, homeEpoch):
             state = .runningApp(session: session, homeEpoch: homeEpoch)
         case let .recovery(failure):

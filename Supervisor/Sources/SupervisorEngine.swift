@@ -3,126 +3,117 @@ import Foundation
 import XiaoyaCore
 import XiaoyaPlatform
 
-/// Coordinates `SupervisorStateMachine`, XPC service listener (with code-signing peer verification),
-/// single-instance launcher lifecycle, boot timeout, and backoff retries.
+/// Serializes launch attempts, XPC replies and the supervisor state machine.
 final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorXPCProtocol, @unchecked Sendable {
+    private struct LaunchAttempt {
+        let token: String
+        let recoveryMode: Bool
+        var pid: pid_t?
+        var reportedReadyPID: pid_t?
+        var attachedExisting = false
+
+        var isReady: Bool { pid != nil && reportedReadyPID == pid }
+    }
+
     private let serialQueue = DispatchQueue(label: "cn.pang.xiaoya.supervisor.engine")
     private var stateMachine = SupervisorStateMachine()
     private let maintenanceStore: MaintenanceStateFileStore
     private let adminStore: AdminPolicyStore
     private let launcher: ProcessLauncher
-    private let guiSessionId: UInt32
-    private let requiredTeamId: String?
+    private let guiSessionId = GuiSessionIdentifier.currentSessionId()
+    private let trust: SigningTrustResolution
     private let bootReadyTimeoutSeconds: TimeInterval
 
     private var listener: NSXPCListener?
-    private var currentLaunchToken: String?
+    private var launchAttempt: LaunchAttempt?
+    private var stoppingLauncher: (pid: pid_t, deadline: DispatchTime)?
     private var bootTimer: DispatchWorkItem?
     private var retryTimer: DispatchWorkItem?
+    private var overrideTimer: DispatchSourceTimer?
+    private var isAdminOverridePaused = false
 
     init(
         appBundleURL: URL,
         maintenanceStore: MaintenanceStateFileStore,
         adminStore: AdminPolicyStore = AdminPolicyStore(),
-        requiredTeamId: String? = nil,
-        bootReadyTimeoutSeconds: TimeInterval = 15.0
+        trust: SigningTrustResolution = CodeSignVerifier.resolvePeerTrust(),
+        bootReadyTimeoutSeconds: TimeInterval = 15
     ) {
         self.maintenanceStore = maintenanceStore
         self.adminStore = adminStore
-        self.guiSessionId = GuiSessionIdentifier.currentSessionId()
-        self.requiredTeamId = requiredTeamId
+        self.trust = trust
         self.bootReadyTimeoutSeconds = bootReadyTimeoutSeconds
-
-        self.launcher = ProcessLauncher(
-            appBundleURL: appBundleURL,
-            requiredTeamId: requiredTeamId
-        )
+        self.launcher = ProcessLauncher(appBundleURL: appBundleURL, trust: trust)
         super.init()
-        self.launcher.setOnLauncherExited { [weak self] in
-            self?.handleLauncherExited()
-        }
     }
 
     func start() {
+        launcher.startObservingTermination { [weak self] pid in
+            self?.handleLauncherExited(pid: pid)
+        }
+        serialQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.pauseIfAdminOverrideActive() {
+                self.restoreSupervision()
+            }
+            let timer = DispatchSource.makeTimerSource(queue: self.serialQueue)
+            timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2), leeway: .milliseconds(200))
+            timer.setEventHandler { [weak self] in self?.checkAdminOverride() }
+            self.overrideTimer = timer
+            timer.resume()
+        }
         let listener = NSXPCListener(machServiceName: XiaoyaSupervisorConstants.machServiceName)
         listener.delegate = self
         self.listener = listener
         listener.resume()
-
-        launcher.startObservingTermination()
-
-        serialQueue.async { [weak self] in
-            guard let self else { return }
-            if self.adminStore.hasAdminMaintenanceOverride() {
-                NSLog("[XiaoyaSupervisor] Admin maintenance-override.json detected; pausing supervision.")
-                let effects = self.stateMachine.handle(.enterMaintenanceRequested(
-                    operationId: "admin-override",
-                    reason: "admin_override_file",
-                    currentGuiSessionId: self.guiSessionId
-                ))
-                self.execute(effects: effects)
-                return
-            }
-
-            let persisted = self.maintenanceStore.load()
-            let effects = self.stateMachine.handle(.supervisorStarted(
-                currentGuiSessionId: self.guiSessionId,
-                persistedMaintenance: persisted
-            ))
-            self.execute(effects: effects)
-        }
     }
 
     func stop() {
         launcher.stopObservingTermination()
         listener?.invalidate()
         serialQueue.sync {
-            bootTimer?.cancel()
-            retryTimer?.cancel()
+            cancelLaunchTimers()
+            overrideTimer?.cancel()
+            overrideTimer = nil
         }
     }
 
-    // MARK: - NSXPCListenerDelegate
-
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
-        // 1. Must be same GUI user UID.
-        guard newConnection.effectiveUserIdentifier == getuid() else {
-            NSLog("[XiaoyaSupervisor] Rejected XPC connection from mismatched UID %u", newConnection.effectiveUserIdentifier)
+        guard newConnection.effectiveUserIdentifier == getuid() else { return false }
+        guard let requirement = CodeSignVerifier.xpcRequirementString(
+            bundleIdentifier: XiaoyaSupervisorConstants.launcherBundleId,
+            trust: trust
+        ) else {
+            NSLog("[XiaoyaSupervisor] Refusing XPC connections from an untrusted Release build")
             return false
         }
-
-        // 2. Enforce kernel-verified audit_token code signing requirement via public Foundation API.
-        let req = CodeSignVerifier.xpcRequirementString(
-            bundleIdentifier: XiaoyaSupervisorConstants.launcherBundleId,
-            teamIdentifier: requiredTeamId
-        )
-        newConnection.setCodeSigningRequirement(req)
+        newConnection.setCodeSigningRequirement(requirement)
         newConnection.exportedInterface = NSXPCInterface(with: XiaoyaSupervisorXPCProtocol.self)
         newConnection.exportedObject = self
         newConnection.resume()
         return true
     }
 
-    // MARK: - XiaoyaSupervisorXPCProtocol
-
     func reportLauncherReady(
         launchToken: String,
-        reply: @escaping (_ ok: Bool, _ errorCode: String?) -> Void
+        reply: @escaping @Sendable (Bool, String?) -> Void
     ) {
+        let senderPID = NSXPCConnection.current()?.processIdentifier
         serialQueue.async { [weak self] in
             guard let self else {
                 reply(false, "UNAVAILABLE")
                 return
             }
-            // Accept matching launchToken or initial ready when launcher was started externally.
-            if let expected = self.currentLaunchToken, !launchToken.isEmpty, launchToken != expected {
+            guard var attempt = self.launchAttempt, let senderPID,
+                  attempt.pid == nil || attempt.pid == senderPID,
+                  attempt.attachedExisting || launchToken == attempt.token
+            else {
                 reply(false, "STALE_LAUNCH_TOKEN")
                 return
             }
-            self.bootTimer?.cancel()
-            self.bootTimer = nil
-            let effects = self.stateMachine.handle(.launcherReportedReady(launchToken: launchToken))
-            self.execute(effects: effects)
+            attempt.reportedReadyPID = senderPID
+            self.launchAttempt = attempt
+            self.updateReadiness(for: attempt)
             reply(true, nil)
         }
     }
@@ -130,7 +121,7 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
     func requestEnterMaintenance(
         operationId: String,
         reason: String,
-        reply: @escaping (_ confirmed: Bool, _ state: String, _ errorCode: String?) -> Void
+        reply: @escaping @Sendable (Bool, String, String?) -> Void
     ) {
         serialQueue.async { [weak self] in
             guard let self else {
@@ -141,21 +132,25 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
                 reply(false, self.stateMachine.state.rawValue, "BAD_REQUEST")
                 return
             }
-            self.bootTimer?.cancel()
-            self.retryTimer?.cancel()
-            let effects = self.stateMachine.handle(.enterMaintenanceRequested(
-                operationId: operationId,
-                reason: reason,
-                currentGuiSessionId: self.guiSessionId
-            ))
-            self.execute(effects: effects)
-            reply(true, self.stateMachine.state.rawValue, nil)
+            do {
+                let effects = try self.stateMachine.handle(.enterMaintenanceRequested(
+                    operationId: operationId,
+                    reason: reason,
+                    currentGuiSessionId: self.guiSessionId
+                ), persistMaintenance: self.maintenanceStore.save)
+                self.cancelLaunchTimers()
+                self.execute(effects)
+                reply(true, self.stateMachine.state.rawValue, nil)
+            } catch {
+                NSLog("[XiaoyaSupervisor] Could not persist maintenance state: %@", error.localizedDescription)
+                reply(false, self.stateMachine.state.rawValue, "MAINTENANCE_WRITE_FAILED")
+            }
         }
     }
 
     func queryMaintenanceStatus(
         operationId: String,
-        reply: @escaping (_ isMaintenance: Bool, _ confirmedOperationId: String?, _ state: String) -> Void
+        reply: @escaping @Sendable (Bool, String?, String) -> Void
     ) {
         serialQueue.async { [weak self] in
             guard let self else {
@@ -169,104 +164,226 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
 
     func requestResumeLearning(
         operationId: String,
-        reply: @escaping (_ confirmed: Bool, _ errorCode: String?) -> Void
+        reply: @escaping @Sendable (Bool, String?) -> Void
     ) {
         serialQueue.async { [weak self] in
             guard let self else {
                 reply(false, "UNAVAILABLE")
                 return
             }
-            let effects = self.stateMachine.handle(.resumeLearningRequested(operationId: operationId))
-            self.execute(effects: effects)
-            reply(true, nil)
+            guard !self.pauseIfAdminOverrideActive() else {
+                reply(false, "ADMIN_OVERRIDE_ACTIVE")
+                return
+            }
+            do {
+                let effects = try self.stateMachine.handle(
+                    .resumeLearningRequested(operationId: operationId),
+                    persistMaintenance: self.maintenanceStore.save
+                )
+                self.cancelLaunchTimers()
+                self.execute(effects)
+                reply(true, nil)
+            } catch {
+                NSLog("[XiaoyaSupervisor] Could not clear maintenance state: %@", error.localizedDescription)
+                reply(false, "MAINTENANCE_WRITE_FAILED")
+            }
         }
     }
 
-    func getDiagnostics(reply: @escaping (_ jsonUTF8: Data) -> Void) {
+    func getDiagnostics(reply: @escaping @Sendable (Data) -> Void) {
         serialQueue.async { [weak self] in
             guard let self else {
                 reply(Data("{}".utf8))
                 return
             }
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime]
             let dto = SupervisorDiagnosticsDTO(
-                state: self.stateMachine.state.rawValue,
+                state: self.isAdminOverridePaused ? "administrator_paused" : self.stateMachine.state.rawValue,
                 failureCount: self.stateMachine.failureCount,
                 guiSessionId: self.guiSessionId,
                 launcherInstalledPath: self.launcher.appBundleURL.path,
                 maintenanceOperationId: self.stateMachine.maintenanceRecord?.operationId,
-                updatedAt: iso.string(from: Date())
+                updatedAt: ISO8601DateFormatter().string(from: Date())
             )
-            let data = (try? JSONEncoder().encode(dto)) ?? Data("{}".utf8)
-            reply(data)
+            reply((try? JSONEncoder().encode(dto)) ?? Data("{}".utf8))
         }
     }
 
-    // MARK: - Internal Lifecycle
+    private func cancelLaunchTimers() {
+        bootTimer?.cancel()
+        bootTimer = nil
+        retryTimer?.cancel()
+        retryTimer = nil
+    }
 
-    private func handleLauncherExited() {
+    /// Administrator pause is separate from a parent's persisted leave-to-desktop operation.
+    private func pauseIfAdminOverrideActive() -> Bool {
+        if isAdminOverridePaused { return true }
+        guard adminStore.hasAdminMaintenanceOverride() else { return false }
+        isAdminOverridePaused = true
+        cancelLaunchTimers()
+        NSLog("[XiaoyaSupervisor] Administrator paused supervision")
+        return true
+    }
+
+    private func checkAdminOverride() {
+        if adminStore.hasAdminMaintenanceOverride() {
+            _ = pauseIfAdminOverrideActive()
+        } else if isAdminOverridePaused {
+            isAdminOverridePaused = false
+            NSLog("[XiaoyaSupervisor] Administrator pause removed")
+            restoreSupervision()
+        }
+    }
+
+    private func restoreSupervision() {
+        var record = maintenanceStore.load()
+        // Earlier builds persisted a synthetic parent operation for the administrator override.
+        if record?.operationId == "admin-override", record?.reason == "admin_override_file" {
+            persistMaintenance(nil)
+            record = nil
+        }
+        let effects = stateMachine.handle(.supervisorStarted(
+            currentGuiSessionId: guiSessionId,
+            persistedMaintenance: record
+        ))
+        execute(effects)
+    }
+
+    private func handleLauncherExited(pid: pid_t) {
         serialQueue.async { [weak self] in
             guard let self else { return }
-            self.bootTimer?.cancel()
-            self.bootTimer = nil
-            if self.adminStore.hasAdminMaintenanceOverride() {
+            if self.stoppingLauncher?.pid == pid {
+                self.stoppingLauncher = nil
                 return
             }
-            let effects = self.stateMachine.handle(.launcherProcessExited(unexpected: true))
-            self.execute(effects: effects)
+            guard self.launchAttempt?.pid == pid else { return }
+            self.launchAttempt = nil
+            self.bootTimer?.cancel()
+            self.bootTimer = nil
+            guard !self.pauseIfAdminOverrideActive() else { return }
+            self.execute(self.stateMachine.handle(.launcherProcessExited(unexpected: true)))
         }
     }
 
-    private func execute(effects: [SupervisorEffect]) {
+    private func execute(_ effects: [SupervisorEffect]) {
         for effect in effects {
             switch effect {
             case let .persistMaintenance(record):
-                do {
-                    try maintenanceStore.save(record)
-                } catch {
-                    NSLog("[XiaoyaSupervisor] Failed to persist maintenance record: %@", error.localizedDescription)
-                }
-
+                persistMaintenance(record)
             case let .launchMainApp(recoveryMode):
-                guard !adminStore.hasAdminMaintenanceOverride() else { continue }
-                let token = UUID().uuidString
-                currentLaunchToken = token
-                scheduleBootTimeout(token: token)
-                launcher.launch(launchToken: token, recoveryMode: recoveryMode) { [weak self] ok, errMsg in
-                    guard let self, !ok else { return }
-                    NSLog("[XiaoyaSupervisor] Failed to launch XiaoyaLauncher: %@", errMsg ?? "unknown")
-                    self.serialQueue.async {
-                        self.bootTimer?.cancel()
-                        let next = self.stateMachine.handle(.launcherBootTimedOut(launchToken: token))
-                        self.execute(effects: next)
-                    }
+                startLauncher(recoveryMode: recoveryMode)
+            case let .scheduleRetryTimer(delay):
+                scheduleRetry(after: delay) { engine in
+                    engine.execute(engine.stateMachine.handle(.retryTimerFired))
                 }
-
-            case let .scheduleRetryTimer(delaySeconds):
-                retryTimer?.cancel()
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self else { return }
-                    let next = self.stateMachine.handle(.retryTimerFired)
-                    self.execute(effects: next)
-                }
-                retryTimer = work
-                serialQueue.asyncAfter(deadline: .now() + delaySeconds, execute: work)
-
             case let .notifyAdminInterventionRequired(reason):
-                NSLog("[XiaoyaSupervisor] RECOVERY MODE: repeated launcher failures (%@). Switch to administrator account to repair or roll back.", reason)
+                NSLog("[XiaoyaSupervisor] RECOVERY MODE: %@. Switch to the administrator account to repair or roll back.", reason)
             }
+        }
+    }
+
+    private func persistMaintenance(_ record: MaintenanceRecord?) {
+        do {
+            try maintenanceStore.save(record)
+        } catch {
+            NSLog("[XiaoyaSupervisor] Could not update obsolete maintenance record: %@", error.localizedDescription)
+        }
+    }
+
+    private func startLauncher(recoveryMode: Bool) {
+        guard !pauseIfAdminOverrideActive(), stateMachine.state != .maintenance else { return }
+        if let stoppingLauncher {
+            if launcher.isRunning(pid: stoppingLauncher.pid) {
+                guard DispatchTime.now() < stoppingLauncher.deadline else {
+                    execute(stateMachine.handle(.stalledLauncherCouldNotTerminate))
+                    return
+                }
+                scheduleRetry(after: 0.2) { engine in engine.startLauncher(recoveryMode: recoveryMode) }
+                return
+            }
+            self.stoppingLauncher = nil
+        }
+        if let existing = launchAttempt {
+            if existing.pid == nil { return }  // NSWorkspace's launch is in flight.
+            if let pid = existing.pid, launcher.isRunning(pid: pid) {
+                updateReadiness(for: existing)
+                return
+            }
+        }
+        let token = UUID().uuidString
+        launchAttempt = LaunchAttempt(token: token, recoveryMode: recoveryMode)
+        launcher.launch(launchToken: token, recoveryMode: recoveryMode) { [weak self] result in
+            guard let self else { return }
+            self.serialQueue.async { self.finishLaunch(result, token: token) }
+        }
+    }
+
+    private func finishLaunch(_ result: LauncherStartResult, token: String) {
+        guard var attempt = launchAttempt, attempt.token == token else { return }
+        switch result {
+        case let .attachedExisting(pid):
+            attempt.pid = pid
+            attempt.attachedExisting = true
+            attempt.reportedReadyPID = pid
+        case let .launchedNew(pid):
+            attempt.pid = pid
+        case let .failed(message):
+            NSLog("[XiaoyaSupervisor] Launcher startup failed: %@", message)
+            launchAttempt = nil
+            guard !pauseIfAdminOverrideActive() else { return }
+            execute(stateMachine.handle(.launcherBootTimedOut(launchToken: token)))
+            return
+        }
+
+        // Termination may have arrived before NSWorkspace returned the launched process.
+        guard let pid = attempt.pid, launcher.isRunning(pid: pid) else {
+            launchAttempt = nil
+            guard !pauseIfAdminOverrideActive() else { return }
+            execute(stateMachine.handle(.launcherProcessExited(unexpected: true)))
+            return
+        }
+        launchAttempt = attempt
+        updateReadiness(for: attempt)
+    }
+
+    private func updateReadiness(for attempt: LaunchAttempt) {
+        guard !pauseIfAdminOverrideActive(), stateMachine.state != .maintenance, attempt.pid != nil else { return }
+        if attempt.isReady {
+            bootTimer?.cancel()
+            bootTimer = nil
+            execute(stateMachine.handle(.launcherReportedReady(launchToken: attempt.token)))
+        } else if !attempt.recoveryMode && bootTimer == nil {
+            scheduleBootTimeout(token: attempt.token)
         }
     }
 
     private func scheduleBootTimeout(token: String) {
-        bootTimer?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.currentLaunchToken == token else { return }
-            let next = self.stateMachine.handle(.launcherBootTimedOut(launchToken: token))
-            self.execute(effects: next)
+            guard let self, !self.pauseIfAdminOverrideActive(),
+                  let attempt = self.launchAttempt, attempt.token == token,
+                  !attempt.isReady, let pid = attempt.pid
+            else { return }
+            self.bootTimer = nil
+            self.launchAttempt = nil
+            // The forced exit is part of this failure, so its notification must not count again.
+            self.stoppingLauncher = (pid, .now() + .seconds(3))
+            if !self.launcher.terminateRunningLauncher(pid: pid), self.launcher.isRunning(pid: pid) {
+                NSLog("[XiaoyaSupervisor] Could not stop timed-out Launcher pid %d", pid)
+            }
+            self.execute(self.stateMachine.handle(.launcherBootTimedOut(launchToken: token)))
         }
         bootTimer = work
         serialQueue.asyncAfter(deadline: .now() + bootReadyTimeoutSeconds, execute: work)
+    }
+
+    private func scheduleRetry(after delay: TimeInterval, action: @escaping @Sendable (SupervisorEngine) -> Void) {
+        retryTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.pauseIfAdminOverrideActive() else { return }
+            self.retryTimer = nil
+            action(self)
+        }
+        retryTimer = work
+        serialQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 }

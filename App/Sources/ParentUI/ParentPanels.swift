@@ -157,6 +157,7 @@ final class ParentConsoleSheetController: NSViewController {
     private let grant: ParentAuthGrant
     private let summaryText: String
     private let noticeText: String?
+    private let showDevControls: Bool
     private let onToggleOffline: () -> Void
     private let onSimulateFailure: () -> Void
     private let onRegisterLaunchAgent: () -> Void
@@ -168,6 +169,7 @@ final class ParentConsoleSheetController: NSViewController {
         grant: ParentAuthGrant,
         summaryText: String,
         noticeText: String? = nil,
+        showDevControls: Bool,
         onToggleOffline: @escaping () -> Void,
         onSimulateFailure: @escaping () -> Void,
         onRegisterLaunchAgent: @escaping () -> Void,
@@ -178,6 +180,7 @@ final class ParentConsoleSheetController: NSViewController {
         self.grant = grant
         self.summaryText = summaryText
         self.noticeText = noticeText
+        self.showDevControls = showDevControls
         self.onToggleOffline = onToggleOffline
         self.onSimulateFailure = onSimulateFailure
         self.onRegisterLaunchAgent = onRegisterLaunchAgent
@@ -224,12 +227,6 @@ final class ParentConsoleSheetController: NSViewController {
         agentRow.addArrangedSubview(NSButton(title: "注册登录监督 (SMAppService)", target: self, action: #selector(handleRegisterAgent)))
         agentRow.addArrangedSubview(NSButton(title: "打开系统登录项设置", target: self, action: #selector(handleOpenLoginSettings)))
 
-        let devRow = NSStackView()
-        devRow.orientation = .horizontal
-        devRow.spacing = 10
-        devRow.addArrangedSubview(NSButton(title: "切换模拟在线/离线", target: self, action: #selector(handleToggleOffline)))
-        devRow.addArrangedSubview(NSButton(title: "模拟故障恢复页", target: self, action: #selector(handleSimulateFailure)))
-
         let actionRow = NSStackView()
         actionRow.orientation = .horizontal
         actionRow.spacing = 10
@@ -240,7 +237,14 @@ final class ParentConsoleSheetController: NSViewController {
         actionRow.addArrangedSubview(exitBtn)
 
         stack.addArrangedSubview(agentRow)
-        stack.addArrangedSubview(devRow)
+        if showDevControls {
+            let devRow = NSStackView()
+            devRow.orientation = .horizontal
+            devRow.spacing = 10
+            devRow.addArrangedSubview(NSButton(title: "切换模拟在线/离线", target: self, action: #selector(handleToggleOffline)))
+            devRow.addArrangedSubview(NSButton(title: "模拟故障恢复页", target: self, action: #selector(handleSimulateFailure)))
+            stack.addArrangedSubview(devRow)
+        }
         stack.addArrangedSubview(actionRow)
 
         root.addSubview(stack)

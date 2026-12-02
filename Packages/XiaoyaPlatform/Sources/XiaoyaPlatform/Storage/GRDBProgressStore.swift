@@ -140,6 +140,70 @@ public final class GRDBProgressStore: ProgressStoreProtocol, Sendable {
         }
     }
 
+    public func recordTaskCompletedAtomically(
+        appId: String,
+        taskId: String?,
+        appVersion: String,
+        summary: [String: JSONValue],
+        durationSec: Int
+    ) async throws -> OutboxEvent {
+        let now = clock.now()
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
+        let key = ProgressCheckpoint.key(appId: appId, taskId: taskId)
+        let eventId = UUID().uuidString
+
+        let payload: [String: JSONValue] = [
+            "durationSec": .number(Double(durationSec)),
+            "summary": .object(summary)
+        ]
+        let payloadData = try JSONEncoder().encode(payload)
+        let payloadJSON = String(decoding: payloadData, as: UTF8.self)
+
+        return try await database.writer.write { db in
+            // Preserve existing checkpoint_json intact; only mark sync_state as local_saved until outbox drains.
+            try db.execute(
+                sql: """
+                    UPDATE progress_checkpoints
+                    SET sync_state = ?
+                    WHERE checkpoint_key = ? AND sync_state = ?
+                    """,
+                arguments: [SyncState.localSaved.rawValue, key, SyncState.synced.rawValue]
+            )
+
+            try db.execute(
+                sql: """
+                    INSERT INTO sync_outbox
+                        (event_id, event_type, aggregate_key, app_id, task_id, app_version, payload_json, occurred_at_ms, retry_count, next_retry_at_ms, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending')
+                    """,
+                arguments: [
+                    eventId,
+                    OutboxEventType.taskCompleted.rawValue,
+                    key,
+                    appId,
+                    taskId,
+                    appVersion,
+                    payloadJSON,
+                    nowMs,
+                    nowMs
+                ]
+            )
+            let seq = db.lastInsertedRowID
+
+            return OutboxEvent(
+                seq: seq,
+                eventId: eventId,
+                eventType: .taskCompleted,
+                aggregateKey: key,
+                appId: appId,
+                taskId: taskId,
+                appVersion: appVersion,
+                payload: payload,
+                occurredAt: now
+            )
+        }
+    }
+
     public func nextReadyEventsPerAggregate() async throws -> [OutboxEvent] {
         let nowMs = Int64(clock.now().timeIntervalSince1970 * 1000.0)
         return try await database.writer.read { db in

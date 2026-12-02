@@ -18,6 +18,7 @@ public struct LoadedRegistryBundle: Sendable {
     public let appRootsById: [String: URL]
     public let policy: LauncherPolicy
     public let policySource: ResolvedPolicyResult.PolicySource
+    public let policyDiagnostic: String?
 }
 
 public enum BundledRegistryLoader {
@@ -57,7 +58,8 @@ public enum BundledRegistryLoader {
             registry: registry,
             appRootsById: appRoots,
             policy: policy,
-            policySource: resolved.source
+            policySource: resolved.source,
+            policyDiagnostic: resolved.diagnosticMessage
         )
     }
 }
@@ -85,15 +87,18 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     private let registry: AppRegistry
     private let store: any ProgressStoreProtocol
     private let backend: any LearningBackendProtocol
+    private let syncCoordinator: OutboxSyncCoordinator
 
     public init(
         registry: AppRegistry,
         store: any ProgressStoreProtocol,
-        backend: any LearningBackendProtocol
+        backend: any LearningBackendProtocol,
+        syncCoordinator: OutboxSyncCoordinator? = nil
     ) {
         self.registry = registry
         self.store = store
         self.backend = backend
+        self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
     }
 
     public func launcherStatusPayload() async -> JSONValue {
@@ -166,11 +171,9 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             appVersion: session.appVersion,
             checkpoint: checkpoint
         )
-        var synced = false
-        if let ack = try? await backend.submitOutboxEvent(saved.event), ack.accepted {
-            try? await store.markAcked(eventId: saved.event.eventId)
-            synced = true
-        }
+        // Drain strictly in FIFO order per aggregate so queued offline events always precede newer ones.
+        let drain = await syncCoordinator.drainReadyEvents()
+        let synced = drain.ackedEventIds.contains(saved.event.eventId)
         return (saved.checkpoint.localRevision, synced)
     }
 
@@ -179,19 +182,14 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         summary: [String: JSONValue],
         durationSec: Int
     ) async throws -> String {
-        let saved = try await store.saveProgressAtomically(
+        let event = try await store.recordTaskCompletedAtomically(
             appId: session.appId,
             taskId: session.taskId,
             appVersion: session.appVersion,
-            checkpoint: [
-                "completed": .bool(true),
-                "durationSec": .number(Double(durationSec)),
-                "summary": .object(summary)
-            ]
+            summary: summary,
+            durationSec: durationSec
         )
-        if let ack = try? await backend.submitOutboxEvent(saved.event), ack.accepted {
-            try? await store.markAcked(eventId: saved.event.eventId)
-        }
-        return saved.event.eventId
+        _ = await syncCoordinator.drainReadyEvents()
+        return event.eventId
     }
 }

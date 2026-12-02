@@ -5,20 +5,36 @@ import XiaoyaPlatform
 
 @MainActor
 final class HostWindowController: NSWindowController {
+    struct LaunchConfiguration {
+        let isKioskMode: Bool
+        let isDevFeaturesEnabled: Bool
+        let isSupervised: Bool
+        let startInRecoveryMode: Bool
+        let adminStore: AdminPolicyStore
+        let assetsLayout: BundledAssetsLayout
+        let loadedRegistry: LoadedRegistryBundle?
+    }
+
     private let isKioskMode: Bool
+    private let isDevFeaturesEnabled: Bool
     private let isSupervised: Bool
     private let startInRecoveryMode: Bool
+    private let onAuthorizeTermination: () -> Void
     private let coordinator = AppSessionCoordinator()
     private let activeAppTracker = ActiveAppTracker()
     private let database: XiaoyaDatabase
+    private let persistentDatabaseError: String?
     private let progressStore: any ProgressStoreProtocol
+    private let syncCoordinator: OutboxSyncCoordinator
     private let adminStore: AdminPolicyStore
     private let pinVerifier: ParentPinVerifier
     private let launchAgentManager = LaunchAgentServiceManager()
     private let supervisorClient: any SupervisorClientProtocol
     private let backend: MockLearningBackend
     private var registry = AppRegistry()
+    private var effectivePolicy = LauncherPolicy(apps: [:])
     private var policySource: ResolvedPolicyResult.PolicySource = .bundledDefault
+    private var policyDiagnostic: String?
     private var router: BridgeRouter!
     private var schemeHandler: XiaoyaSchemeHandler!
     private var kioskController: KioskController!
@@ -33,28 +49,58 @@ final class HostWindowController: NSWindowController {
     private var toolbarHeightConstraint: NSLayoutConstraint!
     private var homeContainer: MountedWebContainer?
     private var appContainer: MountedWebContainer?
+    private var appContainerEpoch: UInt64?
+    private var closingContainers: [UInt64: MountedWebContainer] = [:]
     private var recoveryController: NativeRecoveryViewController?
     private var activeSheetWindow: NSWindow?
     private var bootTimeoutTask: Task<Void, Never>?
+    private var syncLoopTask: Task<Void, Never>?
+
+    static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
+        let adminStore = resolveAdminPolicyStore(arguments: arguments)
+        let layout = resolveBundledAssetsLayout(arguments: arguments)
+        let loaded = try? BundledRegistryLoader.load(layout: layout, adminStore: adminStore)
+
+        #if DEBUG
+        let isKioskMode = arguments.contains("--kiosk")
+        let isDevFeaturesEnabled = !isKioskMode
+        #else
+        let isKioskMode = arguments.contains("--kiosk") || (loaded?.policy.kioskEnabledByDefault ?? true)
+        let isDevFeaturesEnabled = false
+        #endif
+
+        return LaunchConfiguration(
+            isKioskMode: isKioskMode,
+            isDevFeaturesEnabled: isDevFeaturesEnabled,
+            isSupervised: arguments.contains("--supervised"),
+            startInRecoveryMode: arguments.contains("--recovery"),
+            adminStore: adminStore,
+            assetsLayout: layout,
+            loadedRegistry: loaded
+        )
+    }
 
     init(
-        isKioskMode: Bool,
-        isSupervised: Bool = false,
-        startInRecoveryMode: Bool = false
+        launchConfig: LaunchConfiguration,
+        onAuthorizeTermination: @escaping () -> Void = {}
     ) {
-        self.isKioskMode = isKioskMode
-        self.isSupervised = isSupervised
-        self.startInRecoveryMode = startInRecoveryMode
-        self.adminStore = Self.resolveAdminPolicyStore()
-        self.supervisorClient = SupervisorXPCClient(
-            requiredTeamId: ProcessInfo.processInfo.environment["XIAOYA_REQUIRED_TEAM_ID"]
-        )
+        self.isKioskMode = launchConfig.isKioskMode
+        self.isDevFeaturesEnabled = launchConfig.isDevFeaturesEnabled
+        self.isSupervised = launchConfig.isSupervised
+        self.startInRecoveryMode = launchConfig.startInRecoveryMode
+        self.onAuthorizeTermination = onAuthorizeTermination
+        self.adminStore = launchConfig.adminStore
+        self.supervisorClient = SupervisorXPCClient()
+
         do {
             self.database = try XiaoyaDatabase.openPersistent()
+            self.persistentDatabaseError = nil
         } catch {
-            NSLog("[XiaoyaLauncher] Failed to open persistent SQLite, falling back to in-memory: %@", error.localizedDescription)
+            NSLog("[XiaoyaLauncher] Persistent SQLite unavailable: %@", error.localizedDescription)
+            self.persistentDatabaseError = error.localizedDescription
             self.database = try! XiaoyaDatabase.openInMemory()
         }
+
         self.progressStore = GRDBProgressStore(database: self.database)
         self.pinVerifier = ParentPinVerifier(database: self.database)
         self.backend = MockLearningBackend(
@@ -64,21 +110,22 @@ final class HostWindowController: NSWindowController {
                 RemoteTaskDTO(taskId: "task-reading-2", title: "课外自由阅读 20 分钟", subject: "语文", appId: nil, status: "pending", revision: 1)
             ]
         )
+        self.syncCoordinator = OutboxSyncCoordinator(store: self.progressStore, backend: self.backend)
 
-        let styleMask: NSWindow.StyleMask = isKioskMode
+        let styleMask: NSWindow.StyleMask = launchConfig.isKioskMode
             ? [.borderless]
             : [.titled, .closable, .miniaturizable, .resizable]
-        let initialRect = isKioskMode
+        let initialRect = launchConfig.isKioskMode
             ? (NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 800))
             : NSRect(x: 120, y: 120, width: 1180, height: 760)
         let window = KioskWindow(contentRect: initialRect, styleMask: styleMask, backing: .buffered, defer: false)
-        window.title = isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (M2 Dev)"
+        window.title = launchConfig.isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (Dev)"
         window.minSize = NSSize(width: 900, height: 600)
         window.collectionBehavior = [.fullScreenNone]
         super.init(window: window)
 
         self.kioskController = KioskController(
-            isKioskMode: isKioskMode,
+            isKioskMode: launchConfig.isKioskMode,
             primaryWindow: window,
             onSuspend: { [weak self] reason in
                 Task { @MainActor in
@@ -97,7 +144,7 @@ final class HostWindowController: NSWindowController {
         )
 
         configureLayout()
-        bootstrapRuntime()
+        bootstrapRuntime(layout: launchConfig.assetsLayout, preloaded: launchConfig.loadedRegistry)
     }
 
     @available(*, unavailable)
@@ -109,8 +156,20 @@ final class HostWindowController: NSWindowController {
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         kioskController.activate()
+        startBackgroundSyncLoop()
 
-        Task {
+        Task { @MainActor in
+            if let dbErr = persistentDatabaseError {
+                let failure = RecoveryFailure(
+                    code: "DATABASE_OPEN_FAILED",
+                    summary: "本地学习数据库无法打开（\(dbErr)），为防止学习进度丢失已暂停进入桌面，请联系家长检查磁盘空间与目录权限。",
+                    occurredAt: Date(),
+                    canRetry: false
+                )
+                let effects = await coordinator.handle(.enterRecoveryMode(failure: failure))
+                apply(effects: effects)
+                return
+            }
             if startInRecoveryMode {
                 let failure = RecoveryFailure(
                     code: "SUPERVISOR_RECOVERY_MODE",
@@ -118,8 +177,8 @@ final class HostWindowController: NSWindowController {
                     occurredAt: Date(),
                     canRetry: true
                 )
-                mountRecoveryScreen(failure: failure)
-                bootOverlay.isHidden = true
+                let effects = await coordinator.handle(.enterRecoveryMode(failure: failure))
+                apply(effects: effects)
                 return
             }
             let effects = await coordinator.handle(.appDidFinishLaunching)
@@ -127,13 +186,36 @@ final class HostWindowController: NSWindowController {
         }
     }
 
-    private static func resolveAdminPolicyStore() -> AdminPolicyStore {
-        if let idx = CommandLine.arguments.firstIndex(of: "--admin-dir"),
-           idx + 1 < CommandLine.arguments.count {
-            let dir = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+    private static func resolveAdminPolicyStore(arguments: [String]) -> AdminPolicyStore {
+        #if DEBUG
+        if let idx = arguments.firstIndex(of: "--admin-dir"),
+           idx + 1 < arguments.count {
+            let dir = URL(fileURLWithPath: arguments[idx + 1], isDirectory: true)
             return AdminPolicyStore(adminDirectory: dir)
         }
+        #endif
         return AdminPolicyStore()
+    }
+
+    private static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {
+        #if DEBUG
+        if let idx = arguments.firstIndex(of: "--assets-root"),
+           idx + 1 < arguments.count {
+            let root = URL(fileURLWithPath: arguments[idx + 1], isDirectory: true)
+            return BundledAssetsLayout(
+                launcherRoot: root.appendingPathComponent("Launcher", isDirectory: true),
+                appsRoot: root.appendingPathComponent("Apps", isDirectory: true),
+                defaultPolicyURL: root.deletingLastPathComponent().appendingPathComponent("DefaultPolicy.json")
+            )
+        }
+        #endif
+        let resURL = Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let bundled = resURL.appendingPathComponent("BundledWeb", isDirectory: true)
+        return BundledAssetsLayout(
+            launcherRoot: bundled.appendingPathComponent("Launcher", isDirectory: true),
+            appsRoot: bundled.appendingPathComponent("Apps", isDirectory: true),
+            defaultPolicyURL: resURL.appendingPathComponent("DefaultPolicy.json")
+        )
     }
 
     private func configureLayout() {
@@ -196,13 +278,17 @@ final class HostWindowController: NSWindowController {
         ])
     }
 
-    private func bootstrapRuntime() {
-        let layout = resolveBundledAssetsLayout()
+    private func bootstrapRuntime(layout: BundledAssetsLayout, preloaded: LoadedRegistryBundle?) {
         var appRoots: [String: URL] = [:]
-        if let loaded = try? BundledRegistryLoader.load(layout: layout, adminStore: adminStore) {
+        if let loaded = preloaded ?? (try? BundledRegistryLoader.load(layout: layout, adminStore: adminStore)) {
             self.registry = loaded.registry
+            self.effectivePolicy = loaded.policy
             self.policySource = loaded.policySource
+            self.policyDiagnostic = loaded.policyDiagnostic
             appRoots = loaded.appRootsById
+            if let diag = loaded.policyDiagnostic {
+                NSLog("[XiaoyaLauncher][POLICY_FAIL_CLOSED] %@", diag)
+            }
         }
 
         let tracker = self.activeAppTracker
@@ -217,7 +303,8 @@ final class HostWindowController: NSWindowController {
         let bridgeService = LauncherBridgeService(
             registry: self.registry,
             store: self.progressStore,
-            backend: self.backend
+            backend: self.backend,
+            syncCoordinator: self.syncCoordinator
         )
         self.router = BridgeRouter(
             coordinator: self.coordinator,
@@ -226,23 +313,42 @@ final class HostWindowController: NSWindowController {
         )
     }
 
-    private func resolveBundledAssetsLayout() -> BundledAssetsLayout {
-        if let idx = CommandLine.arguments.firstIndex(of: "--assets-root"),
-           idx + 1 < CommandLine.arguments.count {
-            let root = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
-            return BundledAssetsLayout(
-                launcherRoot: root.appendingPathComponent("Launcher", isDirectory: true),
-                appsRoot: root.appendingPathComponent("Apps", isDirectory: true),
-                defaultPolicyURL: root.deletingLastPathComponent().appendingPathComponent("DefaultPolicy.json")
+    private func startBackgroundSyncLoop() {
+        syncLoopTask?.cancel()
+        syncLoopTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, !Task.isCancelled else { break }
+                let drain = await self.syncCoordinator.drainReadyEvents()
+                if !drain.ackedEventIds.isEmpty || !drain.quarantinedEventIds.isEmpty {
+                    self.dispatchStatusChangedToHome()
+                }
+            }
+        }
+    }
+
+    private func dispatchStatusChangedToHome() {
+        guard let homeWebView = homeContainer?.webView else { return }
+        Task { @MainActor [weak self, weak homeWebView] in
+            guard let self, let homeWebView else { return }
+            let health = await self.backend.checkHealth()
+            let pending = (try? await self.progressStore.pendingOutboxCount()) ?? 0
+            BridgeGateway.dispatchHostEvent(
+                to: homeWebView,
+                payload: [
+                    "type": "status.changed",
+                    "online": health == .online,
+                    "pendingSyncCount": pending
+                ]
             )
         }
-        let resURL = Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        let bundled = resURL.appendingPathComponent("BundledWeb", isDirectory: true)
-        return BundledAssetsLayout(
-            launcherRoot: bundled.appendingPathComponent("Launcher", isDirectory: true),
-            appsRoot: bundled.appendingPathComponent("Apps", isDirectory: true),
-            defaultPolicyURL: resURL.appendingPathComponent("DefaultPolicy.json")
-        )
+    }
+
+    private func teardownAllClosingContainers() {
+        for (_, container) in closingContainers {
+            container.teardown()
+        }
+        closingContainers.removeAll()
     }
 
     private func apply(effects: [CoordinatorEffect]) {
@@ -250,17 +356,19 @@ final class HostWindowController: NSWindowController {
             switch effect {
             case .mountNativeBootScreen:
                 removeRecoveryScreen()
+                toolbarHeightConstraint.constant = 0
                 bootOverlay.isHidden = false
                 bootOverlay.stringValue = "正在启动小芽学习桌面…"
 
             case let .loadHomeWebView(epoch, url):
                 homeContainer?.teardown()
+                toolbarHeightConstraint.constant = 0
                 let container = WebContainerFactory.makeContainer(
                     policy: .launcherHome(),
                     epoch: epoch,
                     schemeHandler: schemeHandler,
                     router: router,
-                    isDevMode: !isKioskMode,
+                    isDevMode: isDevFeaturesEnabled,
                     onEffects: { [weak self] eff in self?.apply(effects: eff) },
                     onProcessTerminated: { [weak self] kind, ep in
                         Task { @MainActor in
@@ -305,14 +413,19 @@ final class HostWindowController: NSWindowController {
 
             case let .mountAppWebView(session, entryURL):
                 appContainer?.teardown()
+                appContainer = nil
+                appContainerEpoch = session.epoch
                 activeAppTracker.setActiveAppId(session.appId)
                 let policy: NavigationPolicyConfig = {
                     switch session.containerKind {
                     case .controlledApp:
                         return .controlledApp(appId: session.appId)
                     case .thirdPartyWeb:
-                        let origins = registry.app(id: session.appId)?.allowedOrigins ?? []
-                        return .thirdPartyWeb(allowedOrigins: origins)
+                        let registered = registry.app(id: session.appId)
+                        return .thirdPartyWeb(
+                            allowedOrigins: registered?.allowedOrigins ?? [],
+                            allowPathPrefixes: registered?.allowPathPrefixes
+                        )
                     case .launcherHome:
                         return .launcherHome()
                     }
@@ -323,7 +436,7 @@ final class HostWindowController: NSWindowController {
                     epoch: session.epoch,
                     schemeHandler: schemeHandler,
                     router: router,
-                    isDevMode: !isKioskMode,
+                    isDevMode: isDevFeaturesEnabled,
                     onEffects: { [weak self] eff in self?.apply(effects: eff) },
                     onProcessTerminated: { [weak self] kind, ep in
                         Task { @MainActor in
@@ -354,41 +467,90 @@ final class HostWindowController: NSWindowController {
                 mountFill(container.webView, inside: webContainerArea)
                 container.webView.load(URLRequest(url: entryURL))
 
-            case let .sendLifecycleEventToApp(_, event):
-                if let webView = appContainer?.webView {
-                    BridgeGateway.dispatchHostEvent(
-                        to: webView,
-                        payload: ["type": "lifecycle.\(event)"]
-                    )
+            case let .sendLifecycleEventToApp(epoch, event):
+                let targetWebView: WKWebView? = {
+                    if appContainerEpoch == epoch {
+                        return appContainer?.webView
+                    }
+                    return closingContainers[epoch]?.webView
+                }()
+                if let webView = targetWebView {
+                    let payload: [String: Any]
+                    switch event {
+                    case let .resume(appSessionId):
+                        payload = [
+                            "type": "lifecycle.resume",
+                            "appSessionId": appSessionId.uuidString
+                        ]
+                    case let .suspend(appSessionId, reason):
+                        payload = [
+                            "type": "lifecycle.suspend",
+                            "appSessionId": appSessionId.uuidString,
+                            "reason": reason
+                        ]
+                    case let .willClose(appSessionId, deadlineMs):
+                        payload = [
+                            "type": "lifecycle.willClose",
+                            "appSessionId": appSessionId.uuidString,
+                            "deadlineMs": deadlineMs
+                        ]
+                    }
+                    BridgeGateway.dispatchHostEvent(to: webView, payload: payload)
                 }
 
-            case .destroyAppWebView:
-                appContainer?.teardown()
-                appContainer = nil
-                activeAppTracker.setActiveAppId(nil)
+            case let .retireAppWebViewAfterGrace(epoch, graceMilliseconds):
+                // Immediate 0ms visual switch back to Launcher Home while allowing bounded background flush.
+                if appContainerEpoch == epoch, let retiring = appContainer {
+                    retiring.webView.isHidden = true
+                    closingContainers[epoch] = retiring
+                    appContainer = nil
+                    appContainerEpoch = nil
+                    activeAppTracker.setActiveAppId(nil)
+                }
                 toolbarHeightConstraint.constant = 0
                 homeContainer?.webView.isHidden = false
-                if let homeWebView = homeContainer?.webView {
-                    BridgeGateway.dispatchHostEvent(
-                        to: homeWebView,
-                        payload: ["type": "status.changed"]
-                    )
+                dispatchStatusChangedToHome()
+
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(graceMilliseconds))
+                    guard let self else { return }
+                    _ = await self.coordinator.handle(.appCloseGraceExpired(epoch: epoch))
+                    if let expired = self.closingContainers.removeValue(forKey: epoch) {
+                        expired.teardown()
+                        self.dispatchStatusChangedToHome()
+                    }
+                }
+
+            case let .destroyAppWebView(epoch):
+                if appContainerEpoch == epoch {
+                    appContainer?.teardown()
+                    appContainer = nil
+                    appContainerEpoch = nil
+                    activeAppTracker.setActiveAppId(nil)
+                    toolbarHeightConstraint.constant = 0
+                    homeContainer?.webView.isHidden = false
+                    dispatchStatusChangedToHome()
+                }
+                if let closing = closingContainers.removeValue(forKey: epoch) {
+                    closing.teardown()
                 }
 
             case .showParentAuthSheet:
                 dismissActiveSheet()
                 let record = adminStore.loadParentAuthRecord()
+                let ttlSeconds = TimeInterval(effectivePolicy.parentGrantTtlSeconds)
                 let vc = ParentPinSheetController(
                     verifier: pinVerifier,
                     authRecord: record,
-                    allowDevFallback: !isKioskMode,
+                    allowDevFallback: isDevFeaturesEnabled,
                     onAuthenticated: { [weak self] in
                         guard let self else { return }
                         self.dismissActiveSheet()
+                        let now = Date()
                         let grant = ParentAuthGrant(
-                            issuedAt: Date(),
-                            expiresAt: Date().addingTimeInterval(300),
-                            guiSessionId: 0
+                            issuedAt: now,
+                            expiresAt: now.addingTimeInterval(ttlSeconds),
+                            guiSessionId: GuiSessionIdentifier.currentSessionId()
                         )
                         Task { @MainActor in
                             let res = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
@@ -411,28 +573,34 @@ final class HostWindowController: NSWindowController {
                 let appNames = registry.enabledApps.map { "\($0.manifest.id) (v\($0.manifest.version))" }.joined(separator: ", ")
                 let hasAdminPin = adminStore.loadParentAuthRecord() != nil
                 let agentStatus = launchAgentManager.status()
-                let summary = """
+                var summary = """
                 运行模式：\(isKioskMode ? "Kiosk" : "Dev 普通窗口")\(isSupervised ? "（受监督）" : "")
                 策略来源：\(policySource.rawValue)
-                家长 PIN：\(hasAdminPin ? "已配置管理员 PBKDF2 凭证" : "未配置（仅 Dev 调试兜底）")
+                家长 PIN：\(hasAdminPin ? "已配置管理员 PBKDF2 凭证" : (isDevFeaturesEnabled ? "未配置（仅 Dev 调试兜底）" : "未配置（需管理员初始化）"))
                 登录监督 (SMAppService)：\(agentStatus.rawValue)
                 已启用工具：\(appNames.isEmpty ? "无" : appNames)
                 外接屏数量：\(NSScreen.screens.count) · GUI会话：\(GuiSessionIdentifier.currentSessionId())
                 """
+                if let diag = policyDiagnostic {
+                    summary += "\n策略告警：\(diag)"
+                }
                 let notice = lastParentNotice
                 lastParentNotice = nil
                 let vc = ParentConsoleSheetController(
                     grant: grant,
                     summaryText: summary,
                     noticeText: notice,
+                    showDevControls: isDevFeaturesEnabled,
                     onToggleOffline: { [weak self] in
                         guard let self else { return }
                         Task { @MainActor in
                             let current = await self.backend.checkHealth()
-                            await self.backend.setHealth(current == .online ? .offline : .online)
-                            if let homeWebView = self.homeContainer?.webView {
-                                BridgeGateway.dispatchHostEvent(to: homeWebView, payload: ["type": "status.changed"])
+                            let nextHealth: BackendHealth = (current == .online) ? .offline : .online
+                            await self.backend.setHealth(nextHealth)
+                            if nextHealth == .online {
+                                _ = await self.syncCoordinator.drainReadyEvents()
                             }
+                            self.dispatchStatusChangedToHome()
                         }
                     },
                     onSimulateFailure: { [weak self] in
@@ -454,7 +622,14 @@ final class HostWindowController: NSWindowController {
                         guard let self else { return }
                         do {
                             try self.launchAgentManager.register()
-                            self.lastParentNotice = "已请求注册 LaunchAgent，当前状态：\(self.launchAgentManager.status().rawValue)"
+                            let status = self.launchAgentManager.status()
+                            self.lastParentNotice = "已请求注册 LaunchAgent，当前状态：\(status.rawValue)"
+                            // Notify newly spawned XiaoyaSupervisor that the running Launcher instance is already ready.
+                            let client = self.supervisorClient
+                            let token = ProcessInfo.processInfo.environment[XiaoyaSupervisorConstants.launchTokenEnvKey] ?? ""
+                            Task {
+                                _ = await client.reportLauncherReady(launchToken: token)
+                            }
                         } catch {
                             self.lastParentNotice = "注册失败：\(error.localizedDescription)"
                         }
@@ -468,7 +643,14 @@ final class HostWindowController: NSWindowController {
                         self.dismissActiveSheet()
                         Task { @MainActor in
                             if self.isSupervised || self.launchAgentManager.status() == .enabled {
-                                _ = await self.supervisorClient.resumeLearning(operationId: UUID().uuidString)
+                                let resumed = await self.supervisorClient.resumeLearning(operationId: UUID().uuidString)
+                                if !resumed {
+                                    if case let .parentConsole(currentGrant, _) = await self.coordinator.state {
+                                        self.lastParentNotice = "监督进程未确认恢复学习模式，请重试或检查管理员暂停状态。"
+                                        self.apply(effects: [.showParentConsole(grant: currentGrant)])
+                                    }
+                                    return
+                                }
                             }
                             let res = await self.coordinator.handle(.parentResumeLearningRequested)
                             self.apply(effects: res)
@@ -520,7 +702,10 @@ final class HostWindowController: NSWindowController {
                 }
 
             case .restoreSystemUIAndTerminate:
+                syncLoopTask?.cancel()
+                teardownAllClosingContainers()
                 kioskController.deactivateAndRestore()
+                onAuthorizeTermination()
                 NSApp.terminate(nil)
 
             case let .showNativeRecoveryScreen(failure):
@@ -530,6 +715,9 @@ final class HostWindowController: NSWindowController {
                 homeContainer = nil
                 appContainer?.teardown()
                 appContainer = nil
+                appContainerEpoch = nil
+                teardownAllClosingContainers()
+                activeAppTracker.setActiveAppId(nil)
                 toolbarHeightConstraint.constant = 0
                 mountRecoveryScreen(failure: failure)
 

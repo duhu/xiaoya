@@ -45,6 +45,73 @@ struct SyncAndSupervisorTests {
         #expect(await store.checkpoint(appId: "demo-hello", taskId: "t1")?.syncState == .synced)
     }
 
+    @Test("Outbox waits offline and replays progress and completion in FIFO order after auth returns")
+    func outboxReplaysInOrder() async throws {
+        let clock = MutableTestClock()
+        let store = InMemoryProgressStore(clock: clock)
+        let backend = MockLearningBackend(health: .offline)
+        let sync = OutboxSyncCoordinator(store: store, backend: backend)
+        let progress = await store.saveProgressAtomically(
+            appId: "demo-hello", taskId: "t1", appVersion: "1.0.0", checkpoint: ["page": .number(2)]
+        )
+        let completion = await store.recordTaskCompletedAtomically(
+            appId: "demo-hello", taskId: "t1", appVersion: "1.0.0", summary: ["done": .bool(true)], durationSec: 15
+        )
+        #expect(await store.checkpoint(appId: "demo-hello", taskId: "t1") == progress.checkpoint)
+        #expect(await sync.drainReadyEvents().ackedEventIds.isEmpty)
+        #expect(await store.pendingOutboxCount() == 2)
+        clock.advance(by: 6)
+        await backend.setHealth(.authRequired)
+        #expect(await sync.drainReadyEvents().pausedForAuth)
+        #expect(await backend.receivedEvents.isEmpty)
+        #expect(await store.pendingOutboxCount() == 2)
+        await backend.setHealth(.online)
+        let replay = await sync.drainReadyEvents()
+        #expect(!replay.pausedForAuth)
+        #expect(replay.ackedEventIds == [progress.event.eventId, completion.eventId])
+        #expect(await backend.receivedEvents.map(\.eventId) == [progress.event.eventId, completion.eventId])
+        #expect(await store.pendingOutboxCount() == 0)
+    }
+
+    @Test("Failed maintenance writes preserve state and only the matching operation can be confirmed")
+    func maintenanceConfirmationRequiresPersistence() throws {
+        enum DiskError: Error { case writeFailed }
+        var supervisor = SupervisorStateMachine()
+        let request = SupervisorEvent.enterMaintenanceRequested(
+            operationId: "request-1", reason: "parent_exit", currentGuiSessionId: 55
+        )
+        #expect(throws: DiskError.writeFailed) {
+            try supervisor.handle(request, persistMaintenance: { _ in throw DiskError.writeFailed })
+        }
+        #expect(supervisor.state == .learning)
+        #expect(!supervisor.queryMaintenance(operationId: "request-1").isMaintenance)
+
+        var saved: MaintenanceRecord?
+        let effects = try supervisor.handle(request) { saved = $0 }
+        #expect(effects.isEmpty)
+        #expect(saved?.guiSessionId == 55 && saved?.operationId == "request-1")
+        #expect(supervisor.queryMaintenance(operationId: "request-1").isMaintenance)
+        #expect(!supervisor.queryMaintenance(operationId: "different").isMaintenance)
+        #expect(try supervisor.handle(request, persistMaintenance: { _ in throw DiskError.writeFailed }).isEmpty)
+
+        #expect(throws: DiskError.writeFailed) {
+            try supervisor.handle(.resumeLearningRequested(operationId: "resume"), persistMaintenance: { _ in
+                throw DiskError.writeFailed
+            })
+        }
+        #expect(supervisor.queryMaintenance(operationId: "request-1").isMaintenance)
+    }
+
+    @Test("A timed-out process that cannot be stopped leaves supervision in recovery")
+    func stopsRetryingIfOldProcessCannotExit() {
+        var supervisor = SupervisorStateMachine()
+        _ = supervisor.handle(.launcherBootTimedOut(launchToken: "attempt"))
+        let effects = supervisor.handle(.stalledLauncherCouldNotTerminate)
+        #expect(effects == [.notifyAdminInterventionRequired(reason: "Timed-out Launcher could not be stopped")])
+        #expect(supervisor.state == .recovery)
+        #expect(supervisor.handle(.retryTimerFired).isEmpty)
+    }
+
     @Test("Supervisor handles maintenance persistence across same session vs new login session")
     func supervisorMaintenanceAndSessionBinding() {
         let clock = MutableTestClock()
