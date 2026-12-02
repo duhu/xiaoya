@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   addWidget,
@@ -115,4 +116,16 @@ test("formats universal clock snapshot and countdown/overtime/countup anchors", 
 
   const countup = formatClockAnchor({ mode: "countup", targetEpochMs: now - 3661_000, label: "已专注" }, now);
   assert.deepEqual(countup, { label: "已专注", text: "1:01:01", overtime: false });
+});
+
+test("GridStack v14 integration uses makeWidget(el, opts) with explicit coords and bounds", () => {
+  const launcherSrc = readFileSync(new URL("../launcher/main.js", import.meta.url), "utf8");
+  assert.equal(
+    launcherSrc.includes("state.grid.addWidget("),
+    false,
+    "GridStack v11+ removed addWidget(el, opts); launcher must use makeWidget(el, opts)"
+  );
+  assert.equal(launcherSrc.includes("state.grid.makeWidget(itemEl,"), true);
+  assert.equal(launcherSrc.includes("minW: entry?.minColSpan"), true);
+  assert.equal(launcherSrc.includes("minH: entry?.minRowSpan"), true);
 });

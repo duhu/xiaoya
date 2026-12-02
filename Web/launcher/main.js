@@ -824,10 +824,10 @@ function initGridStack() {
       const id = node.id || node.el?.getAttribute("gs-id");
       const target = id ? byId.get(id) : null;
       if (!target) continue;
-      target.col = node.x;
-      target.row = node.y;
-      target.colSpan = node.w;
-      target.rowSpan = node.h;
+      target.col = Math.max(0, Math.round(node.x ?? target.col));
+      target.row = Math.max(0, Math.round(node.y ?? target.row));
+      target.colSpan = Math.max(1, Math.round(node.w ?? target.colSpan));
+      target.rowSpan = Math.max(1, Math.round(node.h ?? target.rowSpan));
     }
     renderWidgetContentsInPlace();
   });
@@ -889,10 +889,10 @@ function syncDraftCoordsFromGrid() {
     const id = node.id || node.el?.getAttribute("gs-id");
     const target = id ? byId.get(id) : null;
     if (!target) continue;
-    target.col = node.x;
-    target.row = node.y;
-    target.colSpan = node.w;
-    target.rowSpan = node.h;
+    target.col = Math.max(0, Math.round(node.x ?? target.col));
+    target.row = Math.max(0, Math.round(node.y ?? target.row));
+    target.colSpan = Math.max(1, Math.round(node.w ?? target.colSpan));
+    target.rowSpan = Math.max(1, Math.round(node.h ?? target.rowSpan));
   }
 }
 
@@ -908,8 +908,10 @@ function mountSingleWidgetInGrid(widget, animatePop = false) {
   contentEl.appendChild(shell);
   itemEl.appendChild(contentEl);
 
+  const prevSyncing = state.syncingGrid;
   state.syncingGrid = true;
-  state.grid.addWidget(itemEl, {
+  // GridStack v11+ removed addWidget(el, opts); makeWidget(el, opts) preserves x/y/w/h and min/max constraints.
+  state.grid.makeWidget(itemEl, {
     id: widget.id,
     x: widget.col,
     y: widget.row,
@@ -920,7 +922,7 @@ function mountSingleWidgetInGrid(widget, animatePop = false) {
     minH: entry?.minRowSpan ?? 2,
     maxH: entry?.maxRowSpan ?? 8,
   });
-  state.syncingGrid = false;
+  state.syncingGrid = prevSyncing;
 
   if (animatePop) {
     animate(shell, { scale: [0.86, 1.03, 1], opacity: [0, 1] }, { type: "spring", stiffness: 420, damping: 26 });
@@ -938,16 +940,20 @@ function rebuildGridFromLayout() {
   btnEditDesktopEl.classList.toggle("hidden", state.isEditing);
 
   state.syncingGrid = true;
+  state.grid.batchUpdate();
   state.grid.removeAll(true);
   state.grid.setStatic(!state.isEditing);
   for (const widget of layout.widgets) {
     if (!state.catalogByType.has(widget.type) && !state.isEditing) continue;
     mountSingleWidgetInGrid(widget, false);
   }
+  state.grid.batchUpdate(false);
   state.syncingGrid = false;
   updateLiveClocks();
   renderDock();
   scheduleLiveWidgetsSync();
+  // Re-sync live overlay coordinates once the edit-mode scale transition settles.
+  setTimeout(scheduleLiveWidgetsSync, 320);
 }
 
 function deleteWidgetById(widgetId) {
@@ -1183,7 +1189,12 @@ function renderGallery() {
   }
 
   if (state.isEditing) {
-    GridStack.setupDragIn(".gallery-draggable", { appendTo: "body", helper: "clone" });
+    const draggableEls = Array.from(galleryStripEl.querySelectorAll(".gallery-draggable"));
+    const dragWidgets = draggableEls.map((el) => ({
+      w: Number(el.getAttribute("gs-w")) || 4,
+      h: Number(el.getAttribute("gs-h")) || 2,
+    }));
+    GridStack.setupDragIn(draggableEls, { appendTo: "body", helper: "clone" }, dragWidgets);
   }
 }
 
@@ -1233,7 +1244,13 @@ function updateWidgetSetting(widgetId, patch, immediateSave = false) {
   widget.settings = { ...(widget.settings || {}), ...patch };
   renderWidgetContentsInPlace();
   if (immediateSave && !state.isEditing) {
-    callBridge("launcher.saveDesktop", { layout: state.savedLayout }).catch(() => {});
+    callBridge("launcher.saveDesktop", { layout: state.savedLayout })
+      .then((res) => {
+        if (res?.layout) state.savedLayout = res.layout;
+      })
+      .catch((err) => {
+        showToast(`保存组件设置失败：${err.code ?? "ERR"} (${err.message})`);
+      });
   }
 }
 
