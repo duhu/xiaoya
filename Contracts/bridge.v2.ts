@@ -116,6 +116,11 @@ export interface WallpaperAssetDTO {
   height: number;
 }
 
+export interface WallpaperBackdropDTO {
+  scrimOpacity: number;
+  blurRadius: number;
+}
+
 export interface DesktopWidgetSizeDTO {
   colSpan: number;
   rowSpan: number;
@@ -126,6 +131,10 @@ export interface WidgetDescriptorDTO {
   name: string;
   description: string;
   defaultSize: DesktopWidgetSizeDTO;
+  minColSpan: number;
+  maxColSpan: number;
+  minRowSpan: number;
+  maxRowSpan: number;
   allowedSizes: DesktopWidgetSizeDTO[];
   allowMultiple: boolean;
 }
@@ -144,6 +153,7 @@ export interface DesktopLayoutDTO {
   schemaVersion: 1;
   columns: 12;
   wallpaper: DesktopWallpaperDTO;
+  wallpaperBackdrop?: WallpaperBackdropDTO;
   widgets: DesktopWidgetInstanceDTO[];
 }
 
@@ -195,6 +205,10 @@ export interface BridgeMethodMap {
   "launcher.discardStagedWallpapers": {
     params: { assetIds?: string[] };
     result: { discardedCount: number };
+  };
+  "launcher.toggleTask": {
+    params: { taskId: string; completed: boolean };
+    result: { taskId: string; status: "pending" | "completed" };
   };
   "app.ready": {
     params: { sdkVersion: string };

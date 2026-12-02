@@ -106,6 +106,20 @@ public actor MockLearningBackend: LearningBackendProtocol {
         self.forcedSubmitError = error
     }
 
+    public func updateTaskStatus(taskId: String, status: String) {
+        tasks = tasks.map { task in
+            guard task.taskId == taskId else { return task }
+            return RemoteTaskDTO(
+                taskId: task.taskId,
+                title: task.title,
+                subject: task.subject,
+                appId: task.appId,
+                status: status,
+                revision: task.revision + 1
+            )
+        }
+    }
+
     public func checkHealth() async -> BackendHealth {
         health
     }

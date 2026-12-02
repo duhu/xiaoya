@@ -121,6 +121,44 @@ public enum DesktopWallpaper: Sendable, Codable, Equatable {
     }
 }
 
+public struct WallpaperBackdrop: Sendable, Codable, Equatable {
+    public static let defaultScrimOpacity: Double = 0.16
+    public static let defaultBlurRadius: Double = 0.0
+    public static let maxScrimOpacity: Double = 0.75
+    public static let maxBlurRadius: Double = 24.0
+
+    public let scrimOpacity: Double
+    public let blurRadius: Double
+
+    public init(
+        scrimOpacity: Double = WallpaperBackdrop.defaultScrimOpacity,
+        blurRadius: Double = WallpaperBackdrop.defaultBlurRadius
+    ) {
+        self.scrimOpacity = scrimOpacity
+        self.blurRadius = blurRadius
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "scrimOpacity": .number(scrimOpacity),
+            "blurRadius": .number(blurRadius)
+        ])
+    }
+
+    public static func from(json: JSONValue) -> WallpaperBackdrop? {
+        guard
+            let obj = json.objectValue,
+            case let .number(scrim)? = obj["scrimOpacity"],
+            case let .number(blur)? = obj["blurRadius"],
+            scrim.isFinite,
+            blur.isFinite
+        else {
+            return nil
+        }
+        return WallpaperBackdrop(scrimOpacity: scrim, blurRadius: blur)
+    }
+}
+
 public struct DesktopWidgetSize: Sendable, Codable, Equatable, Hashable {
     public let colSpan: Int
     public let rowSpan: Int
@@ -143,6 +181,10 @@ public struct WidgetCatalogEntry: Sendable, Codable, Equatable {
     public let name: String
     public let description: String
     public let defaultSize: DesktopWidgetSize
+    public let minColSpan: Int
+    public let maxColSpan: Int
+    public let minRowSpan: Int
+    public let maxRowSpan: Int
     public let allowedSizes: [DesktopWidgetSize]
     public let allowMultiple: Bool
 
@@ -151,6 +193,10 @@ public struct WidgetCatalogEntry: Sendable, Codable, Equatable {
         name: String,
         description: String,
         defaultSize: DesktopWidgetSize,
+        minColSpan: Int,
+        maxColSpan: Int,
+        minRowSpan: Int,
+        maxRowSpan: Int,
         allowedSizes: [DesktopWidgetSize],
         allowMultiple: Bool
     ) {
@@ -158,8 +204,16 @@ public struct WidgetCatalogEntry: Sendable, Codable, Equatable {
         self.name = name
         self.description = description
         self.defaultSize = defaultSize
+        self.minColSpan = minColSpan
+        self.maxColSpan = maxColSpan
+        self.minRowSpan = minRowSpan
+        self.maxRowSpan = maxRowSpan
         self.allowedSizes = allowedSizes
         self.allowMultiple = allowMultiple
+    }
+
+    public func supports(colSpan: Int, rowSpan: Int) -> Bool {
+        (minColSpan...maxColSpan).contains(colSpan) && (minRowSpan...maxRowSpan).contains(rowSpan)
     }
 
     public var jsonValue: JSONValue {
@@ -168,6 +222,10 @@ public struct WidgetCatalogEntry: Sendable, Codable, Equatable {
             "name": .string(name),
             "description": .string(description),
             "defaultSize": defaultSize.jsonValue,
+            "minColSpan": .number(Double(minColSpan)),
+            "maxColSpan": .number(Double(maxColSpan)),
+            "minRowSpan": .number(Double(minRowSpan)),
+            "maxRowSpan": .number(Double(maxRowSpan)),
             "allowedSizes": .array(allowedSizes.map(\.jsonValue)),
             "allowMultiple": .bool(allowMultiple)
         ])
@@ -250,27 +308,34 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
     public let schemaVersion: Int
     public let columns: Int
     public let wallpaper: DesktopWallpaper
+    public let wallpaperBackdrop: WallpaperBackdrop?
     public let widgets: [DesktopWidgetInstance]
 
     public init(
         schemaVersion: Int = XiaoyaCoreInfo.desktopLayoutSchemaVersion,
         columns: Int = DesktopLayout.defaultColumns,
         wallpaper: DesktopWallpaper = .preset(id: DesktopCatalog.defaultPresetId),
+        wallpaperBackdrop: WallpaperBackdrop? = nil,
         widgets: [DesktopWidgetInstance]
     ) {
         self.schemaVersion = schemaVersion
         self.columns = columns
         self.wallpaper = wallpaper
+        self.wallpaperBackdrop = wallpaperBackdrop
         self.widgets = widgets
     }
 
     public var jsonValue: JSONValue {
-        .object([
+        var obj: [String: JSONValue] = [
             "schemaVersion": .number(Double(schemaVersion)),
             "columns": .number(Double(columns)),
             "wallpaper": wallpaper.jsonValue,
             "widgets": .array(widgets.map(\.jsonValue))
-        ])
+        ]
+        if let wallpaperBackdrop {
+            obj["wallpaperBackdrop"] = wallpaperBackdrop.jsonValue
+        }
+        return .object(obj)
     }
 
     public static func from(json: JSONValue) -> DesktopLayout? {
@@ -284,6 +349,13 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
         else {
             return nil
         }
+        let backdrop: WallpaperBackdrop?
+        if let rawBackdrop = obj["wallpaperBackdrop"], rawBackdrop != .null {
+            guard let parsed = WallpaperBackdrop.from(json: rawBackdrop) else { return nil }
+            backdrop = parsed
+        } else {
+            backdrop = nil
+        }
         var widgets: [DesktopWidgetInstance] = []
         widgets.reserveCapacity(widgetValues.count)
         for item in widgetValues {
@@ -294,6 +366,7 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
             schemaVersion: schemaVersion,
             columns: columns,
             wallpaper: wallpaper,
+            wallpaperBackdrop: backdrop,
             widgets: widgets
         )
     }
@@ -315,8 +388,12 @@ public enum DesktopCatalog {
         WidgetCatalogEntry(
             type: "clock",
             name: "通用时钟",
-            description: "显示本地时间、日期与时段问候，唤醒后自动校正",
+            description: "数字、指针表盘或透明悬浮大时钟，唤醒后自动校正",
             defaultSize: DesktopWidgetSize(colSpan: 4, rowSpan: 2),
+            minColSpan: 2,
+            maxColSpan: 8,
+            minRowSpan: 2,
+            maxRowSpan: 4,
             allowedSizes: [
                 DesktopWidgetSize(colSpan: 3, rowSpan: 2),
                 DesktopWidgetSize(colSpan: 4, rowSpan: 2),
@@ -327,12 +404,16 @@ public enum DesktopCatalog {
         WidgetCatalogEntry(
             type: "today-tasks",
             name: "今日任务",
-            description: "展示今日学习任务列表，点击直接开始",
-            defaultSize: DesktopWidgetSize(colSpan: 6, rowSpan: 4),
+            description: "直接在桌面勾选完成学习任务，或点击进入对应工具",
+            defaultSize: DesktopWidgetSize(colSpan: 5, rowSpan: 4),
+            minColSpan: 3,
+            maxColSpan: 10,
+            minRowSpan: 3,
+            maxRowSpan: 6,
             allowedSizes: [
                 DesktopWidgetSize(colSpan: 4, rowSpan: 4),
-                DesktopWidgetSize(colSpan: 6, rowSpan: 4),
-                DesktopWidgetSize(colSpan: 8, rowSpan: 4)
+                DesktopWidgetSize(colSpan: 5, rowSpan: 4),
+                DesktopWidgetSize(colSpan: 7, rowSpan: 4)
             ],
             allowMultiple: false
         ),
@@ -340,20 +421,27 @@ public enum DesktopCatalog {
             type: "app-shortcuts",
             name: "学习工具",
             description: "显示全部已启用应用，或放置单个应用快捷方式",
-            defaultSize: DesktopWidgetSize(colSpan: 6, rowSpan: 4),
+            defaultSize: DesktopWidgetSize(colSpan: 5, rowSpan: 3),
+            minColSpan: 2,
+            maxColSpan: 10,
+            minRowSpan: 2,
+            maxRowSpan: 6,
             allowedSizes: [
                 DesktopWidgetSize(colSpan: 3, rowSpan: 2),
-                DesktopWidgetSize(colSpan: 6, rowSpan: 3),
-                DesktopWidgetSize(colSpan: 6, rowSpan: 4),
-                DesktopWidgetSize(colSpan: 8, rowSpan: 4)
+                DesktopWidgetSize(colSpan: 5, rowSpan: 3),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 4)
             ],
             allowMultiple: true
         ),
         WidgetCatalogEntry(
             type: "app-summary",
             name: "应用摘要卡",
-            description: "显示应用发布的进度、状态或动态计时，点击打开应用",
+            description: "展示应用发布的进度、状态或动态计时，点击打开应用",
             defaultSize: DesktopWidgetSize(colSpan: 4, rowSpan: 2),
+            minColSpan: 3,
+            maxColSpan: 8,
+            minRowSpan: 2,
+            maxRowSpan: 4,
             allowedSizes: [
                 DesktopWidgetSize(colSpan: 3, rowSpan: 2),
                 DesktopWidgetSize(colSpan: 4, rowSpan: 2),
@@ -368,6 +456,7 @@ public enum DesktopCatalog {
     )
 
     public static let allowedCustomWallpaperExtensions: Set<String> = ["jpg", "jpeg", "png", "webp"]
+    public static let allowedWidgetSurfaces: Set<String> = ["glass", "paper", "clear"]
 
     public static func defaultLayout(enabledAppIds: [String]) -> DesktopLayout {
         var widgets: [DesktopWidgetInstance] = [
@@ -378,7 +467,11 @@ public enum DesktopCatalog {
                 row: 0,
                 colSpan: 4,
                 rowSpan: 2,
-                settings: ["showGreeting": .bool(true)]
+                settings: [
+                    "showGreeting": .bool(true),
+                    "clockStyle": .string("digital"),
+                    "surface": .string("clear")
+                ]
             )
         ]
 
@@ -388,11 +481,14 @@ public enum DesktopCatalog {
                 DesktopWidgetInstance(
                     id: "widget-summary-\(appId)",
                     type: "app-summary",
-                    col: 4 + index * 4,
-                    row: 0,
+                    col: 8,
+                    row: index * 2,
                     colSpan: 4,
                     rowSpan: 2,
-                    settings: ["appId": .string(appId)]
+                    settings: [
+                        "appId": .string(appId),
+                        "surface": .string("glass")
+                    ]
                 )
             )
         }
@@ -403,20 +499,9 @@ public enum DesktopCatalog {
                 type: "today-tasks",
                 col: 0,
                 row: 2,
-                colSpan: 6,
+                colSpan: 5,
                 rowSpan: 4,
-                settings: [:]
-            )
-        )
-        widgets.append(
-            DesktopWidgetInstance(
-                id: "widget-apps-default",
-                type: "app-shortcuts",
-                col: 6,
-                row: 2,
-                colSpan: 6,
-                rowSpan: 4,
-                settings: ["mode": .string("all")]
+                settings: ["surface": .string("glass")]
             )
         )
 
@@ -424,6 +509,7 @@ public enum DesktopCatalog {
             schemaVersion: XiaoyaCoreInfo.desktopLayoutSchemaVersion,
             columns: DesktopLayout.defaultColumns,
             wallpaper: .preset(id: defaultPresetId),
+            wallpaperBackdrop: WallpaperBackdrop(),
             widgets: widgets
         )
     }
@@ -499,6 +585,17 @@ public enum DesktopLayoutValidator {
             }
         }
 
+        if let backdrop = layout.wallpaperBackdrop {
+            guard
+                backdrop.scrimOpacity.isFinite,
+                backdrop.blurRadius.isFinite,
+                (0.0...WallpaperBackdrop.maxScrimOpacity).contains(backdrop.scrimOpacity),
+                (0.0...WallpaperBackdrop.maxBlurRadius).contains(backdrop.blurRadius)
+            else {
+                throw DesktopLayoutValidationError.invalidWallpaper("wallpaperBackdrop out of allowed range")
+            }
+        }
+
         var seenIds: Set<String> = []
         var singletonTypesSeen: Set<String> = []
 
@@ -528,7 +625,7 @@ public enum DesktopLayoutValidator {
                 if !entry.allowMultiple && !singletonTypesSeen.insert(widget.type).inserted {
                     throw DesktopLayoutValidationError.duplicateSingletonWidget(widget.type)
                 }
-                guard entry.allowedSizes.contains(widget.size) else {
+                guard entry.supports(colSpan: widget.colSpan, rowSpan: widget.rowSpan) else {
                     throw DesktopLayoutValidationError.unsupportedWidgetSize(
                         type: widget.type,
                         colSpan: widget.colSpan,
@@ -556,6 +653,11 @@ public enum DesktopLayoutValidator {
     }
 
     private static func validateSettings(for widget: DesktopWidgetInstance) throws {
+        if let rawSurface = widget.settings["surface"] {
+            guard let surface = rawSurface.stringValue, DesktopCatalog.allowedWidgetSurfaces.contains(surface) else {
+                throw DesktopLayoutValidationError.invalidWidgetSettings("surface must be glass, paper, or clear")
+            }
+        }
         switch widget.type {
         case "app-summary":
             guard let appId = widget.settings["appId"]?.stringValue, AppRegistry.isValidAppId(appId) else {
@@ -647,6 +749,7 @@ public actor InMemoryDesktopStore: DesktopStoreProtocol {
                 schemaVersion: layout.schemaVersion,
                 columns: layout.columns,
                 wallpaper: .custom(assetId: assetId, ext: cleanExt, url: url),
+                wallpaperBackdrop: layout.wallpaperBackdrop,
                 widgets: layout.widgets
             )
         } else {

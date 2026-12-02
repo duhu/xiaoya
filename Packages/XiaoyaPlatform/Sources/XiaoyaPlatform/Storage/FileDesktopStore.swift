@@ -119,6 +119,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
                 schemaVersion: layout.schemaVersion,
                 columns: layout.columns,
                 wallpaper: .custom(assetId: assetId, ext: ext, url: url),
+                wallpaperBackdrop: layout.wallpaperBackdrop,
                 widgets: layout.widgets
             )
         }
@@ -218,6 +219,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
                     schemaVersion: layout.schemaVersion,
                     columns: layout.columns,
                     wallpaper: .custom(assetId: assetId, ext: ext, url: url),
+                    wallpaperBackdrop: layout.wallpaperBackdrop,
                     widgets: layout.widgets
                 )
                 return DesktopLoadResult(layout: hydrated)
@@ -228,6 +230,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
                     schemaVersion: layout.schemaVersion,
                     columns: layout.columns,
                     wallpaper: .preset(id: DesktopCatalog.defaultPresetId),
+                    wallpaperBackdrop: layout.wallpaperBackdrop,
                     widgets: layout.widgets
                 )
                 return DesktopLoadResult(

@@ -207,6 +207,35 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         await desktopStore.discardStagedWallpapers(assetIds: assetIds)
     }
 
+    public func toggleTask(taskId: String, completed: Bool) async throws -> String {
+        let nextStatus = completed ? "completed" : "pending"
+        if let mock = backend as? MockLearningBackend {
+            await mock.updateTaskStatus(taskId: taskId, status: nextStatus)
+        }
+        var snapshots = (try? await store.loadTaskSnapshots()) ?? []
+        if snapshots.isEmpty, let remote = try? await backend.fetchTodayTasks(sinceRevision: nil) {
+            snapshots = remote
+        }
+        var found = false
+        let updated = snapshots.map { task -> RemoteTaskDTO in
+            guard task.taskId == taskId else { return task }
+            found = true
+            return RemoteTaskDTO(
+                taskId: task.taskId,
+                title: task.title,
+                subject: task.subject,
+                appId: task.appId,
+                status: nextStatus,
+                revision: task.revision + 1
+            )
+        }
+        if found {
+            try? await store.saveTaskSnapshots(updated)
+            return nextStatus
+        }
+        throw BackendError.notFound
+    }
+
     public func learningContextPayload(for session: ActiveAppSession) async -> JSONValue {
         let cp = try? await store.checkpoint(appId: session.appId, taskId: session.taskId)
         var obj: [String: JSONValue] = [

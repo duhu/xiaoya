@@ -171,13 +171,30 @@ struct DesktopAndAppDocumentTests {
             try DesktopLayoutValidator.validate(overlapping)
         }
 
-        // Unsupported widget size rejected
+        // Unsupported widget size (below min or above max) rejected
         let badSize = DesktopLayout(widgets: [
-            DesktopWidgetInstance(id: "w1", type: "clock", col: 0, row: 0, colSpan: 5, rowSpan: 2)
+            DesktopWidgetInstance(id: "w1", type: "clock", col: 0, row: 0, colSpan: 1, rowSpan: 2)
         ])
-        #expect(throws: DesktopLayoutValidationError.unsupportedWidgetSize(type: "clock", colSpan: 5, rowSpan: 2)) {
+        #expect(throws: DesktopLayoutValidationError.unsupportedWidgetSize(type: "clock", colSpan: 1, rowSpan: 2)) {
             try DesktopLayoutValidator.validate(badSize)
         }
+
+        // Intermediate free-resize size within [min..max] allowed
+        let freeResized = DesktopLayout(
+            wallpaperBackdrop: WallpaperBackdrop(scrimOpacity: 0.25, blurRadius: 8),
+            widgets: [
+                DesktopWidgetInstance(
+                    id: "w1",
+                    type: "clock",
+                    col: 0,
+                    row: 0,
+                    colSpan: 5,
+                    rowSpan: 3,
+                    settings: ["surface": .string("clear")]
+                )
+            ]
+        )
+        try DesktopLayoutValidator.validate(freeResized)
 
         // Duplicate singleton widget rejected
         let dupClock = DesktopLayout(widgets: [

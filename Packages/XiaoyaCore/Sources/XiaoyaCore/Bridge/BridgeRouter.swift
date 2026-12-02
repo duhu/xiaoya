@@ -149,6 +149,7 @@ public protocol BridgeServiceDelegate: Sendable {
     func saveDesktop(layout: DesktopLayout) async throws -> DesktopLayout
     func pickWallpaper() async throws -> PickedWallpaperAsset?
     func discardStagedWallpapers(assetIds: [String]?) async -> Int
+    func toggleTask(taskId: String, completed: Bool) async throws -> String
     func learningContextPayload(for session: ActiveAppSession) async -> JSONValue
     func saveProgress(
         for session: ActiveAppSession,
@@ -200,6 +201,7 @@ public actor BridgeRouter {
         "launcher.saveDesktop": .init(maxRequests: 2, windowSeconds: 1.0),
         "launcher.pickWallpaper": .init(maxRequests: 1, windowSeconds: 2.0),
         "launcher.discardStagedWallpapers": .init(maxRequests: 2, windowSeconds: 1.0),
+        "launcher.toggleTask": .init(maxRequests: 6, windowSeconds: 1.0),
         "learning.getContext": .init(maxRequests: 5, windowSeconds: 1.0),
         "learning.saveProgress": .init(maxRequests: 2, windowSeconds: 1.0),
         "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0),
@@ -414,6 +416,30 @@ public actor BridgeRouter {
             }
             let discarded = await delegate.discardStagedWallpapers(assetIds: assetIds)
             return (.success(requestId: request.requestId, result: .object(["discardedCount": .number(Double(discarded))])), [])
+
+        case "launcher.toggleTask":
+            guard
+                let taskId = request.params["taskId"]?.stringValue,
+                !taskId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                case let .bool(completed)? = request.params["completed"]
+            else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "taskId and completed are required"), [])
+            }
+            do {
+                let status = try await delegate.toggleTask(taskId: taskId, completed: completed)
+                return (
+                    .success(
+                        requestId: request.requestId,
+                        result: .object([
+                            "taskId": .string(taskId),
+                            "status": .string(status)
+                        ])
+                    ),
+                    []
+                )
+            } catch {
+                return (.failure(requestId: request.requestId, code: .notFound, message: "Task not found"), [])
+            }
 
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for home"), [])

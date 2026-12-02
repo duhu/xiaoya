@@ -4,16 +4,19 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="$ROOT/App/Resources/BundledWeb"
 case "${1:-}" in
-  "")
-    LAUNCHER="$ROOT/Web/launcher"
-    APPS="$ROOT/Web/apps"
-    ;;
-  --from-web-build)
+  ""|--from-web-build)
+    if [ ! -f "$ROOT/Web/dist/Launcher/index.html" ]; then
+      npm --prefix "$ROOT/Web" run build
+    fi
     LAUNCHER="$ROOT/Web/dist/Launcher"
     APPS="$ROOT/Web/dist/Apps"
     ;;
+  --from-source)
+    LAUNCHER="$ROOT/Web/launcher"
+    APPS="$ROOT/Web/apps"
+    ;;
   *)
-    echo "用法：$0 [--from-web-build]" >&2
+    echo "用法：$0 [--from-web-build | --from-source]" >&2
     exit 2
     ;;
 esac

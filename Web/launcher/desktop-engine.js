@@ -40,6 +40,19 @@ export function isAllowedSize(type, colSpan, rowSpan, catalogByType) {
   if (!entry) {
     return colSpan >= 1 && colSpan <= GRID_COLUMNS && rowSpan >= 1 && rowSpan <= 8;
   }
+  if (
+    typeof entry.minColSpan === "number" &&
+    typeof entry.maxColSpan === "number" &&
+    typeof entry.minRowSpan === "number" &&
+    typeof entry.maxRowSpan === "number"
+  ) {
+    return (
+      colSpan >= entry.minColSpan &&
+      colSpan <= entry.maxColSpan &&
+      rowSpan >= entry.minRowSpan &&
+      rowSpan <= entry.maxRowSpan
+    );
+  }
   return entry.allowedSizes.some((s) => s.colSpan === colSpan && s.rowSpan === rowSpan);
 }
 
@@ -168,11 +181,25 @@ export function formatClockSnapshot(date) {
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+  const shortWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
   const dateText = `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${weekdays[date.getDay()]}`;
+  const shortDateText = `${date.getMonth() + 1}月${date.getDate()}日 ${shortWeekdays[date.getDay()]}`;
   return {
     timeText: `${hh}:${mm}`,
     dateText,
+    shortDateText,
     greeting: formatGreeting(date.getHours()),
+  };
+}
+
+export function formatAnalogAngles(date) {
+  const sec = date.getSeconds();
+  const min = date.getMinutes() + sec / 60;
+  const hour = (date.getHours() % 12) + min / 60;
+  return {
+    hourDeg: hour * 30,
+    minuteDeg: min * 6,
+    secondDeg: sec * 6,
   };
 }
 

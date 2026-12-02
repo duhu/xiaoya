@@ -50,6 +50,10 @@ actor StubBridgeDelegate: BridgeServiceDelegate {
         await desktopStore.discardStagedWallpapers(assetIds: assetIds)
     }
 
+    func toggleTask(taskId: String, completed: Bool) async throws -> String {
+        completed ? "completed" : "pending"
+    }
+
     func learningContextPayload(for session: ActiveAppSession) async -> JSONValue {
         .object(["appId": .string(session.appId), "lastRevision": .number(0)])
     }
