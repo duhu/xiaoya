@@ -477,4 +477,119 @@ struct WebRuntimeTests {
         #expect(NavigationDecisionEvaluator.isIgnorableCancellationError(URLError(.cancelled)))
         #expect(!NavigationDecisionEvaluator.isIgnorableCancellationError(URLError(.timedOut)))
     }
+
+    @Test("InstalledAppManager supports folder & zip install, CSP gate, upgrade with rollback, dual-source override, and uninstall")
+    func installedAppLifecycleAndDualSourceRegistry() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xiaoya-pkg-\(UUID().uuidString)", isDirectory: true)
+        let bundledApps = root.appendingPathComponent("BundledApps", isDirectory: true)
+        let storageRoot = root.appendingPathComponent("Storage", isDirectory: true)
+        let adminDir = root.appendingPathComponent("Admin", isDirectory: true)
+        let srcV1 = root.appendingPathComponent("src-v1", isDirectory: true)
+        let srcV2 = root.appendingPathComponent("src-v2", isDirectory: true)
+        let srcBad = root.appendingPathComponent("src-bad", isDirectory: true)
+        for d in [bundledApps, storageRoot, adminDir, srcV1, srcV2, srcBad] {
+            try fm.createDirectory(at: d, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: root) }
+
+        // Default bundled policy with zero external apps pre-declared
+        let policyURL = root.appendingPathComponent("DefaultPolicy.json")
+        try JSONEncoder().encode(LauncherPolicy(apps: [:])).write(to: policyURL)
+        let layout = BundledAssetsLayout(launcherRoot: root, appsRoot: bundledApps, defaultPolicyURL: policyURL)
+        let admin = AdminPolicyStore(adminDirectory: adminDir)
+        let manager = InstalledAppManager(storageRoot: storageRoot)
+
+        func writeApp(at dir: URL, version: String, caps: [Capability], html: String) throws {
+            let manifest = LearningAppManifest(
+                id: "math-lab",
+                name: "口算实验室",
+                version: version,
+                type: .web,
+                category: .training,
+                icon: "icon.svg",
+                entry: .bundled(path: "index.html"),
+                capabilities: Set(caps),
+                offline: .bundled,
+                desktopWidget: DesktopWidgetSpec(enabled: true, minColSpan: 4, minRowSpan: 3, defaultColSpan: 5, defaultRowSpan: 4)
+            )
+            try JSONEncoder().encode(manifest).write(to: dir.appendingPathComponent("manifest.json"))
+            try Data("<svg xmlns='http://www.w3.org/2000/svg'></svg>".utf8).write(to: dir.appendingPathComponent("icon.svg"))
+            try Data(html.utf8).write(to: dir.appendingPathComponent("index.html"))
+            try Data("console.log('v\(version)');".utf8).write(to: dir.appendingPathComponent("app.js"))
+        }
+
+        // 1. Non-compliant app with inline <script> must be rejected before install
+        try writeApp(at: srcBad, version: "1.0.0", caps: [], html: "<html><body><script>alert(1)</script></body></html>")
+        do {
+            _ = try manager.inspectPackage(at: srcBad)
+            Issue.record("Expected complianceViolation for inline script")
+        } catch AppInstallError.complianceViolation {
+            // expected
+        }
+
+        // 2. Fresh install v1.0.0 from folder
+        try writeApp(
+            at: srcV1,
+            version: "1.0.0",
+            caps: [.appStorageRW],
+            html: "<!DOCTYPE html><html><body><script type='module' src='./app.js'></script></body></html>"
+        )
+        let stagedV1 = try manager.inspectPackage(at: srcV1)
+        #expect(stagedV1.changeKind == .freshInstall)
+        try manager.commitInstall(stagedV1)
+
+        var loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
+        #expect(loaded.installedAppIds.contains("math-lab"))
+        #expect(loaded.registry.app(id: "math-lab")?.manifest.version == "1.0.0")
+        #expect(loaded.registry.app(id: "math-lab")?.supportsDesktopWidget == true)
+
+        // 3. Upgrade to v1.1.0 from a .xiaoyaapp (zip) archive with a new capability -> delta detected + rollback snapshot created
+        try writeApp(
+            at: srcV2,
+            version: "1.1.0",
+            caps: [.appStorageRW, .appSummaryPublish],
+            html: "<!DOCTYPE html><html><body><script type='module' src='./app.js'></script></body></html>"
+        )
+        let pkgURL = root.appendingPathComponent("math-lab-1.1.0.xiaoyaapp")
+        let zipProc = Process()
+        zipProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        zipProc.arguments = ["-ck", "--keepParent", srcV2.path, pkgURL.path]
+        try zipProc.run()
+        zipProc.waitUntilExit()
+        #expect(zipProc.terminationStatus == 0)
+
+        let stagedV2 = try manager.inspectPackage(at: pkgURL, existingApp: loaded.registry.app(id: "math-lab"))
+        #expect(stagedV2.changeKind == .upgrade(from: "1.0.0"))
+        #expect(stagedV2.addedCapabilities == [.appSummaryPublish])
+        try manager.commitInstall(stagedV2)
+        #expect(manager.hasRollback(appId: "math-lab") == true)
+
+        loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
+        #expect(loaded.registry.app(id: "math-lab")?.manifest.version == "1.1.0")
+        #expect(loaded.registry.app(id: "math-lab")?.effectiveCapabilities == [.appStorageRW, .appSummaryPublish])
+
+        // 4. Rollback restores v1.0.0 cleanly
+        try manager.rollback(appId: "math-lab")
+        loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
+        #expect(loaded.registry.app(id: "math-lab")?.manifest.version == "1.0.0")
+
+        // 5. Uninstall removes app and policy; document store deleteAppData wipes stored data cleanly
+        let db = try XiaoyaDatabase.openInMemory()
+        let docStore = GRDBAppDocumentStore(database: db)
+        _ = try await docStore.saveDocumentAtomically(
+            appId: "math-lab",
+            document: ["score": .number(100)],
+            expectedRevision: 0,
+            summaryUpdate: .upsert(AppSummaryInput(title: "口算"))
+        )
+        try await docStore.deleteAppData(appId: "math-lab")
+        let afterWipe = try await docStore.loadDocumentAndSummary(appId: "math-lab")
+        #expect(afterWipe.document == nil)
+        #expect(afterWipe.summary == nil)
+
+        #expect(try manager.uninstall(appId: "math-lab") == true)
+        loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
+        #expect(loaded.registry.app(id: "math-lab") == nil)
+    }
 }

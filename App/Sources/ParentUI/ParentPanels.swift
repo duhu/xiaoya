@@ -152,12 +152,25 @@ final class ParentPinSheetController: NSViewController {
     }
 }
 
+struct ManagedAppRowModel {
+    let id: String
+    let name: String
+    let version: String
+    let sourceLabel: String
+    let isInstalled: Bool
+    let hasRollback: Bool
+}
+
 @MainActor
 final class ParentConsoleSheetController: NSViewController {
     private let grant: ParentAuthGrant
     private let summaryText: String
     private let noticeText: String?
+    private let managedApps: [ManagedAppRowModel]
     private let showDevControls: Bool
+    private let onInstallOrUpdateApp: () -> Void
+    private let onRollbackApp: (String) -> Void
+    private let onUninstallApp: (String) -> Void
     private let onToggleOffline: () -> Void
     private let onSimulateFailure: () -> Void
     private let onRegisterLaunchAgent: () -> Void
@@ -169,7 +182,11 @@ final class ParentConsoleSheetController: NSViewController {
         grant: ParentAuthGrant,
         summaryText: String,
         noticeText: String? = nil,
+        managedApps: [ManagedAppRowModel] = [],
         showDevControls: Bool,
+        onInstallOrUpdateApp: @escaping () -> Void = {},
+        onRollbackApp: @escaping (String) -> Void = { _ in },
+        onUninstallApp: @escaping (String) -> Void = { _ in },
         onToggleOffline: @escaping () -> Void,
         onSimulateFailure: @escaping () -> Void,
         onRegisterLaunchAgent: @escaping () -> Void,
@@ -180,7 +197,11 @@ final class ParentConsoleSheetController: NSViewController {
         self.grant = grant
         self.summaryText = summaryText
         self.noticeText = noticeText
+        self.managedApps = managedApps
         self.showDevControls = showDevControls
+        self.onInstallOrUpdateApp = onInstallOrUpdateApp
+        self.onRollbackApp = onRollbackApp
+        self.onUninstallApp = onUninstallApp
         self.onToggleOffline = onToggleOffline
         self.onSimulateFailure = onSimulateFailure
         self.onRegisterLaunchAgent = onRegisterLaunchAgent
@@ -196,7 +217,7 @@ final class ParentConsoleSheetController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 530, height: 340))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 520))
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -208,7 +229,7 @@ final class ParentConsoleSheetController: NSViewController {
         title.font = .systemFont(ofSize: 16, weight: .bold)
 
         let info = NSTextField(wrappingLabelWithString: summaryText)
-        info.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        info.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
         info.textColor = .secondaryLabelColor
 
         stack.addArrangedSubview(title)
@@ -217,9 +238,100 @@ final class ParentConsoleSheetController: NSViewController {
         if let noticeText, !noticeText.isEmpty {
             let notice = NSTextField(wrappingLabelWithString: noticeText)
             notice.font = .systemFont(ofSize: 12, weight: .semibold)
-            notice.textColor = .systemOrange
+            notice.textColor = .systemGreen
             stack.addArrangedSubview(notice)
         }
+
+        // App Package Management Section
+        let appsHeader = NSStackView()
+        appsHeader.orientation = .horizontal
+        appsHeader.alignment = .centerY
+        appsHeader.distribution = .fill
+        appsHeader.translatesAutoresizingMaskIntoConstraints = false
+
+        let appsTitle = NSTextField(labelWithString: "学习应用管理（支持文件夹 / .zip / .xiaoyaapp 热安装与升级）")
+        appsTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let installBtn = NSButton(title: "安装 / 更新应用…", target: self, action: #selector(handleInstallOrUpdate))
+        installBtn.bezelStyle = .rounded
+
+        appsHeader.addArrangedSubview(appsTitle)
+        appsHeader.addArrangedSubview(spacer)
+        appsHeader.addArrangedSubview(installBtn)
+        stack.addArrangedSubview(appsHeader)
+        appsHeader.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .bezelBorder
+        scrollView.drawsBackground = true
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.heightAnchor.constraint(equalToConstant: 150).isActive = true
+
+        let listStack = NSStackView()
+        listStack.orientation = .vertical
+        listStack.alignment = .leading
+        listStack.spacing = 6
+        listStack.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+
+        if managedApps.isEmpty {
+            let emptyLabel = NSTextField(labelWithString: "暂无已注册学习应用")
+            emptyLabel.font = .systemFont(ofSize: 12)
+            emptyLabel.textColor = .secondaryLabelColor
+            listStack.addArrangedSubview(emptyLabel)
+        } else {
+            for app in managedApps {
+                let row = NSStackView()
+                row.orientation = .horizontal
+                row.alignment = .centerY
+                row.spacing = 8
+                row.translatesAutoresizingMaskIntoConstraints = false
+
+                let label = NSTextField(
+                    labelWithString: "\(app.name) (\(app.id)) · v\(app.version) · [\(app.sourceLabel)]"
+                )
+                label.font = .systemFont(ofSize: 12)
+                label.lineBreakMode = .byTruncatingMiddle
+                row.addArrangedSubview(label)
+
+                let rowSpacer = NSView()
+                rowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                row.addArrangedSubview(rowSpacer)
+
+                if app.hasRollback {
+                    let rbBtn = NSButton(title: "回滚", target: self, action: #selector(handleRollback(_:)))
+                    rbBtn.identifier = NSUserInterfaceItemIdentifier(app.id)
+                    rbBtn.controlSize = .small
+                    row.addArrangedSubview(rbBtn)
+                }
+
+                if app.isInstalled {
+                    let rmBtn = NSButton(title: "卸载", target: self, action: #selector(handleUninstall(_:)))
+                    rmBtn.identifier = NSUserInterfaceItemIdentifier(app.id)
+                    rmBtn.controlSize = .small
+                    row.addArrangedSubview(rmBtn)
+                }
+
+                listStack.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -20).isActive = true
+            }
+        }
+
+        let clipDoc = NSView()
+        clipDoc.translatesAutoresizingMaskIntoConstraints = false
+        clipDoc.addSubview(listStack)
+        NSLayoutConstraint.activate([
+            listStack.topAnchor.constraint(equalTo: clipDoc.topAnchor),
+            listStack.leadingAnchor.constraint(equalTo: clipDoc.leadingAnchor),
+            listStack.trailingAnchor.constraint(equalTo: clipDoc.trailingAnchor),
+            listStack.bottomAnchor.constraint(equalTo: clipDoc.bottomAnchor)
+        ])
+        scrollView.documentView = clipDoc
+        clipDoc.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor).isActive = true
+        stack.addArrangedSubview(scrollView)
+        scrollView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let agentRow = NSStackView()
         agentRow.orientation = .horizontal
@@ -251,11 +363,19 @@ final class ParentConsoleSheetController: NSViewController {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 22)
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -20)
         ])
         self.view = root
     }
 
+    @objc private func handleInstallOrUpdate() { onInstallOrUpdateApp() }
+    @objc private func handleRollback(_ sender: NSButton) {
+        if let appId = sender.identifier?.rawValue { onRollbackApp(appId) }
+    }
+    @objc private func handleUninstall(_ sender: NSButton) {
+        if let appId = sender.identifier?.rawValue { onUninstallApp(appId) }
+    }
     @objc private func handleToggleOffline() { onToggleOffline() }
     @objc private func handleSimulateFailure() { onSimulateFailure() }
     @objc private func handleRegisterAgent() { onRegisterLaunchAgent() }

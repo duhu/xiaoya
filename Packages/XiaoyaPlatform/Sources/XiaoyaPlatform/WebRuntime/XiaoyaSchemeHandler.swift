@@ -347,13 +347,26 @@ final class SchemeTaskRegistry: @unchecked Sendable {
 
 /// `WKURLSchemeHandler` bridge dispatching file reads off the main thread with safe cancellation.
 public final class XiaoyaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
-    private let server: SchemeAssetServer
+    private let serverLock = NSLock()
+    private var server: SchemeAssetServer
     private let queue = DispatchQueue(label: "cn.pang.xiaoya.scheme-handler", qos: .userInitiated)
     let taskRegistry = SchemeTaskRegistry()
 
     public init(server: SchemeAssetServer) {
         self.server = server
         super.init()
+    }
+
+    public func updateServer(_ newServer: SchemeAssetServer) {
+        serverLock.lock()
+        self.server = newServer
+        serverLock.unlock()
+    }
+
+    private func currentServer() -> SchemeAssetServer {
+        serverLock.lock()
+        defer { serverLock.unlock() }
+        return server
     }
 
     public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
@@ -366,7 +379,7 @@ public final class XiaoyaSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked
         let token = taskRegistry.register(taskId)
         let method = request.httpMethod ?? "GET"
         let range = request.value(forHTTPHeaderField: "Range")
-        let server = self.server
+        let server = self.currentServer()
         let registry = self.taskRegistry
 
         nonisolated(unsafe) let task = urlSchemeTask

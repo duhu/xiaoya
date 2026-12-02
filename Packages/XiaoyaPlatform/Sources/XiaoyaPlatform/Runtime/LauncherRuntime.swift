@@ -16,6 +16,8 @@ public struct BundledAssetsLayout: Sendable {
 public struct LoadedRegistryBundle: Sendable {
     public let registry: AppRegistry
     public let appRootsById: [String: URL]
+    public let bundledAppIds: Set<String>
+    public let installedAppIds: Set<String>
     public let policy: LauncherPolicy
     public let policySource: ResolvedPolicyResult.PolicySource
     public let policyDiagnostic: String?
@@ -24,47 +26,122 @@ public struct LoadedRegistryBundle: Sendable {
 public enum BundledRegistryLoader {
     public static func load(
         layout: BundledAssetsLayout,
-        adminStore: AdminPolicyStore = AdminPolicyStore()
+        adminStore: AdminPolicyStore = AdminPolicyStore(),
+        installedAppManager: InstalledAppManager? = nil
     ) throws -> LoadedRegistryBundle {
         let resolved = try adminStore.loadEffectivePolicy(fallbackBundledURL: layout.defaultPolicyURL)
-        let policy = resolved.policy
-        let policyEngine = PolicyEngine(policy: policy)
+        var effectivePolicy = resolved.policy
 
+        var installedDirsById: [String: URL] = [:]
+        if let installedAppManager {
+            installedDirsById = discoverAppDirectories(under: installedAppManager.installedAppsRoot)
+            if resolved.source != .adminCorruptFailClosed {
+                let installedRules = installedAppManager.loadInstalledPolicyRules()
+                if !installedRules.isEmpty {
+                    var mergedApps = effectivePolicy.apps
+                    for (appId, installedRule) in installedRules {
+                        guard installedDirsById[appId] != nil else { continue }
+                        // Respect explicit admin disable if an admin policy file intentionally blocked this appId.
+                        if resolved.source == .adminDirectory,
+                           let adminRule = effectivePolicy.apps[appId],
+                           !adminRule.enabled {
+                            continue
+                        }
+                        mergedApps[appId] = installedRule
+                    }
+                    effectivePolicy = LauncherPolicy(
+                        schemaVersion: effectivePolicy.schemaVersion,
+                        kioskEnabledByDefault: effectivePolicy.kioskEnabledByDefault,
+                        parentGrantTtlSeconds: effectivePolicy.parentGrantTtlSeconds,
+                        apps: mergedApps
+                    )
+                }
+            }
+        }
+
+        let policyEngine = PolicyEngine(policy: effectivePolicy)
         var registry = AppRegistry()
         var appRoots: [String: URL] = [:]
+        var installedAppIds: Set<String> = []
+        var bundledAppIds: Set<String> = []
 
-        let fm = FileManager.default
-        if let entries = try? fm.contentsOfDirectory(
-            at: layout.appsRoot,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for dir in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                let values = try? dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                guard values?.isDirectory == true, values?.isSymbolicLink == false else { continue }
-                let manifestURL = dir.appendingPathComponent("manifest.json")
-                guard fm.fileExists(atPath: manifestURL.path) else { continue }
-                let manifest: LearningAppManifest
-                do {
-                    let containedURL = try PathSanitizer.resolveStrict(relativePath: "manifest.json", within: dir)
-                    manifest = try JSONDecoder().decode(LearningAppManifest.self, from: Data(contentsOf: containedURL))
-                } catch {
-                    registry.recordDiagnostic(appId: dir.lastPathComponent, code: "INVALID_MANIFEST", message: "Could not read a valid manifest.json")
+        // 1. Register parent-installed apps first so higher/updated installed packages cleanly override bundled copies.
+        for (_, dir) in installedDirsById.sorted(by: { $0.key < $1.key }) {
+            if let registeredId = registerAppDirectory(dir, registry: &registry, policyEngine: policyEngine) {
+                appRoots[registeredId] = dir
+                installedAppIds.insert(registeredId)
+            }
+        }
+
+        // 2. Register bundled apps (skipping any appId already overridden by an installed package).
+        let bundledDirsById = discoverAppDirectories(under: layout.appsRoot)
+        for (_, dir) in bundledDirsById.sorted(by: { $0.key < $1.key }) {
+            let manifestURL = dir.appendingPathComponent("manifest.json")
+            guard FileManager.default.fileExists(atPath: manifestURL.path) else { continue }
+            if let containedURL = try? PathSanitizer.resolveStrict(relativePath: "manifest.json", within: dir),
+               let manifest = try? JSONDecoder().decode(LearningAppManifest.self, from: Data(contentsOf: containedURL)) {
+                bundledAppIds.insert(manifest.id)
+                if appRoots[manifest.id] != nil {
                     continue
                 }
-                if registry.register(manifest: manifest, policyEngine: policyEngine, assetRoot: dir) {
-                    appRoots[manifest.id] = dir
-                }
+            }
+            if let registeredId = registerAppDirectory(dir, registry: &registry, policyEngine: policyEngine) {
+                appRoots[registeredId] = dir
             }
         }
 
         return LoadedRegistryBundle(
             registry: registry,
             appRootsById: appRoots,
-            policy: policy,
+            bundledAppIds: bundledAppIds,
+            installedAppIds: installedAppIds,
+            policy: effectivePolicy,
             policySource: resolved.source,
             policyDiagnostic: resolved.diagnosticMessage
         )
+    }
+
+    private static func discoverAppDirectories(under root: URL) -> [String: URL] {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return [:]
+        }
+        var found: [String: URL] = [:]
+        for dir in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let values = try? dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values?.isDirectory == true, values?.isSymbolicLink == false else { continue }
+            let manifestURL = dir.appendingPathComponent("manifest.json")
+            guard fm.fileExists(atPath: manifestURL.path) else { continue }
+            found[dir.lastPathComponent] = dir
+        }
+        return found
+    }
+
+    private static func registerAppDirectory(
+        _ dir: URL,
+        registry: inout AppRegistry,
+        policyEngine: PolicyEngine
+    ) -> String? {
+        let manifest: LearningAppManifest
+        do {
+            let containedURL = try PathSanitizer.resolveStrict(relativePath: "manifest.json", within: dir)
+            manifest = try JSONDecoder().decode(LearningAppManifest.self, from: Data(contentsOf: containedURL))
+        } catch {
+            registry.recordDiagnostic(
+                appId: dir.lastPathComponent,
+                code: "INVALID_MANIFEST",
+                message: "Could not read a valid manifest.json"
+            )
+            return nil
+        }
+        if registry.register(manifest: manifest, policyEngine: policyEngine, assetRoot: dir) {
+            return manifest.id
+        }
+        return nil
     }
 }
 
@@ -101,7 +178,7 @@ public final class ActiveAppTracker: @unchecked Sendable {
 }
 
 public actor LauncherBridgeService: BridgeServiceDelegate {
-    private let registry: AppRegistry
+    private var registry: AppRegistry
     private let store: any ProgressStoreProtocol
     private let documentStore: any AppDocumentStoreProtocol
     private let desktopStore: any DesktopStoreProtocol
@@ -125,6 +202,10 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         self.backend = backend
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
         self.wallpaperPicker = wallpaperPicker
+    }
+
+    public func updateRegistry(_ newRegistry: AppRegistry) {
+        self.registry = newRegistry
     }
 
     public func launcherStatusPayload() async -> JSONValue {

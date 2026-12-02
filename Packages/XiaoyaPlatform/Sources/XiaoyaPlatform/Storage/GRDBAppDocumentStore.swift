@@ -113,6 +113,13 @@ public actor GRDBAppDocumentStore: AppDocumentStoreProtocol {
         }
     }
 
+    public func deleteAppData(appId: String) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "DELETE FROM app_documents WHERE app_id = ?", arguments: [appId])
+            try db.execute(sql: "DELETE FROM app_summaries WHERE app_id = ?", arguments: [appId])
+        }
+    }
+
     private static func fetchDocument(db: Database, appId: String) throws -> AppDocumentRecord? {
         guard let row = try Row.fetchOne(
             db,

@@ -219,7 +219,7 @@ public enum LoopbackHTTPCodec {
 
 /// Manages per-app `127.0.0.1` loopback HTTP listeners backed by `SchemeAssetServer`.
 public final class LoopbackAppServer: @unchecked Sendable {
-    private let assetServer: SchemeAssetServer
+    private var assetServer: SchemeAssetServer
     private let queue = DispatchQueue(label: "com.xiaoya.loopback-app-server", qos: .userInitiated)
     private let lock = NSLock()
     private var endpointsByAppId: [String: LoopbackAppEndpoint] = [:]
@@ -231,6 +231,27 @@ public final class LoopbackAppServer: @unchecked Sendable {
 
     deinit {
         stopAll()
+    }
+
+    public func updateAssetServer(_ newServer: SchemeAssetServer) {
+        lock.lock()
+        self.assetServer = newServer
+        lock.unlock()
+    }
+
+    private func currentAssetServer() -> SchemeAssetServer {
+        lock.lock()
+        defer { lock.unlock() }
+        return assetServer
+    }
+
+    public func stop(appId: String) {
+        let key = appId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        let listener = listenersByAppId.removeValue(forKey: key)
+        endpointsByAppId.removeValue(forKey: key)
+        lock.unlock()
+        listener?.cancel()
     }
 
     public func endpoint(forAppId appId: String) -> LoopbackAppEndpoint? {
@@ -437,7 +458,7 @@ public final class LoopbackAppServer: @unchecked Sendable {
                     response = LoopbackHTTPCodec.handleRequest(
                         parsed,
                         endpoint: endpoint,
-                        assetServer: self.assetServer
+                        assetServer: self.currentAssetServer()
                     )
                 } else {
                     response = SchemeHTTPResponse(

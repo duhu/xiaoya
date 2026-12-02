@@ -153,14 +153,19 @@ final class HostWindowController: NSWindowController {
     private let fileDesktopStore: FileDesktopStore?
     private let syncCoordinator: OutboxSyncCoordinator
     private let adminStore: AdminPolicyStore
+    private let assetsLayout: BundledAssetsLayout
+    private let installedAppManager = InstalledAppManager()
     private let pinVerifier: ParentPinVerifier
     private let launchAgentManager = LaunchAgentServiceManager()
     private let supervisorClient: any SupervisorClientProtocol
     private let backend: MockLearningBackend
     private var registry = AppRegistry()
+    private var bundledAppIds: Set<String> = []
+    private var installedAppIds: Set<String> = []
     private var effectivePolicy = LauncherPolicy(apps: [:])
     private var policySource: ResolvedPolicyResult.PolicySource = .bundledDefault
     private var policyDiagnostic: String?
+    private var bridgeService: LauncherBridgeService!
     private var router: BridgeRouter!
     private var schemeHandler: XiaoyaSchemeHandler!
     private var loopbackServer: LoopbackAppServer!
@@ -193,7 +198,13 @@ final class HostWindowController: NSWindowController {
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
         let adminStore = resolveAdminPolicyStore(arguments: arguments)
         let layout = resolveBundledAssetsLayout(arguments: arguments)
-        let loaded = try? BundledRegistryLoader.load(layout: layout, adminStore: adminStore)
+        let appManager = InstalledAppManager()
+        appManager.cleanupStaleStaging()
+        let loaded = try? BundledRegistryLoader.load(
+            layout: layout,
+            adminStore: adminStore,
+            installedAppManager: appManager
+        )
 
         #if DEBUG
         let isKioskMode = arguments.contains("--kiosk")
@@ -224,6 +235,7 @@ final class HostWindowController: NSWindowController {
         self.startInRecoveryMode = launchConfig.startInRecoveryMode
         self.onAuthorizeTermination = onAuthorizeTermination
         self.adminStore = launchConfig.adminStore
+        self.assetsLayout = launchConfig.assetsLayout
         self.supervisorClient = SupervisorXPCClient()
 
         do {
@@ -423,8 +435,14 @@ final class HostWindowController: NSWindowController {
 
     private func bootstrapRuntime(layout: BundledAssetsLayout, preloaded: LoadedRegistryBundle?) {
         var appRoots: [String: URL] = [:]
-        if let loaded = preloaded ?? (try? BundledRegistryLoader.load(layout: layout, adminStore: adminStore)) {
+        if let loaded = preloaded ?? (try? BundledRegistryLoader.load(
+            layout: layout,
+            adminStore: adminStore,
+            installedAppManager: installedAppManager
+        )) {
             self.registry = loaded.registry
+            self.bundledAppIds = loaded.bundledAppIds
+            self.installedAppIds = loaded.installedAppIds
             self.effectivePolicy = loaded.policy
             self.policySource = loaded.policySource
             self.policyDiagnostic = loaded.policyDiagnostic
@@ -434,25 +452,11 @@ final class HostWindowController: NSWindowController {
             }
         }
 
-        let tracker = self.activeAppTracker
-        let resolver = StaticAssetRootResolver(
-            homeRoot: layout.launcherRoot,
-            appRootsById: appRoots,
-            isAppAllowed: { tracker.isAppAllowed($0) }
-        )
-        let connectOriginsByAppId = Dictionary(
-            uniqueKeysWithValues: registry.enabledApps.map { ($0.manifest.id, $0.effectiveConnectOrigins) }
-        )
-        let server = SchemeAssetServer(
-            resolver: resolver,
-            iconRootsById: appRoots,
-            wallpapersRoot: fileDesktopStore?.wallpapersDirectory,
-            connectOriginsByAppId: connectOriginsByAppId
-        )
+        let server = buildAssetServer(layout: layout, appRoots: appRoots)
         self.schemeHandler = XiaoyaSchemeHandler(server: server)
         self.loopbackServer = LoopbackAppServer(assetServer: server)
 
-        let bridgeService = LauncherBridgeService(
+        let service = LauncherBridgeService(
             registry: self.registry,
             store: self.progressStore,
             backend: self.backend,
@@ -464,11 +468,282 @@ final class HostWindowController: NSWindowController {
                 return try await self.presentWallpaperPicker()
             }
         )
+        self.bridgeService = service
         self.router = BridgeRouter(
             coordinator: self.coordinator,
             registry: self.registry,
-            delegate: bridgeService
+            delegate: service
         )
+    }
+
+    private func buildAssetServer(layout: BundledAssetsLayout, appRoots: [String: URL]) -> SchemeAssetServer {
+        let tracker = self.activeAppTracker
+        let resolver = StaticAssetRootResolver(
+            homeRoot: layout.launcherRoot,
+            appRootsById: appRoots,
+            isAppAllowed: { tracker.isAppAllowed($0) }
+        )
+        let connectOriginsByAppId = Dictionary(
+            uniqueKeysWithValues: registry.enabledApps.map { ($0.manifest.id, $0.effectiveConnectOrigins) }
+        )
+        return SchemeAssetServer(
+            resolver: resolver,
+            iconRootsById: appRoots,
+            wallpapersRoot: fileDesktopStore?.wallpapersDirectory,
+            connectOriginsByAppId: connectOriginsByAppId
+        )
+    }
+
+    private func stopRunningInstances(forAppId appId: String) {
+        let matchingWidgetIds = embeddedAppIds.compactMap { $0.value == appId ? $0.key : nil }
+        for widgetId in matchingWidgetIds {
+            if let container = embeddedContainers.removeValue(forKey: widgetId) {
+                container.teardown()
+            }
+            if let hostView = embeddedHostViews.removeValue(forKey: widgetId) {
+                hostView.removeFromSuperview()
+            }
+            embeddedEpochs.removeValue(forKey: widgetId)
+            embeddedFrames.removeValue(forKey: widgetId)
+            embeddedAppIds.removeValue(forKey: widgetId)
+            if expandedWidgetId == widgetId {
+                expandedWidgetId = nil
+                toolbarHeightConstraint.constant = 0
+                homeContainer?.webView.isHidden = false
+            }
+        }
+        activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
+        loopbackServer?.stop(appId: appId)
+    }
+
+    private func reloadInstalledAppsRuntime(
+        reopenParentConsole grant: ParentAuthGrant? = nil,
+        notice: String? = nil
+    ) async {
+        do {
+            let loaded = try BundledRegistryLoader.load(
+                layout: assetsLayout,
+                adminStore: adminStore,
+                installedAppManager: installedAppManager
+            )
+            self.registry = loaded.registry
+            self.bundledAppIds = loaded.bundledAppIds
+            self.installedAppIds = loaded.installedAppIds
+            self.effectivePolicy = loaded.policy
+            self.policySource = loaded.policySource
+            self.policyDiagnostic = loaded.policyDiagnostic
+
+            let updatedServer = buildAssetServer(layout: assetsLayout, appRoots: loaded.appRootsById)
+            schemeHandler.updateServer(updatedServer)
+            loopbackServer.updateAssetServer(updatedServer)
+            await bridgeService.updateRegistry(loaded.registry)
+            await router.updateRegistry(loaded.registry)
+
+            if let notice {
+                lastParentNotice = notice
+            }
+            dispatchStatusChangedToHome()
+            if let grant {
+                apply(effects: [.showParentConsole(grant: grant)])
+            }
+        } catch {
+            if let grant {
+                lastParentNotice = "重载应用目录失败：\(error.localizedDescription)"
+                apply(effects: [.showParentConsole(grant: grant)])
+            }
+        }
+    }
+
+    private func buildManagedAppRows() -> [ManagedAppRowModel] {
+        registry.enabledApps
+            .sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }
+            .map { app in
+                let id = app.manifest.id
+                let installed = installedAppIds.contains(id)
+                let bundled = bundledAppIds.contains(id)
+                let sourceLabel: String
+                if installed && bundled {
+                    sourceLabel = "已升级覆盖内置"
+                } else if installed {
+                    sourceLabel = "已安装"
+                } else {
+                    sourceLabel = "系统内置"
+                }
+                return ManagedAppRowModel(
+                    id: id,
+                    name: app.manifest.name,
+                    version: app.manifest.version,
+                    sourceLabel: sourceLabel,
+                    isInstalled: installed,
+                    hasRollback: installedAppManager.hasRollback(appId: id)
+                )
+            }
+    }
+
+    private func presentAlert(
+        title: String,
+        message: String,
+        style: NSAlert.Style = .informational,
+        buttons: [String] = ["好"]
+    ) -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = title
+        alert.informativeText = message
+        for title in buttons {
+            alert.addButton(withTitle: title)
+        }
+        return alert.runModal()
+    }
+
+    private func handleInstallOrUpdateLocalApp(grant: ParentAuthGrant) {
+        let panel = NSOpenPanel()
+        panel.title = "选择要安装或更新的小芽应用（目录 / .zip / .xiaoyaapp）"
+        panel.message = "支持外部构建好的应用文件夹，或打包好的 .zip / .xiaoyaapp 单文件应用包。"
+        panel.prompt = "校验并预览权限"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.folder, .zip]
+        if let xiaoyaPkg = UTType(filenameExtension: "xiaoyaapp") {
+            types.append(xiaoyaPkg)
+        }
+        panel.allowedContentTypes = types
+
+        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+
+        let inspection: StagedAppInspection
+        do {
+            inspection = try installedAppManager.inspectPackage(
+                at: selectedURL,
+                existingAppLookup: { [weak self] id in self?.registry.app(id: id) }
+            )
+        } catch {
+            _ = presentAlert(
+                title: "应用包校验未通过",
+                message: error.localizedDescription,
+                style: .warning
+            )
+            return
+        }
+
+        let m = inspection.manifest
+        let actionDesc: String
+        switch inspection.changeKind {
+        case .freshInstall:
+            actionDesc = "新安装（v\(m.version)）"
+        case let .upgrade(from):
+            actionDesc = "升级版本（v\(from) → v\(m.version)，自动保留学习数据并备份旧版可回滚）"
+        case let .reinstallSameVersion(ver):
+            actionDesc = "同版本覆盖重装（v\(ver)）"
+        case let .downgrade(from):
+            actionDesc = "版本回退（v\(from) → v\(m.version)）"
+        }
+
+        let capsText = m.capabilities.isEmpty
+            ? "无额外敏感权限（仅本地独立运行）"
+            : m.capabilities.map(\.rawValue).sorted().joined(separator: "、")
+        let originsText = m.connectOrigins.isEmpty
+            ? "纯离线运行（无外联域名）"
+            : m.connectOrigins.joined(separator: "、")
+        let widgetText = (m.desktopWidget?.enabled == true) ? "支持桌面实时运行卡片" : "仅全屏打开"
+
+        var detail = """
+        应用名称：\(m.name) (\(m.id))
+        变更类型：\(actionDesc)
+        文件数量：\(inspection.fileCount) 个（已通过 CSP / 路径安全 / 扩展名白名单校验）
+        桌面形态：\(widgetText)
+        申请能力：\(capsText)
+        外联白名单：\(originsText)
+        """
+        if !inspection.addedCapabilities.isEmpty {
+            let added = inspection.addedCapabilities.map(\.rawValue).sorted().joined(separator: "、")
+            detail += "\n⚠ 新增权限：\(added)"
+        }
+        if !inspection.addedConnectOrigins.isEmpty {
+            detail += "\n⚠ 新增外联域名：\(inspection.addedConnectOrigins.joined(separator: "、"))"
+        }
+
+        let response = presentAlert(
+            title: "家长权限审批：确认安装/更新「\(m.name)」？",
+            message: detail,
+            style: .informational,
+            buttons: ["确认安装并生效", "取消"]
+        )
+        guard response == .alertFirstButtonReturn else {
+            installedAppManager.discardStaged(inspection)
+            return
+        }
+
+        do {
+            stopRunningInstances(forAppId: m.id)
+            try installedAppManager.commitInstall(inspection)
+            Task { @MainActor in
+                await self.reloadInstalledAppsRuntime(
+                    reopenParentConsole: grant,
+                    notice: "已生效：\(m.name) (v\(m.version))，桌面目录已实时刷新。"
+                )
+            }
+        } catch {
+            installedAppManager.discardStaged(inspection)
+            _ = presentAlert(title: "安装失败", message: error.localizedDescription, style: .critical)
+        }
+    }
+
+    private func handleRollbackInstalledApp(appId: String, grant: ParentAuthGrant) {
+        let confirm = presentAlert(
+            title: "回滚应用「\(appId)」？",
+            message: "将切回更新前备份的上一版本，学习数据保持不变。",
+            style: .informational,
+            buttons: ["确认回滚", "取消"]
+        )
+        guard confirm == .alertFirstButtonReturn else { return }
+
+        do {
+            stopRunningInstances(forAppId: appId)
+            try installedAppManager.rollback(appId: appId)
+            Task { @MainActor in
+                await self.reloadInstalledAppsRuntime(
+                    reopenParentConsole: grant,
+                    notice: "已将 \(appId) 回滚至上一版本，桌面已实时刷新。"
+                )
+            }
+        } catch {
+            _ = presentAlert(title: "回滚失败", message: error.localizedDescription, style: .warning)
+        }
+    }
+
+    private func handleUninstallInstalledApp(appId: String, grant: ParentAuthGrant) {
+        let isOverride = bundledAppIds.contains(appId)
+        let tip = isOverride
+            ? "该应用同时存在系统内置版，卸载后将恢复为系统内置版本。"
+            : "卸载后桌面将移除该应用入口。"
+        let response = presentAlert(
+            title: "卸载应用「\(appId)」",
+            message: "\(tip)\n请选择是否同时清理该应用的本地学习数据（localStorage / IndexedDB / SQLite 文档）：",
+            style: .warning,
+            buttons: ["仅卸载（保留学习数据）", "彻底卸载并清除数据", "取消"]
+        )
+        guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+        let wipeData = (response == .alertSecondButtonReturn)
+
+        do {
+            stopRunningInstances(forAppId: appId)
+            _ = try installedAppManager.uninstall(appId: appId)
+            Task { @MainActor in
+                if wipeData {
+                    try? await self.documentStore.deleteAppData(appId: appId)
+                    let storeId = AppDataStoreIdentity.uuid(forAppId: appId)
+                    try? await WKWebsiteDataStore.remove(forIdentifier: storeId)
+                }
+                let msg = wipeData
+                    ? "已彻底卸载 \(appId) 并清除其本地数据，桌面已实时刷新。"
+                    : "已卸载 \(appId)（学习数据已保留），桌面已实时刷新。"
+                await self.reloadInstalledAppsRuntime(reopenParentConsole: grant, notice: msg)
+            }
+        } catch {
+            _ = presentAlert(title: "卸载失败", message: error.localizedDescription, style: .critical)
+        }
     }
 
     private func startBackgroundSyncLoop() {
@@ -1030,7 +1305,17 @@ final class HostWindowController: NSWindowController {
                     grant: grant,
                     summaryText: summary,
                     noticeText: notice,
+                    managedApps: buildManagedAppRows(),
                     showDevControls: isDevFeaturesEnabled,
+                    onInstallOrUpdateApp: { [weak self] in
+                        self?.handleInstallOrUpdateLocalApp(grant: grant)
+                    },
+                    onRollbackApp: { [weak self] appId in
+                        self?.handleRollbackInstalledApp(appId: appId, grant: grant)
+                    },
+                    onUninstallApp: { [weak self] appId in
+                        self?.handleUninstallInstalledApp(appId: appId, grant: grant)
+                    },
                     onToggleOffline: { [weak self] in
                         guard let self else { return }
                         Task { @MainActor in

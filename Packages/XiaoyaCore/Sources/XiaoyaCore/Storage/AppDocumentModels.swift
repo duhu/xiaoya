@@ -324,6 +324,7 @@ public protocol AppDocumentStoreProtocol: Sendable {
     ) async throws -> AppDocumentSaveResult
     func publishSummary(appId: String, summary: AppSummaryInput?) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64)
     func loadSummaries(forAppIds appIds: [String]) async throws -> [String: AppSummaryRecord]
+    func deleteAppData(appId: String) async throws
 }
 
 public actor InMemoryAppDocumentStore: AppDocumentStoreProtocol {
@@ -415,5 +416,10 @@ public actor InMemoryAppDocumentStore: AppDocumentStoreProtocol {
             }
         }
         return result
+    }
+
+    public func deleteAppData(appId: String) async throws {
+        documents.removeValue(forKey: appId)
+        summaries.removeValue(forKey: appId)
     }
 }

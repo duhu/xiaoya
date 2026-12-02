@@ -186,7 +186,7 @@ public struct RateLimitRule: Sendable {
 
 public actor BridgeRouter {
     private let coordinator: AppSessionCoordinator
-    private let registry: AppRegistry
+    private var registry: AppRegistry
     private let delegate: any BridgeServiceDelegate
     private let clock: any ClockProviding
     private var rateHistory: [String: [Date]] = [:]
@@ -222,6 +222,10 @@ public actor BridgeRouter {
         self.registry = registry
         self.delegate = delegate
         self.clock = clock
+    }
+
+    public func updateRegistry(_ newRegistry: AppRegistry) {
+        self.registry = newRegistry
     }
 
     internal var trackedRateBucketCount: Int {
