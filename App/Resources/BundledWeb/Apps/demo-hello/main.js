@@ -47,8 +47,27 @@ async function toggleStep(idx) {
       ? `已同步 (rev ${revision})`
       : `本地已保存 / 待同步 (rev ${revision})`;
     appendLog(`saveProgress 成功 -> rev=${revision}, synced=${res.synced}`);
+    await publishPracticeSummary();
   } catch (err) {
     appendLog(`saveProgress 失败 -> ${err.code}: ${err.message}`);
+  }
+}
+
+async function publishPracticeSummary(finished = false) {
+  const done = completedSteps.size;
+  const total = STEP_LABELS.length;
+  try {
+    await callBridge("app.publishSummary", {
+      summary: {
+        title: "热身练习演示",
+        subtitle: finished ? "本轮 5 道练习已提交" : `已完成 ${done} / ${total} 道热身题`,
+        badge: finished ? "已完成" : done > 0 ? "进行中" : "待开始",
+        tone: finished || done === total ? "success" : "accent",
+        progress: { current: done, total },
+      },
+    });
+  } catch (err) {
+    appendLog(`publishSummary 跳过 -> ${err.code}`);
   }
 }
 
@@ -61,6 +80,7 @@ document.getElementById("btn-finish").addEventListener("click", async () => {
     });
     syncBadgeEl.textContent = `已完成 (${res.eventId.slice(0, 8)})`;
     appendLog(`finishTask 成功 -> eventId=${res.eventId}`);
+    await publishPracticeSummary(true);
   } catch (err) {
     appendLog(`finishTask 失败 -> ${err.code}: ${err.message}`);
   }
@@ -82,7 +102,7 @@ onHostLifecycleEvent((event) => {
 async function init() {
   renderSteps();
   try {
-    const ready = await callBridge("app.ready", { sdkVersion: "1.0.0" });
+    const ready = await callBridge("app.ready", { sdkVersion: "2.0.0" });
     sessionInfoEl.textContent = `会话 ${ready.appSessionId.slice(0, 8)} · 能力: ${(ready.grantedCapabilities || []).join(", ")}`;
     appendLog(`app.ready 握手成功: session=${ready.appSessionId}`);
 

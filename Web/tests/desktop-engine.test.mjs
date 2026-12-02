@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  addWidget,
+  cycleWidgetSize,
+  formatClockAnchor,
+  formatClockSnapshot,
+  moveWidget,
+  orderedForNarrowViewport,
+  placeWidgetAt,
+  removeWidget,
+  resizeWidget,
+} from "../launcher/desktop-engine.js";
+
+const catalog = new Map([
+  [
+    "clock",
+    {
+      type: "clock",
+      defaultSize: { colSpan: 4, rowSpan: 2 },
+      allowedSizes: [
+        { colSpan: 3, rowSpan: 2 },
+        { colSpan: 4, rowSpan: 2 },
+        { colSpan: 6, rowSpan: 2 },
+      ],
+      allowMultiple: false,
+    },
+  ],
+  [
+    "app-summary",
+    {
+      type: "app-summary",
+      defaultSize: { colSpan: 4, rowSpan: 2 },
+      allowedSizes: [
+        { colSpan: 3, rowSpan: 2 },
+        { colSpan: 4, rowSpan: 2 },
+        { colSpan: 6, rowSpan: 2 },
+      ],
+      allowMultiple: true,
+    },
+  ],
+]);
+
+function makeBaseLayout() {
+  return {
+    schemaVersion: 1,
+    columns: 12,
+    wallpaper: { kind: "preset", id: "morning-paper" },
+    widgets: [
+      { id: "clock-1", type: "clock", col: 0, row: 0, colSpan: 4, rowSpan: 2, settings: {} },
+      { id: "sum-1", type: "app-summary", col: 4, row: 0, colSpan: 4, rowSpan: 2, settings: { appId: "demo-hello" } },
+    ],
+  };
+}
+
+test("detects collision on move/place and allows valid placement", () => {
+  const base = makeBaseLayout();
+  const conflict = moveWidget(base, "clock-1", 1, 0, catalog);
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.reason, "CONFLICT");
+
+  const moved = placeWidgetAt(base, "clock-1", 8, 0, catalog);
+  assert.equal(moved.ok, true);
+  assert.equal(moved.layout.widgets[0].col, 8);
+});
+
+test("resizes within allowed sizes, clamps right edge, and preserves singleton rules", () => {
+  const base = makeBaseLayout();
+  const blocked = resizeWidget(base, "clock-1", { colSpan: 6, rowSpan: 2 }, catalog);
+  assert.equal(blocked.ok, false);
+
+  const shrunk = cycleWidgetSize(base, "clock-1", -1, catalog);
+  assert.equal(shrunk.ok, true);
+  assert.equal(shrunk.layout.widgets[0].colSpan, 3);
+
+  const dupClock = addWidget(base, "clock", catalog);
+  assert.equal(dupClock.ok, false);
+  assert.equal(dupClock.reason, "SINGLETON_EXISTS");
+
+  const added = addWidget(base, "app-summary", catalog, { appId: "demo-reader" }, () => "sum-2");
+  assert.equal(added.ok, true);
+  assert.equal(added.layout.widgets[2].col, 8);
+  assert.equal(added.layout.widgets[2].row, 0);
+
+  const removed = removeWidget(added.layout, "sum-2");
+  assert.equal(removed.ok, true);
+  assert.equal(removed.layout.widgets.length, 2);
+});
+
+test("orders widgets by row then col for narrow viewports without mutating wide coordinates", () => {
+  const widgets = [
+    { id: "b", row: 2, col: 0 },
+    { id: "c", row: 0, col: 8 },
+    { id: "a", row: 0, col: 0 },
+  ];
+  const ordered = orderedForNarrowViewport(widgets);
+  assert.deepEqual(
+    ordered.map((w) => w.id),
+    ["a", "c", "b"]
+  );
+  assert.equal(widgets[0].id, "b");
+});
+
+test("formats universal clock snapshot and countdown/overtime/countup anchors", () => {
+  const snap = formatClockSnapshot(new Date(2026, 11, 2, 16, 5, 0));
+  assert.equal(snap.timeText, "16:05");
+  assert.equal(snap.greeting, "下午好，保持专注");
+
+  const now = 1_700_000_000_000;
+  const remaining = formatClockAnchor({ mode: "countdown", targetEpochMs: now + 125_000, label: "剩余" }, now);
+  assert.deepEqual(remaining, { label: "剩余", text: "02:05", overtime: false });
+
+  const overtime = formatClockAnchor({ mode: "countdown", targetEpochMs: now - 65_000, label: "剩余" }, now);
+  assert.deepEqual(overtime, { label: "已超时", text: "+01:05", overtime: true });
+
+  const countup = formatClockAnchor({ mode: "countup", targetEpochMs: now - 3661_000, label: "已专注" }, now);
+  assert.deepEqual(countup, { label: "已专注", text: "1:01:01", overtime: false });
+});

@@ -1,6 +1,6 @@
 # 小芽可编辑桌面与通用 App 能力契约与实施计划
 
-> **状态**：待确认开工 · **日期**：2026-12-02 · **基线提交**：`1dfd9b7`  
+> **状态**：Phase 1–4 已实现并通过全量自动化测试与 Debug 打包验签 · **日期**：2026-12-02 · **基线提交**：`1dfd9b7`  
 > **覆盖范围**：[学习桌面与应用接入设计](学习桌面与应用接入设计.md) 与 [小芽宿主框架交接](小芽宿主框架交接-2026-12-02.md) 中的 **Step 1（可编辑桌面与时钟组件）+ Step 2（通用 App 私有文档、应用摘要、Bridge 缓存回收与接入诊断）**。  
 > **非本轮范围**：`dev-xiaoai` 专注 Web 迁移与家庭服务联调（Step 3）、工具页 48pt 原生返回栏改全幅隐藏栏、儿童专用账户正式部署与公证。
 
@@ -76,8 +76,8 @@ public enum XiaoyaCoreInfo {
 | `learning.saveProgress` | `learning.progress.write` | 是 | `{ checkpoint, clientRevision }` | `{ savedRevision, synced }` | 2/s |
 | `learning.finishTask` | `learning.task.complete` | 是 | `{ summary, durationSec }` | `{ eventId, recorded: true }` | 2/s |
 | `app.getDocument` | `app.storage.rw` | 否 | `{}` | `{ appId, revision, document, summary, updatedAtMs }` | 5/s |
-| `app.saveDocument` | `app.storage.rw`（含 `summary` 字段时同时要求 `app.summary.publish`） | 是 | `{ document, expectedRevision?, summary?: AppSummaryInput \| null }` | `{ savedRevision, updatedAtMs, summary }` | 2/s |
-| `app.publishSummary` | `app.summary.publish` | 是 | `{ summary: AppSummaryInput \| null }` | `{ summary, updatedAtMs }` | 2/s |
+| `app.saveDocument` | `app.storage.rw`（含 `summary` 字段时同时要求 `app.summary.publish`） | 是 | `{ document, expectedRevision?, summary?: AppSummaryInput \| null }` | `{ savedRevision, updatedAtMs, summary }` | 4/s |
+| `app.publishSummary` | `app.summary.publish` | 是 | `{ summary: AppSummaryInput \| null }` | `{ summary, updatedAtMs }` | 4/s |
 
 > **尾写原子性保障**：App 收到 `lifecycle.willClose`（200ms 宽限窗口）时，可通过单次 `app.saveDocument({ document, summary })` 在同一 SQLite 事务内同时持久化私有文档并刷新桌面摘要，避免多次调用竞争。
 

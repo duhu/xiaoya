@@ -6,12 +6,17 @@
   <title>小芽学习桌面</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="wp-morning-paper">
+  <div class="wallpaper-layer" aria-hidden="true">
+    <img id="wallpaper-img" class="wallpaper-img hidden" alt="" />
+    <div id="wallpaper-scrim" class="wallpaper-scrim hidden"></div>
+  </div>
+
   <div class="shell">
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 23V12" />
             <path d="M14 14C14 8.5 9.8 5.5 5 6c.4 4.8 3.6 8 9 8Z" />
             <path d="M14 12C14 7.5 17.8 4.8 23 5c-.4 4.6-3.4 7.4-9 7Z" />
@@ -24,34 +29,71 @@
       </div>
 
       <div class="topbar-right">
-        <div class="clock" id="clock-label">--:--</div>
         <div class="status-pill" id="sync-pill">连接检测中</div>
-        <button class="btn-ghost" id="btn-refresh" type="button">刷新</button>
-        <button class="btn-parent" id="btn-parent" type="button">家长入口</button>
+
+        <div class="normal-actions" id="normal-actions">
+          <button class="btn-subtle" id="btn-edit-desktop" type="button">编辑桌面</button>
+          <button class="btn-ghost" id="btn-refresh" type="button">刷新</button>
+          <button class="btn-parent" id="btn-parent" type="button">家长入口</button>
+        </div>
+
+        <div class="edit-actions hidden" id="edit-actions">
+          <button class="btn-subtle" id="btn-add-widget" type="button">添加组件</button>
+          <button class="btn-subtle" id="btn-wallpaper" type="button">更换背景</button>
+          <button class="btn-ghost" id="btn-reset-default" type="button">恢复默认</button>
+          <button class="btn-ghost" id="btn-cancel-edit" type="button">取消</button>
+          <button class="btn-primary" id="btn-save-edit" type="button">保存布局</button>
+        </div>
       </div>
     </header>
 
-    <main class="grid">
-      <section class="panel tasks-panel">
-        <div class="panel-head">
-          <h2>今日学习任务</h2>
-          <span class="hint" id="task-count">0 项</span>
-        </div>
-        <div class="task-list" id="task-list"></div>
-      </section>
+    <div class="notice-banner hidden" id="recovery-banner" role="status">
+      <span id="recovery-banner-text"></span>
+      <button class="btn-ghost btn-sm" id="btn-dismiss-banner" type="button">知道了</button>
+    </div>
 
-      <section class="panel apps-panel">
-        <div class="panel-head">
-          <h2>学习工具箱</h2>
-          <span class="hint" id="app-count">0 个可用</span>
-        </div>
-        <div class="app-grid" id="app-grid"></div>
-      </section>
+    <div class="edit-hint-bar hidden" id="edit-hint-bar">
+      <span>编辑模式：拖拽或选中组件后使用方向键移动，按 <strong>[ / ]</strong> 调尺寸，按 <strong>Delete</strong> 移除；全部改动需点击「保存布局」生效。</span>
+    </div>
+
+    <main class="desktop-stage">
+      <div class="desktop-grid" id="desktop-grid" aria-label="学习桌面组件网格"></div>
     </main>
 
     <footer class="footer">
-      <span id="toast-label">本地学习桌面就绪（scheme: xiaoya-launcher://home）</span>
+      <span id="toast-label">本地学习桌面就绪（xiaoya-launcher://home）</span>
+      <span class="footer-meta" id="layout-meta"></span>
     </footer>
+  </div>
+
+  <!-- Add Widget Modal -->
+  <div class="modal-backdrop hidden" id="modal-add-widget" role="dialog" aria-modal="true" aria-labelledby="modal-add-title">
+    <section class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-add-title">添加桌面组件</h2>
+        <button class="btn-ghost btn-sm" id="btn-close-add" type="button">关闭</button>
+      </div>
+      <div class="catalog-list" id="widget-catalog-list"></div>
+    </section>
+  </div>
+
+  <!-- Wallpaper Picker Modal -->
+  <div class="modal-backdrop hidden" id="modal-wallpaper" role="dialog" aria-modal="true" aria-labelledby="modal-wp-title">
+    <section class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-wp-title">更换桌面背景</h2>
+        <button class="btn-ghost btn-sm" id="btn-close-wp" type="button">关闭</button>
+      </div>
+      <div class="preset-grid" id="wallpaper-preset-grid"></div>
+      <div class="modal-divider"></div>
+      <div class="custom-wp-row">
+        <div>
+          <strong>使用本机图片</strong>
+          <p class="muted-text">支持 JPEG、PNG、WebP（≤ 15 MB，最大 8K），取消编辑时自动清理预览图。</p>
+        </div>
+        <button class="btn-primary" id="btn-pick-custom-wp" type="button">选择图片…</button>
+      </div>
+    </section>
   </div>
 
   <script type="module" src="main.js"></script>

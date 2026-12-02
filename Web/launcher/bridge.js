@@ -19,7 +19,7 @@ export async function callBridge(method, params = {}) {
     throw new XiaoyaBridgeError("UNAVAILABLE", "xiaoyaBridge 未挂载");
   }
   const reply = await handler.postMessage({
-    v: 1,
+    v: 2,
     requestId: makeRequestId(),
     method,
     params,

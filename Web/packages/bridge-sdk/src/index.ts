@@ -1,10 +1,12 @@
 import type {
+  AppSummaryInput,
   BridgeMethod,
   BridgeMethodMap,
   BridgeReply,
   BridgeRequest,
   HostLifecycleEvent,
-} from "../../../../Contracts/bridge.v1";
+} from "../../../../Contracts/bridge.v2";
+import { BRIDGE_PROTOCOL_VERSION } from "../../../../Contracts/bridge.v2";
 
 declare global {
   interface Window {
@@ -44,7 +46,7 @@ export async function callBridge<M extends BridgeMethod>(
     throw new XiaoyaBridgeError("UNAVAILABLE", "xiaoyaBridge is not mounted");
   }
   const req: BridgeRequest<M> = {
-    v: 1,
+    v: BRIDGE_PROTOCOL_VERSION,
     requestId: makeRequestId(),
     method,
     params,
@@ -57,6 +59,32 @@ export async function callBridge<M extends BridgeMethod>(
     throw new XiaoyaBridgeError(reply.error.code, reply.error.message);
   }
   return reply.result as BridgeMethodMap[M]["result"];
+}
+
+export function appReady(sdkVersion = "2.0.0") {
+  return callBridge("app.ready", { sdkVersion });
+}
+
+export function getAppDocument() {
+  return callBridge("app.getDocument", {});
+}
+
+export function saveAppDocument(
+  document: Record<string, unknown>,
+  options: { expectedRevision?: number; summary?: AppSummaryInput | null } = {}
+) {
+  const params: BridgeMethodMap["app.saveDocument"]["params"] = { document };
+  if (typeof options.expectedRevision === "number") {
+    params.expectedRevision = options.expectedRevision;
+  }
+  if ("summary" in options) {
+    params.summary = options.summary;
+  }
+  return callBridge("app.saveDocument", params);
+}
+
+export function publishAppSummary(summary: AppSummaryInput | null) {
+  return callBridge("app.publishSummary", { summary });
 }
 
 const listeners = new Set<(event: HostLifecycleEvent) => void>();

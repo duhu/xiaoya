@@ -13,7 +13,9 @@
   "capabilities": [
     "learning.context.read",
     "learning.progress.write",
-    "learning.task.complete"
+    "learning.task.complete",
+    "app.storage.rw",
+    "app.summary.publish"
   ],
   "offline": "bundled"
 }
