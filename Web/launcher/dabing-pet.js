@@ -5,6 +5,17 @@ import {
   drawDabingCompanion,
   getDabingScarfStyle,
 } from "../apps/focus-timer/orchard/dabing_sprite.js";
+import {
+  applyCareAction,
+  applyGentleCareDecay,
+  applyOrchardPetSync,
+  clampMeter,
+  computeBondInfo,
+  createInitialPetProfile,
+  formatLocalDateKey,
+  performDailyCheckIn,
+  stepPatrolWalk,
+} from "./dabing-pet-engine.js";
 
 const STORAGE_KEY = "xiaoya_dabing_desktop_pet_v1";
 
@@ -22,15 +33,15 @@ const PET_LINES = {
   sleep: ["呼呼…去梦里追毛线球啦…", "困困的，先打个小盹哦…", "大饼在角落里安心睡着啦"],
   playStart: ["耶！毛线球来啦，点毛线球和我接球！", "看我飞扑接球！点小球继续颠～"],
   playHit: ["接住啦！", "漂亮！再来一球！", "嘿咻！大饼超敏捷的！", "毛线球飞起来啦！"],
-  idle: ["今天想先写哪项作业呀？", "偶尔也要抬头看看远处休息眼睛哦", "点我可以摸头、喂零食或玩毛线球～"],
+  patrolStart: ["哒哒哒～大饼去桌面巡逻散个步！", "伸展一下四条小短腿，巡逻开始！", "去那边闻闻有没有小蝴蝶～"],
+  patrolEnd: ["巡逻完毕！桌面一切安全，乖乖坐好～", "散完步好舒服呀，回来陪你啦！"],
+  drink: ["咕嘟咕嘟～小朋友也要记得喝口温水哦！", "清凉解渴！喝完水更有精神啦～"],
+  groom: ["毛线梳得蓬松软乎乎，好舒服呀～", "嘿嘿，现在是大饼最帅的蓬松造型！"],
+  focusWin: ["太棒啦！！刚刚完成一轮专注，大饼为你欢呼！", "哇塞！专注打卡成功，亲密 +10 啦！"],
 };
 
 function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
-}
-
-function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
 }
 
 function loadSavedPetState() {
@@ -44,25 +55,18 @@ function loadSavedPetState() {
   }
 }
 
-function savePetState(data) {
+function savePetState(profile) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
   } catch {}
 }
 
 export function initDabingDesktopPet({ onVisibilityChange } = {}) {
-  const saved = loadSavedPetState();
-  const pet = {
-    visible: saved.visible !== false,
-    scarfId: typeof saved.scarfId === "string" ? saved.scarfId : "classic",
-    mood: typeof saved.mood === "number" ? clamp(saved.mood, 20, 100) : 86,
-    energy: typeof saved.energy === "number" ? clamp(saved.energy, 20, 100) : 80,
-    bondXp: typeof saved.bondXp === "number" ? Math.max(0, saved.bondXp) : 12,
-    posX: typeof saved.posX === "number" ? saved.posX : null,
-    posY: typeof saved.posY === "number" ? saved.posY : null,
-    flipX: Boolean(saved.flipX),
+  const profile = createInitialPetProfile(loadSavedPetState(), new Date());
+  applyGentleCareDecay(profile, Date.now());
 
-    mode: "sleep", // sleep | rest | curious | happy | play | snack
+  const runtime = {
+    mode: "sleep", // sleep | rest | curious | happy | play | snack | patrol | drink | groom
     modeUntilMs: 0,
     nextAutoChangeMs: performance.now() + 18_000,
     focusActive: false,
@@ -73,25 +77,23 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
 
     particles: [],
     zzzTimer: 0,
+    stepPuffTimer: 0,
     yarn: null,
     snackFlight: null,
+    patrolTargetX: null,
+    patrolSpeed: 74,
+    drinkElapsed: 0,
+    groomElapsed: 0,
   };
 
   function persist() {
     savePetState({
-      visible: pet.visible,
-      scarfId: pet.scarfId,
-      mood: Math.round(pet.mood),
-      energy: Math.round(pet.energy),
-      bondXp: pet.bondXp,
-      posX: pet.posX,
-      posY: pet.posY,
-      flipX: pet.flipX,
+      ...profile,
+      mood: Math.round(profile.mood),
+      energy: Math.round(profile.energy),
+      hydration: Math.round(profile.hydration),
+      fluff: Math.round(profile.fluff),
     });
-  }
-
-  function bondLevel() {
-    return 1 + Math.floor(pet.bondXp / 25);
   }
 
   // Build floating DOM container
@@ -103,8 +105,9 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   const bubbleEl = document.createElement("div");
   bubbleEl.className = "dabing-bubble hidden";
 
-  const statusPill = document.createElement("div");
-  statusPill.className = "dabing-status-pill";
+  // Compact hover Care Status Card (4 care meters + bond level + daily check-in streak)
+  const careCard = document.createElement("div");
+  careCard.className = "dabing-care-card";
 
   const canvas = document.createElement("canvas");
   canvas.className = "dabing-canvas";
@@ -117,35 +120,49 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   canvas.style.height = `${CANVAS_H}px`;
   const ctx = canvas.getContext("2d");
 
-  const toolbar = document.createElement("div");
-  toolbar.className = "dabing-actions";
-
   const scarfTray = document.createElement("div");
   scarfTray.className = "dabing-scarf-tray hidden";
 
-  const btnPet = makeActionBtn("摸摸", "轻拍摸头");
+  const toolbar = document.createElement("div");
+  toolbar.className = "dabing-actions";
+
+  const btnCheckIn = makeActionBtn("打卡", "每日成长签到奖励");
+  const btnPatrol = makeActionBtn("散步", "让大饼沿桌面巡逻散步");
   const btnPlay = makeActionBtn("玩球", "和毛线球一起玩");
   const btnSnack = makeActionBtn("零食", "投喂小零食");
+  const btnDrink = makeActionBtn("喝水", "给大饼喂口温水");
+  const btnGroom = makeActionBtn("梳毛", "给大饼梳蓬松毛线");
   const btnSleep = makeActionBtn("叫醒", "切换打盹或清醒");
-  const btnScarf = makeActionBtn("围巾", "换一条针织围巾");
+  const btnScarf = makeActionBtn("围巾", "换一条针织围巾（联动果园）");
   const btnHide = makeActionBtn("收起", "暂时让大饼回窝休息");
-  toolbar.append(btnPet, btnPlay, btnSnack, btnSleep, btnScarf, btnHide);
+
+  const row1 = document.createElement("div");
+  row1.className = "dabing-act-row";
+  row1.append(btnCheckIn, btnPatrol, btnPlay, btnSnack, btnDrink);
+
+  const row2 = document.createElement("div");
+  row2.className = "dabing-act-row";
+  row2.append(btnGroom, btnSleep, btnScarf, btnHide);
+
+  toolbar.append(row1, row2);
 
   function buildScarfTray() {
     scarfTray.textContent = "";
+    const orchardSet = new Set(profile.orchardUnlockedScarves || []);
     for (const style of DABING_SCARF_STYLES) {
       const swatch = document.createElement("button");
       swatch.type = "button";
-      swatch.className = `dabing-swatch${style.id === pet.scarfId ? " active" : ""}`;
-      swatch.title = style.name;
+      const fromOrchard = orchardSet.has(style.id);
+      swatch.className = `dabing-swatch${style.id === profile.scarfId ? " active" : ""}${fromOrchard ? " orchard-synced" : ""}`;
+      swatch.title = fromOrchard ? `${style.name}（小米成长果园已解锁）` : style.name;
       swatch.style.setProperty("--swatch-color", style.main);
       swatch.addEventListener("click", (e) => {
         e.stopPropagation();
-        pet.scarfId = style.id;
-        pet.scarfMenuOpen = false;
+        profile.scarfId = style.id;
+        runtime.scarfMenuOpen = false;
         scarfTray.classList.add("hidden");
         buildScarfTray();
-        triggerHappy(`换上「${style.name}」围巾啦，好看吗？`, 3200);
+        triggerHappy(`换上「${style.name}」围巾啦，好看吗？`, 3000, "pet");
         persist();
       });
       scarfTray.appendChild(swatch);
@@ -153,7 +170,7 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   }
   buildScarfTray();
 
-  root.append(bubbleEl, statusPill, canvas, scarfTray, toolbar);
+  root.append(bubbleEl, careCard, canvas, scarfTray, toolbar);
   document.body.appendChild(root);
 
   function makeActionBtn(label, title) {
@@ -178,75 +195,215 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   }
 
   function updateStatusUI() {
-    const scarf = getDabingScarfStyle(pet.scarfId);
-    const stateName =
-      pet.mode === "sleep"
+    const bond = computeBondInfo(profile.bondXp);
+    const scarf = getDabingScarfStyle(profile.scarfId);
+    const todayDone = profile.lastCheckInDate === formatLocalDateKey(new Date());
+    const stateLabel =
+      runtime.mode === "sleep"
         ? "打盹中"
-        : pet.mode === "play"
-          ? `玩球 ×${pet.playCombo}`
-          : pet.mode === "happy"
-            ? "超开心"
-            : pet.mode === "snack"
-              ? "吃零食"
-              : pet.mode === "curious"
-                ? "好奇张望"
-                : "乖乖陪你";
-    statusPill.textContent = `大饼 · ${stateName} · 亲密 Lv.${bondLevel()} · 心情 ${Math.round(pet.mood)}%`;
-    btnSleep.textContent = pet.mode === "sleep" ? "叫醒" : "打盹";
+        : runtime.mode === "patrol"
+          ? "巡逻散步中"
+          : runtime.mode === "play"
+            ? `玩球 ×${runtime.playCombo}`
+            : runtime.mode === "drink"
+              ? "喝温水中"
+              : runtime.mode === "groom"
+                ? "梳毛中"
+                : runtime.mode === "snack"
+                  ? "吃零食"
+                  : runtime.mode === "happy"
+                    ? "超开心"
+                    : runtime.mode === "curious"
+                      ? "好奇张望"
+                      : "乖乖陪你";
+
+    careCard.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "dabing-care-head";
+    const left = document.createElement("strong");
+    left.textContent = `大饼 · ${stateLabel}`;
+    const right = document.createElement("span");
+    right.className = "dabing-bond-pill";
+    right.textContent = `Lv.${bond.level} ${bond.title}`;
+    head.append(left, right);
+
+    const meters = document.createElement("div");
+    meters.className = "dabing-meters";
+    const items = [
+      { label: "心情", val: Math.round(profile.mood), color: "#e46b8c" },
+      { label: "精力", val: Math.round(profile.energy), color: "#10b981" },
+      { label: "水分", val: Math.round(profile.hydration), color: "#0284c7" },
+      { label: "蓬松", val: Math.round(profile.fluff), color: "#d97706" },
+    ];
+    for (const item of items) {
+      const m = document.createElement("div");
+      m.className = "dabing-meter-item";
+      const lbl = document.createElement("span");
+      lbl.textContent = `${item.label} ${item.val}`;
+      const track = document.createElement("div");
+      track.className = "dabing-meter-track";
+      const fill = document.createElement("div");
+      fill.className = "dabing-meter-fill";
+      fill.style.width = `${clampMeter(item.val, 0, 100)}%`;
+      fill.style.background = item.color;
+      track.appendChild(fill);
+      m.append(lbl, track);
+      meters.appendChild(m);
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "dabing-care-foot";
+    foot.textContent = todayDone
+      ? `今日已打卡 · 连续 ${profile.streakDays} 天 · 围巾：${scarf.name}`
+      : `今日未打卡 · 点「打卡」领亲密奖励`;
+
+    careCard.append(head, meters, foot);
+
+    btnSleep.textContent = runtime.mode === "sleep" ? "叫醒" : "打盹";
+    btnCheckIn.textContent = todayDone ? "已打卡" : "打卡";
+    btnCheckIn.classList.toggle("highlight", !todayDone);
+    btnPatrol.textContent = runtime.mode === "patrol" ? "停下" : "散步";
     btnScarf.title = `当前：${scarf.name}`;
   }
 
   function spawnParticles(kind, count, originX = CANVAS_W * 0.5, originY = CANVAS_H * 0.52) {
     for (let i = 0; i < count; i += 1) {
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
-      const speed = 28 + Math.random() * 44;
-      pet.particles.push({
+      const speed = kind === "dust" ? 18 + Math.random() * 18 : 28 + Math.random() * 44;
+      runtime.particles.push({
         kind,
-        x: originX + (Math.random() - 0.5) * 32,
-        y: originY + (Math.random() - 0.5) * 16,
+        x: originX + (Math.random() - 0.5) * 28,
+        y: originY + (Math.random() - 0.5) * 14,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 10,
+        vy: Math.sin(angle) * speed - (kind === "dust" ? 4 : 10),
         life: 0,
-        maxLife: 0.9 + Math.random() * 0.65,
-        size: kind === "zzz" ? 11 + Math.random() * 5 : 10 + Math.random() * 6,
+        maxLife: kind === "dust" ? 0.55 + Math.random() * 0.25 : 0.9 + Math.random() * 0.65,
+        size: kind === "zzz" ? 11 + Math.random() * 5 : kind === "dust" ? 6 + Math.random() * 4 : 10 + Math.random() * 6,
       });
     }
   }
 
-  function triggerHappy(line, durationMs = 3000) {
-    pet.mode = "happy";
-    pet.modeUntilMs = performance.now() + durationMs;
-    pet.nextAutoChangeMs = performance.now() + 26_000;
-    pet.mood = clamp(pet.mood + 6, 0, 100);
-    pet.bondXp += 2;
+  function triggerHappy(line, durationMs = 3000, careKind = "pet") {
+    runtime.mode = "happy";
+    runtime.modeUntilMs = performance.now() + durationMs;
+    runtime.nextAutoChangeMs = performance.now() + 26_000;
+    runtime.yarn = null;
+    runtime.patrolTargetX = null;
+    const outcome = applyCareAction(profile, careKind);
     spawnParticles("heart", 5);
     spawnParticles("star", 4);
-    say(line, durationMs + 500);
+    const fullLine = outcome.leveledUp
+      ? `🎉 升级啦！亲密达到 Lv.${outcome.bond.level}「${outcome.bond.title}」！`
+      : line;
+    say(fullLine, durationMs + 700);
+    updateStatusUI();
+    persist();
+  }
+
+  function handleDailyCheckIn() {
+    const res = performDailyCheckIn(profile, new Date());
+    if (res.alreadyCheckedIn) {
+      triggerHappy(`今天已经打过卡啦（连续 ${res.streakDays} 天），大饼给你比个心！`, 2600, "pet");
+      return;
+    }
+    runtime.mode = "happy";
+    runtime.modeUntilMs = performance.now() + 4200;
+    runtime.nextAutoChangeMs = performance.now() + 30_000;
+    spawnParticles("star", 8);
+    spawnParticles("heart", 6);
+    const lvNote = res.leveledUp ? ` 升级为 Lv.${res.bond.level}「${res.bond.title}」！` : "";
+    say(`✨ 今日成长打卡成功！连续 ${res.streakDays} 天，亲密 +${res.rewardXp}！${lvNote}`, 4400);
+    updateStatusUI();
+    persist();
+  }
+
+  function startPatrol(autoTriggered = false) {
+    if (runtime.focusActive) {
+      if (!autoTriggered) say("专注中大饼先乖乖守在角落，结束再去散步哦～", 2800);
+      return;
+    }
+    if (runtime.mode === "patrol") {
+      runtime.mode = "rest";
+      runtime.patrolTargetX = null;
+      runtime.modeUntilMs = 0;
+      say("好呀，停下来歇一歇～", 2200);
+      updateStatusUI();
+      return;
+    }
+    const margin = 20;
+    const maxX = Math.max(margin + 60, window.innerWidth - CANVAS_W - margin);
+    const curX = profile.posX ?? maxX;
+    // Walk toward the opposite half of the screen so the patrol feels purposeful
+    const targetX = curX > (margin + maxX) * 0.5
+      ? margin + Math.random() * Math.max(40, (maxX - margin) * 0.35)
+      : maxX - Math.random() * Math.max(40, (maxX - margin) * 0.35);
+
+    runtime.mode = "patrol";
+    runtime.patrolTargetX = targetX;
+    runtime.modeUntilMs = performance.now() + 14_000;
+    runtime.nextAutoChangeMs = performance.now() + 28_000;
+    runtime.yarn = null;
+    applyCareAction(profile, "patrol");
+    if (!autoTriggered) say(pick(PET_LINES.patrolStart), 3000);
+    updateStatusUI();
+    persist();
+  }
+
+  function startDrinkWater() {
+    runtime.mode = "drink";
+    runtime.drinkElapsed = 0;
+    runtime.modeUntilMs = performance.now() + 3800;
+    runtime.nextAutoChangeMs = performance.now() + 26_000;
+    runtime.yarn = null;
+    runtime.patrolTargetX = null;
+    const outcome = applyCareAction(profile, "drink");
+    spawnParticles("drop", 6, CANVAS_W * 0.34, CANVAS_H * 0.72);
+    const line = outcome.leveledUp
+      ? `💧 喝完温水升级到 Lv.${outcome.bond.level}「${outcome.bond.title}」啦！`
+      : pick(PET_LINES.drink);
+    say(line, 3600);
+    updateStatusUI();
+    persist();
+  }
+
+  function startGrooming() {
+    runtime.mode = "groom";
+    runtime.groomElapsed = 0;
+    runtime.modeUntilMs = performance.now() + 3800;
+    runtime.nextAutoChangeMs = performance.now() + 26_000;
+    runtime.yarn = null;
+    runtime.patrolTargetX = null;
+    const outcome = applyCareAction(profile, "groom");
+    spawnParticles("star", 5);
+    spawnParticles("heart", 4);
+    const line = outcome.leveledUp
+      ? `✨ 梳毛升级到 Lv.${outcome.bond.level}「${outcome.bond.title}」啦！`
+      : pick(PET_LINES.groom);
+    say(line, 3600);
     updateStatusUI();
     persist();
   }
 
   function startYarnPlay() {
-    if (pet.focusActive) {
+    if (runtime.focusActive) {
       say("正在专注中呢，等这轮专注结束大饼再陪你玩毛线球！", 3000);
       return;
     }
-    pet.mode = "play";
-    pet.playCombo = 1;
-    pet.modeUntilMs = performance.now() + 14_000;
-    pet.nextAutoChangeMs = performance.now() + 22_000;
-    pet.yarn = {
+    runtime.mode = "play";
+    runtime.playCombo = 1;
+    runtime.patrolTargetX = null;
+    runtime.modeUntilMs = performance.now() + 14_000;
+    runtime.nextAutoChangeMs = performance.now() + 22_000;
+    runtime.yarn = {
       x: 42,
       y: 66,
       vx: 76,
       vy: -120,
       r: 13,
       rot: 0,
-      color: getDabingScarfStyle(pet.scarfId).main,
+      color: getDabingScarfStyle(profile.scarfId).main,
     };
-    pet.mood = clamp(pet.mood + 8, 0, 100);
-    pet.energy = clamp(pet.energy - 4, 20, 100);
-    pet.bondXp += 3;
+    applyCareAction(profile, "play");
     spawnParticles("star", 4, 48, 72);
     say(pick(PET_LINES.playStart), 3600);
     updateStatusUI();
@@ -254,29 +411,29 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   }
 
   function batYarnBall() {
-    if (!pet.yarn) {
+    if (!runtime.yarn) {
       startYarnPlay();
       return;
     }
-    pet.playCombo += 1;
-    pet.modeUntilMs = performance.now() + 12_000;
-    pet.yarn.vx = (pet.yarn.x < CANVAS_W * 0.5 ? 1 : -1) * (88 + Math.random() * 44);
-    pet.yarn.vy = -(135 + Math.random() * 55);
-    pet.mood = clamp(pet.mood + 4, 0, 100);
-    pet.bondXp += 2;
-    spawnParticles("star", 5, pet.yarn.x, pet.yarn.y);
-    say(`${pick(PET_LINES.playHit)}（连颠 ×${pet.playCombo}）`, 2200);
+    runtime.playCombo += 1;
+    runtime.modeUntilMs = performance.now() + 12_000;
+    runtime.yarn.vx = (runtime.yarn.x < CANVAS_W * 0.5 ? 1 : -1) * (88 + Math.random() * 44);
+    runtime.yarn.vy = -(135 + Math.random() * 55);
+    applyCareAction(profile, "pet");
+    spawnParticles("star", 5, runtime.yarn.x, runtime.yarn.y);
+    say(`${pick(PET_LINES.playHit)}（连颠 ×${runtime.playCombo}）`, 2200);
     updateStatusUI();
     persist();
   }
 
   function feedSnack() {
     const snack = pick(SNACKS);
-    pet.mode = "snack";
-    pet.modeUntilMs = performance.now() + 3400;
-    pet.nextAutoChangeMs = performance.now() + 26_000;
-    pet.yarn = null;
-    pet.snackFlight = {
+    runtime.mode = "snack";
+    runtime.modeUntilMs = performance.now() + 3400;
+    runtime.nextAutoChangeMs = performance.now() + 26_000;
+    runtime.yarn = null;
+    runtime.patrolTargetX = null;
+    runtime.snackFlight = {
       emoji: snack.emoji,
       startX: 28,
       startY: 36,
@@ -286,54 +443,52 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
       eaten: false,
       line: snack.line,
     };
-    pet.mood = clamp(pet.mood + 7, 0, 100);
-    pet.energy = clamp(pet.energy + 12, 0, 100);
-    pet.bondXp += 3;
+    applyCareAction(profile, "snack");
     updateStatusUI();
     persist();
   }
 
   function toggleSleep() {
-    pet.yarn = null;
-    if (pet.mode === "sleep") {
-      pet.mode = "curious";
-      pet.modeUntilMs = performance.now() + 4500;
-      pet.nextAutoChangeMs = performance.now() + 24_000;
+    runtime.yarn = null;
+    runtime.patrolTargetX = null;
+    if (runtime.mode === "sleep") {
+      runtime.mode = "curious";
+      runtime.modeUntilMs = performance.now() + 4500;
+      runtime.nextAutoChangeMs = performance.now() + 24_000;
       spawnParticles("star", 3);
       say(pick(PET_LINES.wake));
     } else {
-      pet.mode = "sleep";
-      pet.modeUntilMs = 0;
-      pet.nextAutoChangeMs = performance.now() + 45_000;
+      runtime.mode = "sleep";
+      runtime.modeUntilMs = 0;
+      runtime.nextAutoChangeMs = performance.now() + 45_000;
       say(pick(PET_LINES.sleep));
     }
     updateStatusUI();
   }
 
   function setVisible(nextVisible, announce = false) {
-    pet.visible = Boolean(nextVisible);
-    root.classList.toggle("hidden", !pet.visible);
-    if (pet.visible && announce) {
-      triggerHappy("大饼跑出来陪你啦！", 2800);
+    profile.visible = Boolean(nextVisible);
+    root.classList.toggle("hidden", !profile.visible);
+    if (profile.visible && announce) {
+      triggerHappy("大饼跑出来陪你啦！", 2800, "pet");
     }
     persist();
-    onVisibilityChange?.(pet.visible);
+    onVisibilityChange?.(profile.visible);
   }
 
-  // Position & drag logic (clamped cleanly inside viewport)
   function applyPosition() {
     const margin = 14;
     const maxX = Math.max(margin, window.innerWidth - CANVAS_W - margin);
-    const maxY = Math.max(54, window.innerHeight - CANVAS_H - 36);
-    if (pet.posX === null || pet.posY === null) {
-      pet.posX = maxX - 8;
-      pet.posY = maxY;
+    const maxY = Math.max(54, window.innerHeight - CANVAS_H - 42);
+    if (profile.posX === null || profile.posY === null) {
+      profile.posX = maxX - 8;
+      profile.posY = maxY;
     } else {
-      pet.posX = clamp(pet.posX, margin, maxX);
-      pet.posY = clamp(pet.posY, 54, maxY);
+      profile.posX = clampMeter(profile.posX, margin, maxX);
+      profile.posY = clampMeter(profile.posY, 54, maxY);
     }
-    root.style.left = `${Math.round(pet.posX)}px`;
-    root.style.top = `${Math.round(pet.posY)}px`;
+    root.style.left = `${Math.round(profile.posX)}px`;
+    root.style.top = `${Math.round(profile.posY)}px`;
   }
 
   let dragState = null;
@@ -344,10 +499,9 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
 
-    // Direct click on bouncing yarn ball bats it immediately!
-    if (pet.mode === "play" && pet.yarn) {
-      const dist = Math.hypot(cx - pet.yarn.x, cy - pet.yarn.y);
-      if (dist <= pet.yarn.r + 16) {
+    if (runtime.mode === "play" && runtime.yarn) {
+      const dist = Math.hypot(cx - runtime.yarn.x, cy - runtime.yarn.y);
+      if (dist <= runtime.yarn.r + 16) {
         batYarnBall();
         return;
       }
@@ -357,8 +511,8 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      origX: pet.posX ?? 0,
-      origY: pet.posY ?? 0,
+      origX: profile.posX ?? 0,
+      origY: profile.posY ?? 0,
       moved: false,
     };
     canvas.setPointerCapture(e.pointerId);
@@ -370,16 +524,17 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
     const dy = e.clientY - dragState.startY;
     if (!dragState.moved && Math.hypot(dx, dy) > 6) {
       dragState.moved = true;
+      runtime.patrolTargetX = null;
       root.classList.add("dragging");
-      if (pet.mode === "sleep") {
-        pet.mode = "curious";
+      if (runtime.mode === "sleep" || runtime.mode === "patrol") {
+        runtime.mode = "curious";
         say("哎呀被抱起来啦，要带我去哪个角落？", 2400);
       }
     }
     if (dragState.moved) {
-      pet.posX = dragState.origX + dx;
-      pet.posY = dragState.origY + dy;
-      if (Math.abs(dx) > 12) pet.flipX = dx < 0;
+      profile.posX = dragState.origX + dx;
+      profile.posY = dragState.origY + dy;
+      if (Math.abs(dx) > 12) profile.flipX = dx < 0;
       applyPosition();
     }
   });
@@ -398,23 +553,22 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
       return;
     }
 
-    // Simple click = pet / wake / bat ball!
-    if (pet.focusActive) {
+    if (runtime.focusActive) {
       spawnParticles("heart", 3);
       say(pick(PET_LINES.focus), 3000);
       return;
     }
-    if (pet.mode === "sleep") {
-      pet.mode = "curious";
-      pet.modeUntilMs = performance.now() + 4000;
-      pet.nextAutoChangeMs = performance.now() + 24_000;
+    if (runtime.mode === "sleep") {
+      runtime.mode = "curious";
+      runtime.modeUntilMs = performance.now() + 4000;
+      runtime.nextAutoChangeMs = performance.now() + 24_000;
       spawnParticles("heart", 3);
       say(pick(PET_LINES.wake));
       updateStatusUI();
-    } else if (pet.mode === "play") {
+    } else if (runtime.mode === "play") {
       batYarnBall();
     } else {
-      triggerHappy(pick(PET_LINES.pet), 2800);
+      triggerHappy(pick(PET_LINES.pet), 2800, "pet");
     }
   }
 
@@ -422,59 +576,52 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   canvas.addEventListener("pointercancel", finishDrag);
 
   root.addEventListener("pointerenter", () => {
-    pet.pointerInside = true;
+    runtime.pointerInside = true;
     root.classList.add("hovered");
     updateStatusUI();
   });
   root.addEventListener("pointerleave", () => {
-    pet.pointerInside = false;
-    pet.scarfMenuOpen = false;
+    runtime.pointerInside = false;
+    runtime.scarfMenuOpen = false;
     scarfTray.classList.add("hidden");
     root.classList.remove("hovered");
   });
 
-  btnPet.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (pet.focusActive) {
-      spawnParticles("heart", 3);
-      say(pick(PET_LINES.focus), 3000);
-    } else {
-      triggerHappy(pick(PET_LINES.pet), 2800);
-    }
-  });
+  btnCheckIn.addEventListener("click", (e) => { e.stopPropagation(); handleDailyCheckIn(); });
+  btnPatrol.addEventListener("click", (e) => { e.stopPropagation(); startPatrol(false); });
   btnPlay.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (pet.mode === "play") batYarnBall();
+    if (runtime.mode === "play") batYarnBall();
     else startYarnPlay();
   });
-  btnSnack.addEventListener("click", (e) => {
-    e.stopPropagation();
-    feedSnack();
-  });
-  btnSleep.addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleSleep();
-  });
+  btnSnack.addEventListener("click", (e) => { e.stopPropagation(); feedSnack(); });
+  btnDrink.addEventListener("click", (e) => { e.stopPropagation(); startDrinkWater(); });
+  btnGroom.addEventListener("click", (e) => { e.stopPropagation(); startGrooming(); });
+  btnSleep.addEventListener("click", (e) => { e.stopPropagation(); toggleSleep(); });
   btnScarf.addEventListener("click", (e) => {
     e.stopPropagation();
-    pet.scarfMenuOpen = !pet.scarfMenuOpen;
-    scarfTray.classList.toggle("hidden", !pet.scarfMenuOpen);
+    runtime.scarfMenuOpen = !runtime.scarfMenuOpen;
+    scarfTray.classList.toggle("hidden", !runtime.scarfMenuOpen);
   });
-  btnHide.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setVisible(false);
-  });
+  btnHide.addEventListener("click", (e) => { e.stopPropagation(); setVisible(false); });
 
   window.addEventListener("resize", applyPosition);
   applyPosition();
-  root.classList.toggle("hidden", !pet.visible);
+  root.classList.toggle("hidden", !profile.visible);
   updateStatusUI();
 
-  // Main 60fps animation loop (automatically paused when document hidden or pet hidden)
+  // Periodic gentle care decay (every 5 min)
+  setInterval(() => {
+    if (applyGentleCareDecay(profile, Date.now())) {
+      updateStatusUI();
+      persist();
+    }
+  }, 5 * 60_000);
+
   let lastFrameMs = performance.now();
   function frame(nowMs) {
     requestAnimationFrame(frame);
-    if (!pet.visible || document.hidden) {
+    if (!profile.visible || document.hidden) {
       lastFrameMs = nowMs;
       return;
     }
@@ -483,41 +630,93 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
     lastFrameMs = nowMs;
     const timeSec = nowMs / 1000;
 
-    // Mode timeouts & gentle autonomous life
-    if (pet.modeUntilMs > 0 && nowMs >= pet.modeUntilMs) {
-      pet.modeUntilMs = 0;
-      pet.yarn = null;
-      pet.mode = pet.focusActive ? "sleep" : "rest";
+    // Mode timeouts
+    if (runtime.modeUntilMs > 0 && nowMs >= runtime.modeUntilMs) {
+      const wasPatrol = runtime.mode === "patrol";
+      runtime.modeUntilMs = 0;
+      runtime.yarn = null;
+      runtime.patrolTargetX = null;
+      runtime.mode = runtime.focusActive ? "sleep" : "rest";
+      if (wasPatrol) {
+        persist();
+      }
       updateStatusUI();
     }
 
-    if (nowMs >= pet.nextAutoChangeMs && !pet.focusActive && pet.mode !== "play" && pet.mode !== "happy" && pet.mode !== "snack") {
+    // Autonomous life cycle (rest / curious / sleep / occasional patrol walk!)
+    if (
+      nowMs >= runtime.nextAutoChangeMs &&
+      !runtime.focusActive &&
+      !dragState &&
+      !runtime.pointerInside &&
+      (runtime.mode === "sleep" || runtime.mode === "rest" || runtime.mode === "curious")
+    ) {
       const hour = new Date().getHours();
-      const sleepyBias = hour >= 21 || hour < 7 ? 0.65 : 0.35;
+      const sleepyBias = hour >= 21 || hour < 7 ? 0.62 : 0.28;
       const roll = Math.random();
       if (roll < sleepyBias) {
-        pet.mode = "sleep";
-      } else if (roll < sleepyBias + 0.35) {
-        pet.mode = "rest";
+        runtime.mode = "sleep";
+      } else if (roll < sleepyBias + 0.24 && profile.energy > 45) {
+        startPatrol(true);
+      } else if (roll < sleepyBias + 0.56) {
+        runtime.mode = "rest";
       } else {
-        pet.mode = "curious";
+        runtime.mode = "curious";
       }
-      pet.nextAutoChangeMs = nowMs + 18_000 + Math.random() * 18_000;
+      runtime.nextAutoChangeMs = nowMs + 20_000 + Math.random() * 20_000;
       updateStatusUI();
     }
 
-    // Spawn soft floating Zzz while sleeping
-    if (pet.mode === "sleep") {
-      pet.zzzTimer += dt;
-      if (pet.zzzTimer >= 1.45) {
-        pet.zzzTimer = 0;
+    // Gentle energy recovery while sleeping
+    if (runtime.mode === "sleep") {
+      profile.energy = clampMeter(profile.energy + dt * 0.45, 0, 100);
+      runtime.zzzTimer += dt;
+      if (runtime.zzzTimer >= 1.45) {
+        runtime.zzzTimer = 0;
         spawnParticles("zzz", 1, CANVAS_W * 0.58, CANVAS_H * 0.44);
       }
     }
 
-    // Update yarn ball physics
-    if (pet.mode === "play" && pet.yarn) {
-      const y = pet.yarn;
+    // Patrol walking physics along the desktop floor
+    if (runtime.mode === "patrol" && runtime.patrolTargetX !== null && !dragState) {
+      const margin = 16;
+      const maxX = Math.max(margin, window.innerWidth - CANVAS_W - margin);
+      const step = stepPatrolWalk(profile.posX ?? maxX, runtime.patrolTargetX, runtime.patrolSpeed, dt, margin, maxX);
+      profile.posX = step.x;
+      profile.flipX = step.facingLeft;
+      root.style.left = `${Math.round(profile.posX)}px`;
+
+      runtime.stepPuffTimer += dt;
+      if (runtime.stepPuffTimer >= 0.34) {
+        runtime.stepPuffTimer = 0;
+        spawnParticles("dust", 1, CANVAS_W * (profile.flipX ? 0.66 : 0.34), CANVAS_H - 16);
+      }
+      if (step.arrived) {
+        runtime.patrolTargetX = null;
+        runtime.mode = "rest";
+        runtime.modeUntilMs = 0;
+        say(pick(PET_LINES.patrolEnd), 2600);
+        updateStatusUI();
+        persist();
+      }
+    }
+
+    // Drink & groom timers
+    if (runtime.mode === "drink") {
+      runtime.drinkElapsed += dt;
+      if (Math.random() < dt * 3.5) {
+        spawnParticles("drop", 1, CANVAS_W * 0.34, CANVAS_H * 0.72);
+      }
+    } else if (runtime.mode === "groom") {
+      runtime.groomElapsed += dt;
+      if (Math.random() < dt * 4.5) {
+        spawnParticles("star", 1, CANVAS_W * 0.52, CANVAS_H * 0.46);
+      }
+    }
+
+    // Yarn ball physics
+    if (runtime.mode === "play" && runtime.yarn) {
+      const y = runtime.yarn;
       y.vy += 320 * dt;
       y.x += y.vx * dt;
       y.y += y.vy * dt;
@@ -536,55 +735,120 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
         y.x = CANVAS_W - 12 - y.r;
         y.vx = -Math.abs(y.vx) * 0.85;
       }
-      pet.flipX = y.x < CANVAS_W * 0.5;
+      profile.flipX = y.x < CANVAS_W * 0.5;
     }
 
-    // Update thrown snack arc
-    if (pet.snackFlight) {
-      pet.snackFlight.t += dt * 1.45;
-      if (pet.snackFlight.t >= 1 && !pet.snackFlight.eaten) {
-        pet.snackFlight.eaten = true;
+    // Snack parabolic arc
+    if (runtime.snackFlight) {
+      runtime.snackFlight.t += dt * 1.45;
+      if (runtime.snackFlight.t >= 1 && !runtime.snackFlight.eaten) {
+        runtime.snackFlight.eaten = true;
         spawnParticles("heart", 4);
         spawnParticles("star", 5);
-        say(pet.snackFlight.line, 3000);
-        pet.snackFlight = null;
+        say(runtime.snackFlight.line, 3000);
+        runtime.snackFlight = null;
       }
     }
 
-    // Render Dabing on crisp retina canvas
+    // Render crisp retina Dabing
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
     const centerX = CANVAS_W * 0.5;
     const groundY = CANVAS_H - 18;
 
-    if (pet.mode === "happy" || pet.mode === "play" || pet.mode === "snack") {
-      const pose = computeDabingCelebrationPose(timeSec * (pet.mode === "play" ? 1.25 : 1.0));
-      const hopX = pet.mode === "play" && pet.yarn ? clamp((pet.yarn.x - centerX) * 0.22, -16, 16) : 0;
+    if (runtime.mode === "patrol") {
+      // True side-profile walking sprite with swinging flared knit boots!
+      const walkPose = {
+        depthScale: 0.98,
+        walking: true,
+        cheering: false,
+        cheerProgress: 0,
+        viewOverride: "side",
+        faceX: profile.flipX ? -1 : 1,
+        faceY: 0,
+        jumpZ: Math.abs(Math.sin(timeSec * 11.5)) * 5,
+        happyEyes: true,
+      };
+      drawDabingCelebration(ctx, centerX, groundY, 0.96, walkPose, timeSec, profile.scarfId);
+    } else if (runtime.mode === "happy" || runtime.mode === "play" || runtime.mode === "snack") {
+      const pose = computeDabingCelebrationPose(timeSec * (runtime.mode === "play" ? 1.25 : 1.0));
+      const hopX = runtime.mode === "play" && runtime.yarn ? clampMeter((runtime.yarn.x - centerX) * 0.22, -16, 16) : 0;
       ctx.save();
-      if (pet.flipX) {
+      if (profile.flipX) {
         ctx.translate(centerX + hopX, 0);
         ctx.scale(-1, 1);
-        drawDabingCelebration(ctx, 0, groundY, 0.96, pose, timeSec, pet.scarfId);
+        drawDabingCelebration(ctx, 0, groundY, 0.96, pose, timeSec, profile.scarfId);
       } else {
-        drawDabingCelebration(ctx, centerX + hopX, groundY, 0.96, pose, timeSec, pet.scarfId);
+        drawDabingCelebration(ctx, centerX + hopX, groundY, 0.96, pose, timeSec, profile.scarfId);
       }
       ctx.restore();
     } else {
       const companionMode =
-        pet.mode === "sleep" ? "sleep" : pet.mode === "curious" ? "distracted" : "break";
+        runtime.mode === "sleep" || runtime.mode === "groom"
+          ? "sleep"
+          : runtime.mode === "curious"
+            ? "distracted"
+            : "break";
       drawDabingCompanion(ctx, centerX, groundY, 1.04, {
         mode: companionMode,
         timeSec,
-        scarfId: pet.scarfId,
-        flipX: pet.flipX,
+        scarfId: profile.scarfId,
+        flipX: runtime.mode === "drink" ? false : profile.flipX,
         showShadow: true,
       });
     }
 
+    // Draw porcelain water bowl when drinking
+    if (runtime.mode === "drink") {
+      const bx = centerX - 50;
+      const by = groundY - 4;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(bx, by + 3, 18, 5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(20, 53, 45, 0.14)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(bx - 16, by - 12, 32, 14, [4, 4, 10, 10]);
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#88b1bd";
+      ctx.lineWidth = 1.6;
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(bx, by - 11, 13, 3.8, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#7dd3fc";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Draw sweeping wooden brush when grooming
+    if (runtime.mode === "groom") {
+      const sweep = Math.sin(runtime.groomElapsed * 7.5) * 24;
+      const bx = centerX + sweep;
+      const by = groundY - 56 + Math.abs(sweep) * 0.12;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(Math.sin(runtime.groomElapsed * 7.5) * 0.22 - 0.15);
+      // Brush handle
+      ctx.fillStyle = "#d4a373";
+      ctx.strokeStyle = "#7f5539";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-20, -6, 36, 11, 5);
+      ctx.fill();
+      ctx.stroke();
+      // Soft bristles
+      ctx.fillStyle = "#f7f4ee";
+      ctx.beginPath();
+      ctx.roundRect(-16, 4, 24, 6, 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // Draw yarn ball
-    if (pet.mode === "play" && pet.yarn) {
-      const y = pet.yarn;
+    if (runtime.mode === "play" && runtime.yarn) {
+      const y = runtime.yarn;
       ctx.save();
       ctx.translate(y.x, y.y);
       ctx.rotate(y.rot);
@@ -604,9 +868,9 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
     }
 
     // Draw flying snack
-    if (pet.snackFlight && !pet.snackFlight.eaten) {
-      const sf = pet.snackFlight;
-      const u = clamp(sf.t, 0, 1);
+    if (runtime.snackFlight && !runtime.snackFlight.eaten) {
+      const sf = runtime.snackFlight;
+      const u = clampMeter(sf.t, 0, 1);
       const sx = sf.startX + (sf.targetX - sf.startX) * u;
       const sy = sf.startY + (sf.targetY - sf.startY) * u - Math.sin(u * Math.PI) * 52;
       ctx.save();
@@ -617,18 +881,21 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
       ctx.restore();
     }
 
-    // Draw floating particles (hearts / stars / zzz)
-    for (let i = pet.particles.length - 1; i >= 0; i -= 1) {
-      const p = pet.particles[i];
+    // Draw floating particles
+    for (let i = runtime.particles.length - 1; i >= 0; i -= 1) {
+      const p = runtime.particles[i];
       p.life += dt;
       if (p.life >= p.maxLife) {
-        pet.particles.splice(i, 1);
+        runtime.particles.splice(i, 1);
         continue;
       }
       const prog = p.life / p.maxLife;
       if (p.kind === "zzz") {
         p.x += Math.sin(prog * 5) * 10 * dt;
         p.y -= 24 * dt;
+      } else if (p.kind === "dust") {
+        p.x += p.vx * dt;
+        p.y -= 10 * dt;
       } else {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -636,17 +903,27 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
       }
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - prog);
-      ctx.font = `700 ${Math.round(p.size)}px -apple-system, BlinkMacSystemFont, sans-serif`;
-      ctx.textAlign = "center";
-      if (p.kind === "zzz") {
-        ctx.fillStyle = "#5c7c93";
-        ctx.fillText("z", p.x, p.y);
-      } else if (p.kind === "heart") {
-        ctx.fillStyle = "#e46b8c";
-        ctx.fillText("♥", p.x, p.y);
+      if (p.kind === "dust") {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (0.6 + prog * 0.5), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(180, 196, 186, 0.55)";
+        ctx.fill();
       } else {
-        ctx.fillStyle = "#e2a72e";
-        ctx.fillText("✦", p.x, p.y);
+        ctx.font = `700 ${Math.round(p.size)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+        ctx.textAlign = "center";
+        if (p.kind === "zzz") {
+          ctx.fillStyle = "#5c7c93";
+          ctx.fillText("z", p.x, p.y);
+        } else if (p.kind === "heart") {
+          ctx.fillStyle = "#e46b8c";
+          ctx.fillText("♥", p.x, p.y);
+        } else if (p.kind === "drop") {
+          ctx.fillStyle = "#0ea5e9";
+          ctx.fillText("💧", p.x, p.y);
+        } else {
+          ctx.fillStyle = "#e2a72e";
+          ctx.fillText("✦", p.x, p.y);
+        }
       }
       ctx.restore();
     }
@@ -654,24 +931,46 @@ export function initDabingDesktopPet({ onVisibilityChange } = {}) {
   requestAnimationFrame(frame);
 
   return {
-    isVisible: () => pet.visible,
+    isVisible: () => profile.visible,
     setVisible,
-    toggleVisible: () => setVisible(!pet.visible, true),
+    toggleVisible: () => setVisible(!profile.visible, true),
     setEditingDesktop: (editing) => {
-      pet.isEditingDesktop = Boolean(editing);
-      root.classList.toggle("editing-muted", pet.isEditingDesktop);
+      runtime.isEditingDesktop = Boolean(editing);
+      root.classList.toggle("editing-muted", runtime.isEditingDesktop);
     },
     setFocusActive: (active) => {
       const next = Boolean(active);
-      if (next !== pet.focusActive) {
-        pet.focusActive = next;
+      if (next !== runtime.focusActive) {
+        runtime.focusActive = next;
         if (next) {
-          pet.yarn = null;
-          pet.mode = "sleep";
-          pet.modeUntilMs = 0;
+          runtime.yarn = null;
+          runtime.patrolTargetX = null;
+          runtime.mode = "sleep";
+          runtime.modeUntilMs = 0;
           say(pick(PET_LINES.focus), 3200);
           updateStatusUI();
         }
+      }
+    },
+    applyOrchardSync: (petSync) => {
+      const res = applyOrchardPetSync(profile, petSync);
+      if (res.scarfChanged) {
+        buildScarfTray();
+        const scarf = getDabingScarfStyle(profile.scarfId);
+        if (!runtime.focusActive) {
+          say(`✨ 和小米成长果园同步换上「${scarf.name}」围巾啦！`, 3400);
+        }
+      }
+      if (res.focusCelebrated) {
+        runtime.mode = "happy";
+        runtime.modeUntilMs = performance.now() + 4500;
+        spawnParticles("star", 8);
+        spawnParticles("heart", 6);
+        say(pick(PET_LINES.focusWin), 4500);
+      }
+      if (res.scarfChanged || res.focusCelebrated) {
+        updateStatusUI();
+        persist();
       }
     },
   };

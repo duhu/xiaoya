@@ -185,6 +185,11 @@ export interface BridgeMethodMap {
       tasks: TaskSummaryDTO[];
       appSummaries: Record<string, AppSummaryDTO>;
       diagnostics: RegistrationDiagnosticDTO[];
+      petSync?: {
+        scarfId?: string;
+        unlockedScarves?: string[];
+        completedSessionsCount?: number;
+      };
     };
   };
   "launcher.openApp": {

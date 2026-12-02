@@ -326,7 +326,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             return .object(obj)
         }
 
-        return .object([
+        var statusObj: [String: JSONValue] = [
             "online": .bool(health == .online),
             "backendState": .string(health.rawValue),
             "pendingSyncCount": .number(Double(pending)),
@@ -334,7 +334,13 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             "tasks": .array(taskItems),
             "appSummaries": .object(summaryMap),
             "diagnostics": .array(diagnosticItems)
-        ])
+        ]
+        if let focusSnapshot = try? await documentStore.loadDocumentAndSummary(appId: "focus-timer"),
+           let petSync = focusSnapshot.document?.document["dabingSync"],
+           case .object = petSync {
+            statusObj["petSync"] = petSync
+        }
+        return .object(statusObj)
     }
 
     public func desktopPayload() async -> JSONValue {

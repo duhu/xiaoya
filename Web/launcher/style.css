@@ -1637,47 +1637,114 @@ body.gallery-open .dock-wrap {
   transform: translate(-50%, 6px);
 }
 
-.dabing-status-pill {
+.dabing-care-card {
   position: absolute;
-  top: 2px;
+  bottom: calc(100% - 10px);
   left: 50%;
-  transform: translateX(-50%) translateY(4px);
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(20, 53, 45, 0.10);
-  color: #1f473b;
-  font-size: 10.5px;
-  font-weight: 600;
-  white-space: nowrap;
+  transform: translateX(-50%) translateY(6px);
+  width: 232px;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(20, 53, 45, 0.12);
+  box-shadow: 0 10px 24px rgba(18, 44, 34, 0.14);
+  color: #14352d;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 2;
 }
 
-.dabing-pet-root.hovered .dabing-status-pill {
+.dabing-pet-root.hovered .dabing-care-card {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
 
+.dabing-pet-root.hovered .dabing-bubble:not(.hidden) {
+  bottom: calc(100% + 92px);
+}
+
+.dabing-care-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  margin-bottom: 7px;
+}
+
+.dabing-bond-pill {
+  font-size: 10px;
+  font-weight: 650;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(11, 110, 79, 0.12);
+  color: #0b6e4f;
+  white-space: nowrap;
+}
+
+.dabing-meters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+  margin-bottom: 6px;
+}
+
+.dabing-meter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: #4b655a;
+  font-weight: 600;
+}
+
+.dabing-meter-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(20, 53, 45, 0.09);
+  overflow: hidden;
+}
+
+.dabing-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.dabing-care-foot {
+  font-size: 10px;
+  color: #5b7469;
+  border-top: 1px solid rgba(20, 53, 45, 0.07);
+  padding-top: 5px;
+  text-align: center;
+}
+
 .dabing-actions {
   margin-top: -8px;
-  padding: 4px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.90);
+  padding: 5px 7px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid rgba(20, 53, 45, 0.12);
   box-shadow: 0 8px 20px rgba(18, 44, 34, 0.13);
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   opacity: 0;
   transform: translateY(4px);
   pointer-events: none;
   transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.dabing-act-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .dabing-pet-root.hovered .dabing-actions {
@@ -1702,6 +1769,21 @@ body.gallery-open .dock-wrap {
 .dabing-act-btn:hover {
   background: rgba(11, 110, 79, 0.12);
   color: #0b6e4f;
+}
+
+.dabing-act-btn.highlight {
+  background: rgba(11, 110, 79, 0.14);
+  color: #0b6e4f;
+}
+
+.dabing-swatch.orchard-synced::after {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  margin: auto;
 }
 
 .dabing-scarf-tray {

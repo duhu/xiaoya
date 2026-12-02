@@ -26,6 +26,39 @@
     let sseReconnectTimer = null;
     let xiaoyaDocRevision = 0;
     let xiaoyaSaveChain = Promise.resolve();
+    let dabingSyncState = {
+      scarfId: 'classic',
+      unlockedScarves: ['classic'],
+      completedSessionsCount: 0,
+    };
+
+    function updateDabingSyncState(patch) {
+      if (!patch || typeof patch !== 'object') return false;
+      const nextScarf = typeof patch.scarfId === 'string' && patch.scarfId.trim()
+        ? patch.scarfId.trim()
+        : dabingSyncState.scarfId;
+      const nextUnlocked = Array.isArray(patch.unlockedScarves)
+        ? Array.from(new Set(patch.unlockedScarves.filter((s) => typeof s === 'string' && s.trim()))).sort()
+        : dabingSyncState.unlockedScarves;
+      const nextCompleted = typeof patch.completedSessionsCount === 'number' && Number.isFinite(patch.completedSessionsCount)
+        ? Math.max(dabingSyncState.completedSessionsCount, Math.floor(patch.completedSessionsCount))
+        : dabingSyncState.completedSessionsCount;
+
+      const changed =
+        nextScarf !== dabingSyncState.scarfId ||
+        nextCompleted !== dabingSyncState.completedSessionsCount ||
+        nextUnlocked.length !== dabingSyncState.unlockedScarves.length ||
+        nextUnlocked.some((id, idx) => id !== dabingSyncState.unlockedScarves[idx]);
+
+      if (!changed) return false;
+      dabingSyncState = {
+        scarfId: nextScarf,
+        unlockedScarves: nextUnlocked.length > 0 ? nextUnlocked : ['classic'],
+        completedSessionsCount: nextCompleted,
+      };
+      persistXiaoyaDocument();
+      return true;
+    }
 
     function getAuthToken() {
       if (authTokenCache) return authTokenCache;
@@ -52,6 +85,7 @@
         authToken: authTokenCache,
         soundEnabled,
         pendingFocus: typeof pendingFocus !== 'undefined' ? Array.from(pendingFocus.values()) : [],
+        dabingSync: dabingSyncState,
       };
       xiaoyaSaveChain = xiaoyaSaveChain.then(async () => {
         try {
@@ -568,6 +602,12 @@
     function applyOrchardSnapshot(snap) {
       if (!snap || !snap.primaryTree) return;
       orchardSnapshot = snap;
+      if (snap.dabing && typeof snap.dabing === 'object') {
+        updateDabingSyncState({
+          scarfId: snap.dabing.equippedScarf || 'classic',
+          unlockedScarves: Array.isArray(snap.dabing.unlockedScarves) ? snap.dabing.unlockedScarves : ['classic'],
+        });
+      }
       orchardRenderer.setSnapshot(snap);
       if (archOrchardRenderer) archOrchardRenderer.setSnapshot(snap);
       if (revOrchardRenderer) revOrchardRenderer.setSnapshot(snap);
@@ -1895,6 +1935,9 @@
       session = null;
       document.getElementById('dock-live-timer').hidden = true;
       lastStarSettlement = null;
+      updateDabingSyncState({
+        completedSessionsCount: (dabingSyncState.completedSessionsCount || 0) + 1,
+      });
       enqueueFocus(lastCompletedSession);
       await flushPendingFocus();
       document.getElementById('rev-title').textContent = early
@@ -3686,6 +3729,16 @@
                 pendingFocus.set(entry.payload.id, entry);
               }
             }
+          }
+          if (doc.dabingSync && typeof doc.dabingSync === 'object') {
+            const ds = doc.dabingSync;
+            dabingSyncState = {
+              scarfId: typeof ds.scarfId === 'string' && ds.scarfId.trim() ? ds.scarfId.trim() : 'classic',
+              unlockedScarves: Array.isArray(ds.unlockedScarves) && ds.unlockedScarves.length > 0
+                ? Array.from(new Set(ds.unlockedScarves.filter((s) => typeof s === 'string' && s.trim()))).sort()
+                : ['classic'],
+              completedSessionsCount: Math.max(0, Math.floor(Number(ds.completedSessionsCount) || 0)),
+            };
           }
         }
       } catch (_) {}

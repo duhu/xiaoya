@@ -266,4 +266,45 @@ struct DesktopAndDocumentPlatformTests {
         let idleResp = server.serve(url: URL(string: "xiaoya-app://idle/index.html")!)
         #expect(idleResp.statusCode == 403)
     }
+
+    @Test("LauncherBridgeService exposes focus-timer dabingSync as petSync in launcher status")
+    func launcherStatusExposesPetSync() async throws {
+        let db = try XiaoyaDatabase.openInMemory()
+        let progressStore = GRDBProgressStore(database: db)
+        let documentStore = GRDBAppDocumentStore(database: db)
+        let backend = MockLearningBackend(health: .online, tasks: [])
+        let service = LauncherBridgeService(
+            registry: AppRegistry(),
+            store: progressStore,
+            backend: backend,
+            documentStore: documentStore
+        )
+
+        let before = await service.launcherStatusPayload()
+        #expect(before.objectValue?["petSync"] == nil)
+
+        _ = try await documentStore.saveDocumentAtomically(
+            appId: "focus-timer",
+            document: [
+                "schema": .string("xiaoai-growth.v1"),
+                "dabingSync": .object([
+                    "scarfId": .string("peach"),
+                    "unlockedScarves": .array([.string("classic"), .string("peach")]),
+                    "completedSessionsCount": .number(3)
+                ])
+            ],
+            expectedRevision: 0,
+            summaryUpdate: .unchanged
+        )
+
+        let after = await service.launcherStatusPayload()
+        let petSync = after.objectValue?["petSync"]?.objectValue
+        #expect(petSync?["scarfId"] == .string("peach"))
+        #expect(petSync?["completedSessionsCount"] == .number(3))
+        if case let .array(unlocked)? = petSync?["unlockedScarves"] {
+            #expect(unlocked == [.string("classic"), .string("peach")])
+        } else {
+            Issue.record("Expected unlockedScarves array in petSync")
+        }
+    }
 }

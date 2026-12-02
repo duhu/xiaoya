@@ -1842,6 +1842,9 @@ async function refreshStatus() {
     state.appSummaries = status.appSummaries || {};
     const focusSummary = state.appSummaries["focus-timer"];
     dabingPet?.setFocusActive(focusSummary?.clockAnchor?.mode === "countdown");
+    if (status.petSync) {
+      dabingPet?.applyOrchardSync(status.petSync);
+    }
     state.diagnostics = status.diagnostics || [];
 
     if (!state.grid) {

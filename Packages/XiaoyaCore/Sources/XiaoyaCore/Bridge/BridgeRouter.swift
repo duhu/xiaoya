@@ -684,6 +684,10 @@ public actor BridgeRouter {
                     expectedRevision: expectedRevision,
                     summaryUpdate: summaryUpdate
                 )
+                var effects: [CoordinatorEffect] = []
+                if document["dabingSync"] != nil, let homeEpoch = await coordinator.currentHomeEpoch() {
+                    effects.append(.refreshHomeStatus(epoch: homeEpoch))
+                }
                 return (
                     .success(
                         requestId: request.requestId,
@@ -693,7 +697,7 @@ public actor BridgeRouter {
                             "summary": saved.summary?.jsonValue ?? .null
                         ])
                     ),
-                    []
+                    effects
                 )
             } catch let err as AppDocumentError {
                 switch err {
