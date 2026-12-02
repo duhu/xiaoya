@@ -5,6 +5,128 @@ import XiaoyaCore
 import XiaoyaPlatform
 
 @MainActor
+private final class EmbeddedWidgetHostView: NSView {
+    let webView: WKWebView
+    let expandButton: NSButton
+    private var trackingAreaRef: NSTrackingArea?
+    private var hoverRevealEnabled = true
+    private var isPointerInside = false
+
+    init(webView: WKWebView, expandButton: NSButton) {
+        self.webView = webView
+        self.expandButton = expandButton
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        translatesAutoresizingMaskIntoConstraints = true
+
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.autoresizingMask = [.width, .height]
+        webView.frame = bounds
+        addSubview(webView)
+
+        expandButton.translatesAutoresizingMaskIntoConstraints = true
+        expandButton.autoresizingMask = [.minXMargin, .minYMargin]
+        expandButton.alphaValue = 0
+        expandButton.isHidden = true
+        addSubview(expandButton)
+        positionExpandButton()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        webView.frame = bounds
+        positionExpandButton()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isPointerInside = true
+        updateExpandButtonVisibility(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isPointerInside = false
+        updateExpandButtonVisibility(animated: true)
+    }
+
+    func setHoverRevealEnabled(_ enabled: Bool) {
+        hoverRevealEnabled = enabled
+        if !enabled || isHidden {
+            isPointerInside = false
+        } else if let window {
+            let loc = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            isPointerInside = bounds.contains(loc)
+        }
+        updateExpandButtonVisibility(animated: false)
+    }
+
+    private func positionExpandButton() {
+        let btnSize: CGFloat = 30
+        let inset: CGFloat = 10
+        expandButton.frame = NSRect(
+            x: bounds.width - btnSize - inset,
+            y: bounds.height - btnSize - inset,
+            width: btnSize,
+            height: btnSize
+        )
+    }
+
+    private func updateExpandButtonVisibility(animated: Bool) {
+        let shouldShow = hoverRevealEnabled && isPointerInside && !isHidden
+        if shouldShow {
+            expandButton.isHidden = false
+            if animated {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.16
+                    expandButton.animator().alphaValue = 1
+                }
+            } else {
+                expandButton.alphaValue = 1
+            }
+        } else {
+            if animated {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.18
+                    expandButton.animator().alphaValue = 0
+                }, completionHandler: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if !(self.hoverRevealEnabled && self.isPointerInside && !self.isHidden) {
+                            self.expandButton.isHidden = true
+                        }
+                    }
+                })
+            } else {
+                expandButton.alphaValue = 0
+                expandButton.isHidden = true
+            }
+        }
+    }
+}
+
+@MainActor
 final class HostWindowController: NSWindowController {
     struct LaunchConfiguration {
         let isKioskMode: Bool
@@ -55,7 +177,7 @@ final class HostWindowController: NSWindowController {
     private var appContainer: MountedWebContainer?
     private var appContainerEpoch: UInt64?
     private var embeddedContainers: [String: MountedWebContainer] = [:]
-    private var embeddedExpandButtons: [String: NSButton] = [:]
+    private var embeddedHostViews: [String: EmbeddedWidgetHostView] = [:]
     private var embeddedEpochs: [String: UInt64] = [:]
     private var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
     private var embeddedAppIds: [String: String] = [:]
@@ -394,11 +516,11 @@ final class HostWindowController: NSWindowController {
         for (_, container) in embeddedContainers {
             container.teardown()
         }
-        for (_, button) in embeddedExpandButtons {
-            button.removeFromSuperview()
+        for (_, hostView) in embeddedHostViews {
+            hostView.removeFromSuperview()
         }
         embeddedContainers.removeAll()
-        embeddedExpandButtons.removeAll()
+        embeddedHostViews.removeAll()
         embeddedEpochs.removeAll()
         embeddedFrames.removeAll()
         embeddedAppIds.removeAll()
@@ -458,31 +580,18 @@ final class HostWindowController: NSWindowController {
 
     private func applyEmbeddedFrame(widgetId: String, visible: Bool) {
         guard expandedWidgetId != widgetId,
-              let container = embeddedContainers[widgetId],
+              let hostView = embeddedHostViews[widgetId],
               let frame = embeddedFrames[widgetId] else { return }
-        let webView = container.webView
-        webView.autoresizingMask = []
+        hostView.autoresizingMask = []
         let targetRect = nsRect(for: frame)
-        webView.frame = targetRect
-        webView.wantsLayer = true
-        webView.layer?.cornerRadius = CGFloat(frame.cornerRadius)
-        webView.layer?.masksToBounds = true
+        hostView.frame = targetRect
+        hostView.layer?.cornerRadius = CGFloat(frame.cornerRadius)
+        hostView.layer?.masksToBounds = true
         let hasUsableSize = frame.width >= 24 && frame.height >= 24
         let isForegroundAppBlocking = (appContainer != nil) || (expandedWidgetId != nil)
         let hidden = !visible || !hasUsableSize || isForegroundAppBlocking
-        webView.isHidden = hidden
-
-        if let expandBtn = embeddedExpandButtons[widgetId] {
-            let btnSize: CGFloat = 30
-            let inset: CGFloat = 10
-            expandBtn.frame = NSRect(
-                x: targetRect.maxX - btnSize - inset,
-                y: targetRect.maxY - btnSize - inset,
-                width: btnSize,
-                height: btnSize
-            )
-            expandBtn.isHidden = hidden
-        }
+        hostView.isHidden = hidden
+        hostView.setHoverRevealEnabled(!hidden)
     }
 
     private func setAllEmbeddedContainersVisible(_ visible: Bool) {
@@ -618,8 +727,8 @@ final class HostWindowController: NSWindowController {
                 if let old = embeddedContainers.removeValue(forKey: widgetId) {
                     old.teardown()
                 }
-                if let oldBtn = embeddedExpandButtons.removeValue(forKey: widgetId) {
-                    oldBtn.removeFromSuperview()
+                if let oldHost = embeddedHostViews.removeValue(forKey: widgetId) {
+                    oldHost.removeFromSuperview()
                 }
                 lastEmbeddedVisible = visible
                 embeddedEpochs[widgetId] = session.epoch
@@ -656,14 +765,12 @@ final class HostWindowController: NSWindowController {
                     }
                 )
                 embeddedContainers[widgetId] = container
-                let webView = container.webView
-                webView.translatesAutoresizingMaskIntoConstraints = true
-                webContainerArea.addSubview(webView)
                 let expandBtn = makeEmbeddedExpandButton(widgetId: widgetId)
-                embeddedExpandButtons[widgetId] = expandBtn
-                webContainerArea.addSubview(expandBtn)
+                let hostView = EmbeddedWidgetHostView(webView: container.webView, expandButton: expandBtn)
+                embeddedHostViews[widgetId] = hostView
+                webContainerArea.addSubview(hostView)
                 applyEmbeddedFrame(widgetId: widgetId, visible: visible)
-                webView.load(URLRequest(url: entryURL))
+                container.webView.load(URLRequest(url: entryURL))
 
             case let .updateEmbeddedAppWebViewFrame(widgetId, frame, visible):
                 lastEmbeddedVisible = visible
@@ -671,24 +778,23 @@ final class HostWindowController: NSWindowController {
                 applyEmbeddedFrame(widgetId: widgetId, visible: visible)
 
             case let .promoteEmbeddedWidgetToFullscreen(widgetId, session):
-                guard let container = embeddedContainers[widgetId] else { break }
+                guard let container = embeddedContainers[widgetId],
+                      let hostView = embeddedHostViews[widgetId] else { break }
                 expandedWidgetId = widgetId
                 homeContainer?.webView.isHidden = true
-                for (otherId, otherContainer) in embeddedContainers where otherId != widgetId {
-                    otherContainer.webView.isHidden = true
-                }
-                for (_, button) in embeddedExpandButtons {
-                    button.isHidden = true
+                for (otherId, otherHost) in embeddedHostViews where otherId != widgetId {
+                    otherHost.isHidden = true
+                    otherHost.setHoverRevealEnabled(false)
                 }
                 appTitleLabel.stringValue = registry.app(id: session.appId)?.manifest.name ?? session.appId
                 toolbarHeightConstraint.constant = 48
                 contentHost.layoutSubtreeIfNeeded()
-                let webView = container.webView
-                webView.layer?.cornerRadius = 0
-                webView.frame = webContainerArea.bounds
-                webView.autoresizingMask = [.width, .height]
-                webView.isHidden = false
-                webView.evaluateJavaScript(
+                hostView.setHoverRevealEnabled(false)
+                hostView.layer?.cornerRadius = 0
+                hostView.frame = webContainerArea.bounds
+                hostView.autoresizingMask = [.width, .height]
+                hostView.isHidden = false
+                container.webView.evaluateJavaScript(
                     HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0),
                     completionHandler: nil
                 )
@@ -792,8 +898,8 @@ final class HostWindowController: NSWindowController {
                     if let container = embeddedContainers.removeValue(forKey: widgetId) {
                         container.teardown()
                     }
-                    if let button = embeddedExpandButtons.removeValue(forKey: widgetId) {
-                        button.removeFromSuperview()
+                    if let hostView = embeddedHostViews.removeValue(forKey: widgetId) {
+                        hostView.removeFromSuperview()
                     }
                     if expandedWidgetId == widgetId {
                         expandedWidgetId = nil
