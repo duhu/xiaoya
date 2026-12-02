@@ -693,6 +693,7 @@ function buildWidgetDOM(widget) {
   removeBtn.title = "移除组件";
   removeBtn.appendChild(makeIcon(Minus, 14));
   removeBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  removeBtn.addEventListener("mousedown", (e) => e.stopPropagation());
   removeBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     deleteWidgetById(widget.id);
@@ -704,6 +705,7 @@ function buildWidgetDOM(widget) {
   moreBtn.title = "外观与属性设置";
   moreBtn.appendChild(makeIcon(MoreHorizontal, 14));
   moreBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  moreBtn.addEventListener("mousedown", (e) => e.stopPropagation());
   moreBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     openInspectorForWidget(widget.id, moreBtn.getBoundingClientRect());
@@ -940,9 +942,14 @@ function rebuildGridFromLayout() {
   btnEditDesktopEl.classList.toggle("hidden", state.isEditing);
 
   state.syncingGrid = true;
-  state.grid.batchUpdate();
-  state.grid.removeAll(true);
+  // IMPORTANT: removeAll MUST run outside batchUpdate(), otherwise GridStack v14 skips
+  // _notify(removedNodes) and leaks prior .grid-stack-item DOM elements underneath new ones.
+  state.grid.removeAll(true, false);
+  for (const stale of desktopGridEl.querySelectorAll(".grid-stack-item")) {
+    stale.remove();
+  }
   state.grid.setStatic(!state.isEditing);
+  state.grid.batchUpdate();
   for (const widget of layout.widgets) {
     if (!state.catalogByType.has(widget.type) && !state.isEditing) continue;
     mountSingleWidgetInGrid(widget, false);
@@ -959,16 +966,21 @@ function rebuildGridFromLayout() {
 function deleteWidgetById(widgetId) {
   if (!state.isEditing || !state.draftLayout) return;
   closePopovers();
-  const el = desktopGridEl.querySelector(`.grid-stack-item[gs-id="${widgetId}"]`);
-  if (el && state.grid) {
-    state.syncingGrid = true;
-    state.grid.removeWidget(el, true);
-    state.syncingGrid = false;
+  if (state.grid) {
+    const matchedNode = state.grid.engine.nodes.find((n) => (n.id || n.el?.getAttribute("gs-id")) === widgetId);
+    const el = matchedNode?.el || desktopGridEl.querySelector(`.grid-stack-item[gs-id="${widgetId}"]`);
+    if (el) {
+      state.syncingGrid = true;
+      state.grid.removeWidget(el, true, false);
+      if (el.parentElement) el.remove();
+      state.syncingGrid = false;
+    }
   }
   const res = removeWidget(state.draftLayout, widgetId);
   state.draftLayout = res.layout;
   if (state.selectedWidgetId === widgetId) state.selectedWidgetId = null;
   renderGallery();
+  scheduleLiveWidgetsSync();
   showToast("已移除组件（点击「完成」保存）");
 }
 

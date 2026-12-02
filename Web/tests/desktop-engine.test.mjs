@@ -118,7 +118,7 @@ test("formats universal clock snapshot and countdown/overtime/countup anchors", 
   assert.deepEqual(countup, { label: "已专注", text: "1:01:01", overtime: false });
 });
 
-test("GridStack v14 integration uses makeWidget(el, opts) with explicit coords and bounds", () => {
+test("GridStack v14 integration uses makeWidget(el, opts) and removes prior nodes before batchUpdate", () => {
   const launcherSrc = readFileSync(new URL("../launcher/main.js", import.meta.url), "utf8");
   assert.equal(
     launcherSrc.includes("state.grid.addWidget("),
@@ -128,4 +128,8 @@ test("GridStack v14 integration uses makeWidget(el, opts) with explicit coords a
   assert.equal(launcherSrc.includes("state.grid.makeWidget(itemEl,"), true);
   assert.equal(launcherSrc.includes("minW: entry?.minColSpan"), true);
   assert.equal(launcherSrc.includes("minH: entry?.minRowSpan"), true);
+
+  const removeAllIdx = launcherSrc.indexOf("state.grid.removeAll(");
+  const batchIdx = launcherSrc.indexOf("state.grid.batchUpdate()");
+  assert.ok(removeAllIdx > 0 && batchIdx > 0 && removeAllIdx < batchIdx, "removeAll must execute before batchUpdate to avoid leaking DOM nodes");
 });
