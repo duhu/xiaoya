@@ -22,13 +22,14 @@ public struct AuthRateLimitSnapshot: Sendable, Equatable {
 }
 
 /// PBKDF2-HMAC-SHA256 parent PIN creator/verifier with persistent brute-force lockout in SQLite.
-public final class ParentPinVerifier: Sendable {
+public actor ParentPinVerifier {
     private let database: XiaoyaDatabase
     private let clock: any ClockProviding
 
     /// Escalating lockout seconds starting at the 3rd consecutive failure.
     public static let lockoutScheduleSeconds: [Int] = [10, 30, 120, 300]
     public static let failuresBeforeLockout: Int = 3
+    public static let maxPINBytes = 128
 
     public init(database: XiaoyaDatabase, clock: any ClockProviding = SystemClock()) {
         self.database = database
@@ -41,7 +42,9 @@ public final class ParentPinVerifier: Sendable {
         iterations: Int,
         keyLength: Int = 32
     ) -> Data? {
-        guard iterations >= ParentAuthRecord.minimumIterations, !pin.isEmpty, salt.count >= 16 else {
+        guard iterations >= ParentAuthRecord.minimumIterations, let rounds = UInt32(exactly: iterations),
+              !pin.isEmpty, pin.utf8.prefix(maxPINBytes + 1).count <= maxPINBytes,
+              salt.count >= 16, keyLength > 0 else {
             return nil
         }
         let passwordBytes = Array(pin.utf8)
@@ -54,7 +57,7 @@ public final class ParentPinVerifier: Sendable {
                 saltPtr.bindMemory(to: UInt8.self).baseAddress,
                 salt.count,
                 CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                UInt32(iterations),
+                rounds,
                 &derived,
                 keyLength
             )
@@ -77,7 +80,7 @@ public final class ParentPinVerifier: Sendable {
             return nil
         }
         let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return ParentAuthRecord(
             version: 1,
             algorithm: ParentAuthRecord.expectedAlgorithm,
@@ -98,18 +101,7 @@ public final class ParentPinVerifier: Sendable {
     }
 
     public func currentRateLimit() async throws -> AuthRateLimitSnapshot {
-        try await database.writer.read { db in
-            guard let row = try Row.fetchOne(
-                db,
-                sql: "SELECT failed_count, locked_until_ms FROM auth_rate_limit WHERE id = 1"
-            ) else {
-                return AuthRateLimitSnapshot(failedCount: 0, lockedUntil: nil)
-            }
-            let failed: Int = row["failed_count"]
-            let lockedMs: Int64 = row["locked_until_ms"]
-            let lockedDate = lockedMs > 0 ? Date(timeIntervalSince1970: Double(lockedMs) / 1000.0) : nil
-            return AuthRateLimitSnapshot(failedCount: failed, lockedUntil: lockedDate)
-        }
+        try await database.writer.read { try Self.readRateLimit($0).snapshot }
     }
 
     public func verify(pin: String, against record: ParentAuthRecord?) async throws -> ParentAuthOutcome {
@@ -117,60 +109,79 @@ public final class ParentPinVerifier: Sendable {
             return .notConfigured
         }
         guard
-            let salt = Data(base64Encoded: record.saltBase64),
-            let expectedHash = Data(base64Encoded: record.hashBase64)
+            record.version == 1, record.algorithm == ParentAuthRecord.expectedAlgorithm,
+            record.iterations >= ParentAuthRecord.minimumIterations, UInt32(exactly: record.iterations) != nil,
+            let salt = Data(base64Encoded: record.saltBase64), salt.count >= 16,
+            let expectedHash = Data(base64Encoded: record.hashBase64), expectedHash.count == 32
         else {
             return .notConfigured
         }
 
-        let now = clock.now()
-        let snapshot = try await currentRateLimit()
-        if let lockedUntil = snapshot.lockedUntil, lockedUntil > now {
-            let remaining = Int(ceil(lockedUntil.timeIntervalSince(now)))
-            return .lockedOut(remainingSeconds: max(1, remaining))
-        }
+        let clock = self.clock
+        let changedAt = Self.parseRecordDate(record.updatedAt)
+        return try await database.writer.write { db in
+            let now = clock.now()
+            let stored = try Self.readRateLimit(db)
+            let wasReset = changedAt.map { $0 > stored.updatedAt } ?? false
+            let snapshot = wasReset ? AuthRateLimitSnapshot(failedCount: 0, lockedUntil: nil) : stored.snapshot
+            if let lockedUntil = snapshot.lockedUntil, lockedUntil > now {
+                let remaining = Int(ceil(lockedUntil.timeIntervalSince(now)))
+                return .lockedOut(remainingSeconds: max(1, remaining))
+            }
 
-        let candidateHash = Self.derivePBKDF2SHA256(
-            pin: pin,
-            salt: salt,
-            iterations: record.iterations,
-            keyLength: expectedHash.count
-        )
-        let isMatch = candidateHash.map { Self.constantTimeEqual($0, expectedHash) } ?? false
+            let candidate = Self.derivePBKDF2SHA256(pin: pin, salt: salt, iterations: record.iterations)
+            let persistedAt = max(now, changedAt ?? now)
+            if let candidate, Self.constantTimeEqual(candidate, expectedHash) {
+                try Self.persistRateLimit(db, failedCount: 0, lockedUntil: nil, updatedAt: persistedAt)
+                return .authenticated
+            }
 
-        if isMatch {
-            try await persistRateLimit(failedCount: 0, lockedUntil: nil, now: now)
-            return .authenticated
+            let failedCount = snapshot.failedCount + 1
+            let lockoutSeconds = failedCount >= Self.failuresBeforeLockout
+                ? Self.lockoutScheduleSeconds[min(failedCount - Self.failuresBeforeLockout, Self.lockoutScheduleSeconds.count - 1)]
+                : nil
+            let lockedUntil = lockoutSeconds.map { now.addingTimeInterval(TimeInterval($0)) }
+            try Self.persistRateLimit(db, failedCount: failedCount, lockedUntil: lockedUntil, updatedAt: persistedAt)
+            return .invalidPin(failedCount: failedCount, lockoutSeconds: lockoutSeconds)
         }
-
-        let newFailed = snapshot.failedCount + 1
-        var lockoutSec: Int? = nil
-        var lockedUntil: Date? = nil
-        if newFailed >= Self.failuresBeforeLockout {
-            let idx = min(newFailed - Self.failuresBeforeLockout, Self.lockoutScheduleSeconds.count - 1)
-            let sec = Self.lockoutScheduleSeconds[idx]
-            lockoutSec = sec
-            lockedUntil = now.addingTimeInterval(TimeInterval(sec))
-        }
-        try await persistRateLimit(failedCount: newFailed, lockedUntil: lockedUntil, now: now)
-        return .invalidPin(failedCount: newFailed, lockoutSeconds: lockoutSec)
     }
 
-    private func persistRateLimit(failedCount: Int, lockedUntil: Date?, now: Date) async throws {
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
-        let lockedMs = lockedUntil.map { Int64($0.timeIntervalSince1970 * 1000.0) } ?? 0
-        try await database.writer.write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO auth_rate_limit (id, failed_count, locked_until_ms, updated_at_ms)
-                    VALUES (1, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        failed_count = excluded.failed_count,
-                        locked_until_ms = excluded.locked_until_ms,
-                        updated_at_ms = excluded.updated_at_ms
-                    """,
-                arguments: [failedCount, lockedMs, nowMs]
-            )
+    private static func readRateLimit(_ db: Database) throws -> (snapshot: AuthRateLimitSnapshot, updatedAt: Date) {
+        guard let row = try Row.fetchOne(
+            db, sql: "SELECT failed_count, locked_until_ms, updated_at_ms FROM auth_rate_limit WHERE id = 1"
+        ) else {
+            return (AuthRateLimitSnapshot(failedCount: 0, lockedUntil: nil), .distantPast)
         }
+        let lockedMs: Int64 = row["locked_until_ms"]
+        let updatedMs: Int64 = row["updated_at_ms"]
+        let lockedUntil = lockedMs > 0 ? Date(timeIntervalSince1970: Double(lockedMs) / 1000) : nil
+        return (AuthRateLimitSnapshot(failedCount: row["failed_count"], lockedUntil: lockedUntil),
+                Date(timeIntervalSince1970: Double(updatedMs) / 1000))
+    }
+
+    private static func parseRecordDate(_ timestamp: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: timestamp) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: timestamp)
+    }
+
+    private static func persistRateLimit(
+        _ db: Database, failedCount: Int, lockedUntil: Date?, updatedAt: Date
+    ) throws {
+        let updatedMs = Int64((updatedAt.timeIntervalSince1970 * 1000).rounded())
+        let lockedMs = lockedUntil.map { Int64($0.timeIntervalSince1970 * 1000.0) } ?? 0
+        try db.execute(
+            sql: """
+                INSERT INTO auth_rate_limit (id, failed_count, locked_until_ms, updated_at_ms)
+                VALUES (1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    failed_count = excluded.failed_count,
+                    locked_until_ms = excluded.locked_until_ms,
+                    updated_at_ms = excluded.updated_at_ms
+                """,
+            arguments: [failedCount, lockedMs, updatedMs]
+        )
     }
 }

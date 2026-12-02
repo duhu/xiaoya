@@ -27,6 +27,7 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
     private var listener: NSXPCListener?
     private var launchAttempt: LaunchAttempt?
     private var stoppingLauncher: (pid: pid_t, deadline: DispatchTime)?
+    private var processExitMonitor: (any DispatchSourceProcess)?
     private var bootTimer: DispatchWorkItem?
     private var retryTimer: DispatchWorkItem?
     private var overrideTimer: DispatchSourceTimer?
@@ -73,6 +74,8 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
         listener?.invalidate()
         serialQueue.sync {
             cancelLaunchTimers()
+            processExitMonitor?.cancel()
+            processExitMonitor = nil
             overrideTimer?.cancel()
             overrideTimer = nil
         }
@@ -130,6 +133,10 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
             }
             guard !operationId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 reply(false, self.stateMachine.state.rawValue, "BAD_REQUEST")
+                return
+            }
+            guard self.guiSessionId != 0 else {
+                reply(false, self.stateMachine.state.rawValue, "GUI_SESSION_UNAVAILABLE")
                 return
             }
             do {
@@ -254,10 +261,14 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
             guard let self else { return }
             if self.stoppingLauncher?.pid == pid {
                 self.stoppingLauncher = nil
+                self.processExitMonitor?.cancel()
+                self.processExitMonitor = nil
                 return
             }
             guard self.launchAttempt?.pid == pid else { return }
             self.launchAttempt = nil
+            self.processExitMonitor?.cancel()
+            self.processExitMonitor = nil
             self.bootTimer?.cancel()
             self.bootTimer = nil
             guard !self.pauseIfAdminOverrideActive() else { return }
@@ -343,6 +354,14 @@ final class SupervisorEngine: NSObject, NSXPCListenerDelegate, XiaoyaSupervisorX
             return
         }
         launchAttempt = attempt
+        processExitMonitor?.cancel()
+        processExitMonitor = launcher.observeProcessExit(pid: pid, queue: serialQueue) { [weak self] pid in
+            self?.handleLauncherExited(pid: pid)
+        }
+        if !launcher.isRunning(pid: pid) {
+            handleLauncherExited(pid: pid)
+            return
+        }
         updateReadiness(for: attempt)
     }
 

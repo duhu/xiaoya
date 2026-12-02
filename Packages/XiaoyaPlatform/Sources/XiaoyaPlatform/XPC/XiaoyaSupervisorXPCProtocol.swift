@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Security
 import XiaoyaCore
 
 public enum XiaoyaSupervisorConstants {
@@ -71,11 +72,16 @@ public struct SupervisorDiagnosticsDTO: Sendable, Codable, Equatable {
 /// Returns the current macOS audit session ID (unique per GUI login session; changes on logout/login).
 public enum GuiSessionIdentifier {
     public static func currentSessionId() -> UInt32 {
-        var info = auditinfo_addr_t()
-        if getaudit_addr(&info, Int32(MemoryLayout<auditinfo_addr_t>.size)) == 0 {
-            return UInt32(bitPattern: info.ai_asid)
+        var sessionId: SecuritySessionId = 0
+        // SecuritySessionId.max is Security's callerSecuritySession selector.
+        if SessionGetInfo(SecuritySessionId.max, &sessionId, nil) == errSecSuccess, sessionId != 0 {
+            return sessionId
         }
-        return UInt32(getuid())
+        var info = auditinfo_addr_t()
+        if getaudit_addr(&info, Int32(MemoryLayout<auditinfo_addr_t>.size)) == 0, info.ai_asid > 0 {
+            return UInt32(info.ai_asid)
+        }
+        return 0
     }
 }
 

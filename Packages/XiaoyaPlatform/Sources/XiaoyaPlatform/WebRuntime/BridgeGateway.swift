@@ -65,12 +65,17 @@ public final class BridgeGateway: NSObject, WKScriptMessageHandlerWithReply {
             return (encodeReply(.failure(requestId: "", code: .badRequest, message: "Invalid JSON payload")), nil)
         }
 
+        let requestId = (message.body as? [String: Any])?["requestId"] as? String ?? ""
+        guard rawData.count <= XiaoyaCoreInfo.maxBridgePayloadBytes else {
+            let replyID = requestId.utf8.prefix(129).count <= 128 ? requestId : ""
+            return (encodeReply(.failure(requestId: replyID, code: .payloadTooLarge)), nil)
+        }
+
         let request: BridgeRequest
         do {
             request = try JSONDecoder().decode(BridgeRequest.self, from: rawData)
         } catch {
-            let reqId = (message.body as? [String: Any])?["requestId"] as? String ?? ""
-            return (encodeReply(.failure(requestId: reqId, code: .badRequest, message: "Invalid BridgeRequest schema")), nil)
+            return (encodeReply(.failure(requestId: requestId, code: .badRequest, message: "Invalid BridgeRequest schema")), nil)
         }
 
         let context = BridgeCallContext(

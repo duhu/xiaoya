@@ -159,6 +159,11 @@ struct SyncAndSupervisorTests {
         ))
         #expect(newEffects == [.persistMaintenance(nil), .launchMainApp(recoveryMode: false)])
         #expect(supNewSession.state == .learning)
+
+        var supervisorWithoutSessionID = SupervisorStateMachine(clock: clock)
+        let unboundRecord = MaintenanceRecord(guiSessionId: 0, operationId: "unbound", reason: "parent_exit", enteredAt: clock.now())
+        #expect(supervisorWithoutSessionID.handle(.supervisorStarted(currentGuiSessionId: 0, persistedMaintenance: unboundRecord))
+            == [.persistMaintenance(nil), .launchMainApp(recoveryMode: false)])
     }
 
     @Test("Supervisor applies 1/2/4s backoff then enters recovery mode on 4th failure")

@@ -4,7 +4,7 @@ import type {
   BridgeReply,
   BridgeRequest,
   HostLifecycleEvent,
-} from "../../../Contracts/bridge.v1";
+} from "../../../../Contracts/bridge.v1";
 
 declare global {
   interface Window {
@@ -50,9 +50,11 @@ export async function callBridge<M extends BridgeMethod>(
     params,
   };
   const reply = await handler.postMessage(req);
-  if (!reply || !reply.ok) {
-    const err = reply && !reply.ok ? reply.error : { code: "INTERNAL_ERROR" };
-    throw new XiaoyaBridgeError(err.code, err.message);
+  if (!reply) {
+    throw new XiaoyaBridgeError("INTERNAL_ERROR");
+  }
+  if (!reply.ok) {
+    throw new XiaoyaBridgeError(reply.error.code, reply.error.message);
   }
   return reply.result as BridgeMethodMap[M]["result"];
 }

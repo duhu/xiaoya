@@ -1,0 +1,16 @@
+{
+  "name": "xiaoya-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/bridge-sdk"],
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "scripts": {
+    "check": "tsc --noEmit --strict --target ES2022 --module preserve --moduleResolution bundler packages/bridge-sdk/src/index.ts && node --test tests/*.test.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

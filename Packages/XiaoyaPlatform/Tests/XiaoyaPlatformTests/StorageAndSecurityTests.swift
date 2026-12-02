@@ -170,6 +170,31 @@ struct StorageAndSecurityTests {
         #expect(store.loadParentAuthRecord()?.hashBase64 == authRecord.hashBase64)
     }
 
+    @Test("Concurrent PIN attempts share a lockout and a newer credential invalidates it")
+    func pinLimitIsAtomicAndResetsWhenRotated() async throws {
+        let clock = PlatformTestClock()
+        let database = try XiaoyaDatabase.openInMemory()
+        let first = ParentPinVerifier(database: database, clock: clock)
+        let second = ParentPinVerifier(database: database, clock: clock)
+        let record = try #require(ParentPinVerifier.makeRecord(pin: "initial-fixture", iterations: 100_000, now: clock.now()))
+        // 43 Chinese characters occupy 129 bytes and must never reach PBKDF2.
+        let longPIN = String(repeating: "字", count: 43)
+        #expect(ParentPinVerifier.makeRecord(pin: longPIN, iterations: 100_000) == nil)
+        async let attemptOne = first.verify(pin: "wrong-one", against: record)
+        async let attemptTwo = second.verify(pin: "wrong-two", against: record)
+        async let attemptThree = first.verify(pin: longPIN, against: record)
+        async let attemptFour = second.verify(pin: "wrong-four", against: record)
+        let outcomes = try await [attemptOne, attemptTwo, attemptThree, attemptFour]
+        #expect(outcomes.contains(.invalidPin(failedCount: 1, lockoutSeconds: nil)))
+        #expect(outcomes.contains(.invalidPin(failedCount: 2, lockoutSeconds: nil)))
+        #expect(outcomes.contains(.invalidPin(failedCount: 3, lockoutSeconds: 10)))
+        #expect(outcomes.contains(.lockedOut(remainingSeconds: 10)))
+        clock.advance(by: 1)
+        let reset = try #require(ParentPinVerifier.makeRecord(pin: "rotated-fixture", iterations: 100_000, now: clock.now()))
+        #expect(try await second.verify(pin: "rotated-fixture", against: reset) == .authenticated)
+        #expect(try await first.currentRateLimit().failedCount == 0)
+    }
+
     @Test("A persisted task completion retains its existing progress checkpoint")
     func taskCompletionPreservesCheckpoint() async throws {
         let fm = FileManager.default

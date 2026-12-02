@@ -12,6 +12,28 @@ DEST_APP="/Applications/XiaoyaLauncher.app"
 BACKUP_APP="/Applications/XiaoyaLauncher.previous.app"
 ADMIN_DIR="/Library/Application Support/XiaoyaLauncher"
 OVERRIDE_FILE="$ADMIN_DIR/maintenance-override.json"
+AGENT_LABEL="cn.pang.xiaoya.supervisor"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "错误：请在管理员账户使用 sudo 执行维护。" >&2
+  exit 1
+fi
+
+bootout_supervisors() {
+  accounts="$(/usr/bin/dscl . -list /Users UniqueID)"
+  printf '%s\n' "$accounts" | while read -r _account uid; do
+    case "$uid" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    service="gui/$uid/$AGENT_LABEL"
+    if /bin/launchctl print "$service" >/dev/null 2>&1; then
+      if ! /bin/launchctl bootout "$service" && /bin/launchctl print "$service" >/dev/null 2>&1; then
+        echo "错误：无法停止 $service，应用已保留。" >&2
+        exit 1
+      fi
+    fi
+  done
+}
 
 case "${1:-}" in
   --pause-supervision)
@@ -36,7 +58,10 @@ case "${1:-}" in
   --uninstall)
     mkdir -p "$ADMIN_DIR"
     printf '{"reason":"uninstall"}\n' > "$OVERRIDE_FILE"
+    chmod 644 "$OVERRIDE_FILE"
+    bootout_supervisors
     rm -rf "$DEST_APP" "$BACKUP_APP"
+    rm -f "$OVERRIDE_FILE"
     echo "已移除 $DEST_APP（儿童学习数据 ~/Library/Application Support/XiaoyaLauncher/ 已保留）"
     ;;
   *)

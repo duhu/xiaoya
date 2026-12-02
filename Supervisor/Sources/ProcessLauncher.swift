@@ -64,6 +64,17 @@ final class ProcessLauncher: @unchecked Sendable {
         }
     }
 
+    func observeProcessExit(
+        pid: pid_t,
+        queue: DispatchQueue,
+        onExit: @escaping @Sendable (pid_t) -> Void
+    ) -> any DispatchSourceProcess {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+        source.setEventHandler { onExit(pid) }
+        source.resume()
+        return source
+    }
+
     func terminateRunningLauncher(pid: pid_t) -> Bool {
         guard let app = NSRunningApplication(processIdentifier: pid), verifyRunningApp(app) else {
             return false

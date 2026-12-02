@@ -146,6 +146,10 @@ public struct AppRegistry: Sendable {
         appsById[id]
     }
 
+    public mutating func recordDiagnostic(appId: String?, code: String, message: String) {
+        diagnostics.append(.init(appId: appId, code: code, message: message))
+    }
+
     @discardableResult
     public mutating func register(
         manifest: LearningAppManifest,
@@ -211,11 +215,15 @@ public struct AppRegistry: Sendable {
         let cleanIcon: String
         do {
             if let assetRoot {
-                _ = try PathSanitizer.resolveStrict(
+                let iconURL = try PathSanitizer.resolveStrict(
                     relativePath: manifest.icon,
                     within: assetRoot,
                     allowedExtensions: Self.allowedIconExtensions
                 )
+                guard Self.isReadableAsset(iconURL) else {
+                    recordDiagnostic(appId: manifest.id, code: "ICON_UNAVAILABLE", message: "Icon is missing or unreadable")
+                    return false
+                }
             }
             cleanIcon = try PathSanitizer.validateRelativePath(
                 manifest.icon,
@@ -235,11 +243,15 @@ public struct AppRegistry: Sendable {
             let cleanEntry: String
             do {
                 if let assetRoot {
-                    _ = try PathSanitizer.resolveStrict(
+                    let entryURL = try PathSanitizer.resolveStrict(
                         relativePath: path,
                         within: assetRoot,
                         allowedExtensions: Self.allowedEntryExtensions
                     )
+                    guard Self.isReadableAsset(entryURL) else {
+                        recordDiagnostic(appId: manifest.id, code: "ENTRY_UNAVAILABLE", message: "Bundled entry is missing or unreadable")
+                        return false
+                    }
                 }
                 cleanEntry = try PathSanitizer.validateRelativePath(
                     path,
@@ -385,5 +397,10 @@ public struct AppRegistry: Sendable {
         return id.allSatisfy { ch in
             ch.isASCII && (ch.isLowercase || ch.isNumber || ch == "-")
         }
+    }
+
+    private static func isReadableAsset(_ url: URL) -> Bool {
+        let attributes = try? url.resourceValues(forKeys: [.isRegularFileKey])
+        return attributes?.isRegularFile == true && FileManager.default.isReadableFile(atPath: url.path)
     }
 }

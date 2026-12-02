@@ -7,15 +7,16 @@
 - 上游需求与验收基线：[Kids-Launcher-技术设计.md](Kids-Launcher-技术设计.md)
 - 可编码架构与接口设计：[docs/架构设计.md](docs/架构设计.md)
 - 运维、部署与恢复手册：[docs/运维与恢复手册.md](docs/运维与恢复手册.md)
+- M2 评审与修复记录：[docs/M2-代码审查与修复交接.md](docs/M2-代码审查与修复交接.md)
 - 跨端协议契约：[Contracts/](Contracts/)
 
-## 快速验证与运行（M1 单进程 Kiosk 与离线安全底座）
+## 快速验证与运行（M2）
 
 ```sh
 # 1. 拉取固定版本 GRDB.swift v7.12.1 源码包（8 MB + SHA-256 校验，不拉 300 MB Git 历史）
 ./Ops/fetch-deps.sh
 
-# 2. 运行核心层 + 平台层全部 Swift Testing 单元测试（19 项）
+# 2. 运行核心层和平台层的 Swift Testing 回归测试
 swift test
 
 # 3. 同步 Web 资源、生成 Xcode 工程并构建 XiaoyaLauncher.app
@@ -31,6 +32,15 @@ sudo ./Ops/set-parent-pin.sh
 open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app
 ```
 
+## Web 检查与构建
+
+使用 Node.js 20.19 或更高的 20.x 版本，也可使用 22.12 或更新版本。源码直接同步仍可用于本地 Debug。Vite 构建按首页和每个工具分别产出相对路径资源，保留各自的内容根，用于 `WKWebView` 随包加载。
+
+```sh
+(cd Web && npm ci && npm run check && npm run build)
+./Ops/sync-web-assets.sh --from-web-build
+```
+
 ## 当前阶段
 
 - **M0（已完成）**：`XiaoyaCore` 领域核心 + `XiaoyaPlatform` 容器/Scheme/Bridge + AppKit 外壳 + 本地首页与 `demo-hello` 演示工具。
@@ -39,3 +49,6 @@ open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app
   - `AdminPolicyStore` + `ParentPinVerifier`：管理员只读维护域策略覆盖、PBKDF2-HMAC-SHA256（31 万次迭代）恒定时间比对与重启不清零的递增防爆破锁；
   - `KioskController` + `KioskWindow`：锁屏/解锁、休眠/唤醒、会话切换与外接副屏遮罩监听（非 `.screenSaver` 层级保护中文输入法候选框与 TCC 弹窗）；
   - `Ops/fetch-deps.sh`（8 MB 固定版本 Release 源码包 + SHA-256 校验）与 `Ops/set-parent-pin.sh`。
+- **M2（实现与本机构建验证完成）**：`XiaoyaSupervisor` 登录启动和进程观察、XPC 对端验签、启动超时退避、管理员暂停恢复，以及持久化确认后的家长退出。家长 PIN 限频在同一数据库事务内更新，首页区分离线、需重新绑定和服务不稳定。
+
+发布签名和目标 M4 儿童账户下的自动启动、授权退出及故障恢复按[运维与恢复手册](docs/运维与恢复手册.md)验收。

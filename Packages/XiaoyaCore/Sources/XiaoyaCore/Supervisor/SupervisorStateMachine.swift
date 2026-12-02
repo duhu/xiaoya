@@ -60,7 +60,7 @@ public struct SupervisorStateMachine: Sendable {
     public mutating func handle(_ event: SupervisorEvent) -> [SupervisorEffect] {
         switch event {
         case let .supervisorStarted(currentGuiSessionId, persisted):
-            if let persisted, persisted.guiSessionId == currentGuiSessionId {
+            if let persisted, currentGuiSessionId != 0, persisted.guiSessionId == currentGuiSessionId {
                 // Same GUI login session: stay in maintenance without relaunching.
                 state = .maintenance
                 maintenanceRecord = persisted

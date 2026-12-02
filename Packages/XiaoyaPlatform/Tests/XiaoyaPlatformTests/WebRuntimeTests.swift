@@ -168,6 +168,44 @@ struct WebRuntimeTests {
         #expect(registry.activeCount == 0)
     }
 
+    @Test("Bundled app discovery diagnoses bad manifests and missing resources")
+    func bundledRegistryRejectsInvalidResources() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xiaoya-app-assets-\(UUID().uuidString)", isDirectory: true)
+        let appsRoot = root.appendingPathComponent("Apps", isDirectory: true)
+        try fm.createDirectory(at: appsRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let policyURL = root.appendingPathComponent("DefaultPolicy.json")
+        let appIDs = ["valid-app", "missing-entry", "missing-icon"]
+        let rules = Dictionary(uniqueKeysWithValues: appIDs.map { ($0, AppPolicyRule(enabled: true)) })
+        try JSONEncoder().encode(LauncherPolicy(apps: rules)).write(to: policyURL)
+        for id in appIDs {
+            let directory = appsRoot.appendingPathComponent(id, isDirectory: true)
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            let manifest = LearningAppManifest(
+                id: id, name: "Fixture", version: "1.0.0", type: .web, category: .training,
+                icon: "icon.svg", entry: .bundled(path: "index.html"), capabilities: [], offline: .bundled
+            )
+            try JSONEncoder().encode(manifest).write(to: directory.appendingPathComponent("manifest.json"))
+            if id != "missing-icon" {
+                try Data("<svg></svg>".utf8).write(to: directory.appendingPathComponent("icon.svg"))
+            }
+            if id != "missing-entry" {
+                try Data("<p>Fixture</p>".utf8).write(to: directory.appendingPathComponent("index.html"))
+            }
+        }
+        let invalid = appsRoot.appendingPathComponent("invalid-manifest", isDirectory: true)
+        try fm.createDirectory(at: invalid, withIntermediateDirectories: true)
+        try Data("invalid JSON".utf8).write(to: invalid.appendingPathComponent("manifest.json"))
+
+        let layout = BundledAssetsLayout(launcherRoot: root, appsRoot: appsRoot, defaultPolicyURL: policyURL)
+        let admin = AdminPolicyStore(adminDirectory: root.appendingPathComponent("admin", isDirectory: true))
+        let loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin)
+        #expect(loaded.registry.enabledApps.map(\.manifest.id) == ["valid-app"])
+        #expect(Set(loaded.registry.diagnostics.map(\.code)) == ["INVALID_MANIFEST", "ENTRY_UNAVAILABLE", "ICON_UNAVAILABLE"])
+    }
+
     @Test("Navigation enforces configured paths and ignores cancellation only")
     func navigationPathRestrictionsAndCancellation() throws {
         let origin = try #require(NormalizedOrigin(originString: "https://learn.example.com"))

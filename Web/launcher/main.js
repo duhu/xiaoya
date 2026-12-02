@@ -1,4 +1,5 @@
 import { callBridge, onHostLifecycleEvent } from "./bridge.js";
+import { describeConnection } from "./status.js";
 
 const clockEl = document.getElementById("clock-label");
 const dateEl = document.getElementById("date-label");
@@ -113,10 +114,9 @@ function renderApps(apps) {
 async function refreshStatus() {
   try {
     const status = await callBridge("launcher.getStatus", {});
-    syncPill.className = status.online ? "status-pill" : "status-pill offline";
-    const pendingText =
-      status.pendingSyncCount > 0 ? ` · 待同步 ${status.pendingSyncCount}` : "";
-    syncPill.textContent = `${status.online ? "家庭服务在线" : "离线模式"}${pendingText}`;
+    const connection = describeConnection(status);
+    syncPill.className = connection.className;
+    syncPill.textContent = connection.label;
     renderTasks(status.tasks || []);
     renderApps(status.apps || []);
   } catch (err) {

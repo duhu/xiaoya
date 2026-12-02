@@ -10,6 +10,11 @@ DEST_APP="/Applications/XiaoyaLauncher.app"
 BACKUP_APP="/Applications/XiaoyaLauncher.previous.app"
 ADMIN_DIR="/Library/Application Support/XiaoyaLauncher"
 
+if [ "$(id -u)" -ne 0 ]; then
+  echo "错误：请在管理员账户使用 sudo 执行安装。" >&2
+  exit 1
+fi
+
 if [ ! -d "$SRC_APP" ]; then
   echo "错误：未找到构建产物 $SRC_APP" >&2
   exit 1
@@ -21,6 +26,15 @@ if [ ! -x "$SRC_APP/Contents/MacOS/XiaoyaSupervisor" ] || \
   exit 1
 fi
 
+# 先校验准备安装的副本，保留当前应用至验证通过。
+STAGE_ROOT="$(mktemp -d /Applications/.XiaoyaLauncher.staging.XXXXXX)"
+trap 'rm -rf "$STAGE_ROOT"' EXIT
+STAGE_APP="$STAGE_ROOT/XiaoyaLauncher.app"
+ditto "$SRC_APP" "$STAGE_APP"
+chown -R root:admin "$STAGE_APP"
+chmod -R go-w "$STAGE_APP"
+/usr/bin/codesign --verify --deep --strict "$STAGE_APP"
+
 # 1. 初始化管理员维护域（儿童标准账户只读不可篡改）
 mkdir -p "$ADMIN_DIR"
 chown root:admin "$ADMIN_DIR"
@@ -31,18 +45,17 @@ if [ ! -f "$ADMIN_DIR/policy.json" ] && [ -f "$ROOT/App/Resources/DefaultPolicy.
   chmod 644 "$ADMIN_DIR/policy.json"
 fi
 
-# 2. 原子替换 /Applications/XiaoyaLauncher.app 并保留上一可用版本供回滚
-STAGE_APP="/Applications/.XiaoyaLauncher.staging.app"
-rm -rf "$STAGE_APP"
-ditto "$SRC_APP" "$STAGE_APP"
-chown -R root:admin "$STAGE_APP"
-chmod -R go-w "$STAGE_APP"
-
+# 2. 安装已验证的应用并保留上一版本供回滚
 if [ -d "$DEST_APP" ]; then
   rm -rf "$BACKUP_APP"
   mv "$DEST_APP" "$BACKUP_APP"
 fi
-mv "$STAGE_APP" "$DEST_APP"
+if ! mv "$STAGE_APP" "$DEST_APP"; then
+  if [ ! -e "$DEST_APP" ] && [ -d "$BACKUP_APP" ]; then
+    mv "$BACKUP_APP" "$DEST_APP"
+  fi
+  exit 1
+fi
 
 echo "已安装：$DEST_APP"
 if [ -d "$BACKUP_APP" ]; then

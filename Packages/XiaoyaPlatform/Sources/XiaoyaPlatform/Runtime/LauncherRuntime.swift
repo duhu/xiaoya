@@ -36,16 +36,20 @@ public enum BundledRegistryLoader {
         let fm = FileManager.default
         if let entries = try? fm.contentsOfDirectory(
             at: layout.appsRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ) {
             for dir in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let values = try? dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard values?.isDirectory == true, values?.isSymbolicLink == false else { continue }
                 let manifestURL = dir.appendingPathComponent("manifest.json")
                 guard fm.fileExists(atPath: manifestURL.path) else { continue }
-                guard
-                    let data = try? Data(contentsOf: manifestURL),
-                    let manifest = try? JSONDecoder().decode(LearningAppManifest.self, from: data)
-                else {
+                let manifest: LearningAppManifest
+                do {
+                    let containedURL = try PathSanitizer.resolveStrict(relativePath: "manifest.json", within: dir)
+                    manifest = try JSONDecoder().decode(LearningAppManifest.self, from: Data(contentsOf: containedURL))
+                } catch {
+                    registry.recordDiagnostic(appId: dir.lastPathComponent, code: "INVALID_MANIFEST", message: "Could not read a valid manifest.json")
                     continue
                 }
                 if registry.register(manifest: manifest, policyEngine: policyEngine, assetRoot: dir) {
