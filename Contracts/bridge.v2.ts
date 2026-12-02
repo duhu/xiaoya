@@ -308,4 +308,5 @@ export type HostLifecycleEvent =
   | { type: "lifecycle.resume"; appSessionId: string }
   | { type: "lifecycle.suspend"; appSessionId: string; reason: string }
   | { type: "lifecycle.willClose"; appSessionId: string; deadlineMs: number }
+  | { type: "lifecycle.displayModeChanged"; mode: "widget" | "fullscreen"; cornerRadius: number }
   | { type: "status.changed"; online: boolean; pendingSyncCount: number };

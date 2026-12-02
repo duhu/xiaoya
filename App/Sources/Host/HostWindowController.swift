@@ -55,6 +55,7 @@ final class HostWindowController: NSWindowController {
     private var appContainer: MountedWebContainer?
     private var appContainerEpoch: UInt64?
     private var embeddedContainers: [String: MountedWebContainer] = [:]
+    private var embeddedExpandButtons: [String: NSButton] = [:]
     private var embeddedEpochs: [String: UInt64] = [:]
     private var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
     private var embeddedAppIds: [String: String] = [:]
@@ -393,12 +394,56 @@ final class HostWindowController: NSWindowController {
         for (_, container) in embeddedContainers {
             container.teardown()
         }
+        for (_, button) in embeddedExpandButtons {
+            button.removeFromSuperview()
+        }
         embeddedContainers.removeAll()
+        embeddedExpandButtons.removeAll()
         embeddedEpochs.removeAll()
         embeddedFrames.removeAll()
         embeddedAppIds.removeAll()
         expandedWidgetId = nil
         activeAppTracker.setEmbeddedAppIds([])
+    }
+
+    private func makeEmbeddedExpandButton(widgetId: String) -> NSButton {
+        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+        button.isBordered = false
+        button.title = ""
+        button.toolTip = "全屏展开"
+        button.identifier = NSUserInterfaceItemIdentifier(widgetId)
+        button.target = self
+        button.action = #selector(handleExpandEmbeddedWidget(_:))
+        if let symbol = NSImage(
+            systemSymbolName: "arrow.up.left.and.arrow.down.right",
+            accessibilityDescription: "全屏展开"
+        )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold)) {
+            button.image = symbol
+            button.imagePosition = .imageOnly
+        } else {
+            button.title = "↗"
+            button.font = .systemFont(ofSize: 13, weight: .semibold)
+        }
+        button.contentTintColor = NSColor(calibratedRed: 0.08, green: 0.21, blue: 0.18, alpha: 0.85)
+        button.wantsLayer = true
+        button.layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.82).cgColor
+        button.layer?.cornerRadius = 15
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = NSColor(calibratedRed: 0.08, green: 0.21, blue: 0.18, alpha: 0.14).cgColor
+        button.layer?.shadowColor = NSColor.black.cgColor
+        button.layer?.shadowOpacity = 0.12
+        button.layer?.shadowRadius = 6
+        button.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        button.translatesAutoresizingMaskIntoConstraints = true
+        return button
+    }
+
+    @objc private func handleExpandEmbeddedWidget(_ sender: NSButton) {
+        guard let widgetId = sender.identifier?.rawValue, !widgetId.isEmpty else { return }
+        Task { @MainActor in
+            let res = await coordinator.handle(.expandEmbeddedWidget(widgetId: widgetId))
+            apply(effects: res)
+        }
     }
 
     private func nsRect(for frame: EmbeddedWidgetFrame) -> NSRect {
@@ -417,13 +462,27 @@ final class HostWindowController: NSWindowController {
               let frame = embeddedFrames[widgetId] else { return }
         let webView = container.webView
         webView.autoresizingMask = []
-        webView.frame = nsRect(for: frame)
+        let targetRect = nsRect(for: frame)
+        webView.frame = targetRect
         webView.wantsLayer = true
         webView.layer?.cornerRadius = CGFloat(frame.cornerRadius)
         webView.layer?.masksToBounds = true
         let hasUsableSize = frame.width >= 24 && frame.height >= 24
         let isForegroundAppBlocking = (appContainer != nil) || (expandedWidgetId != nil)
-        webView.isHidden = !visible || !hasUsableSize || isForegroundAppBlocking
+        let hidden = !visible || !hasUsableSize || isForegroundAppBlocking
+        webView.isHidden = hidden
+
+        if let expandBtn = embeddedExpandButtons[widgetId] {
+            let btnSize: CGFloat = 30
+            let inset: CGFloat = 10
+            expandBtn.frame = NSRect(
+                x: targetRect.maxX - btnSize - inset,
+                y: targetRect.maxY - btnSize - inset,
+                width: btnSize,
+                height: btnSize
+            )
+            expandBtn.isHidden = hidden
+        }
     }
 
     private func setAllEmbeddedContainersVisible(_ visible: Bool) {
@@ -559,6 +618,9 @@ final class HostWindowController: NSWindowController {
                 if let old = embeddedContainers.removeValue(forKey: widgetId) {
                     old.teardown()
                 }
+                if let oldBtn = embeddedExpandButtons.removeValue(forKey: widgetId) {
+                    oldBtn.removeFromSuperview()
+                }
                 lastEmbeddedVisible = visible
                 embeddedEpochs[widgetId] = session.epoch
                 embeddedFrames[widgetId] = frame
@@ -575,6 +637,8 @@ final class HostWindowController: NSWindowController {
                     schemeHandler: schemeHandler,
                     router: router,
                     isDevMode: isDevFeaturesEnabled,
+                    initialDisplayMode: .widget,
+                    initialCornerRadius: frame.cornerRadius,
                     onEffects: { [weak self] eff in self?.apply(effects: eff) },
                     onProcessTerminated: { [weak self] kind, ep in
                         Task { @MainActor in
@@ -595,6 +659,9 @@ final class HostWindowController: NSWindowController {
                 let webView = container.webView
                 webView.translatesAutoresizingMaskIntoConstraints = true
                 webContainerArea.addSubview(webView)
+                let expandBtn = makeEmbeddedExpandButton(widgetId: widgetId)
+                embeddedExpandButtons[widgetId] = expandBtn
+                webContainerArea.addSubview(expandBtn)
                 applyEmbeddedFrame(widgetId: widgetId, visible: visible)
                 webView.load(URLRequest(url: entryURL))
 
@@ -610,6 +677,9 @@ final class HostWindowController: NSWindowController {
                 for (otherId, otherContainer) in embeddedContainers where otherId != widgetId {
                     otherContainer.webView.isHidden = true
                 }
+                for (_, button) in embeddedExpandButtons {
+                    button.isHidden = true
+                }
                 appTitleLabel.stringValue = registry.app(id: session.appId)?.manifest.name ?? session.appId
                 toolbarHeightConstraint.constant = 48
                 contentHost.layoutSubtreeIfNeeded()
@@ -618,6 +688,10 @@ final class HostWindowController: NSWindowController {
                 webView.frame = webContainerArea.bounds
                 webView.autoresizingMask = [.width, .height]
                 webView.isHidden = false
+                webView.evaluateJavaScript(
+                    HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0),
+                    completionHandler: nil
+                )
 
             case let .demoteFullscreenAppToEmbeddedWidget(widgetId, _):
                 expandedWidgetId = nil
@@ -626,6 +700,13 @@ final class HostWindowController: NSWindowController {
                 homeContainer?.webView.isHidden = false
                 applyEmbeddedFrame(widgetId: widgetId, visible: lastEmbeddedVisible)
                 setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                if let container = embeddedContainers[widgetId] {
+                    let radius = embeddedFrames[widgetId]?.cornerRadius ?? 22
+                    container.webView.evaluateJavaScript(
+                        HostDisplayModeScript.updateScriptSource(mode: .widget, cornerRadius: radius),
+                        completionHandler: nil
+                    )
+                }
 
             case let .sendLifecycleEventToApp(epoch, event):
                 let targetWebView: WKWebView? = {
@@ -710,6 +791,9 @@ final class HostWindowController: NSWindowController {
                     activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
                     if let container = embeddedContainers.removeValue(forKey: widgetId) {
                         container.teardown()
+                    }
+                    if let button = embeddedExpandButtons.removeValue(forKey: widgetId) {
+                        button.removeFromSuperview()
                     }
                     if expandedWidgetId == widgetId {
                         expandedWidgetId = nil

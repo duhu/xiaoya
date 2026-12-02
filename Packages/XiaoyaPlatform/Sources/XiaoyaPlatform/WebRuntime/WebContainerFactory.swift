@@ -26,6 +26,8 @@ public enum WebContainerFactory {
         schemeHandler: XiaoyaSchemeHandler,
         router: BridgeRouter,
         isDevMode: Bool,
+        initialDisplayMode: AppDisplayMode = .fullscreen,
+        initialCornerRadius: Double = 0,
         onEffects: @escaping @MainActor ([CoordinatorEffect]) -> Void,
         onProcessTerminated: @escaping @MainActor (ContainerKind, UInt64) -> Void,
         onNavigationFailed: @escaping @MainActor (ContainerKind, UInt64, String) -> Void,
@@ -50,9 +52,20 @@ public enum WebContainerFactory {
             gateway = gw
 
         case .controlledApp:
-            // Isolated non-persistent WebKit store in M0; structured progress persists in native store.
-            config.websiteDataStore = .nonPersistent()
+            // Per-app isolated persistent WebKit store (macOS 14+) so external apps retain
+            // localStorage/IndexedDB across restarts without requiring custom bridge code.
+            let storeId = AppDataStoreIdentity.uuid(forAppId: policy.expectedHost)
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: storeId)
             config.setURLSchemeHandler(schemeHandler, forURLScheme: XiaoyaCoreInfo.appScheme)
+            let envScript = WKUserScript(
+                source: HostDisplayModeScript.bootstrapScriptSource(
+                    mode: initialDisplayMode,
+                    cornerRadius: initialCornerRadius
+                ),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            config.userContentController.addUserScript(envScript)
             let gw = BridgeGateway(
                 containerKind: .controlledApp,
                 epoch: epoch,

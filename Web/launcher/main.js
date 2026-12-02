@@ -594,42 +594,6 @@ function buildLiveAppInner(widget) {
   }
 
   const frag = document.createDocumentFragment();
-  const chrome = document.createElement("div");
-  chrome.className = "live-app-chrome";
-
-  const idGroup = document.createElement("span");
-  idGroup.className = "live-app-id";
-  const dot = document.createElement("span");
-  dot.className = "live-pulse-dot";
-  const icon = document.createElement("img");
-  icon.className = "summary-app-icon";
-  icon.src = app.iconUrl;
-  icon.alt = app.name;
-  const title = document.createElement("span");
-  title.textContent = app.name;
-  idGroup.append(dot, icon, title);
-
-  const expandBtn = document.createElement("button");
-  expandBtn.type = "button";
-  expandBtn.className = "live-expand-btn";
-  expandBtn.append(makeIcon(Maximize2, 12), document.createTextNode("全屏展开"));
-  expandBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-  expandBtn.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    if (state.isEditing) {
-      showToast("请先点顶部「完成」退出编辑后再展开全屏");
-      return;
-    }
-    try {
-      await callBridge("launcher.expandLiveWidget", { widgetId: widget.id });
-    } catch (err) {
-      showToast(`展开失败：${err.code ?? "ERR"}`);
-    }
-  });
-
-  chrome.append(idGroup, expandBtn);
-  frag.appendChild(chrome);
-
   const viewport = document.createElement("div");
   viewport.className = "live-app-viewport";
   viewport.dataset.liveWidgetId = widget.id;
@@ -637,13 +601,22 @@ function buildLiveAppInner(widget) {
 
   const hint = document.createElement("div");
   hint.className = "live-app-overlay-hint";
+  const badge = document.createElement("div");
+  badge.className = "live-app-hint-badge";
+  const icon = document.createElement("img");
+  icon.className = "summary-app-icon";
+  icon.src = app.iconUrl;
+  icon.alt = app.name;
+  const nameSpan = document.createElement("span");
+  nameSpan.textContent = app.name;
+  badge.append(icon, nameSpan);
   const strong = document.createElement("strong");
-  strong.textContent = state.isEditing ? `${app.name} · 编辑中已暂停叠加` : `${app.name} · 正在加载实时窗口…`;
+  strong.textContent = state.isEditing ? "编辑模式 · 拖动或调整尺寸" : "正在加载实时窗口…";
   const sub = document.createElement("span");
   sub.textContent = state.isEditing
-    ? "应用实例在后台保持运行，长连接不断开；点击「完成」即恢复交互。"
-    : "独立隔离容器运行中，可点击右上角无缝全屏展开。";
-  hint.append(strong, sub);
+    ? "应用实例在后台保持运行，点右上角「完成」立即恢复交互。"
+    : "独立隔离容器运行中，点右上角角标可一键全屏展开。";
+  hint.append(badge, strong, sub);
   viewport.appendChild(hint);
 
   frag.appendChild(viewport);
@@ -770,6 +743,7 @@ async function syncLiveWidgetsToHost() {
     const clippedRight = Math.min(rect.right, stageRect.right);
     const width = Math.max(0, clippedRight - clippedLeft);
     const height = Math.max(0, clippedBottom - clippedTop);
+    const computedRadius = Math.round(parseFloat(getComputedStyle(vp).borderTopLeftRadius) || 22);
     slots.push({
       widgetId,
       appId,
@@ -777,7 +751,7 @@ async function syncLiveWidgetsToHost() {
       y: Math.round(clippedTop),
       width: Math.round(width),
       height: Math.round(height),
-      cornerRadius: 16,
+      cornerRadius: computedRadius,
     });
   }
   try {

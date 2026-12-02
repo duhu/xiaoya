@@ -2481,15 +2481,36 @@ html, body {
   height: 800px;
   padding: 0 !important;
   border-radius: 0 !important;
-  background: transparent !important;
+  background: linear-gradient(155deg, var(--stage-bg2) 0%, var(--stage-bg1) 100%) !important;
   box-shadow: none !important;
   border: none !important;
   transform-origin: center center;
 }
 
 .stage {
+  width: 100%;
+  height: 100%;
   border-radius: 0 !important;
   box-shadow: none !important;
+}
+
+.dock {
+  height: calc(100% - 40px) !important;
+}
+
+.content {
+  height: 100% !important;
+  min-width: 0;
+}
+
+#ritual-canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+html[data-xiaoya-mode="widget"] .page-head,
+html[data-xiaoya-mode="widget"] .active-head {
+  padding-right: var(--xiaoya-corner-inset-right, 44px);
 }
 
 /* Xiaoya Settings Controls inside #settings-modal */

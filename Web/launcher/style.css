@@ -1021,71 +1021,26 @@ body.is-editing .widget-badge-more {
 }
 
 /* =========================================================================
-   Widget Contents: Live Embedded Web App Chrome & Native Viewport Slot
+   Widget Contents: Frameless Live Embedded Web App Viewport Slot
    ========================================================================= */
-.live-app-chrome {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 30px;
-  margin: -4px -2px 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(32, 45, 37, 0.08);
-  flex: none;
+.widget-shell[data-type="live-app"] {
+  padding: 0;
 }
 
-.live-app-id {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--deep);
-  min-width: 0;
-}
-
-.live-pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2f8a57;
-  box-shadow: 0 0 0 3px rgba(47, 138, 87, 0.2);
-  flex: none;
-}
-
-.live-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(37, 86, 61, 0.1);
-  color: var(--deep);
-  font-size: 11.5px;
-  font-weight: 680;
-  padding: 4px 9px;
-  transition: background 0.14s ease, color 0.14s ease;
-}
-
-.live-expand-btn svg {
-  width: 12px;
-  height: 12px;
-}
-
-.live-expand-btn:hover {
-  background: var(--green);
-  color: #fff;
+.widget-shell[data-type="live-app"] .widget-inner {
+  border-radius: inherit;
+  overflow: hidden;
 }
 
 .live-app-viewport {
   flex: 1;
+  width: 100%;
+  height: 100%;
   min-height: 0;
-  border-radius: 16px;
+  border-radius: inherit;
   position: relative;
   overflow: hidden;
-  background: rgba(255, 254, 250, 0.42);
-  border: 1px solid rgba(32, 45, 37, 0.06);
+  background: rgba(246, 251, 247, 0.72);
   display: grid;
   place-items: center;
 }
@@ -1094,14 +1049,28 @@ body.is-editing .widget-badge-more {
   font-size: 12.5px;
   color: var(--muted);
   text-align: center;
-  padding: 12px;
-  line-height: 1.5;
+  padding: 18px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.live-app-hint-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--deep);
+  margin-bottom: 4px;
 }
 
 .live-app-overlay-hint strong {
   display: block;
   color: var(--deep);
-  margin-bottom: 4px;
+  font-size: 13px;
 }
 
 /* =========================================================================

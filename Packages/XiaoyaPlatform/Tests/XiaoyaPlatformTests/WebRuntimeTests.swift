@@ -269,6 +269,26 @@ struct WebRuntimeTests {
         ) == false)
     }
 
+    @Test("AppDataStoreIdentity derives deterministic isolated UUIDs and HostDisplayModeScript injects mode & insets")
+    func appHostingEnvironmentContracts() {
+        let focusA = AppDataStoreIdentity.uuid(forAppId: "focus-timer")
+        let focusB = AppDataStoreIdentity.uuid(forAppId: "  FOCUS-TIMER ")
+        let reader = AppDataStoreIdentity.uuid(forAppId: "demo-reader")
+        #expect(focusA == focusB)
+        #expect(focusA != reader)
+
+        let widgetBoot = HostDisplayModeScript.bootstrapScriptSource(mode: .widget, cornerRadius: 22)
+        #expect(widgetBoot.contains("dataset.xiaoyaMode = \"widget\""))
+        #expect(widgetBoot.contains("--xiaoya-corner-inset-right\", \"44px\""))
+        #expect(widgetBoot.contains("--xiaoya-widget-radius\", \"22px\""))
+
+        let fullscreenUpdate = HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0)
+        #expect(fullscreenUpdate.contains("dataset.xiaoyaMode = \"fullscreen\""))
+        #expect(fullscreenUpdate.contains("--xiaoya-corner-inset-right\", \"0px\""))
+        #expect(fullscreenUpdate.contains("xiaoya:displaymodechange"))
+        #expect(fullscreenUpdate.contains("lifecycle.displayModeChanged"))
+    }
+
     @Test("Bundled app discovery diagnoses bad manifests and missing resources")
     func bundledRegistryRejectsInvalidResources() throws {
         let fm = FileManager.default

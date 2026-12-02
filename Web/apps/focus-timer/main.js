@@ -201,12 +201,24 @@
     function fitStage() {
       const wrap = document.getElementById('viewport-wrap');
       if (!wrap) return;
-      const availW = Math.max(200, wrap.clientWidth);
-      const availH = Math.max(150, wrap.clientHeight);
+      const availW = Math.max(240, wrap.clientWidth);
+      const availH = Math.max(180, wrap.clientHeight);
       stageScale = Math.min(availW / 1280, availH / 800);
+      const logicalW = Math.max(1280, Math.round(availW / stageScale));
+      const logicalH = Math.max(800, Math.round(availH / stageScale));
+      bezelEl.style.width = `${logicalW}px`;
+      bezelEl.style.height = `${logicalH}px`;
+      stageEl.style.width = `${logicalW}px`;
+      stageEl.style.height = `${logicalH}px`;
       bezelEl.style.transform = `translate(-50%, -50%) scale(${stageScale})`;
+      const ritualCanvas = document.getElementById('ritual-canvas');
+      if (ritualCanvas && (ritualCanvas.width !== logicalW || ritualCanvas.height !== logicalH)) {
+        ritualCanvas.width = logicalW;
+        ritualCanvas.height = logicalH;
+      }
     }
     window.addEventListener('resize', fitStage);
+    window.addEventListener('xiaoya:displaymodechange', fitStage);
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => fitStage());
       ro.observe(document.getElementById('viewport-wrap'));
@@ -3665,9 +3677,9 @@
       if (ev?.type === 'lifecycle.willClose' || ev?.type === 'lifecycle.suspend') {
         persistXiaoyaDocument();
         publishXiaoyaSummary();
-      } else if (ev?.type === 'lifecycle.resume') {
+      } else if (ev?.type === 'lifecycle.resume' || ev?.type === 'lifecycle.displayModeChanged') {
         fitStage();
-        sendHeartbeat();
+        if (ev?.type === 'lifecycle.resume') sendHeartbeat();
       }
     });
 
