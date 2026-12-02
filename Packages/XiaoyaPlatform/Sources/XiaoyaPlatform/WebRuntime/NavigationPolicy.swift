@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import WebKit
 import XiaoyaCore
@@ -306,6 +307,29 @@ public final class XiaoyaWebViewDelegate: NSObject, WKNavigationDelegate, WKUIDe
             requestsMicrophone: requestsMicrophone,
             policy: policy
         )
-        return allowed ? .grant : .deny
+        guard allowed else {
+            return .deny
+        }
+
+        // Ensure macOS TCC permission is requested on the host process before WebKit opens capture devices.
+        if requestsCamera {
+            let status = AVCaptureDevice.authorizationStatus(for: .video)
+            if status == .notDetermined {
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                if !granted { return .deny }
+            } else if status != .authorized {
+                return .deny
+            }
+        }
+        if requestsMicrophone {
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .notDetermined {
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                if !granted { return .deny }
+            } else if status != .authorized {
+                return .deny
+            }
+        }
+        return .grant
     }
 }

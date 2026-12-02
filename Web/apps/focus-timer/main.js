@@ -2123,7 +2123,16 @@
             if (typeof res.appliedState === 'number') setFocusState(res.appliedState, true);
           }
         }, 5000);
-      } catch (_) { toast('未能访问摄像头，请在浏览器中授权'); }
+      } catch (err) {
+        const name = err?.name || '';
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          toast('未检测到可用摄像头（当前设备无摄像头，可轻触圆环手动切换状态）');
+        } else if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          toast('摄像头权限未授予，请在系统设置 → 隐私与安全性 → 摄像头中允许小芽学习桌面');
+        } else {
+          toast(`未能访问摄像头（${name || '未知错误'}）`);
+        }
+      }
     }
     function stopVisionCapture() {
       visionEnabled = false;
@@ -3180,7 +3189,16 @@
         src.connect(micNode); micNode.connect(micCtx.destination);
         micBtn.classList.add('recording');
         micBtn.innerHTML = `${ico('mic', 'ico-sm')}<span>正在听…松开发送</span>`;
-      } catch (_) { toast('未获取到麦克风权限，可直接输入文字查字'); }
+      } catch (err) {
+        const name = err?.name || '';
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          toast('未检测到可用麦克风（可直接输入文字查字）');
+        } else if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          toast('麦克风权限未授予，请在系统设置 → 隐私与安全性 → 麦克风中允许小芽学习桌面');
+        } else {
+          toast(`未能打开麦克风（${name || '未知错误'}），可直接输入文字查字`);
+        }
+      }
     }
     async function stopMic() {
       if (!micStream) return;
