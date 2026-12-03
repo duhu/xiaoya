@@ -201,6 +201,7 @@ final class HostWindowController: NSWindowController {
     private var activeSheetWindow: NSWindow?
     private var bootTimeoutTask: Task<Void, Never>?
     private var syncLoopTask: Task<Void, Never>?
+    private var platformDesktopSync: PlatformDesktopSync?
     private var platformSyncTask: Task<Void, Never>?
     private var platformWakeTask: Task<Void, Never>?
     private var parentGrantExpiryTask: Task<Void, Never>?
@@ -493,6 +494,14 @@ final class HostWindowController: NSWindowController {
         self.schemeHandler = XiaoyaSchemeHandler(server: server)
         self.loopbackServer = LoopbackAppServer(assetServer: server)
 
+        if let fileDesktopStore {
+            platformDesktopSync = PlatformDesktopSync(
+                pairing: platformPairingClient, rootDirectory: fileDesktopStore.rootDirectory
+            ) { [weak self] in
+                await self?.dispatchPlatformDesktopChanged()
+            }
+        }
+
         let service = LauncherBridgeService(
             registry: self.registry,
             store: self.progressStore,
@@ -500,6 +509,7 @@ final class HostWindowController: NSWindowController {
             syncCoordinator: self.syncCoordinator,
             documentStore: self.documentStore,
             desktopStore: self.desktopStore,
+            platformDesktopSync: platformDesktopSync,
             wallpaperPicker: { [weak self] in
                 guard let self else { return nil }
                 return try await self.presentWallpaperPicker()
@@ -966,17 +976,25 @@ final class HostWindowController: NSWindowController {
     }
 
     private func startPlatformDesktopSync() {
-        guard let fileDesktopStore, persistentDatabaseError == nil, !startInRecoveryMode else { return }
-        let sync = PlatformDesktopSync(pairing: platformPairingClient, rootDirectory: fileDesktopStore.rootDirectory)
+        guard let sync = platformDesktopSync, persistentDatabaseError == nil, !startInRecoveryMode else { return }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         platformSyncTask?.cancel()
         platformWakeTask?.cancel()
-        platformSyncTask = Task { await sync.run(launcherVersion: version) }
+        let currentRegistry = registry
+        platformSyncTask = Task {
+            await sync.updateAppPolicy(currentRegistry)
+            await sync.run(launcherVersion: version)
+        }
         platformWakeTask = Task { @MainActor in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
                 await sync.refreshConnection()
             }
         }
+    }
+
+    private func dispatchPlatformDesktopChanged() {
+        guard let webView = homeContainer?.webView, !webView.isHidden else { return }
+        BridgeGateway.dispatchHostEvent(to: webView, payload: ["type": "desktop.changed"])
     }
 
     private func startBackgroundSyncLoop() {
@@ -1191,6 +1209,7 @@ final class HostWindowController: NSWindowController {
                 bootOverlay.stringValue = "正在启动小芽学习桌面…"
 
             case let .loadHomeWebView(epoch, url):
+                if homeContainer != nil { Task { await platformDesktopSync?.homeClosed() } }
                 homeContainer?.teardown()
                 toolbarHeightConstraint.constant = 0
                 let container = WebContainerFactory.makeContainer(
@@ -1243,6 +1262,7 @@ final class HostWindowController: NSWindowController {
 
             case let .refreshHomeStatus(epoch):
                 dispatchStatusChangedToHome(epoch: epoch)
+                dispatchPlatformDesktopChanged()
 
             case let .mountAppWebView(session, entryURL):
                 appContainer?.teardown()
@@ -1722,6 +1742,7 @@ final class HostWindowController: NSWindowController {
                 bootOverlay.isHidden = true
                 homeContainer?.teardown()
                 homeContainer = nil
+                Task { await platformDesktopSync?.homeClosed() }
                 appContainer?.teardown()
                 appContainer = nil
                 appContainerEpoch = nil

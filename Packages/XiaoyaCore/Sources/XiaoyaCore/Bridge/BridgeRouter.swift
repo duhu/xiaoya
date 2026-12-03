@@ -147,6 +147,8 @@ public protocol BridgeServiceDelegate: Sendable {
     func launcherStatusPayload() async -> JSONValue
     func desktopPayload() async -> JSONValue
     func saveDesktop(layout: DesktopLayout) async throws -> DesktopLayout
+    func saveDesktop(layout: DesktopLayout, dock: DesktopDockConfig?, baseETag: String?) async throws -> JSONValue
+    func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws
     func pickWallpaper() async throws -> PickedWallpaperAsset?
     func discardStagedWallpapers(assetIds: [String]?) async -> Int
     func toggleTask(taskId: String, completed: Bool) async throws -> String
@@ -174,6 +176,15 @@ public protocol BridgeServiceDelegate: Sendable {
     ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64)
 }
 
+public extension BridgeServiceDelegate {
+    func saveDesktop(layout: DesktopLayout, dock: DesktopDockConfig?, baseETag: String?) async throws -> JSONValue {
+        let saved = try await saveDesktop(layout: layout)
+        return .object(["saved": .bool(true), "layout": saved.jsonValue])
+    }
+
+    func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws {}
+}
+
 public struct RateLimitRule: Sendable {
     public let maxRequests: Int
     public let windowSeconds: TimeInterval
@@ -199,6 +210,7 @@ public actor BridgeRouter {
         "launcher.requestParentUnlock": .init(maxRequests: 1, windowSeconds: 2.0),
         "launcher.getDesktop": .init(maxRequests: 5, windowSeconds: 1.0),
         "launcher.saveDesktop": .init(maxRequests: 2, windowSeconds: 1.0),
+        "launcher.setDesktopEditing": .init(maxRequests: 6, windowSeconds: 1.0),
         "launcher.pickWallpaper": .init(maxRequests: 1, windowSeconds: 2.0),
         "launcher.discardStagedWallpapers": .init(maxRequests: 2, windowSeconds: 1.0),
         "launcher.toggleTask": .init(maxRequests: 6, windowSeconds: 1.0),
@@ -350,21 +362,38 @@ public actor BridgeRouter {
             }
             do {
                 try DesktopLayoutValidator.validate(layout)
-                let saved = try await delegate.saveDesktop(layout: layout)
-                return (
-                    .success(
-                        requestId: request.requestId,
-                        result: .object([
-                            "saved": .bool(true),
-                            "layout": saved.jsonValue
-                        ])
-                    ),
-                    []
+                let dock: DesktopDockConfig?
+                if let rawDock = request.params["dock"] {
+                    guard let parsed = DesktopDockConfig.from(json: rawDock) else {
+                        return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid dock payload"), [])
+                    }
+                    dock = parsed
+                } else {
+                    dock = nil
+                }
+                let saved = try await delegate.saveDesktop(
+                    layout: layout, dock: dock, baseETag: request.params["baseETag"]?.stringValue
                 )
+                return (.success(requestId: request.requestId, result: saved), [])
+            } catch let error as DesktopPreferenceError {
+                return (.failure(requestId: request.requestId, code: error.bridgeCode, message: error.localizedDescription), [])
             } catch let validationError as DesktopLayoutValidationError {
                 return (.failure(requestId: request.requestId, code: .badRequest, message: validationError.localizedDescription), [])
             } catch {
                 return (.failure(requestId: request.requestId, code: .internalError, message: "Desktop save failed"), [])
+            }
+
+        case "launcher.setDesktopEditing":
+            guard case let .bool(editing) = request.params["editing"] else {
+                return (.failure(requestId: request.requestId, code: .badRequest), [])
+            }
+            do {
+                try await delegate.setDesktopEditing(editing, baseETag: request.params["baseETag"]?.stringValue)
+                return (.success(requestId: request.requestId, result: .object(["editing": .bool(editing)])), [])
+            } catch let error as DesktopPreferenceError {
+                return (.failure(requestId: request.requestId, code: error.bridgeCode, message: error.localizedDescription), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .internalError), [])
             }
 
         case "launcher.pickWallpaper":

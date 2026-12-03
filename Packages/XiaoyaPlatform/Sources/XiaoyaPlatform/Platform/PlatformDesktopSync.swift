@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import OSLog
+import XiaoyaCore
 
 struct PlatformDesktopSnapshot: Codable, Equatable, Sendable {
     let deviceId: String
@@ -9,6 +10,8 @@ struct PlatformDesktopSnapshot: Codable, Equatable, Sendable {
     let configDigest: String?
     let configJSON: String?
     let eventCursor: String
+
+    var targetETag: String { "\"desktop-\(desiredRevision ?? 0)\"" }
 
     var sequence: Int64? {
         guard eventCursor.hasPrefix("de_"), let sequence = Int64(eventCursor.dropFirst(3)),
@@ -29,8 +32,12 @@ struct PlatformDesktopSnapshot: Codable, Equatable, Sendable {
             throw PlatformPairingError.invalidResponse
         }
         let digest = SHA256.hash(data: Data(configJSON.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard configDigest == "sha256:" + digest else { throw PlatformPairingError.invalidResponse }
+        guard configDigest == "sha256:" + digest else { throw SnapshotIntegrityError.mismatch }
     }
+}
+
+private enum SnapshotIntegrityError: Error {
+    case mismatch
 }
 
 private struct PlatformDesktopEvent {
@@ -75,6 +82,16 @@ public actor PlatformDesktopSync {
 
     private let pairing: PlatformPairingClient
     private let queueURL: URL
+    private let stateURL: URL
+    private let onChange: @Sendable () async -> Void
+    private var desktopState: PlatformDesktopState?
+    private var activeBinding: PlatformDeviceBinding?
+    private var configuration: ManagedDesktopConfiguration?
+    private var editingBase: String?
+    private var enabledApps: Set<String> = []
+    private var liveApps: Set<String> = []
+    private var launcherVersion = "1.0"
+    private var feedbackInFlight = false
     private let session: URLSession
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "DesktopSync")
     private let heartbeatInterval: Duration
@@ -82,15 +99,34 @@ public actor PlatformDesktopSync {
     private var queued: PlatformDesktopSnapshot?
     private var running = false
 
-    public init(pairing: PlatformPairingClient, rootDirectory: URL) {
-        self.init(pairing: pairing, rootDirectory: rootDirectory, heartbeatInterval: .seconds(30), retryInterval: .seconds(2))
+    public init(
+        pairing: PlatformPairingClient,
+        rootDirectory: URL,
+        onChange: @escaping @Sendable () async -> Void = {}
+    ) {
+        self.init(
+            pairing: pairing, rootDirectory: rootDirectory,
+            heartbeatInterval: .seconds(30), retryInterval: .seconds(2), onChange: onChange
+        )
     }
 
     init(
-        pairing: PlatformPairingClient, rootDirectory: URL, heartbeatInterval: Duration, retryInterval: Duration
+        pairing: PlatformPairingClient, rootDirectory: URL, heartbeatInterval: Duration,
+        retryInterval: Duration, onChange: @escaping @Sendable () async -> Void = {}
     ) {
         self.pairing = pairing
         queueURL = rootDirectory.appendingPathComponent("platform-desktop-pending.json")
+        let file = rootDirectory.appendingPathComponent("platform-desktop-state.json")
+        stateURL = file
+        self.onChange = onChange
+        if let data = try? Data(contentsOf: file),
+           var saved = try? JSONDecoder().decode(PlatformDesktopState.self, from: data) {
+            if let snapshot = saved.effective, (try? snapshot.validate(for: saved.deviceId)) != nil {
+                configuration = try? ManagedDesktopConfiguration.decode(snapshot: snapshot)
+            }
+            if configuration == nil { saved.effective = nil }
+            desktopState = saved
+        }
         self.heartbeatInterval = heartbeatInterval
         self.retryInterval = retryInterval
         let configuration = URLSessionConfiguration.ephemeral
@@ -104,6 +140,7 @@ public actor PlatformDesktopSync {
     public func run(launcherVersion: String) async {
         guard !running else { return }
         running = true
+        self.launcherVersion = launcherVersion
         defer { running = false }
 
         while !Task.isCancelled {
@@ -127,11 +164,23 @@ public actor PlatformDesktopSync {
             connection?.cancel()
             await connection?.value
             if Task.isCancelled { break }
+            let previousDeviceId = activeBinding?.identity.deviceId
+            activeBinding = binding
+            if previousDeviceId != binding?.identity.deviceId {
+                editingBase = nil
+            }
             guard let binding else {
                 connection = nil
+                await onChange()
                 continue
             }
+            if desktopState?.deviceId != binding.identity.deviceId {
+                desktopState = PlatformDesktopState(deviceId: binding.identity.deviceId)
+                configuration = nil
+            }
             loadQueue(for: binding)
+            try? await applyQueued()
+            await onChange()
             connection = Task { await runConnection(binding, launcherVersion: launcherVersion) }
         }
         connection?.cancel()
@@ -142,6 +191,7 @@ public actor PlatformDesktopSync {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.subscribe(binding) }
             group.addTask { await self.heartbeat(binding, launcherVersion: launcherVersion) }
+            group.addTask { await self.sendFeedback(binding) }
             await group.next()
             group.cancelAll()
         }
@@ -205,9 +255,10 @@ public actor PlatformDesktopSync {
                 var request = binding.request(path: "heartbeat")
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let appliedRevision = desktopState?.effective?.desiredRevision.map { $0 as Any } ?? NSNull()
                 request.httpBody = try JSONSerialization.data(withJSONObject: [
                     "launcherVersion": launcherVersion,
-                    "appliedRevision": NSNull()
+                    "appliedRevision": appliedRevision,
                 ])
                 let heartbeat = try await load(Heartbeat.self, request: request)
                 guard heartbeat.deviceId == binding.identity.deviceId else { throw PlatformPairingError.invalidResponse }
@@ -238,7 +289,13 @@ public actor PlatformDesktopSync {
     private func fetchAndQueue(_ binding: PlatformDeviceBinding) async throws -> String {
         let snapshot = try await load(PlatformDesktopSnapshot.self, request: binding.request(path: "desktop"))
         try Task.checkCancellation()
-        try snapshot.validate(for: binding.identity.deviceId)
+        guard activeBinding == binding else { throw CancellationError() }
+        do {
+            try snapshot.validate(for: binding.identity.deviceId)
+        } catch SnapshotIntegrityError.mismatch {
+            try await rejectDamagedSnapshot(snapshot)
+            throw SnapshotIntegrityError.mismatch
+        }
 
         // Heartbeat and SSE can fetch concurrently. A late response must not replace a newer queued revision.
         if let queued, (queued.desiredRevision ?? 0) > (snapshot.desiredRevision ?? 0) {
@@ -248,6 +305,7 @@ public actor PlatformDesktopSync {
             try JSONEncoder().encode(snapshot).write(to: queueURL, options: .atomic)
             queued = snapshot
         }
+        try await applyQueued()
         return snapshot.eventCursor
     }
 
@@ -259,10 +317,217 @@ public actor PlatformDesktopSync {
         queued = snapshot
     }
 
-    private func load<Value: Decodable>(_ type: Value.Type, request: URLRequest) async throws -> Value {
+    public func updateAppPolicy(_ registry: AppRegistry) {
+        enabledApps = Set(registry.enabledApps.map(\.manifest.id))
+        liveApps = Set(registry.enabledApps.filter(\.supportsDesktopWidget).map(\.manifest.id))
+    }
+
+    func presentation() -> PlatformDesktopPresentation {
+        let managed = activeBinding != nil || configuration != nil
+        return PlatformDesktopPresentation(
+            configuration: configuration, managed: managed,
+            canEdit: !managed || (activeBinding != nil && configuration?.allowDesktopEditing != false),
+            baseETag: activeBinding != nil ? (desktopState?.effective?.targetETag ?? "\"desktop-0\"") : nil,
+            localEdit: desktopState?.edit
+        )
+    }
+
+    func setEditing(_ editing: Bool, baseETag: String?) async throws {
+        let display = presentation()
+        guard display.managed else { return }
+        if editing {
+            guard display.canEdit else { throw DesktopPreferenceError.editingDisabled }
+            guard let baseETag, baseETag == display.baseETag else { throw DesktopPreferenceError.conflict }
+            editingBase = baseETag
+        } else {
+            editingBase = nil
+            try await applyQueued()
+        }
+    }
+
+    func savePreferences(layout: DesktopLayout, dock: DesktopDockConfig, baseETag: String) async throws -> JSONValue {
+        guard var state = desktopState else { throw DesktopPreferenceError.editingDisabled }
+        let display = presentation()
+        let status: PlatformDesktopEdit.Status = if !display.canEdit {
+            .blocked
+        } else if baseETag != display.baseETag {
+            .conflict
+        } else {
+            .queued
+        }
+        state.edit = PlatformDesktopEdit(
+            baseETag: baseETag,
+            content: .init(editId: "edit_" + UUID().uuidString.lowercased(), layout: layout, dock: dock),
+            status: status
+        )
+        try persist(state)
+        editingBase = nil
+        if status == .blocked { throw DesktopPreferenceError.editingDisabled }
+        if status == .conflict { throw DesktopPreferenceError.conflict }
+
+        if let binding = activeBinding {
+            do {
+                try await flushFeedback(binding)
+            } catch let error as PlatformPairingError where error.needsNewPairing {
+                _ = await markRevoked(binding)
+            } catch {
+                logger.debug("Desktop edit queued: \(error.localizedDescription, privacy: .private)")
+            }
+        }
+        try await applyQueued()
+        switch desktopState?.edit?.status {
+        case .blocked: throw DesktopPreferenceError.editingDisabled
+        case .conflict: throw DesktopPreferenceError.conflict
+        case .invalid: throw DesktopPreferenceError.invalid
+        case .queued:
+            return .object(["saved": .bool(false), "queued": .bool(true)])
+        case nil:
+            return .object(["saved": .bool(true)])
+        }
+    }
+
+    public func homeClosed() async {
+        editingBase = nil
+        try? await applyQueued()
+    }
+
+    private func persist(_ next: PlatformDesktopState) throws {
+        try JSONEncoder().encode(next).write(to: stateURL, options: .atomic)
+        desktopState = next
+    }
+
+    private func applyQueued() async throws {
+        guard let queued, let revision = queued.desiredRevision, let state = desktopState,
+              state.deviceId == queued.deviceId, revision > (state.effective?.desiredRevision ?? 0),
+              !failedOnCurrentLauncher(state, revision: revision) else { return }
+        let next: ManagedDesktopConfiguration
+        do {
+            next = try ManagedDesktopConfiguration.decode(snapshot: queued)
+            try next.validateApps(enabled: enabledApps, live: liveApps)
+        } catch let rejection as ManagedDesktopConfiguration.Rejection {
+            try await record(revision: revision, result: .failed, digest: queued.configDigest, reason: rejection.rawValue)
+            return
+        }
+        if editingBase != nil && next.allowDesktopEditing {
+            if state.latestResult?.revision != revision {
+                try await record(revision: revision, result: .deferred, digest: queued.configDigest, reason: "DESKTOP_EDITING_IN_PROGRESS")
+            }
+            return
+        }
+        if !next.allowDesktopEditing { editingBase = nil }
+        try await record(revision: revision, result: .applied, digest: queued.configDigest, applied: (queued, next))
+    }
+
+    private func failedOnCurrentLauncher(_ state: PlatformDesktopState, revision: Int64) -> Bool {
+        state.latestResult?.revision == revision && state.latestResult?.result == .failed
+            && state.latestResult?.launcherVersion == launcherVersion
+    }
+
+    private func rejectDamagedSnapshot(_ snapshot: PlatformDesktopSnapshot) async throws {
+        guard let revision = snapshot.desiredRevision, let state = desktopState,
+              state.deviceId == snapshot.deviceId, revision > (state.effective?.desiredRevision ?? 0),
+              !failedOnCurrentLauncher(state, revision: revision) else { return }
+        try await record(revision: revision, result: .failed, digest: nil, reason: "CONFIG_DIGEST_MISMATCH")
+    }
+
+    private func record(
+        revision: Int64, result: PlatformDesktopReceipt.Result, digest: String?, reason: String? = nil,
+        applied: (PlatformDesktopSnapshot, ManagedDesktopConfiguration)? = nil
+    ) async throws {
+        guard var state = desktopState else { return }
+        let receipt = PlatformDesktopReceipt(
+            revision: revision, result: result, configDigest: digest, launcherVersion: launcherVersion, reasonCode: reason
+        )
+        state.latestResult = receipt
+        state.receipts.append(receipt)
+        if let applied { state.effective = applied.0 }
+        // The effective configuration, applied version and unsent receipt become visible together.
+        try persist(state)
+        if let applied {
+            configuration = applied.1
+            await onChange()
+        }
+    }
+
+    private struct ReceiptAcknowledgment: Decodable {
+        let receiptId: String
+    }
+
+    private struct EditAcknowledgment: Decodable {
+        let editId: String
+        let deviceId: String
+    }
+
+    private func sendFeedback(_ binding: PlatformDeviceBinding) async {
+        while !Task.isCancelled {
+            do {
+                try await applyQueued()
+                try await flushFeedback(binding)
+            } catch let error as PlatformPairingError where error.needsNewPairing {
+                if await markRevoked(binding) { return }
+            } catch {
+                if Task.isCancelled { return }
+                logger.debug("Desktop feedback queued: \(error.localizedDescription, privacy: .private)")
+            }
+            try? await Task.sleep(for: retryInterval)
+        }
+    }
+
+    private func flushFeedback(_ binding: PlatformDeviceBinding) async throws {
+        guard !feedbackInFlight, activeBinding == binding else { return }
+        feedbackInFlight = true
+        defer { feedbackInFlight = false }
+
+        while let receipt = desktopState?.receipts.first {
+            var request = binding.request(path: "desktop/receipts")
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(receipt)
+            let acknowledgment = try await load(ReceiptAcknowledgment.self, request: request)
+            guard acknowledgment.receiptId == receipt.receiptId else { throw PlatformPairingError.invalidResponse }
+            guard var state = desktopState, activeBinding == binding else { return }
+            state.receipts.removeAll { $0.receiptId == receipt.receiptId }
+            try persist(state)
+        }
+
+        guard let edit = desktopState?.edit, edit.status == .queued else { return }
+        var request = binding.request(path: "desktop/preferences")
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(edit.baseETag, forHTTPHeaderField: "If-Match")
+        request.httpBody = try JSONEncoder().encode(edit.content)
+        let failure: PlatformDesktopEdit.Status?
+        do {
+            let acknowledgment = try await load(EditAcknowledgment.self, request: request, status: 201)
+            guard acknowledgment.editId == edit.content.editId, acknowledgment.deviceId == binding.identity.deviceId else {
+                throw PlatformPairingError.invalidResponse
+            }
+            failure = nil
+        } catch PlatformPairingError.rejected(code: "DESKTOP_ETAG_MISMATCH", message: _) {
+            failure = .conflict
+        } catch PlatformPairingError.rejected(code: "DESKTOP_EDITING_DISABLED", message: _) {
+            failure = .blocked
+        } catch PlatformPairingError.rejected(code: "INVALID_DESKTOP_CONFIG", message: _) {
+            failure = .invalid
+        }
+        guard var state = desktopState, activeBinding == binding,
+              state.edit?.content.editId == edit.content.editId else { return }
+        if let failure {
+            state.edit?.status = failure
+        } else {
+            state.edit = nil
+        }
+        try persist(state)
+        await onChange()
+        _ = try await fetchAndQueue(binding)
+    }
+
+    private func load<Value: Decodable>(
+        _ type: Value.Type, request: URLRequest, status: Int = 200
+    ) async throws -> Value {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PlatformPairingError.invalidResponse }
-        if response.statusCode != 200 { throw Self.responseError(data) }
+        if response.statusCode != status { throw Self.responseError(data) }
         return try JSONDecoder().decode(type, from: data)
     }
 

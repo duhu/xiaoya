@@ -22,6 +22,7 @@ import {
 import { callBridge, onHostLifecycleEvent } from "./bridge.js";
 import { initDabingDesktopPet } from "./dabing-pet.js";
 import {
+  createDefaultDockConfig,
   loadDockConfig,
   materializePinnedIds,
   moveDockApp,
@@ -63,6 +64,7 @@ const syncPillEl = document.getElementById("sync-pill");
 const syncLabelEl = document.getElementById("sync-label");
 const editPillBarEl = document.getElementById("edit-pill-bar");
 const btnEditDesktopEl = document.getElementById("btn-edit-desktop");
+const btnRestoreDeviceDraftEl = document.getElementById("btn-restore-device-draft");
 const btnParentEl = document.getElementById("btn-parent");
 const btnToggleGalleryEl = document.getElementById("btn-toggle-gallery");
 const btnOpenWallpaperEl = document.getElementById("btn-open-wallpaper");
@@ -114,6 +116,13 @@ const state = {
   savedLayout: null,
   draftLayout: null,
   isEditing: false,
+  managedDesktop: false,
+  allowDesktopEditing: true,
+  baseETag: null,
+  editBaseETag: null,
+  localDraft: null,
+  savedDockConfig: null,
+  savingDesktop: false,
   isGalleryOpen: false,
   selectedWidgetId: null,
   stagedAssetIds: [],
@@ -981,7 +990,7 @@ function rebuildGridFromLayout() {
   applyWallpaperAndBackdrop(layout);
   document.body.classList.toggle("is-editing", state.isEditing);
   editPillBarEl.classList.toggle("hidden", !state.isEditing);
-  btnEditDesktopEl.classList.toggle("hidden", state.isEditing);
+  renderEditingControls();
 
   state.syncingGrid = true;
   // IMPORTANT: removeAll MUST run outside batchUpdate(), otherwise GridStack v14 skips
@@ -1030,6 +1039,24 @@ function deleteWidgetById(widgetId) {
 /* ===========================================================================
    Floating macOS Dock
    =========================================================================== */
+function setDockConfig(config) {
+  if (!ensureDesktopEditingAllowed()) return false;
+  if (state.managedDesktop) {
+    if (!enterEditMode(false)) return false;
+    state.dockConfig = saveDockConfig(config, null);
+  } else {
+    state.dockConfig = saveDockConfig(config);
+  }
+  return true;
+}
+
+function resetActiveDockConfig() {
+  if (!ensureDesktopEditingAllowed()) return false;
+  if (state.managedDesktop) return setDockConfig(createDefaultDockConfig());
+  state.dockConfig = resetDockConfig();
+  return true;
+}
+
 function renderDock() {
   dockEl.textContent = "";
   dockEl.classList.remove("dock-size-compact", "dock-size-normal", "dock-size-large");
@@ -1124,7 +1151,8 @@ function renderDock() {
       showToast("已刷新桌面状态与摘要");
     });
 
-    dockEl.append(editDockBtn, wpDockBtn, dockCfgBtn, refreshDockBtn);
+    if (state.allowDesktopEditing) dockEl.append(editDockBtn, wpDockBtn, dockCfgBtn);
+    dockEl.appendChild(refreshDockBtn);
   }
 }
 
@@ -1159,7 +1187,7 @@ function renderDockConfigPopover(focusAppId, focusAction) {
     chk.type = "checkbox";
     chk.checked = isPinned;
     chk.addEventListener("change", () => {
-      state.dockConfig = saveDockConfig(toggleDockApp(state.dockConfig, app.id, state.apps));
+      if (!setDockConfig(toggleDockApp(state.dockConfig, app.id, state.apps))) return;
       renderDock();
       renderDockConfigPopover(app.id, "pin");
     });
@@ -1182,7 +1210,7 @@ function renderDockConfigPopover(focusAppId, focusAction) {
       upBtn.setAttribute("aria-label", `将${app.name}向左移动`);
       upBtn.disabled = idx <= 0;
       upBtn.addEventListener("click", () => {
-        state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, app.id, -1, state.apps));
+        if (!setDockConfig(moveDockApp(state.dockConfig, app.id, -1, state.apps))) return;
         renderDock();
         renderDockConfigPopover(app.id, "left");
       });
@@ -1195,7 +1223,7 @@ function renderDockConfigPopover(focusAppId, focusAction) {
       downBtn.setAttribute("aria-label", `将${app.name}向右移动`);
       downBtn.disabled = idx < 0 || idx >= pinnedIds.length - 1;
       downBtn.addEventListener("click", () => {
-        state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, app.id, 1, state.apps));
+        if (!setDockConfig(moveDockApp(state.dockConfig, app.id, 1, state.apps))) return;
         renderDock();
         renderDockConfigPopover(app.id, "right");
       });
@@ -1211,6 +1239,8 @@ function renderDockConfigPopover(focusAppId, focusAction) {
 }
 
 function openDockConfigPopover() {
+  if (!ensureDesktopEditingAllowed()) return;
+  if (state.managedDesktop && !enterEditMode(false)) return;
   closePopovers();
   renderDockConfigPopover();
   dockPopoverEl.classList.remove("hidden");
@@ -1419,6 +1449,8 @@ function positionPopoverNear(el, anchorRect) {
 }
 
 function updateWidgetSetting(widgetId, patch, immediateSave = false) {
+  if (!ensureDesktopEditingAllowed()) return;
+  if (state.managedDesktop && !enterEditMode(false)) return;
   const targetLayout = state.isEditing ? state.draftLayout : state.savedLayout;
   if (!targetLayout) return;
   const widget = targetLayout.widgets.find((w) => w.id === widgetId);
@@ -1437,6 +1469,8 @@ function updateWidgetSetting(widgetId, patch, immediateSave = false) {
 }
 
 function switchAppWidgetMode(widgetId, targetType) {
+  if (!ensureDesktopEditingAllowed()) return;
+  if (state.managedDesktop && !enterEditMode(false)) return;
   const targetLayout = state.isEditing ? state.draftLayout : state.savedLayout;
   if (!targetLayout) return;
   const widget = targetLayout.widgets.find((w) => w.id === widgetId);
@@ -1485,6 +1519,7 @@ function switchAppWidgetMode(widgetId, targetType) {
 }
 
 function openInspectorForWidget(widgetId, anchorRect) {
+  if (!ensureDesktopEditingAllowed()) return;
   closePopovers();
   const layout = activeLayout();
   const widget = layout?.widgets.find((w) => w.id === widgetId);
@@ -1661,6 +1696,7 @@ function openInspectorForWidget(widgetId, anchorRect) {
 }
 
 function openWallpaperPopover() {
+  if (!enterEditMode(false)) return;
   closePopovers();
   const layout = activeLayout();
   if (!layout) return;
@@ -1818,7 +1854,7 @@ dockEl.addEventListener("contextmenu", (e) => {
         label: "向左移动",
         icon: Minus,
         action: () => {
-          state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, appId, -1, state.apps));
+          if (!setDockConfig(moveDockApp(state.dockConfig, appId, -1, state.apps))) return;
           renderDock();
         },
       });
@@ -1828,7 +1864,7 @@ dockEl.addEventListener("contextmenu", (e) => {
         label: "向右移动",
         icon: Plus,
         action: () => {
-          state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, appId, 1, state.apps));
+          if (!setDockConfig(moveDockApp(state.dockConfig, appId, 1, state.apps))) return;
           renderDock();
         },
       });
@@ -1840,7 +1876,7 @@ dockEl.addEventListener("contextmenu", (e) => {
         icon: Trash2,
         danger: true,
         action: () => {
-          state.dockConfig = saveDockConfig(toggleDockApp(state.dockConfig, appId, state.apps));
+          if (!setDockConfig(toggleDockApp(state.dockConfig, appId, state.apps))) return;
           renderDock();
           showToast(`已将「${app?.name || appId}」从程序坞移除`);
         },
@@ -1865,7 +1901,7 @@ dockEl.addEventListener("contextmenu", (e) => {
       label: "恢复默认程序坞",
       icon: RotateCcw,
       action: () => {
-        state.dockConfig = resetDockConfig();
+        if (!resetActiveDockConfig()) return;
         renderDock();
         showToast("已恢复默认程序坞");
       },
@@ -1892,11 +1928,36 @@ document.addEventListener("pointerdown", (e) => {
 /* ===========================================================================
    Edit Mode Lifecycle (Enter / Save / Cancel / Reset)
    =========================================================================== */
+function renderEditingControls() {
+  const canStartEditing = state.allowDesktopEditing && !state.isEditing;
+  btnEditDesktopEl.classList.toggle("hidden", !canStartEditing);
+  btnRestoreDeviceDraftEl.classList.toggle("hidden",
+    !canStartEditing || !state.localDraft || state.localDraft.status === "queued");
+  btnPickCustomWpEl.classList.toggle("hidden", state.managedDesktop);
+}
+
+function ensureDesktopEditingAllowed() {
+  if (state.allowDesktopEditing) return true;
+  showToast("家长已关闭桌面编辑");
+  return false;
+}
+
 function enterEditMode(openGallery = false) {
-  if (!state.savedLayout) return;
+  if (!state.savedLayout || !ensureDesktopEditingAllowed()) return false;
   if (!state.isEditing) {
     state.isEditing = true;
+    state.editBaseETag = state.baseETag;
     state.draftLayout = cloneLayout(state.savedLayout);
+    if (state.managedDesktop) {
+      state.savedDockConfig = state.dockConfig;
+      callBridge("launcher.setDesktopEditing", { editing: true, baseETag: state.editBaseETag })
+        .catch((error) => {
+          if (!state.isEditing) return;
+          finishEditMode();
+          scheduleDesktopRefresh();
+          showToast(error.message);
+        });
+    }
     if (!state.draftLayout.wallpaperBackdrop) {
       state.draftLayout.wallpaperBackdrop = { scrimOpacity: 0.16, blurRadius: 0 };
     }
@@ -1907,12 +1968,13 @@ function enterEditMode(openGallery = false) {
     animate(editPillBarEl, { y: [-12, 0], opacity: [0, 1] }, { type: "spring", stiffness: 420, damping: 28 });
   }
   if (openGallery) setGalleryOpen(true);
+  return true;
 }
 
-async function cancelEditMode() {
-  if (!state.isEditing) return;
-  const toDiscard = [...state.stagedAssetIds];
+function finishEditMode() {
   state.isEditing = false;
+  state.editBaseETag = null;
+  if (state.managedDesktop && state.savedDockConfig) state.dockConfig = state.savedDockConfig;
   state.draftLayout = null;
   state.selectedWidgetId = null;
   state.stagedAssetIds = [];
@@ -1920,29 +1982,49 @@ async function cancelEditMode() {
   setGalleryOpen(false);
   dabingPet?.setEditingDesktop(false);
   rebuildGridFromLayout();
+}
+
+async function cancelEditMode() {
+  if (!state.isEditing || state.savingDesktop) return;
+  const toDiscard = [...state.stagedAssetIds];
+  finishEditMode();
+  if (state.managedDesktop) {
+    await callBridge("launcher.setDesktopEditing", { editing: false }).catch(() => {});
+    scheduleDesktopRefresh();
+  }
   if (toDiscard.length > 0) {
     await callBridge("launcher.discardStagedWallpapers", { assetIds: toDiscard }).catch(() => {});
   }
   showToast("已取消编辑并恢复原桌面");
 }
 
+function desktopEditPayload() {
+  const payload = { layout: state.draftLayout };
+  if (state.managedDesktop) {
+    payload.dock = state.dockConfig;
+    payload.baseETag = state.editBaseETag;
+  }
+  return payload;
+}
+
 async function saveEditMode() {
-  if (!state.isEditing || !state.draftLayout) return;
+  if (!state.isEditing || !state.draftLayout || state.savingDesktop) return;
   syncDraftCoordsFromGrid();
+  state.savingDesktop = true;
   try {
-    const res = await callBridge("launcher.saveDesktop", { layout: state.draftLayout });
-    state.savedLayout = res.layout;
-    state.isEditing = false;
-    state.draftLayout = null;
-    state.selectedWidgetId = null;
-    state.stagedAssetIds = [];
-    closePopovers();
-    setGalleryOpen(false);
-    dabingPet?.setEditingDesktop(false);
-    rebuildGridFromLayout();
-    showToast("桌面布局与氛围已保存");
-  } catch (err) {
-    showToast(`保存失败：${err.code ?? "ERR"} (${err.message})`);
+    const result = await callBridge("launcher.saveDesktop", desktopEditPayload());
+    if (result.layout) state.savedLayout = result.layout;
+    finishEditMode();
+    if (state.managedDesktop) scheduleDesktopRefresh();
+    showToast(result.queued ? "已保存本机草稿，联网后提交" : "桌面布局与氛围已保存");
+  } catch (error) {
+    if (state.managedDesktop && ["CONFLICT", "FORBIDDEN"].includes(error.code)) {
+      finishEditMode();
+      scheduleDesktopRefresh();
+    }
+    showToast(error.message || "桌面保存失败");
+  } finally {
+    state.savingDesktop = false;
   }
 }
 
@@ -1964,7 +2046,7 @@ function renderMiniGridPreview(widgets) {
 }
 
 function applyDraftLayoutSnapshot(nextLayout, toastText) {
-  if (!state.isEditing) enterEditMode(false);
+  if (!enterEditMode(false)) return;
   const fitted = fitLayoutToGrid(cloneLayout(nextLayout), state.catalogByType);
   state.draftLayout = fitted.layout;
   if (!state.draftLayout.columns) state.draftLayout.columns = GRID_COLUMNS;
@@ -2051,6 +2133,7 @@ function renderLayoutsPopover() {
 }
 
 function openLayoutsPopover() {
+  if (!ensureDesktopEditingAllowed()) return;
   closePopovers();
   renderLayoutsPopover();
   layoutsPopoverEl.classList.remove("hidden");
@@ -2059,7 +2142,7 @@ function openLayoutsPopover() {
 }
 
 function handleSaveCurrentAsCustomLayout() {
-  if (!state.isEditing) enterEditMode(false);
+  if (!enterEditMode(false)) return;
   syncDraftCoordsFromGrid();
   const layoutToSave = activeLayout();
   if (!layoutToSave) return;
@@ -2079,7 +2162,7 @@ function handleSaveCurrentAsCustomLayout() {
    Backdrop Sliders & Custom Wallpaper Import
    =========================================================================== */
 function handleBackdropSliderChange() {
-  if (!state.isEditing) enterEditMode(false);
+  if (!enterEditMode(false)) return;
   state.draftLayout.wallpaperBackdrop = {
     scrimOpacity: Number(sliderScrimEl.value) / 100,
     blurRadius: Number(sliderBlurEl.value),
@@ -2178,6 +2261,26 @@ document.addEventListener("keydown", (e) => {
    =========================================================================== */
 async function loadDesktopConfig() {
   const data = await callBridge("launcher.getDesktop", {});
+  if (state.isEditing && data.allowDesktopEditing === false) {
+    if (!state.savingDesktop && state.editBaseETag && state.draftLayout) {
+      syncDraftCoordsFromGrid();
+      const draft = desktopEditPayload();
+      callBridge("launcher.saveDesktop", draft).catch(() => {}).finally(scheduleDesktopRefresh);
+    }
+    finishEditMode();
+    showToast("家长已关闭桌面编辑，草稿已保留");
+  }
+  const previousDraftStatus = state.localDraft?.status;
+  state.managedDesktop = !!data.managed;
+  state.allowDesktopEditing = data.allowDesktopEditing !== false;
+  state.baseETag = data.baseETag ?? null;
+  state.localDraft = data.localDraft ?? null;
+  renderEditingControls();
+  if (state.localDraft?.status === "conflict" && previousDraftStatus !== "conflict") {
+    showToast("家长已发布新配置，本机草稿已保留");
+  }
+  state.savedDockConfig = state.managedDesktop && data.dock ? saveDockConfig(data.dock, null) : loadDockConfig();
+  if (!state.isEditing) state.dockConfig = state.savedDockConfig;
   state.presets = data.presets || [];
   state.widgetCatalog = data.widgetCatalog || [];
   state.catalogByType = new Map(state.widgetCatalog.map((item) => [item.type, item]));
@@ -2187,6 +2290,26 @@ async function loadDesktopConfig() {
     showRecoveryNotice(data.recoveryDiagnostic);
   } else if (fitted.removed) {
     showRecoveryNotice(`桌面已重排为 6 行，有 ${fitted.removed} 个组件因空间不足未放入。`);
+  }
+}
+
+let desktopRefreshPending = false;
+let desktopRefreshInFlight = false;
+
+async function scheduleDesktopRefresh() {
+  desktopRefreshPending = true;
+  if (desktopRefreshInFlight) return;
+  desktopRefreshInFlight = true;
+  try {
+    while (desktopRefreshPending) {
+      desktopRefreshPending = false;
+      await loadDesktopConfig();
+      if (!state.isEditing) rebuildGridFromLayout();
+    }
+  } catch (error) {
+    if (error.code !== "STALE_SESSION") showToast(error.message || "无法更新桌面配置");
+  } finally {
+    desktopRefreshInFlight = false;
   }
 }
 
@@ -2221,6 +2344,11 @@ async function refreshStatus() {
 }
 
 btnEditDesktopEl.addEventListener("click", () => enterEditMode(false));
+btnRestoreDeviceDraftEl.addEventListener("click", () => {
+  if (!state.localDraft || !enterEditMode(false)) return;
+  state.dockConfig = saveDockConfig(state.localDraft.dock, null);
+  applyDraftLayoutSnapshot(state.localDraft.layout, "已恢复本机草稿，可继续编辑后保存");
+});
 btnToggleGalleryEl.addEventListener("click", toggleGallery);
 btnOpenWallpaperEl.addEventListener("click", openWallpaperPopover);
 btnOpenLayoutsEl.addEventListener("click", openLayoutsPopover);
@@ -2235,16 +2363,16 @@ inputCustomLayoutNameEl.addEventListener("keydown", (e) => {
 dockSizeSegEl.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-dock-size]");
   if (!btn) return;
-  state.dockConfig = saveDockConfig({ ...state.dockConfig, size: btn.dataset.dockSize });
+  if (!setDockConfig({ ...state.dockConfig, size: btn.dataset.dockSize })) return;
   renderDock();
   renderDockConfigPopover();
 });
 chkDockQuickActionsEl.addEventListener("change", () => {
-  state.dockConfig = saveDockConfig({ ...state.dockConfig, showQuickActions: chkDockQuickActionsEl.checked });
+  if (!setDockConfig({ ...state.dockConfig, showQuickActions: chkDockQuickActionsEl.checked })) return;
   renderDock();
 });
 btnResetDockConfigEl.addEventListener("click", () => {
-  state.dockConfig = resetDockConfig();
+  if (!resetActiveDockConfig()) return;
   renderDock();
   renderDockConfigPopover();
   showToast("已恢复默认程序坞");
@@ -2290,6 +2418,7 @@ onHostLifecycleEvent((event) => {
     updateLiveClocks();
     refreshStatus();
   }
+  if (event?.type === "desktop.changed") scheduleDesktopRefresh();
 });
 
 let dabingPet = null;

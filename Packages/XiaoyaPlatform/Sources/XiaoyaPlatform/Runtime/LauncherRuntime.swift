@@ -307,6 +307,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     private let store: any ProgressStoreProtocol
     private let documentStore: any AppDocumentStoreProtocol
     private let desktopStore: any DesktopStoreProtocol
+    private let platformDesktopSync: PlatformDesktopSync?
     private let backend: any LearningBackendProtocol
     private let syncCoordinator: OutboxSyncCoordinator
     private let wallpaperPicker: @Sendable () async throws -> PickedWallpaperAsset?
@@ -318,19 +319,22 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         syncCoordinator: OutboxSyncCoordinator? = nil,
         documentStore: any AppDocumentStoreProtocol = InMemoryAppDocumentStore(),
         desktopStore: any DesktopStoreProtocol = InMemoryDesktopStore(),
+        platformDesktopSync: PlatformDesktopSync? = nil,
         wallpaperPicker: @escaping @Sendable () async throws -> PickedWallpaperAsset? = { nil }
     ) {
         self.registry = registry
         self.store = store
         self.documentStore = documentStore
         self.desktopStore = desktopStore
+        self.platformDesktopSync = platformDesktopSync
         self.backend = backend
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
         self.wallpaperPicker = wallpaperPicker
     }
 
-    public func updateRegistry(_ newRegistry: AppRegistry) {
+    public func updateRegistry(_ newRegistry: AppRegistry) async {
         self.registry = newRegistry
+        await platformDesktopSync?.updateAppPolicy(newRegistry)
     }
 
     public func launcherStatusPayload() async -> JSONValue {
@@ -408,7 +412,13 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
 
     public func desktopPayload() async -> JSONValue {
         let enabledAppIds = registry.enabledApps.map(\.manifest.id)
-        let loaded = await desktopStore.loadDesktop(enabledAppIds: enabledAppIds)
+        let managed = await platformDesktopSync?.presentation()
+        let loaded: DesktopLoadResult
+        if let layout = managed?.configuration?.layout {
+            loaded = DesktopLoadResult(layout: layout)
+        } else {
+            loaded = await desktopStore.loadDesktop(enabledAppIds: enabledAppIds)
+        }
         var obj: [String: JSONValue] = [
             "layout": loaded.layout.jsonValue,
             "presets": .array(DesktopCatalog.presets.map(\.jsonValue)),
@@ -418,6 +428,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         if let diagnostic = loaded.recoveryDiagnostic {
             obj["recoveryDiagnostic"] = .string(diagnostic)
         }
+        obj.merge(managed?.fields ?? [:]) { current, _ in current }
         return .object(obj)
     }
 
@@ -425,8 +436,25 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         try await desktopStore.saveDesktop(layout)
     }
 
+    public func saveDesktop(layout: DesktopLayout, dock: DesktopDockConfig?, baseETag: String?) async throws -> JSONValue {
+        if let platformDesktopSync, await platformDesktopSync.presentation().managed {
+            guard let dock, let baseETag else {
+                if await !platformDesktopSync.presentation().canEdit { throw DesktopPreferenceError.editingDisabled }
+                throw DesktopPreferenceError.conflict
+            }
+            return try await platformDesktopSync.savePreferences(layout: layout, dock: dock, baseETag: baseETag)
+        }
+        let saved = try await saveDesktop(layout: layout)
+        return .object(["saved": .bool(true), "layout": saved.jsonValue])
+    }
+
+    public func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws {
+        try await platformDesktopSync?.setEditing(editing, baseETag: baseETag)
+    }
+
     public func pickWallpaper() async throws -> PickedWallpaperAsset? {
-        try await wallpaperPicker()
+        if await platformDesktopSync?.presentation().managed == true { throw DesktopPreferenceError.invalid }
+        return try await wallpaperPicker()
     }
 
     public func discardStagedWallpapers(assetIds: [String]?) async -> Int {
