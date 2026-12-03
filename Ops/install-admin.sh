@@ -4,11 +4,19 @@ set -eu
 # 管理员账户安装/升级 XiaoyaLauncher.app 到 /Applications，并保留上一版本备份以便秒级回滚。
 # 用法：sudo ./Ops/install-admin.sh [path/to/XiaoyaLauncher.app]
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SRC_APP="${1:-$ROOT/build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app}"
 DEST_APP="/Applications/XiaoyaLauncher.app"
 BACKUP_APP="/Applications/XiaoyaLauncher.previous.app"
 ADMIN_DIR="/Library/Application Support/XiaoyaLauncher"
+
+DEFAULT_POLICY_SRC=""
+if [ -f "$SCRIPT_DIR/DefaultPolicy.json" ]; then
+  DEFAULT_POLICY_SRC="$SCRIPT_DIR/DefaultPolicy.json"
+elif [ -f "$ROOT/App/Resources/DefaultPolicy.json" ]; then
+  DEFAULT_POLICY_SRC="$ROOT/App/Resources/DefaultPolicy.json"
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "错误：请在管理员账户使用 sudo 执行安装。" >&2
@@ -31,6 +39,7 @@ STAGE_ROOT="$(mktemp -d /Applications/.XiaoyaLauncher.staging.XXXXXX)"
 trap 'rm -rf "$STAGE_ROOT"' EXIT
 STAGE_APP="$STAGE_ROOT/XiaoyaLauncher.app"
 ditto "$SRC_APP" "$STAGE_APP"
+xattr -dr com.apple.quarantine "$STAGE_APP" 2>/dev/null || true
 chown -R root:admin "$STAGE_APP"
 chmod -R go-w "$STAGE_APP"
 /usr/bin/codesign --verify --deep --strict "$STAGE_APP"
@@ -39,8 +48,8 @@ chmod -R go-w "$STAGE_APP"
 mkdir -p "$ADMIN_DIR"
 chown root:admin "$ADMIN_DIR"
 chmod 755 "$ADMIN_DIR"
-if [ ! -f "$ADMIN_DIR/policy.json" ] && [ -f "$ROOT/App/Resources/DefaultPolicy.json" ]; then
-  cp "$ROOT/App/Resources/DefaultPolicy.json" "$ADMIN_DIR/policy.json"
+if [ ! -f "$ADMIN_DIR/policy.json" ] && [ -n "$DEFAULT_POLICY_SRC" ] && [ -f "$DEFAULT_POLICY_SRC" ]; then
+  cp "$DEFAULT_POLICY_SRC" "$ADMIN_DIR/policy.json"
   chown root:admin "$ADMIN_DIR/policy.json"
   chmod 644 "$ADMIN_DIR/policy.json"
 fi
