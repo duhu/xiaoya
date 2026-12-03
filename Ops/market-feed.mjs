@@ -11,14 +11,12 @@
  *   <out>/packages/<id>-<ver>.xiaoyaapp
  */
 
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -26,6 +24,7 @@ import http from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateAppDirectory } from "./validate-app.mjs";
+import { writeAppArchive } from "./package-app.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
@@ -109,12 +108,7 @@ export function buildLocalMarket({
 
     const pkgFileName = `${manifest.id}-${manifest.version}.xiaoyaapp`;
     const pkgPath = join(packagesDir, pkgFileName);
-    if (existsSync(pkgPath)) rmSync(pkgPath, { force: true });
-
-    // Package with ditto so macOS InstalledAppManager unzips cleanly
-    execFileSync("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", appDir, pkgPath], {
-      stdio: "pipe",
-    });
+    writeAppArchive(appDir, pkgPath);
 
     const { sha256, sizeBytes } = sha256File(pkgPath);
     const meta = APP_CATALOG_METADATA[manifest.id] || {};

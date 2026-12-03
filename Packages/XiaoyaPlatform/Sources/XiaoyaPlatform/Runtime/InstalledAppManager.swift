@@ -86,6 +86,7 @@ public struct InstalledAppPolicyFile: Sendable, Codable, Equatable {
 /// and uninstallation for parent-approved apps under `~/Library/Application Support/XiaoyaLauncher/`.
 public struct InstalledAppManager: Sendable {
     public let storageRoot: URL
+    public let hostVersion: String
 
     public static var defaultStorageRoot: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -93,8 +94,9 @@ public struct InstalledAppManager: Sendable {
         return base.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
     }
 
-    public init(storageRoot: URL = InstalledAppManager.defaultStorageRoot) {
+    public init(storageRoot: URL = InstalledAppManager.defaultStorageRoot, hostVersion: String = XiaoyaCoreInfo.launcherVersion) {
         self.storageRoot = storageRoot
+        self.hostVersion = hostVersion
     }
 
     public var installedAppsRoot: URL {
@@ -279,6 +281,9 @@ public struct InstalledAppManager: Sendable {
 
         guard manifest.schemaVersion == XiaoyaCoreInfo.contractVersion else {
             throw AppInstallError.invalidManifest("不支持的 schemaVersion：\(manifest.schemaVersion)")
+        }
+        if let issue = manifest.hostCompatibilityIssue(currentVersion: hostVersion) {
+            throw AppInstallError.invalidManifest(issue.message)
         }
         guard Self.isValidAppId(manifest.id) else {
             throw AppInstallError.invalidManifest("不合法的 appId：\(manifest.id)")
@@ -486,6 +491,9 @@ public struct InstalledAppManager: Sendable {
         }
 
         let rollbackManifest = decodeManifestVersion(in: rollbackDir)
+        if let issue = rollbackManifest?.hostCompatibilityIssue(currentVersion: hostVersion) {
+            throw AppInstallError.invalidManifest(issue.message)
+        }
         let currentManifest = fm.fileExists(atPath: targetDir.path) ? decodeManifestVersion(in: targetDir) : nil
         var rules = loadInstalledPolicyRules()
         let currentRule = rules[appId]

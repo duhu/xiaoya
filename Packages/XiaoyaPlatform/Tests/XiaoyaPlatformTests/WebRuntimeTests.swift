@@ -500,11 +500,12 @@ struct WebRuntimeTests {
         let admin = AdminPolicyStore(adminDirectory: adminDir)
         let manager = InstalledAppManager(storageRoot: storageRoot)
 
-        func writeApp(at dir: URL, version: String, caps: [Capability], html: String) throws {
+        func writeApp(at dir: URL, version: String, minimumHostVersion: String? = nil, caps: [Capability], html: String) throws {
             let manifest = LearningAppManifest(
                 id: "math-lab",
                 name: "口算实验室",
                 version: version,
+                minimumHostVersion: minimumHostVersion,
                 type: .web,
                 category: .training,
                 icon: "icon.svg",
@@ -548,6 +549,7 @@ struct WebRuntimeTests {
         try writeApp(
             at: srcV2,
             version: "1.1.0",
+            minimumHostVersion: "1.0.0",
             caps: [.appStorageRW, .appSummaryPublish],
             html: "<!DOCTYPE html><html><body><script type='module' src='./app.js'></script></body></html>"
         )
@@ -572,6 +574,10 @@ struct WebRuntimeTests {
         // 4. Rollback restores v1.0.0 cleanly
         try manager.rollback(appId: "math-lab")
         loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
+        #expect(loaded.registry.app(id: "math-lab")?.manifest.version == "1.0.0")
+        let olderManager = InstalledAppManager(storageRoot: storageRoot, hostVersion: "0.9")
+        #expect(throws: AppInstallError.self) { try olderManager.rollback(appId: "math-lab") }
+        loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: olderManager)
         #expect(loaded.registry.app(id: "math-lab")?.manifest.version == "1.0.0")
 
         // 5. Uninstall removes app and policy; document store deleteAppData wipes stored data cleanly

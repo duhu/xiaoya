@@ -45,6 +45,17 @@ open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app
 ./Ops/sync-web-assets.sh
 ```
 
+### 独立 App 接入
+
+在 `Web` 安装依赖后，生成开发包并运行本机接入验收。
+
+~~~sh
+npm --prefix Web run build:app-kit
+node Ops/check-external-app.mjs
+~~~
+
+开发包生成到 `build/XiaoyaAppKit-<SDK 版本>`，已有同名目录时会另建目录并打印路径。可把整个目录交给 App 开发者，内部包含 SDK、模板、打包工具和说明。验收命令从仓库外的临时目录构建两个 `.xiaoyaapp`，通过正式安装器装入隔离的测试目录，再用真实 WebKit 和 SQLite 验证 Bridge、权限与持久化。[独立开发包说明](Ops/app-dev-kit/README.md)
+
 ## 当前阶段
 
 - **M0（已完成）**：`XiaoyaCore` 领域核心 + `XiaoyaPlatform` 容器/Scheme/Bridge + AppKit 外壳 + 本地首页与 `demo-hello` 演示工具。

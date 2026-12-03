@@ -80,7 +80,7 @@ public enum BundledRegistryLoader {
         }
 
         let policyEngine = PolicyEngine(policy: effectivePolicy)
-        var registry = AppRegistry()
+        var registry = AppRegistry(hostVersion: installedAppManager?.hostVersion ?? XiaoyaCoreInfo.launcherVersion)
         var appRoots: [String: URL] = [:]
         var installedAppIds: Set<String> = []
         var bundledAppIds: Set<String> = []

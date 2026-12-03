@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "example-notepad",
+  "name": "小芽接入测试",
+  "version": "1.0.0",
+  "minimumHostVersion": "1.0.0",
+  "type": "web",
+  "category": "reference",
+  "icon": "icon.png",
+  "entry": { "kind": "bundled", "path": "index.html" },
+  "capabilities": ["app.storage.rw"],
+  "offline": "bundled"
+}

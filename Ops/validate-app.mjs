@@ -18,6 +18,7 @@ const ALLOWED_MANIFEST_KEYS = new Set([
   "id",
   "name",
   "version",
+  "minimumHostVersion",
   "type",
   "category",
   "icon",
@@ -88,6 +89,39 @@ const DEV_SOURCE_EXTENSIONS = new Set(["ts", "tsx", "jsx", "scss", "less", "map"
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const SEMVER_RE =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const HOST_VERSION_RE = /^(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*)){0,2}$/;
+
+function parseHostVersion(value, minimumComponents) {
+  if (typeof value !== "string" || value.trim() !== value || !HOST_VERSION_RE.test(value)) return null;
+  const components = value.split(".").map(BigInt);
+  if (components.length < minimumComponents || components.some((part) => part > 9223372036854775807n)) return null;
+  while (components.length < 3) components.push(0n);
+  return components;
+}
+
+export function hostCompatibilityIssue(minimum, current) {
+  if (minimum === undefined) return null;
+  const required = parseHostVersion(minimum, 3);
+  if (!required) {
+    return {
+      code: "INVALID_MINIMUM_HOST_VERSION",
+      file: "manifest.json",
+      message: "minimumHostVersion 必须为三段正式版本号，例如 1.0.0。",
+    };
+  }
+  if (current === undefined) return null;
+
+  const target = parseHostVersion(current, 1);
+  const difference = target?.findIndex((component, index) => component !== required[index]);
+  if (!target || (difference >= 0 && target[difference] < required[difference])) {
+    return {
+      code: "HOST_VERSION_UNSUPPORTED",
+      file: "manifest.json",
+      message: "应用需要小芽 " + minimum + " 或更新版本，当前宿主为 " + current + "。",
+    };
+  }
+  return null;
+}
 const ICON_PATH_RE = /^(?!\/)(?!.*\.\.)[A-Za-z0-9._/-]+\.(png|svg|webp)$/;
 const ENTRY_HTML_RE = /^(?!\/)(?!.*\.\.)[A-Za-z0-9._/-]+\.html?$/;
 const CONNECT_ORIGIN_RE = /^(https?|wss?):\/\/[^/@?#]+$/;
@@ -605,6 +639,8 @@ export function validateAppDirectory(inputDir, options = {}) {
   const rootReal = realpathSync(appDir);
   const manifest = validateManifest(appDir, rootReal, issues);
   if (manifest?.id) issues.appId = manifest.id;
+  const compatibilityIssue = hostCompatibilityIssue(manifest?.minimumHostVersion, options.hostVersion);
+  if (compatibilityIssue) issues.errors.push(compatibilityIssue);
 
   const files = [];
   walkFiles(appDir, rootReal, files, issues);
@@ -674,15 +710,18 @@ function runCli() {
   let jsonOutput = false;
   let scanAll = false;
   let scanBuilt = false;
+  let hostVersion;
   const targetDirs = [];
 
-  for (const arg of args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
     if (arg === "--json") jsonOutput = true;
     else if (arg === "--all") scanAll = true;
     else if (arg === "--built") scanBuilt = true;
+    else if (arg === "--host-version" && args[i + 1]) hostVersion = args[++i];
     else if (arg === "-h" || arg === "--help") {
       console.log(
-        "用法: node Ops/validate-app.mjs <appDir...> | --all | --built [--json]"
+        "用法: node validate-app.mjs <appDir...> | --all | --built [--json] [--host-version <version>]"
       );
       process.exit(0);
     } else {
@@ -716,6 +755,7 @@ function runCli() {
   const results = targetDirs.map((dir) =>
     validateAppDirectory(dir, {
       strictBuilt: scanBuilt,
+      hostVersion,
       policyPath: existsSync(defaultPolicyPath) ? defaultPolicyPath : null,
     })
   );
@@ -744,7 +784,8 @@ function runCli() {
   process.exit(allPassed ? 0 : 1);
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && existsSync(process.argv[1])
+  && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 if (isMain) {
   runCli();
 }

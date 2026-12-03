@@ -28,7 +28,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateAppDirectory } from "./validate-app.mjs";
+import { hostCompatibilityIssue, validateAppDirectory } from "./validate-app.mjs";
 
 export const APP_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
@@ -170,11 +170,23 @@ function main() {
   let mode = "install";
   let targetArg = null;
   let approveEscalation = false;
+  let hostVersion;
+
+  function targetHostVersion(manifest) {
+    if (manifest?.minimumHostVersion === undefined) return undefined;
+    if (hostVersion !== undefined) return hostVersion;
+    const infoPlist = fileURLToPath(new URL("../App/Resources/Info.plist", import.meta.url));
+    return execFileSync("/usr/libexec/PlistBuddy", [
+      "-c", "Print :CFBundleShortVersionString", infoPlist,
+    ], { encoding: "utf8" }).trim();
+  }
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--storage-root" && args[i + 1]) {
       storageRoot = resolve(args[++i]);
+    } else if (arg === "--host-version" && args[i + 1]) {
+      hostVersion = args[++i];
     } else if (arg === "--list") {
       mode = "list";
     } else if (arg === "--uninstall" && args[i + 1]) {
@@ -188,9 +200,9 @@ function main() {
     } else if (arg === "-h" || arg === "--help") {
       console.log(
         "用法:\n" +
-          "  node Ops/install-app.mjs <appDir | package.zip | package.xiaoyaapp>\n" +
+          "  node Ops/install-app.mjs <appDir | package.zip | package.xiaoyaapp> [--host-version <version>]\n" +
           "  node Ops/install-app.mjs --list\n" +
-          "  node Ops/install-app.mjs --rollback <appId> [--approve-escalation]\n" +
+          "  node Ops/install-app.mjs --rollback <appId> [--approve-escalation] [--host-version <version>]\n" +
           "  node Ops/install-app.mjs --uninstall <appId>"
       );
       process.exit(0);
@@ -271,6 +283,14 @@ function main() {
     }
 
     const rollbackManifest = readManifestSafe(paths.rollbackDir);
+    const compatibilityIssue = hostCompatibilityIssue(
+      rollbackManifest?.minimumHostVersion,
+      targetHostVersion(rollbackManifest)
+    );
+    if (compatibilityIssue) {
+      console.error("✖ " + compatibilityIssue.message);
+      process.exit(1);
+    }
     const currentManifest = existsSync(paths.targetDir) ? readManifestSafe(paths.targetDir) : null;
     const policy = readInstalledPolicy(paths.policyPath);
     const currentRule = policy.apps[targetArg] || null;
@@ -367,14 +387,19 @@ function main() {
   let staged;
   try {
     staged = stagePackage(targetArg, stagingRoot);
-    const validation = validateAppDirectory(staged.contentDir, { strictBuilt: true });
+    const candidateManifest = readManifestSafe(staged.contentDir);
+    const validation = validateAppDirectory(staged.contentDir, {
+      strictBuilt: true,
+      hostVersion: targetHostVersion(candidateManifest),
+    });
     if (!validation.ok) {
       console.error(`✖ 合规校验未通过（${validation.appId}）：`);
       for (const err of validation.errors) {
         const loc = err.line ? `${err.file}:${err.line}` : err.file;
         console.error(`  [ERROR][${err.code}] ${loc} — ${err.message}`);
       }
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     const manifest = JSON.parse(readFileSync(join(staged.contentDir, "manifest.json"), "utf8"));

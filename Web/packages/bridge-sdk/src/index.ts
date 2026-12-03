@@ -5,8 +5,10 @@ import type {
   BridgeReply,
   BridgeRequest,
   HostLifecycleEvent,
-} from "../../../../Contracts/bridge.v2";
-import { BRIDGE_PROTOCOL_VERSION } from "../../../../Contracts/bridge.v2";
+} from "../../../../Contracts/bridge.v2.js";
+import { BRIDGE_PROTOCOL_VERSION } from "../../../../Contracts/bridge.v2.js";
+
+export type { AppSummaryInput, BridgeMethod, BridgeMethodMap, BridgeReply, BridgeRequest, HostLifecycleEvent };
 
 declare global {
   interface Window {
@@ -61,7 +63,7 @@ export async function callBridge<M extends BridgeMethod>(
   return reply.result as BridgeMethodMap[M]["result"];
 }
 
-export function appReady(sdkVersion = "2.0.0") {
+export function appReady(sdkVersion = "1.0.0") {
   return callBridge("app.ready", { sdkVersion });
 }
 

@@ -6,6 +6,9 @@ public enum XiaoyaCoreInfo {
     public static let policySchemaVersion: Int = 1
     public static let desktopLayoutSchemaVersion: Int = 1
     public static let bridgeProtocolVersion: Int = 2
+    public static var launcherVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    }
     public static let launcherScheme: String = "xiaoya-launcher"
     public static let launcherHost: String = "home"
     public static let appScheme: String = "xiaoya-app"

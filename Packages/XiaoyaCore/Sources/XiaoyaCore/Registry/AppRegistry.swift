@@ -119,6 +119,7 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
     public let id: String
     public let name: String
     public let version: String
+    public let minimumHostVersion: String?
     public let type: AppType
     public let category: AppCategory
     public let icon: String
@@ -129,7 +130,8 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
     public let connectOrigins: [String]
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, id, name, version, type, category, icon, entry, capabilities, offline, desktopWidget, connectOrigins
+        case schemaVersion, id, name, version, minimumHostVersion, type, category, icon, entry, capabilities, offline
+        case desktopWidget, connectOrigins
     }
 
     public init(
@@ -137,6 +139,7 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         id: String,
         name: String,
         version: String,
+        minimumHostVersion: String? = nil,
         type: AppType,
         category: AppCategory,
         icon: String,
@@ -150,6 +153,7 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         self.id = id
         self.name = name
         self.version = version
+        self.minimumHostVersion = minimumHostVersion
         self.type = type
         self.category = category
         self.icon = icon
@@ -166,6 +170,9 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         self.id = try container.decode(String.self, forKey: .id)
         self.name = try container.decode(String.self, forKey: .name)
         self.version = try container.decode(String.self, forKey: .version)
+        self.minimumHostVersion = container.contains(.minimumHostVersion)
+            ? try container.decode(String.self, forKey: .minimumHostVersion)
+            : nil
         self.type = try container.decode(AppType.self, forKey: .type)
         self.category = try container.decode(AppCategory.self, forKey: .category)
         self.icon = try container.decode(String.self, forKey: .icon)
@@ -174,6 +181,24 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         self.offline = try container.decode(OfflineSupport.self, forKey: .offline)
         self.desktopWidget = try container.decodeIfPresent(DesktopWidgetSpec.self, forKey: .desktopWidget)
         self.connectOrigins = try container.decodeIfPresent([String].self, forKey: .connectOrigins) ?? []
+    }
+
+    public func hostCompatibilityIssue(currentVersion: String) -> RegistrationDiagnostic? {
+        guard let minimumHostVersion else { return nil }
+        guard let minimum = SemVer(parsing: minimumHostVersion), minimum.prerelease == nil else {
+            return .init(appId: id, code: "INVALID_MINIMUM_HOST_VERSION",
+                         message: "minimumHostVersion 必须为三段正式版本号，例如 1.0.0。")
+        }
+
+        // CFBundleShortVersionString may omit trailing zero components.
+        let parts = currentVersion.split(separator: ".", omittingEmptySubsequences: false)
+        let suffix = parts.count < 3 ? String(repeating: ".0", count: 3 - parts.count) : ""
+        guard let current = SemVer(parsing: currentVersion + suffix), current.prerelease == nil,
+              current >= minimum else {
+            return .init(appId: id, code: "HOST_VERSION_UNSUPPORTED",
+                         message: "应用需要小芽 \(minimum) 或更新版本，当前宿主为 \(currentVersion)。")
+        }
+        return nil
     }
 }
 
@@ -200,11 +225,14 @@ public struct RegistrationDiagnostic: Sendable, Equatable {
 public struct AppRegistry: Sendable {
     public private(set) var appsById: [String: RegisteredApp] = [:]
     public private(set) var diagnostics: [RegistrationDiagnostic] = []
+    private let hostVersion: String
 
     private static let allowedIconExtensions: Set<String> = ["png", "svg", "webp"]
     private static let allowedEntryExtensions: Set<String> = ["html", "htm"]
 
-    public init() {}
+    public init(hostVersion: String = XiaoyaCoreInfo.launcherVersion) {
+        self.hostVersion = hostVersion
+    }
 
     public var enabledApps: [RegisteredApp] {
         appsById.values.sorted { $0.manifest.id < $1.manifest.id }
@@ -231,6 +259,11 @@ public struct AppRegistry: Sendable {
                 code: "UNSUPPORTED_SCHEMA",
                 message: "Unsupported schemaVersion \(manifest.schemaVersion)"
             ))
+            return false
+        }
+
+        if let issue = manifest.hostCompatibilityIssue(currentVersion: hostVersion) {
+            diagnostics.append(issue)
             return false
         }
 
