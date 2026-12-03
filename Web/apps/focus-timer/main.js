@@ -3,6 +3,8 @@
     import { DabingYardRenderer, DABING_SCARF_STYLES } from './orchard/dabing_yard.js';
     import { FOCUS_COMPANION_WHISPERS } from './orchard/dabing_sprite.js';
     import { callBridge, onHostLifecycleEvent } from './bridge.js';
+    import { createFocusOutboxSync } from './focus-sync.js';
+    import { createHoldToTalkController } from './mic-controller.js';
 
     const XIAOYA_DEFAULT_SERVER_URL = 'http://127.0.0.1:8090';
     const XIAOYA_LS_SERVER_KEY = 'xiaomi_growth_server_url';
@@ -190,6 +192,20 @@
       el.classList.add('show');
       clearTimeout(window._stToast);
       window._stToast = setTimeout(() => el.classList.remove('show'), 2300);
+    }
+
+    async function apiWithMeta(path, opts = {}) {
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+      const tok = getAuthToken();
+      if (tok) headers['X-Auth-Token'] = tok;
+      const resp = await fetch(resolveApiUrl(path), Object.assign({}, opts, { headers, cache: 'no-store' }));
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (_) {
+        data = null;
+      }
+      return { status: resp.status, ok: resp.ok, data };
     }
 
     async function api(path, opts = {}) {
@@ -1826,86 +1842,58 @@
 
     const focusOutboxPrefix = 'xiaomi_growth_pending_focus_';
     const pendingFocus = new Map();
-    let flushingFocus = null;
 
-    function readPendingFocus() {
-      try {
-        for (const key of Object.keys(localStorage)) {
-          if (!key.startsWith(focusOutboxPrefix)) continue;
-          try {
-            const entry = JSON.parse(localStorage.getItem(key));
-            if (entry?.payload?.id && !pendingFocus.has(entry.payload.id)) {
-              pendingFocus.set(entry.payload.id, entry);
-            }
-          } catch (_) {
-            try { localStorage.removeItem(key); } catch (_) {}
+    const focusOutbox = createFocusOutboxSync({
+      pendingFocus,
+      storage: typeof localStorage !== 'undefined' ? localStorage : null,
+      outboxPrefix: focusOutboxPrefix,
+      requestApi: apiWithMeta,
+      homeworkPayload: homeworkFocusPayload,
+      persistOutbox: persistXiaoyaOutbox,
+      onSessionAccepted: (id, result) => {
+        if (result.starSettlement && lastCompletedSession && lastCompletedSession.payload.id === id) {
+          lastStarSettlement = result.starSettlement;
+        }
+        if (typeof result.starBalance === 'number') {
+          starsState.balance = result.starBalance;
+        }
+      },
+      onAuthRequired: () => {
+        const statusEl = document.getElementById('rev-save-status');
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = '需要重新配对后再同步，本地记录已安全保留';
+        }
+      },
+      onRejected: (diag) => {
+        toast(`一条记录因业务校验被拒（${diag.reason}），诊断已保留`);
+      },
+      onFlushFinished: () => {
+        const statusEl = document.getElementById('rev-save-status');
+        if (statusEl) {
+          statusEl.hidden = pendingFocus.size === 0;
+          if (pendingFocus.size) {
+            statusEl.textContent = '记录待同步，请保留浏览器数据';
           }
         }
-      } catch (_) {}
+        const lanPill = document.getElementById('dock-lan-pill');
+        const lanText = document.getElementById('dock-lan-text');
+        if (lanPill && lanText && !lanPill.classList.contains('offline')) {
+          lanText.textContent = pendingFocus.size ? '待同步' : '已连';
+        }
+      },
+    });
+
+    function readPendingFocus() {
+      return focusOutbox.readPendingFocus();
     }
 
     function enqueueFocus(entry) {
-      pendingFocus.set(entry.payload.id, entry);
-      try {
-        localStorage.setItem(focusOutboxPrefix + entry.payload.id, JSON.stringify(entry));
-      } catch (_) {}
-      persistXiaoyaOutbox();
+      return focusOutbox.enqueueFocus(entry);
     }
 
     function flushPendingFocus() {
-      if (flushingFocus) return flushingFocus;
-      readPendingFocus();
-      flushingFocus = (async () => {
-        for (const [id, entry] of pendingFocus) {
-          try {
-            const result = await api('/api/v1/sessions', {
-              method: 'POST', body: JSON.stringify(entry.payload),
-            });
-            if (!result.ok) {
-              if (result.error && result.error !== 'unauthorized') {
-                try { localStorage.removeItem(focusOutboxPrefix + id); } catch (_) {}
-                pendingFocus.delete(id);
-                continue;
-              }
-              break;
-            }
-            if (result.starSettlement && lastCompletedSession && lastCompletedSession.payload.id === id) {
-              lastStarSettlement = result.starSettlement;
-            }
-            if (typeof result.starBalance === 'number') {
-              starsState.balance = result.starBalance;
-            }
-            if (entry.homeworkId) {
-              const writeback = await api(`/api/v1/homework/items/${entry.homeworkId}`, {
-                method: 'POST', body: JSON.stringify(homeworkFocusPayload(entry.payload)),
-              });
-              if (!writeback.ok && writeback.error !== 'not_found') {
-                if (writeback.error === 'invalid_homework_update') {
-                  try { localStorage.removeItem(focusOutboxPrefix + id); } catch (_) {}
-                  pendingFocus.delete(id);
-                  continue;
-                }
-                break;
-              }
-            }
-            try { localStorage.removeItem(focusOutboxPrefix + id); } catch (_) {}
-            pendingFocus.delete(id);
-          } catch (_) {
-            break;
-          }
-        }
-      })().finally(() => {
-        flushingFocus = null;
-        persistXiaoyaOutbox();
-        document.getElementById('rev-save-status').hidden = pendingFocus.size === 0;
-        if (!document.getElementById('dock-lan-pill').classList.contains('offline')) {
-          document.getElementById('dock-lan-text').textContent = pendingFocus.size ? '待同步' : '已连';
-        }
-        if (pendingFocus.size) {
-          document.getElementById('rev-save-status').textContent = '记录待同步，请保留浏览器数据';
-        }
-      });
-      return flushingFocus;
+      return focusOutbox.flushPendingFocus();
     }
 
     async function finishFocusSession() {
@@ -3215,52 +3203,7 @@
     document.getElementById('btn-hz-replay').addEventListener('click', () => playHanziStrokes(0));
     document.getElementById('hz-mizige').addEventListener('click', () => playHanziStrokes(0));
 
-    let micCtx = null, micStream = null, micChunks = [], micNode = null;
     const micBtn = document.getElementById('btn-hz-mic');
-    async function startMic() {
-      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-        toast('当前 WebView 安全上下文暂未暴露麦克风接口，可直接输入汉字查询');
-        return;
-      }
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-        const src = micCtx.createMediaStreamSource(micStream);
-        micNode = micCtx.createScriptProcessor(4096, 1, 1);
-        micChunks = [];
-        micNode.onaudioprocess = (e) => micChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-        src.connect(micNode); micNode.connect(micCtx.destination);
-        micBtn.classList.add('recording');
-        micBtn.innerHTML = `${ico('mic', 'ico-sm')}<span>正在听…松开发送</span>`;
-      } catch (err) {
-        const name = err?.name || '';
-        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          toast('未检测到可用麦克风（可直接输入文字查字）');
-        } else if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          toast('麦克风权限未授予，请在系统设置 → 隐私与安全性 → 麦克风中允许小芽学习桌面');
-        } else {
-          toast(`未能打开麦克风（${name || '未知错误'}），可直接输入文字查字`);
-        }
-      }
-    }
-    async function stopMic() {
-      if (!micStream) return;
-      micBtn.classList.remove('recording');
-      micBtn.innerHTML = `${ico('mic', 'ico-sm')}<span>按住说话</span>`;
-      try {
-        micNode.disconnect();
-        micStream.getTracks().forEach((t) => t.stop());
-        const sr = micCtx.sampleRate || 16000;
-        await micCtx.close();
-        micStream = null;
-        const wavB64 = encodeWavBase64(micChunks, sr);
-        toast('正在识别语音…');
-        const res = await api('/api/v1/hanzi/ask', { method: 'POST', body: JSON.stringify({ audioBase64: wavB64 }) });
-        if (!res.ok) { toast(res.error || '语音识别未就绪'); return; }
-        if (res.transcript) document.getElementById('hz-input').value = res.transcript;
-        applyHanziResult(res);
-      } catch (_) { toast('语音查字失败，可直接输入汉字查询'); }
-    }
     function encodeWavBase64(chunks, sampleRate) {
       const total = chunks.reduce((s, c) => s + c.length, 0);
       const buf = new ArrayBuffer(44 + total * 2);
@@ -3277,9 +3220,56 @@
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
       return btoa(bin);
     }
-    micBtn.addEventListener('pointerdown', startMic);
-    micBtn.addEventListener('pointerup', stopMic);
-    micBtn.addEventListener('pointerleave', () => { if (micStream) stopMic(); });
+
+    const micController = createHoldToTalkController({
+      getUserMedia:
+        navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
+          ? (constraints) => navigator.mediaDevices.getUserMedia(constraints)
+          : null,
+      createAudioContext: (opts) => new (window.AudioContext || window.webkitAudioContext)(opts),
+      encodeWavBase64,
+      onUnsupported: () => {
+        toast('当前 WebView 安全上下文暂未暴露麦克风接口，可直接输入汉字查询');
+      },
+      onRecordingStateChange: (recording) => {
+        micBtn.classList.toggle('recording', recording);
+        micBtn.innerHTML = recording
+          ? `${ico('mic', 'ico-sm')}<span>正在听…松开发送</span>`
+          : `${ico('mic', 'ico-sm')}<span>按住说话</span>`;
+      },
+      onRecognizeAudio: async (wavB64) => {
+        toast('正在识别语音…');
+        const res = await api('/api/v1/hanzi/ask', { method: 'POST', body: JSON.stringify({ audioBase64: wavB64 }) });
+        if (!res.ok) { toast(res.error || '语音识别未就绪'); return; }
+        if (res.transcript) document.getElementById('hz-input').value = res.transcript;
+        applyHanziResult(res);
+      },
+      onError: (err) => {
+        const name = err?.name || '';
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          toast('未检测到可用麦克风（可直接输入文字查字）');
+        } else if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          toast('麦克风权限未授予，请在系统设置 → 隐私与安全性 → 麦克风中允许小芽学习桌面');
+        } else {
+          toast(`语音查字失败（${name || '未知错误'}），可直接输入汉字查询`);
+        }
+      },
+    });
+
+    micBtn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      micController.startPress();
+    });
+    micBtn.addEventListener('pointerup', () => micController.endPress({ cancel: false }));
+    micBtn.addEventListener('pointercancel', () => micController.cancel());
+    micBtn.addEventListener('pointerleave', () => {
+      if (micController.hasActivePress()) micController.endPress({ cancel: false });
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && micController.hasActivePress()) {
+        micController.cancel();
+      }
+    });
 
     // =========================================================================
     // SCREEN 5: ARCHIVE & OVERVIEW
@@ -3746,6 +3736,7 @@
 
     onHostLifecycleEvent((ev) => {
       if (ev?.type === 'lifecycle.willClose' || ev?.type === 'lifecycle.suspend') {
+        micController.cancel();
         persistXiaoyaDocument();
         publishXiaoyaSummary();
       } else if (ev?.type === 'lifecycle.resume' || ev?.type === 'lifecycle.displayModeChanged') {

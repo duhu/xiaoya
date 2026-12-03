@@ -59,13 +59,15 @@ public enum BundledRegistryLoader {
                     var mergedApps = effectivePolicy.apps
                     for (appId, installedRule) in installedRules {
                         guard validOverrideIds.contains(appId) else { continue }
-                        // Respect explicit admin disable if an admin policy file intentionally blocked this appId.
                         if resolved.source == .adminDirectory,
-                           let adminRule = effectivePolicy.apps[appId],
-                           !adminRule.enabled {
-                            continue
+                           let adminRule = effectivePolicy.apps[appId] {
+                            mergedApps[appId] = Self.mergeAdminAndInstalledRule(
+                                adminRule: adminRule,
+                                installedRule: installedRule
+                            )
+                        } else {
+                            mergedApps[appId] = installedRule
                         }
-                        mergedApps[appId] = installedRule
                     }
                     effectivePolicy = LauncherPolicy(
                         schemaVersion: effectivePolicy.schemaVersion,
@@ -152,6 +154,67 @@ public enum BundledRegistryLoader {
             policySource: resolved.source,
             policyDiagnostic: resolved.diagnosticMessage
         )
+    }
+
+    /// Field-level merge ensuring administrator policy ceilings (enabled, allowDesktopWidget,
+    /// stricter minVersion, capabilities intersection, normalized connectOrigins intersection)
+    /// can never be widened by a user-level installed-apps-policy rule.
+    public static func mergeAdminAndInstalledRule(
+        adminRule: AppPolicyRule,
+        installedRule: AppPolicyRule
+    ) -> AppPolicyRule {
+        let enabled = adminRule.enabled && installedRule.enabled
+        let allowWidget = adminRule.allowDesktopWidget && installedRule.allowDesktopWidget
+
+        let mergedMinVersion: String? = {
+            switch (adminRule.minVersion, installedRule.minVersion) {
+            case let (a?, b?):
+                if let sa = SemVer(parsing: a), let sb = SemVer(parsing: b) {
+                    return sa >= sb ? a : b
+                }
+                return a
+            case let (a?, nil):
+                return a
+            case let (nil, b?):
+                return b
+            case (nil, nil):
+                return nil
+            }
+        }()
+
+        let mergedCaps = adminRule.allowedCapabilities.intersection(installedRule.allowedCapabilities)
+
+        let adminNormalized = Set(adminRule.allowedConnectOrigins.compactMap(normalizeConnectOrigin))
+        var seenOrigins: Set<String> = []
+        var mergedOrigins: [String] = []
+        for origin in installedRule.allowedConnectOrigins {
+            guard let norm = normalizeConnectOrigin(origin),
+                  adminNormalized.contains(norm),
+                  seenOrigins.insert(norm).inserted else { continue }
+            mergedOrigins.append(norm)
+        }
+
+        return AppPolicyRule(
+            enabled: enabled,
+            minVersion: mergedMinVersion,
+            allowedCapabilities: mergedCaps,
+            allowDesktopWidget: allowWidget,
+            allowedConnectOrigins: mergedOrigins
+        )
+    }
+
+    private static func normalizeConnectOrigin(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https", "ws", "wss"].contains(scheme),
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        if let port = url.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
     }
 
     private static func decodeManifestIfValid(in dir: URL) -> LearningAppManifest? {

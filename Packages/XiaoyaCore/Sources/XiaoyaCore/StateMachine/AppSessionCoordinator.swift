@@ -154,6 +154,7 @@ public enum CoordinatorEvent: Sendable, Equatable {
     case parentUnlockRequested
     case parentAuthSucceeded(grant: ParentAuthGrant)
     case parentAuthCancelledOrFailed
+    case parentGrantExpired(grantId: UUID)
     case parentResumeLearningRequested
     case parentExitToDesktopRequested(operationId: UUID)
     case maintenanceConfirmed(operationId: UUID)
@@ -258,6 +259,26 @@ public actor AppSessionCoordinator {
         default:
             return false
         }
+    }
+
+    public func validateParentGrant(grantId: UUID) -> Bool {
+        guard case let .parentConsole(activeGrant, _) = state else { return false }
+        return activeGrant.grantId == grantId && activeGrant.isValid(at: clock.now())
+    }
+
+    /// Authorizes a parent management mutation against the active grant ID, current state, and clock.
+    /// If the matching active grant has expired, automatically revokes the console and returns dismiss effects.
+    public func authorizeParentAction(grantId: UUID) -> (allowed: Bool, effects: [CoordinatorEffect]) {
+        guard case let .parentConsole(activeGrant, returnTo) = state else {
+            return (false, [])
+        }
+        guard activeGrant.grantId == grantId else {
+            return (false, [])
+        }
+        guard activeGrant.isValid(at: clock.now()) else {
+            return (false, restore(returnTo: returnTo, dismissParent: true))
+        }
+        return (true, [])
     }
 
     public func validateActiveAppSession(epoch: UInt64) -> ActiveAppSession? {
@@ -722,6 +743,14 @@ public actor AppSessionCoordinator {
             guard case let .parentAuthenticating(returnTo) = state else { return [] }
             return restore(returnTo: returnTo, dismissParent: true)
 
+        case let .parentGrantExpired(grantId):
+            guard case let .parentConsole(activeGrant, returnTo) = state,
+                  activeGrant.grantId == grantId,
+                  !activeGrant.isValid(at: clock.now()) else {
+                return []
+            }
+            return restore(returnTo: returnTo, dismissParent: true)
+
         case .parentResumeLearningRequested:
             guard case let .parentConsole(_, returnTo) = state else { return [] }
             return restore(returnTo: returnTo, dismissParent: true)
@@ -755,6 +784,9 @@ public actor AppSessionCoordinator {
         case let .maintenanceFailedOrUnknown(operationId, message):
             guard case let .enteringMaintenance(pendingId, grant, returnTo) = state, pendingId == operationId else {
                 return []
+            }
+            guard grant.isValid(at: clock.now()) else {
+                return restore(returnTo: returnTo, dismissParent: true)
             }
             state = .parentConsole(grant: grant, returnTo: returnTo)
             return [.reportDiagnostic(code: "MAINTENANCE_UNCONFIRMED", message: message)]

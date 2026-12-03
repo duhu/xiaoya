@@ -21,25 +21,54 @@ public struct StagedAppInspection: Sendable {
 
 public enum AppInstallError: Error, LocalizedError, Sendable {
     case invalidPackagePath(String)
+    case invalidAppId(String)
     case archiveExtractionFailed(String)
     case missingManifest
     case invalidManifest(String)
     case unsupportedEntryKind(String)
     case complianceViolation([String])
     case rollbackUnavailable(String)
+    case rollbackRequiresApproval(appId: String, addedCapabilities: Set<Capability>, addedConnectOrigins: [String])
     case fileOperationFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case let .invalidPackagePath(msg): return msg
+        case let .invalidAppId(appId): return "不合法的 appId：\(appId)"
         case let .archiveExtractionFailed(msg): return "解压应用包失败：\(msg)"
         case .missingManifest: return "应用包中缺少 manifest.json。"
         case let .invalidManifest(msg): return "manifest.json 校验失败：\(msg)"
         case let .unsupportedEntryKind(msg): return msg
         case let .complianceViolation(items): return "应用未通过小芽安全合规检查：\n• " + items.joined(separator: "\n• ")
         case let .rollbackUnavailable(appId): return "未找到应用 \(appId) 的可回滚版本。"
+        case let .rollbackRequiresApproval(appId, caps, origins):
+            let capDesc = caps.map(\.rawValue).sorted().joined(separator: "、")
+            let originDesc = origins.joined(separator: "、")
+            var parts: [String] = []
+            if !capDesc.isEmpty { parts.append("能力：\(capDesc)") }
+            if !originDesc.isEmpty { parts.append("外联：\(originDesc)") }
+            return "旧版备份 \(appId) 缺少授权快照，恢复运行需要家长重新审批新增权限（\(parts.joined(separator: "；"))）。"
         case let .fileOperationFailed(msg): return "文件操作失败：\(msg)"
         }
+    }
+}
+
+public struct RollbackAuthSnapshot: Sendable, Codable, Equatable {
+    public let schemaVersion: Int
+    public let appId: String
+    public let version: String?
+    public let rule: AppPolicyRule
+
+    public init(
+        schemaVersion: Int = XiaoyaCoreInfo.policySchemaVersion,
+        appId: String,
+        version: String? = nil,
+        rule: AppPolicyRule
+    ) {
+        self.schemaVersion = schemaVersion
+        self.appId = appId
+        self.version = version
+        self.rule = rule
     }
 }
 
@@ -85,15 +114,68 @@ public struct InstalledAppManager: Sendable {
     }
 
     public func isInstalled(appId: String) -> Bool {
-        let dir = installedAppsRoot.appendingPathComponent(appId, isDirectory: true)
+        guard let dir = try? validatedDirectChild(appId: appId, under: installedAppsRoot) else { return false }
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir) && isDir.boolValue
     }
 
     public func hasRollback(appId: String) -> Bool {
-        let dir = rollbackRoot.appendingPathComponent(appId, isDirectory: true)
+        guard let dir = try? validatedDirectChild(appId: appId, under: rollbackRoot) else { return false }
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    public func rollbackAuthSnapshotURL(for appId: String) throws -> URL {
+        guard Self.isValidAppId(appId) else {
+            throw AppInstallError.invalidAppId(appId)
+        }
+        let parent = rollbackRoot.standardizedFileURL
+        let file = parent.appendingPathComponent("\(appId).auth.json", isDirectory: false).standardizedFileURL
+        guard file.deletingLastPathComponent().path == parent.path else {
+            throw AppInstallError.invalidAppId(appId)
+        }
+        return file
+    }
+
+    private func validatedDirectChild(appId: String, under parent: URL) throws -> URL {
+        guard Self.isValidAppId(appId) else {
+            throw AppInstallError.invalidAppId(appId)
+        }
+        let parentStd = parent.standardizedFileURL
+        let child = parentStd.appendingPathComponent(appId, isDirectory: true).standardizedFileURL
+        guard child.deletingLastPathComponent().path == parentStd.path,
+              child.lastPathComponent == appId else {
+            throw AppInstallError.invalidAppId(appId)
+        }
+        return child
+    }
+
+    private func loadRollbackAuthSnapshot(appId: String) -> RollbackAuthSnapshot? {
+        guard let url = try? rollbackAuthSnapshotURL(for: appId),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(RollbackAuthSnapshot.self, from: data),
+              decoded.schemaVersion == XiaoyaCoreInfo.policySchemaVersion,
+              decoded.appId == appId else {
+            return nil
+        }
+        return decoded
+    }
+
+    private func saveRollbackAuthSnapshot(_ snapshot: RollbackAuthSnapshot) throws {
+        let url = try rollbackAuthSnapshotURL(for: snapshot.appId)
+        try FileManager.default.createDirectory(at: rollbackRoot, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(snapshot)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func decodeManifestVersion(in appDir: URL) -> LearningAppManifest? {
+        guard let safe = try? PathSanitizer.resolveStrict(relativePath: "manifest.json", within: appDir),
+              let data = try? Data(contentsOf: safe) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(LearningAppManifest.self, from: data)
     }
 
     public func loadInstalledPolicyRules() -> [String: AppPolicyRule] {
@@ -116,12 +198,14 @@ public struct InstalledAppManager: Sendable {
     }
 
     public func setPolicyOverride(appId: String, rule: AppPolicyRule) throws {
+        guard Self.isValidAppId(appId) else { throw AppInstallError.invalidAppId(appId) }
         var rules = loadInstalledPolicyRules()
         rules[appId] = rule
         try saveInstalledPolicyRules(rules)
     }
 
     public func removePolicyOverride(appId: String) throws {
+        guard Self.isValidAppId(appId) else { throw AppInstallError.invalidAppId(appId) }
         var rules = loadInstalledPolicyRules()
         if rules.removeValue(forKey: appId) != nil {
             try saveInstalledPolicyRules(rules)
@@ -208,36 +292,30 @@ public struct InstalledAppManager: Sendable {
 
         var violations: [String] = []
 
-        do {
-            _ = try PathSanitizer.resolveStrict(
-                relativePath: manifest.icon,
-                within: contentRoot,
-                allowedExtensions: ["svg", "png", "webp"]
-            )
-        } catch {
-            violations.append("图标路径无效或缺失：\(manifest.icon)")
-        }
+        validateRequiredRegularFile(
+            relativePath: manifest.icon,
+            within: contentRoot,
+            allowedExtensions: ["svg", "png", "webp"],
+            label: "图标文件",
+            violations: &violations
+        )
 
-        do {
-            _ = try PathSanitizer.resolveStrict(
-                relativePath: entryPath,
-                within: contentRoot,
-                allowedExtensions: ["html", "htm"]
-            )
-        } catch {
-            violations.append("入口页面无效或缺失：\(entryPath)")
-        }
+        validateRequiredRegularFile(
+            relativePath: entryPath,
+            within: contentRoot,
+            allowedExtensions: ["html", "htm"],
+            label: "入口页面",
+            violations: &violations
+        )
 
         if let widgetEntry = manifest.desktopWidget?.entryPath {
-            do {
-                _ = try PathSanitizer.resolveStrict(
-                    relativePath: widgetEntry,
-                    within: contentRoot,
-                    allowedExtensions: ["html", "htm"]
-                )
-            } catch {
-                violations.append("桌面组件入口页面无效或缺失：\(widgetEntry)")
-            }
+            validateRequiredRegularFile(
+                relativePath: widgetEntry,
+                within: contentRoot,
+                allowedExtensions: ["html", "htm"],
+                label: "桌面组件入口页面",
+                violations: &violations
+            )
         }
 
         let allowedExts = Set(SchemeAssetServer.mimeTypes.keys)
@@ -298,8 +376,8 @@ public struct InstalledAppManager: Sendable {
         )
     }
 
-    /// Atomically commits a verified staged package into `InstalledApps/<appId>` (archiving prior installed copy for rollback)
-    /// and updates `installed-apps-policy.json`.
+    /// Atomically commits a verified staged package into `InstalledApps/<appId>` (archiving prior installed copy
+    /// and its granted authorization snapshot for rollback) and updates `installed-apps-policy.json`.
     public func commitInstall(
         _ inspection: StagedAppInspection,
         allowDesktopWidget: Bool? = nil,
@@ -308,76 +386,222 @@ public struct InstalledAppManager: Sendable {
     ) throws {
         let fm = FileManager.default
         let appId = inspection.manifest.id
+        let targetDir = try validatedDirectChild(appId: appId, under: installedAppsRoot)
+        let rollbackDir = try validatedDirectChild(appId: appId, under: rollbackRoot)
+        let rollbackAuthURL = try rollbackAuthSnapshotURL(for: appId)
+
         try fm.createDirectory(at: installedAppsRoot, withIntermediateDirectories: true)
         try fm.createDirectory(at: rollbackRoot, withIntermediateDirectories: true)
 
-        let targetDir = installedAppsRoot.appendingPathComponent(appId, isDirectory: true)
-        let rollbackDir = rollbackRoot.appendingPathComponent(appId, isDirectory: true)
+        var rules = loadInstalledPolicyRules()
+        let previousRule = rules[appId]
+        let previousManifest = fm.fileExists(atPath: targetDir.path) ? decodeManifestVersion(in: targetDir) : nil
+        let priorRollbackAuthData = try? Data(contentsOf: rollbackAuthURL)
+        var priorRollbackBackupDir: URL?
+        let hadExistingInstall = fm.fileExists(atPath: targetDir.path)
 
-        if fm.fileExists(atPath: targetDir.path) {
+        if hadExistingInstall {
             if fm.fileExists(atPath: rollbackDir.path) {
-                try fm.removeItem(at: rollbackDir)
+                try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+                let backup = stagingRoot.appendingPathComponent("old-rb-\(appId)-\(UUID().uuidString)", isDirectory: true)
+                try fm.moveItem(at: rollbackDir, to: backup)
+                priorRollbackBackupDir = backup
             }
             try fm.moveItem(at: targetDir, to: rollbackDir)
         }
 
-        do {
-            try fm.moveItem(at: inspection.stagedDirectory, to: targetDir)
-        } catch {
-            // Restore rollback immediately if atomic move fails
-            if !fm.fileExists(atPath: targetDir.path), fm.fileExists(atPath: rollbackDir.path) {
-                try? fm.moveItem(at: rollbackDir, to: targetDir)
+        let restoreOnFailure: () -> Void = {
+            if hadExistingInstall {
+                if fm.fileExists(atPath: targetDir.path) {
+                    try? fm.moveItem(at: targetDir, to: inspection.stagedDirectory)
+                }
+                if fm.fileExists(atPath: rollbackDir.path) {
+                    try? fm.moveItem(at: rollbackDir, to: targetDir)
+                }
+                if let backup = priorRollbackBackupDir, fm.fileExists(atPath: backup.path) {
+                    try? fm.moveItem(at: backup, to: rollbackDir)
+                }
+                if let priorAuth = priorRollbackAuthData {
+                    try? priorAuth.write(to: rollbackAuthURL, options: .atomic)
+                } else {
+                    try? fm.removeItem(at: rollbackAuthURL)
+                }
+            } else if fm.fileExists(atPath: targetDir.path) {
+                try? fm.moveItem(at: targetDir, to: inspection.stagedDirectory)
             }
-            throw AppInstallError.fileOperationFailed(error.localizedDescription)
         }
 
-        var rules = loadInstalledPolicyRules()
-        let finalWidget = allowDesktopWidget ?? (inspection.manifest.desktopWidget?.enabled == true)
-        let finalCaps = approvedCapabilities ?? Set(inspection.manifest.capabilities)
-        let finalOrigins = approvedConnectOrigins ?? inspection.manifest.connectOrigins
-        rules[appId] = AppPolicyRule(
-            enabled: true,
-            minVersion: nil,
-            allowedCapabilities: finalCaps,
-            allowDesktopWidget: finalWidget,
-            allowedConnectOrigins: finalOrigins
-        )
-        try saveInstalledPolicyRules(rules)
+        do {
+            try fm.moveItem(at: inspection.stagedDirectory, to: targetDir)
+
+            if hadExistingInstall {
+                let savedRule = previousRule ?? AppPolicyRule(
+                    enabled: true,
+                    minVersion: nil,
+                    allowedCapabilities: previousManifest?.capabilities ?? [],
+                    allowDesktopWidget: previousManifest?.desktopWidget?.enabled == true,
+                    allowedConnectOrigins: previousManifest?.connectOrigins ?? []
+                )
+                try saveRollbackAuthSnapshot(RollbackAuthSnapshot(
+                    appId: appId,
+                    version: previousManifest?.version,
+                    rule: savedRule
+                ))
+            }
+
+            let finalWidget = allowDesktopWidget ?? (inspection.manifest.desktopWidget?.enabled == true)
+            let finalCaps = approvedCapabilities ?? Set(inspection.manifest.capabilities)
+            let finalOrigins = approvedConnectOrigins ?? inspection.manifest.connectOrigins
+            rules[appId] = AppPolicyRule(
+                enabled: true,
+                minVersion: nil,
+                allowedCapabilities: finalCaps,
+                allowDesktopWidget: finalWidget,
+                allowedConnectOrigins: finalOrigins
+            )
+            try saveInstalledPolicyRules(rules)
+
+            if let backup = priorRollbackBackupDir {
+                try? fm.removeItem(at: backup)
+            }
+        } catch {
+            restoreOnFailure()
+            throw AppInstallError.fileOperationFailed(error.localizedDescription)
+        }
     }
 
-    /// Swaps `.rollback/<appId>` back into `InstalledApps/<appId>`.
-    public func rollback(appId: String) throws {
+    /// Swaps `.rollback/<appId>` back into `InstalledApps/<appId>` and atomically restores its saved
+    /// authorization snapshot (respecting any later parent disable/widget revocation).
+    /// When a legacy rollback backup lacks an auth snapshot and requires additional capabilities/origins
+    /// beyond the current rule, throws `.rollbackRequiresApproval` unless `approveLegacyEscalation` is true.
+    public func rollback(appId: String, approveLegacyEscalation: Bool = false) throws {
         let fm = FileManager.default
-        let targetDir = installedAppsRoot.appendingPathComponent(appId, isDirectory: true)
-        let rollbackDir = rollbackRoot.appendingPathComponent(appId, isDirectory: true)
-        guard fm.fileExists(atPath: rollbackDir.path) else {
+        let targetDir = try validatedDirectChild(appId: appId, under: installedAppsRoot)
+        let rollbackDir = try validatedDirectChild(appId: appId, under: rollbackRoot)
+        let rollbackAuthURL = try rollbackAuthSnapshotURL(for: appId)
+
+        var rbIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: rollbackDir.path, isDirectory: &rbIsDir), rbIsDir.boolValue else {
             throw AppInstallError.rollbackUnavailable(appId)
         }
 
+        let rollbackManifest = decodeManifestVersion(in: rollbackDir)
+        let currentManifest = fm.fileExists(atPath: targetDir.path) ? decodeManifestVersion(in: targetDir) : nil
+        var rules = loadInstalledPolicyRules()
+        let currentRule = rules[appId]
+        let savedSnapshot = loadRollbackAuthSnapshot(appId: appId)
+
+        let restoredRule: AppPolicyRule
+        if let saved = savedSnapshot {
+            let manifestCaps = rollbackManifest?.capabilities ?? saved.rule.allowedCapabilities
+            let manifestOrigins = Set(rollbackManifest?.connectOrigins ?? saved.rule.allowedConnectOrigins)
+            let restoredCaps = saved.rule.allowedCapabilities.intersection(manifestCaps)
+            let restoredOrigins = saved.rule.allowedConnectOrigins.filter { manifestOrigins.contains($0) }
+            // Preserve later parent disablement / widget revocation decisions
+            let effectiveEnabled = (currentRule?.enabled ?? true) && saved.rule.enabled
+            let effectiveWidget = (currentRule?.allowDesktopWidget ?? true) && saved.rule.allowDesktopWidget
+            restoredRule = AppPolicyRule(
+                enabled: effectiveEnabled,
+                minVersion: currentRule?.minVersion ?? saved.rule.minVersion,
+                allowedCapabilities: restoredCaps,
+                allowDesktopWidget: effectiveWidget,
+                allowedConnectOrigins: restoredOrigins
+            )
+        } else {
+            let rbCaps = rollbackManifest?.capabilities ?? []
+            let rbOrigins = rollbackManifest?.connectOrigins ?? []
+            let curCaps = currentRule?.allowedCapabilities ?? []
+            let curOrigins = Set(currentRule?.allowedConnectOrigins ?? [])
+            let addedCaps = rbCaps.subtracting(curCaps)
+            let addedOrigins = rbOrigins.filter { !curOrigins.contains($0) }
+            if (!addedCaps.isEmpty || !addedOrigins.isEmpty) && !approveLegacyEscalation {
+                throw AppInstallError.rollbackRequiresApproval(
+                    appId: appId,
+                    addedCapabilities: addedCaps,
+                    addedConnectOrigins: addedOrigins
+                )
+            }
+            restoredRule = AppPolicyRule(
+                enabled: currentRule?.enabled ?? true,
+                minVersion: currentRule?.minVersion,
+                allowedCapabilities: rbCaps,
+                allowDesktopWidget: (currentRule?.allowDesktopWidget ?? true) && (rollbackManifest?.desktopWidget?.enabled == true),
+                allowedConnectOrigins: rbOrigins
+            )
+        }
+
+        let priorAuthData = try? Data(contentsOf: rollbackAuthURL)
+        let hadCurrentTarget = fm.fileExists(atPath: targetDir.path)
         let tempSwap = stagingRoot.appendingPathComponent("swap-\(appId)-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: targetDir.path) {
+
+        if hadCurrentTarget {
             try fm.moveItem(at: targetDir, to: tempSwap)
         }
-        do {
-            try fm.moveItem(at: rollbackDir, to: targetDir)
-            if fm.fileExists(atPath: tempSwap.path) {
-                try fm.moveItem(at: tempSwap, to: rollbackDir)
+
+        let revertSwap: () -> Void = {
+            if fm.fileExists(atPath: targetDir.path) && !fm.fileExists(atPath: rollbackDir.path) {
+                try? fm.moveItem(at: targetDir, to: rollbackDir)
+            } else if fm.fileExists(atPath: targetDir.path) && fm.fileExists(atPath: rollbackDir.path) {
+                // Both already swapped; swap them back
+                let tmpBack = self.stagingRoot.appendingPathComponent("revert-\(appId)-\(UUID().uuidString)", isDirectory: true)
+                try? fm.moveItem(at: rollbackDir, to: tmpBack)
+                try? fm.moveItem(at: targetDir, to: rollbackDir)
+                try? fm.moveItem(at: tmpBack, to: targetDir)
             }
-        } catch {
-            if !fm.fileExists(atPath: targetDir.path), fm.fileExists(atPath: tempSwap.path) {
+            if hadCurrentTarget && !fm.fileExists(atPath: targetDir.path) && fm.fileExists(atPath: tempSwap.path) {
                 try? fm.moveItem(at: tempSwap, to: targetDir)
             }
+            if let priorAuthData {
+                try? priorAuthData.write(to: rollbackAuthURL, options: .atomic)
+            } else {
+                try? fm.removeItem(at: rollbackAuthURL)
+            }
+        }
+
+        do {
+            try fm.moveItem(at: rollbackDir, to: targetDir)
+            if hadCurrentTarget && fm.fileExists(atPath: tempSwap.path) {
+                try fm.moveItem(at: tempSwap, to: rollbackDir)
+            }
+
+            if let currentRule {
+                try saveRollbackAuthSnapshot(RollbackAuthSnapshot(
+                    appId: appId,
+                    version: currentManifest?.version,
+                    rule: currentRule
+                ))
+            } else if let currentManifest {
+                try saveRollbackAuthSnapshot(RollbackAuthSnapshot(
+                    appId: appId,
+                    version: currentManifest.version,
+                    rule: AppPolicyRule(
+                        enabled: true,
+                        minVersion: nil,
+                        allowedCapabilities: currentManifest.capabilities,
+                        allowDesktopWidget: currentManifest.desktopWidget?.enabled == true,
+                        allowedConnectOrigins: currentManifest.connectOrigins
+                    )
+                ))
+            } else {
+                try? fm.removeItem(at: rollbackAuthURL)
+            }
+
+            rules[appId] = restoredRule
+            try saveInstalledPolicyRules(rules)
+        } catch {
+            revertSwap()
             throw AppInstallError.fileOperationFailed(error.localizedDescription)
         }
     }
 
-    /// Removes the installed package, rollback snapshot, and installed policy entry for `appId`.
+    /// Removes the installed package, rollback snapshot, rollback auth snapshot, and installed policy entry for `appId`.
     @discardableResult
     public func uninstall(appId: String) throws -> Bool {
         let fm = FileManager.default
-        let targetDir = installedAppsRoot.appendingPathComponent(appId, isDirectory: true)
-        let rollbackDir = rollbackRoot.appendingPathComponent(appId, isDirectory: true)
+        let targetDir = try validatedDirectChild(appId: appId, under: installedAppsRoot)
+        let rollbackDir = try validatedDirectChild(appId: appId, under: rollbackRoot)
+        let rollbackAuthURL = try rollbackAuthSnapshotURL(for: appId)
         var removedAny = false
 
         if fm.fileExists(atPath: targetDir.path) {
@@ -388,6 +612,10 @@ public struct InstalledAppManager: Sendable {
             try fm.removeItem(at: rollbackDir)
             removedAny = true
         }
+        if fm.fileExists(atPath: rollbackAuthURL.path) {
+            try fm.removeItem(at: rollbackAuthURL)
+            removedAny = true
+        }
 
         var rules = loadInstalledPolicyRules()
         if rules.removeValue(forKey: appId) != nil {
@@ -395,6 +623,32 @@ public struct InstalledAppManager: Sendable {
             removedAny = true
         }
         return removedAny
+    }
+
+    private func validateRequiredRegularFile(
+        relativePath: String,
+        within root: URL,
+        allowedExtensions: Set<String>,
+        label: String,
+        violations: inout [String]
+    ) {
+        let fm = FileManager.default
+        do {
+            let resolved = try PathSanitizer.resolveStrict(
+                relativePath: relativePath,
+                within: root,
+                allowedExtensions: allowedExtensions
+            )
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir),
+                  !isDir.boolValue,
+                  fm.isReadableFile(atPath: resolved.path) else {
+                violations.append("\(label)不存在或不是可读普通文件：\(relativePath)")
+                return
+            }
+        } catch {
+            violations.append("\(label)路径无效或缺失：\(relativePath)")
+        }
     }
 
     private func copyDirectorySafely(from source: URL, to destination: URL) throws {

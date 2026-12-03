@@ -254,4 +254,55 @@ struct AppSessionCoordinatorTests {
         let confirmEffects = await coordinator.handle(.maintenanceConfirmed(operationId: opId2))
         #expect(confirmEffects == [.dismissParentUI, .restoreSystemUIAndTerminate])
     }
+
+    @Test("Parent grant expiration, return-to-learning, and stale grant IDs block mutations")
+    func parentGrantExpiryAndStaleGrantAuthorization() async {
+        let clock = MutableTestClock()
+        let coordinator = AppSessionCoordinator(clock: clock)
+
+        _ = await coordinator.handle(.appDidFinishLaunching)
+        let homeEpoch = await coordinator.currentHomeEpoch() ?? 1
+        _ = await coordinator.handle(.homeReady(epoch: homeEpoch))
+
+        // Unlock with grant1 valid for 300s
+        _ = await coordinator.handle(.parentUnlockRequested)
+        let grant1 = ParentAuthGrant(
+            issuedAt: clock.now(),
+            expiresAt: clock.now().addingTimeInterval(300),
+            guiSessionId: 101
+        )
+        _ = await coordinator.handle(.parentAuthSucceeded(grant: grant1))
+
+        // 1. Before expiry: authorized
+        let before = await coordinator.authorizeParentAction(grantId: grant1.grantId)
+        #expect(before.allowed == true)
+        #expect(before.effects.isEmpty)
+
+        // 2. After expiry: rejected AND automatically revokes console back to home
+        clock.advance(by: 301)
+        let after = await coordinator.authorizeParentAction(grantId: grant1.grantId)
+        #expect(after.allowed == false)
+        #expect(after.effects == [.dismissParentUI, .refreshHomeStatus(epoch: homeEpoch)])
+        #expect(await coordinator.state == .home(homeEpoch: homeEpoch))
+
+        // 3. Re-unlock with grant2; a late callback carrying grant1 MUST be rejected WITHOUT dismissing grant2
+        _ = await coordinator.handle(.parentUnlockRequested)
+        let grant2 = ParentAuthGrant(
+            issuedAt: clock.now(),
+            expiresAt: clock.now().addingTimeInterval(300),
+            guiSessionId: 101
+        )
+        _ = await coordinator.handle(.parentAuthSucceeded(grant: grant2))
+
+        let staleCallback = await coordinator.authorizeParentAction(grantId: grant1.grantId)
+        #expect(staleCallback.allowed == false)
+        #expect(staleCallback.effects.isEmpty)
+        #expect(await coordinator.validateParentGrant(grantId: grant2.grantId) == true)
+
+        // 4. Returning to learning mode invalidates grant2 immediately
+        _ = await coordinator.handle(.parentResumeLearningRequested)
+        let afterResume = await coordinator.authorizeParentAction(grantId: grant2.grantId)
+        #expect(afterResume.allowed == false)
+        #expect(await coordinator.state == .home(homeEpoch: homeEpoch))
+    }
 }

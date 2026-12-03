@@ -197,6 +197,7 @@ final class HostWindowController: NSWindowController {
     private var activeSheetWindow: NSWindow?
     private var bootTimeoutTask: Task<Void, Never>?
     private var syncLoopTask: Task<Void, Never>?
+    private var parentGrantExpiryTask: Task<Void, Never>?
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
         let adminStore = resolveAdminPolicyStore(arguments: arguments)
@@ -520,6 +521,30 @@ final class HostWindowController: NSWindowController {
         loopbackServer?.stop(appId: appId)
     }
 
+    private func verifyParentGrantOrDismiss(_ grant: ParentAuthGrant) async -> Bool {
+        let result = await coordinator.authorizeParentAction(grantId: grant.grantId)
+        if !result.effects.isEmpty {
+            apply(effects: result.effects)
+        }
+        return result.allowed
+    }
+
+    private func scheduleParentGrantExpiry(for grant: ParentAuthGrant) {
+        parentGrantExpiryTask?.cancel()
+        let remaining = max(0, grant.expiresAt.timeIntervalSinceNow)
+        let grantId = grant.grantId
+        parentGrantExpiryTask = Task { @MainActor [weak self] in
+            if remaining > 0 {
+                try? await Task.sleep(for: .seconds(remaining + 0.05))
+            }
+            guard let self, !Task.isCancelled else { return }
+            let effects = await self.coordinator.handle(.parentGrantExpired(grantId: grantId))
+            if !effects.isEmpty {
+                self.apply(effects: effects)
+            }
+        }
+    }
+
     private func reloadInstalledAppsRuntime(
         reopenParentConsole grant: ParentAuthGrant? = nil,
         notice: String? = nil
@@ -545,28 +570,37 @@ final class HostWindowController: NSWindowController {
             await router.updateRegistry(loaded.registry)
 
             dispatchStatusChangedToHome()
-            if let vm = activeParentCenterVM {
+            if let grant {
+                guard await coordinator.validateParentGrant(grantId: grant.grantId) else { return }
+                if let vm = activeParentCenterVM, vm.grant.grantId == grant.grantId {
+                    vm.update(
+                        managedApps: buildManagedAppRows(),
+                        diagnostics: buildSystemDiagnostics(),
+                        notice: notice,
+                        isError: false
+                    )
+                }
+            } else if let vm = activeParentCenterVM,
+                      await coordinator.validateParentGrant(grantId: vm.grant.grantId) {
                 vm.update(
                     managedApps: buildManagedAppRows(),
                     diagnostics: buildSystemDiagnostics(),
                     notice: notice,
                     isError: false
                 )
-            } else if let grant {
-                if let notice { lastParentNotice = notice }
-                apply(effects: [.showParentConsole(grant: grant)])
             }
         } catch {
-            if let vm = activeParentCenterVM {
+            if let grant, !(await coordinator.validateParentGrant(grantId: grant.grantId)) {
+                return
+            }
+            if let vm = activeParentCenterVM,
+               grant == nil || vm.grant.grantId == grant?.grantId {
                 vm.update(
                     managedApps: buildManagedAppRows(),
                     diagnostics: buildSystemDiagnostics(),
                     notice: "重载应用目录失败：\(error.localizedDescription)",
                     isError: true
                 )
-            } else if let grant {
-                lastParentNotice = "重载应用目录失败：\(error.localizedDescription)"
-                apply(effects: [.showParentConsole(grant: grant)])
             }
         }
     }
@@ -630,123 +664,134 @@ final class HostWindowController: NSWindowController {
     }
 
     private func handleToggleAppPolicy(appId: String, enabled: Bool?, allowDesktopWidget: Bool?, grant: ParentAuthGrant) {
-        guard let entry = discoveredApps.first(where: { $0.id == appId }) else { return }
-        let existingRule = effectivePolicy.apps[appId]
-        let nextEnabled = enabled ?? (existingRule?.enabled ?? entry.isEnabled)
-        let nextWidget = allowDesktopWidget ?? (existingRule?.allowDesktopWidget ?? entry.allowDesktopWidget)
-        let updatedRule = AppPolicyRule(
-            enabled: nextEnabled,
-            minVersion: existingRule?.minVersion,
-            allowedCapabilities: existingRule?.allowedCapabilities ?? entry.manifest.capabilities,
-            allowDesktopWidget: nextWidget,
-            allowedConnectOrigins: existingRule?.allowedConnectOrigins ?? entry.manifest.connectOrigins
-        )
-        do {
-            try installedAppManager.setPolicyOverride(appId: appId, rule: updatedRule)
-            if !nextEnabled || !nextWidget {
-                stopRunningInstances(forAppId: appId)
-            }
-            let statusDesc = nextEnabled
-                ? (nextWidget ? "已启用并允许桌面实时运行" : "已启用（仅全屏打开）")
-                : "已停用（已从儿童端隐藏）"
-            Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
+            guard let entry = self.discoveredApps.first(where: { $0.id == appId }) else { return }
+            let existingRule = self.effectivePolicy.apps[appId]
+            let nextEnabled = enabled ?? (existingRule?.enabled ?? entry.isEnabled)
+            let nextWidget = allowDesktopWidget ?? (existingRule?.allowDesktopWidget ?? entry.allowDesktopWidget)
+            let updatedRule = AppPolicyRule(
+                enabled: nextEnabled,
+                minVersion: existingRule?.minVersion,
+                allowedCapabilities: existingRule?.allowedCapabilities ?? entry.manifest.capabilities,
+                allowDesktopWidget: nextWidget,
+                allowedConnectOrigins: existingRule?.allowedConnectOrigins ?? entry.manifest.connectOrigins
+            )
+            do {
+                try self.installedAppManager.setPolicyOverride(appId: appId, rule: updatedRule)
+                if !nextEnabled || !nextWidget {
+                    self.stopRunningInstances(forAppId: appId)
+                }
+                let statusDesc = nextEnabled
+                    ? (nextWidget ? "已启用并允许桌面实时运行" : "已启用（仅全屏打开）")
+                    : "已停用（已从儿童端隐藏）"
                 await self.reloadInstalledAppsRuntime(
                     reopenParentConsole: grant,
                     notice: "「\(entry.manifest.name)」\(statusDesc)"
                 )
+            } catch {
+                self.activeParentCenterVM?.update(
+                    managedApps: self.buildManagedAppRows(),
+                    diagnostics: self.buildSystemDiagnostics(),
+                    notice: "更新策略失败：\(error.localizedDescription)",
+                    isError: true
+                )
             }
-        } catch {
-            activeParentCenterVM?.update(
-                managedApps: buildManagedAppRows(),
-                diagnostics: buildSystemDiagnostics(),
-                notice: "更新策略失败：\(error.localizedDescription)",
-                isError: true
-            )
         }
     }
 
     private func inspectAndInstallPackage(at selectedURL: URL, cleanupSourceAfter: Bool = false, grant: ParentAuthGrant) {
-        defer {
-            if cleanupSourceAfter {
-                try? FileManager.default.removeItem(at: selectedURL)
+        Task { @MainActor [weak self] in
+            defer {
+                if cleanupSourceAfter {
+                    try? FileManager.default.removeItem(at: selectedURL)
+                }
             }
-        }
+            guard let self else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
 
-        let inspection: StagedAppInspection
-        do {
-            inspection = try installedAppManager.inspectPackage(
-                at: selectedURL,
-                existingAppLookup: { [weak self] id in self?.registry.app(id: id) }
+            let inspection: StagedAppInspection
+            do {
+                inspection = try self.installedAppManager.inspectPackage(
+                    at: selectedURL,
+                    existingAppLookup: { [weak self] id in self?.registry.app(id: id) }
+                )
+            } catch {
+                guard await self.verifyParentGrantOrDismiss(grant) else { return }
+                _ = self.presentAlert(
+                    title: "应用包校验未通过",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+                return
+            }
+
+            let m = inspection.manifest
+            let actionDesc: String
+            switch inspection.changeKind {
+            case .freshInstall:
+                actionDesc = "新安装（v\(m.version)）"
+            case let .upgrade(from):
+                actionDesc = "升级版本（v\(from) → v\(m.version)，自动保留学习数据并备份旧版可回滚）"
+            case let .reinstallSameVersion(ver):
+                actionDesc = "同版本覆盖重装（v\(ver)）"
+            case let .downgrade(from):
+                actionDesc = "版本回退（v\(from) → v\(m.version)）"
+            }
+
+            let capsText = m.capabilities.isEmpty
+                ? "无额外敏感权限（仅本地独立运行）"
+                : m.capabilities.map(\.rawValue).sorted().joined(separator: "、")
+            let originsText = m.connectOrigins.isEmpty
+                ? "纯离线运行（无外联域名）"
+                : m.connectOrigins.joined(separator: "、")
+            let widgetText = (m.desktopWidget?.enabled == true) ? "支持桌面实时运行卡片" : "仅全屏打开"
+
+            var detail = """
+            应用名称：\(m.name) (\(m.id))
+            变更类型：\(actionDesc)
+            文件数量：\(inspection.fileCount) 个（已通过 CSP / 路径安全 / 扩展名白名单校验）
+            桌面形态：\(widgetText)
+            申请能力：\(capsText)
+            外联白名单：\(originsText)
+            """
+            if !inspection.addedCapabilities.isEmpty {
+                let added = inspection.addedCapabilities.map(\.rawValue).sorted().joined(separator: "、")
+                detail += "\n⚠ 新增权限：\(added)"
+            }
+            if !inspection.addedConnectOrigins.isEmpty {
+                detail += "\n⚠ 新增外联域名：\(inspection.addedConnectOrigins.joined(separator: "、"))"
+            }
+
+            let response = self.presentAlert(
+                title: "家长权限审批：确认安装/更新「\(m.name)」？",
+                message: detail,
+                style: .informational,
+                buttons: ["确认安装并生效", "取消"]
             )
-        } catch {
-            _ = presentAlert(
-                title: "应用包校验未通过",
-                message: error.localizedDescription,
-                style: .warning
-            )
-            return
-        }
+            guard response == .alertFirstButtonReturn else {
+                self.installedAppManager.discardStaged(inspection)
+                return
+            }
 
-        let m = inspection.manifest
-        let actionDesc: String
-        switch inspection.changeKind {
-        case .freshInstall:
-            actionDesc = "新安装（v\(m.version)）"
-        case let .upgrade(from):
-            actionDesc = "升级版本（v\(from) → v\(m.version)，自动保留学习数据并备份旧版可回滚）"
-        case let .reinstallSameVersion(ver):
-            actionDesc = "同版本覆盖重装（v\(ver)）"
-        case let .downgrade(from):
-            actionDesc = "版本回退（v\(from) → v\(m.version)）"
-        }
+            // Re-verify parent grant after the modal approval dialog in case it expired during review.
+            guard await self.verifyParentGrantOrDismiss(grant) else {
+                self.installedAppManager.discardStaged(inspection)
+                return
+            }
 
-        let capsText = m.capabilities.isEmpty
-            ? "无额外敏感权限（仅本地独立运行）"
-            : m.capabilities.map(\.rawValue).sorted().joined(separator: "、")
-        let originsText = m.connectOrigins.isEmpty
-            ? "纯离线运行（无外联域名）"
-            : m.connectOrigins.joined(separator: "、")
-        let widgetText = (m.desktopWidget?.enabled == true) ? "支持桌面实时运行卡片" : "仅全屏打开"
-
-        var detail = """
-        应用名称：\(m.name) (\(m.id))
-        变更类型：\(actionDesc)
-        文件数量：\(inspection.fileCount) 个（已通过 CSP / 路径安全 / 扩展名白名单校验）
-        桌面形态：\(widgetText)
-        申请能力：\(capsText)
-        外联白名单：\(originsText)
-        """
-        if !inspection.addedCapabilities.isEmpty {
-            let added = inspection.addedCapabilities.map(\.rawValue).sorted().joined(separator: "、")
-            detail += "\n⚠ 新增权限：\(added)"
-        }
-        if !inspection.addedConnectOrigins.isEmpty {
-            detail += "\n⚠ 新增外联域名：\(inspection.addedConnectOrigins.joined(separator: "、"))"
-        }
-
-        let response = presentAlert(
-            title: "家长权限审批：确认安装/更新「\(m.name)」？",
-            message: detail,
-            style: .informational,
-            buttons: ["确认安装并生效", "取消"]
-        )
-        guard response == .alertFirstButtonReturn else {
-            installedAppManager.discardStaged(inspection)
-            return
-        }
-
-        do {
-            stopRunningInstances(forAppId: m.id)
-            try installedAppManager.commitInstall(inspection)
-            Task { @MainActor in
+            do {
+                self.stopRunningInstances(forAppId: m.id)
+                try self.installedAppManager.commitInstall(inspection)
                 await self.reloadInstalledAppsRuntime(
                     reopenParentConsole: grant,
                     notice: "已生效：\(m.name) (v\(m.version))，桌面目录已实时刷新。"
                 )
+            } catch {
+                self.installedAppManager.discardStaged(inspection)
+                _ = self.presentAlert(title: "安装失败", message: error.localizedDescription, style: .critical)
             }
-        } catch {
-            installedAppManager.discardStaged(inspection)
-            _ = presentAlert(title: "安装失败", message: error.localizedDescription, style: .critical)
         }
     }
 
@@ -767,64 +812,104 @@ final class HostWindowController: NSWindowController {
     }
 
     private func handleInstallOrUpdateLocalApp(grant: ParentAuthGrant) {
-        let panel = NSOpenPanel()
-        panel.title = "选择要安装或更新的小芽应用（目录 / .zip / .xiaoyaapp）"
-        panel.message = "支持外部构建好的应用文件夹，或打包好的 .zip / .xiaoyaapp 单文件应用包。"
-        panel.prompt = "校验并预览权限"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        var types: [UTType] = [.folder, .zip]
-        if let xiaoyaPkg = UTType(filenameExtension: "xiaoyaapp") {
-            types.append(xiaoyaPkg)
-        }
-        panel.allowedContentTypes = types
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
 
-        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
-        inspectAndInstallPackage(at: selectedURL, cleanupSourceAfter: false, grant: grant)
+            let panel = NSOpenPanel()
+            panel.title = "选择要安装或更新的小芽应用（目录 / .zip / .xiaoyaapp）"
+            panel.message = "支持外部构建好的应用文件夹，或打包好的 .zip / .xiaoyaapp 单文件应用包。"
+            panel.prompt = "校验并预览权限"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            var types: [UTType] = [.folder, .zip]
+            if let xiaoyaPkg = UTType(filenameExtension: "xiaoyaapp") {
+                types.append(xiaoyaPkg)
+            }
+            panel.allowedContentTypes = types
+
+            guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
+            self.inspectAndInstallPackage(at: selectedURL, cleanupSourceAfter: false, grant: grant)
+        }
     }
 
     private func handleRollbackInstalledApp(appId: String, grant: ParentAuthGrant) {
-        let confirm = presentAlert(
-            title: "回滚应用「\(appId)」？",
-            message: "将切回更新前备份的上一版本，学习数据保持不变。",
-            style: .informational,
-            buttons: ["确认回滚", "取消"]
-        )
-        guard confirm == .alertFirstButtonReturn else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
 
-        do {
-            stopRunningInstances(forAppId: appId)
-            try installedAppManager.rollback(appId: appId)
-            Task { @MainActor in
+            let confirm = self.presentAlert(
+                title: "回滚应用「\(appId)」？",
+                message: "将切回更新前备份的上一版本，学习数据保持不变。",
+                style: .informational,
+                buttons: ["确认回滚", "取消"]
+            )
+            guard confirm == .alertFirstButtonReturn else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
+
+            do {
+                self.stopRunningInstances(forAppId: appId)
+                try self.installedAppManager.rollback(appId: appId)
                 await self.reloadInstalledAppsRuntime(
                     reopenParentConsole: grant,
                     notice: "已将 \(appId) 回滚至上一版本，桌面已实时刷新。"
                 )
+            } catch let AppInstallError.rollbackRequiresApproval(_, addedCaps, addedOrigins) {
+                guard await self.verifyParentGrantOrDismiss(grant) else { return }
+                var detail = "该旧版备份缺少历史授权快照，恢复后需要授予以下权限：\n"
+                if !addedCaps.isEmpty {
+                    detail += "• 能力：\(addedCaps.map(\.rawValue).sorted().joined(separator: "、"))\n"
+                }
+                if !addedOrigins.isEmpty {
+                    detail += "• 外联：\(addedOrigins.joined(separator: "、"))\n"
+                }
+                let approve = self.presentAlert(
+                    title: "家长权限审批：恢复「\(appId)」旧版权限？",
+                    message: detail,
+                    style: .warning,
+                    buttons: ["批准并完成回滚", "取消"]
+                )
+                guard approve == .alertFirstButtonReturn else { return }
+                guard await self.verifyParentGrantOrDismiss(grant) else { return }
+                do {
+                    try self.installedAppManager.rollback(appId: appId, approveLegacyEscalation: true)
+                    await self.reloadInstalledAppsRuntime(
+                        reopenParentConsole: grant,
+                        notice: "已批准权限并将 \(appId) 回滚至上一版本，桌面已实时刷新。"
+                    )
+                } catch {
+                    _ = self.presentAlert(title: "回滚失败", message: error.localizedDescription, style: .warning)
+                }
+            } catch {
+                _ = self.presentAlert(title: "回滚失败", message: error.localizedDescription, style: .warning)
             }
-        } catch {
-            _ = presentAlert(title: "回滚失败", message: error.localizedDescription, style: .warning)
         }
     }
 
     private func handleUninstallInstalledApp(appId: String, grant: ParentAuthGrant) {
-        let isOverride = bundledAppIds.contains(appId)
-        let tip = isOverride
-            ? "该应用同时存在系统内置版，卸载后将恢复为系统内置版本。"
-            : "卸载后桌面将移除该应用入口。"
-        let response = presentAlert(
-            title: "卸载应用「\(appId)」",
-            message: "\(tip)\n请选择是否同时清理该应用的本地学习数据（localStorage / IndexedDB / SQLite 文档）：",
-            style: .warning,
-            buttons: ["仅卸载（保留学习数据）", "彻底卸载并清除数据", "取消"]
-        )
-        guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
-        let wipeData = (response == .alertSecondButtonReturn)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
 
-        do {
-            stopRunningInstances(forAppId: appId)
-            _ = try installedAppManager.uninstall(appId: appId)
-            Task { @MainActor in
+            let isOverride = self.bundledAppIds.contains(appId)
+            let tip = isOverride
+                ? "该应用同时存在系统内置版，卸载后将恢复为系统内置版本。"
+                : "卸载后桌面将移除该应用入口。"
+            let response = self.presentAlert(
+                title: "卸载应用「\(appId)」",
+                message: "\(tip)\n请选择是否同时清理该应用的本地学习数据（localStorage / IndexedDB / SQLite 文档）：",
+                style: .warning,
+                buttons: ["仅卸载（保留学习数据）", "彻底卸载并清除数据", "取消"]
+            )
+            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+            guard await self.verifyParentGrantOrDismiss(grant) else { return }
+            let wipeData = (response == .alertSecondButtonReturn)
+
+            do {
+                self.stopRunningInstances(forAppId: appId)
+                _ = try self.installedAppManager.uninstall(appId: appId)
                 if wipeData {
                     try? await self.documentStore.deleteAppData(appId: appId)
                     let storeId = AppDataStoreIdentity.uuid(forAppId: appId)
@@ -834,9 +919,9 @@ final class HostWindowController: NSWindowController {
                     ? "已彻底卸载 \(appId) 并清除其本地数据，桌面已实时刷新。"
                     : "已卸载 \(appId)（学习数据已保留），桌面已实时刷新。"
                 await self.reloadInstalledAppsRuntime(reopenParentConsole: grant, notice: msg)
+            } catch {
+                _ = self.presentAlert(title: "卸载失败", message: error.localizedDescription, style: .critical)
             }
-        } catch {
-            _ = presentAlert(title: "卸载失败", message: error.localizedDescription, style: .critical)
         }
     }
 
@@ -1492,6 +1577,7 @@ final class HostWindowController: NSWindowController {
                     }
                 )
                 activeParentCenterVM = vm
+                scheduleParentGrantExpiry(for: grant)
                 let vc = ParentConsoleSheetController(viewModel: vm)
                 presentSheet(vc)
 
@@ -1637,6 +1723,8 @@ final class HostWindowController: NSWindowController {
     }
 
     private func dismissActiveSheet() {
+        parentGrantExpiryTask?.cancel()
+        parentGrantExpiryTask = nil
         activeParentCenterVM = nil
         guard let hostWindow = window, let sheet = activeSheetWindow else { return }
         hostWindow.endSheet(sheet)

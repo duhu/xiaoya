@@ -1,0 +1,382 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createFocusOutboxSync } from "../apps/focus-timer/focus-sync.js";
+import { createHoldToTalkController } from "../apps/focus-timer/mic-controller.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(__dirname, "..", "..");
+
+function makeMemoryStorage() {
+  const map = new Map();
+  return new Proxy(
+    {},
+    {
+      get(_, prop) {
+        if (prop === "getItem") return (k) => (map.has(k) ? map.get(k) : null);
+        if (prop === "setItem") return (k, v) => map.set(k, String(v));
+        if (prop === "removeItem") return (k) => map.delete(k);
+        return map.get(String(prop));
+      },
+      ownKeys() {
+        return Array.from(map.keys());
+      },
+      getOwnPropertyDescriptor(_, prop) {
+        if (map.has(String(prop))) {
+          return { enumerable: true, configurable: true, value: map.get(String(prop)) };
+        }
+        return undefined;
+      },
+    }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Finding #1: Focus sync retains records on 503/401 & persists two-step state
+// ---------------------------------------------------------------------------
+test("focus sync retains record across 503 + restart + 200, handles 401 re-pair, and separates homework writeback step", async () => {
+  const storage = makeMemoryStorage();
+  const serverSessions = [];
+  const serverHomeworkUpdates = [];
+  let sessionMode = "503";
+  let homeworkMode = "503";
+
+  const requestApi = async (path, opts) => {
+    const body = JSON.parse(opts.body);
+    if (path === "/api/v1/sessions") {
+      if (sessionMode === "503") return { status: 503, ok: false, data: { ok: false, error: "service_unavailable" } };
+      if (sessionMode === "401") return { status: 401, ok: false, data: { ok: false, error: "unauthorized" } };
+      serverSessions.push(body.id);
+      return { status: 200, ok: true, data: { ok: true, starBalance: 12 } };
+    }
+    if (path.startsWith("/api/v1/homework/items/")) {
+      if (homeworkMode === "503") return { status: 503, ok: false, data: { ok: false, error: "temporarily_unavailable" } };
+      serverHomeworkUpdates.push(path);
+      return { status: 200, ok: true, data: { ok: true } };
+    }
+    return { status: 404, ok: false, data: { ok: false, error: "not_found" } };
+  };
+
+  // Boot #1: Enqueue record and hit HTTP 503
+  const pending1 = new Map();
+  const outbox1 = createFocusOutboxSync({
+    pendingFocus: pending1,
+    storage,
+    requestApi,
+    homeworkPayload: (p) => ({ sessionId: p.id }),
+  });
+
+  outbox1.enqueueFocus({
+    payload: { id: "sess-1", goal: "数学", total: 600000 },
+    homeworkId: "hw-42",
+  });
+  await outbox1.flushPendingFocus();
+
+  // MUST NOT be deleted on 503
+  assert.equal(pending1.size, 1);
+  assert.ok(storage.getItem("xiaomi_growth_pending_focus_sess-1"));
+  assert.equal(serverSessions.length, 0);
+
+  // Boot #2 (simulated page restart): 401 unauthorized -> still retained
+  sessionMode = "401";
+  let authNotified = 0;
+  const pending2 = new Map();
+  const outbox2 = createFocusOutboxSync({
+    pendingFocus: pending2,
+    storage,
+    requestApi,
+    homeworkPayload: (p) => ({ sessionId: p.id }),
+    onAuthRequired: () => { authNotified += 1; },
+  });
+  await outbox2.flushPendingFocus();
+  assert.equal(authNotified, 1);
+  assert.equal(pending2.size, 1);
+  assert.ok(storage.getItem("xiaomi_growth_pending_focus_sess-1"));
+
+  // Re-paired: Step 1 (sessions) returns 200, Step 2 (homework) fails with 503
+  sessionMode = "200";
+  homeworkMode = "503";
+  await outbox2.flushPendingFocus();
+  assert.equal(serverSessions.length, 1);
+  assert.equal(serverHomeworkUpdates.length, 0);
+  assert.equal(pending2.size, 1);
+  const persistedMid = JSON.parse(storage.getItem("xiaomi_growth_pending_focus_sess-1"));
+  assert.equal(persistedMid.sessionSynced, true);
+  assert.equal(persistedMid.homeworkSynced, false);
+
+  // Boot #3 (another restart): homework recovers (200) -> session NOT resubmitted, record cleared!
+  homeworkMode = "200";
+  const pending3 = new Map();
+  const outbox3 = createFocusOutboxSync({
+    pendingFocus: pending3,
+    storage,
+    requestApi,
+    homeworkPayload: (p) => ({ sessionId: p.id }),
+  });
+  await outbox3.flushPendingFocus();
+  assert.deepEqual(serverSessions, ["sess-1"], "session must only be posted once");
+  assert.deepEqual(serverHomeworkUpdates, ["/api/v1/homework/items/hw-42"]);
+  assert.equal(pending3.size, 0);
+  assert.equal(storage.getItem("xiaomi_growth_pending_focus_sess-1"), null);
+
+  // Permanent 400 rejection retains diagnostic and removes from active queue
+  const rejected = [];
+  const outbox4 = createFocusOutboxSync({
+    pendingFocus: new Map(),
+    storage,
+    requestApi: async () => ({ status: 400, ok: false, data: { ok: false, error: "invalid_payload" } }),
+    homeworkPayload: (p) => p,
+    onRejected: (d) => rejected.push(d),
+  });
+  outbox4.enqueueFocus({ payload: { id: "sess-bad" } });
+  await outbox4.flushPendingFocus();
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason, "invalid_payload");
+  assert.ok(storage.getItem("xiaomi_growth_rejected_focus_sess-bad"));
+});
+
+// ---------------------------------------------------------------------------
+// Finding #9: Hold-to-talk mic race safety
+// ---------------------------------------------------------------------------
+test("hold-to-talk stops tracks and never starts recording if released before getUserMedia resolves", async () => {
+  let resolveGUM;
+  let stoppedCount = 0;
+  let audioCtxCreated = 0;
+  let recognizedCount = 0;
+  const recordingStates = [];
+
+  const fakeStream = {
+    getTracks: () => [{ stop: () => { stoppedCount += 1; } }],
+  };
+
+  const mic = createHoldToTalkController({
+    getUserMedia: () => new Promise((r) => { resolveGUM = r; }),
+    createAudioContext: () => {
+      audioCtxCreated += 1;
+      return {
+        sampleRate: 16000,
+        destination: {},
+        createMediaStreamSource: () => ({ connect() {}, disconnect() {} }),
+        createScriptProcessor: () => ({ connect() {}, disconnect() {}, onaudioprocess: null }),
+        close: async () => {},
+      };
+    },
+    encodeWavBase64: () => "UklGRg==",
+    onRecordingStateChange: (rec) => recordingStates.push(rec),
+    onRecognizeAudio: async () => { recognizedCount += 1; },
+  });
+
+  // Press, then release BEFORE getUserMedia resolves
+  const startPromise = mic.startPress();
+  await mic.endPress({ cancel: false });
+  resolveGUM(fakeStream);
+  await startPromise;
+
+  assert.equal(stoppedCount, 1, "late-resolved mic track must be stopped immediately");
+  assert.equal(audioCtxCreated, 0, "AudioContext must not be created after release");
+  assert.equal(recognizedCount, 0, "must not send audio");
+  assert.equal(mic.isRecording(), false);
+  assert.ok(!recordingStates.includes(true));
+});
+
+test("hold-to-talk handles normal hold, rapid double press, cancel/suspend, and mid-init error cleanup", async () => {
+  const streams = [];
+  const makeStream = () => {
+    const s = { stopped: false, getTracks: () => [{ stop: () => { s.stopped = true; } }] };
+    streams.push(s);
+    return s;
+  };
+
+  let recognized = [];
+  let ctxClosed = 0;
+  let lastProcessor = null;
+
+  const mic = createHoldToTalkController({
+    getUserMedia: async () => makeStream(),
+    createAudioContext: () => ({
+      sampleRate: 16000,
+      destination: {},
+      createMediaStreamSource: () => ({ connect() {}, disconnect() {} }),
+      createScriptProcessor: () => {
+        lastProcessor = { connect() {}, disconnect() {}, onaudioprocess: null };
+        return lastProcessor;
+      },
+      close: async () => { ctxClosed += 1; },
+    }),
+    encodeWavBase64: (chunks) => `wav:${chunks.length}`,
+    onRecognizeAudio: async (wav) => { recognized.push(wav); },
+  });
+
+  // 1. Normal hold -> collect chunk -> release -> sends audio & cleans up
+  await mic.startPress();
+  assert.equal(mic.isRecording(), true);
+  lastProcessor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([0.1, 0.2]) } });
+  await mic.endPress({ cancel: false });
+  assert.equal(mic.isRecording(), false);
+  assert.equal(streams[0].stopped, true);
+  assert.equal(ctxClosed, 1);
+  assert.deepEqual(recognized, ["wav:1"]);
+
+  // 2. Cancel/suspend while holding -> stops tracks, does NOT send audio
+  await mic.startPress();
+  lastProcessor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([0.3]) } });
+  await mic.cancel();
+  assert.equal(streams[1].stopped, true);
+  assert.deepEqual(recognized, ["wav:1"]);
+
+  // 3. Mid-init error cleans up already-acquired stream
+  let errCaught = null;
+  const badStream = makeStream();
+  const failingMic = createHoldToTalkController({
+    getUserMedia: async () => badStream,
+    createAudioContext: () => { throw new Error("audio_ctx_failed"); },
+    encodeWavBase64: () => "",
+    onError: (e) => { errCaught = e; },
+  });
+  await failingMic.startPress();
+  assert.equal(badStream.stopped, true);
+  assert.equal(failingMic.isRecording(), false);
+  assert.equal(errCaught?.message, "audio_ctx_failed");
+});
+
+// ---------------------------------------------------------------------------
+// Findings #4 & #7: CLI install-app.mjs strict appId validation + rollback auth
+// ---------------------------------------------------------------------------
+function makeMinimalAppDir(root, id, version, capabilities = []) {
+  const dir = join(root, `${id}-${version}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      name: `App ${version}`,
+      version,
+      type: "web",
+      category: "training",
+      icon: "icon.svg",
+      entry: { kind: "bundled", path: "index.html" },
+      capabilities,
+      offline: "bundled",
+    })
+  );
+  writeFileSync(join(dir, "icon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+  writeFileSync(join(dir, "index.html"), "<!doctype html><html><body>ok</body></html>");
+  return dir;
+}
+
+test("CLI install-app.mjs rejects traversal/invalid appIds and preserves rollback auth snapshots", () => {
+  const work = mkdtempSync(join(tmpdir(), "xiaoya-cli-reg-"));
+  const storageRoot = join(work, "storage");
+  const sentinelFile = join(storageRoot, "keep-me.txt");
+  const cli = join(REPO_ROOT, "Ops", "install-app.mjs");
+
+  try {
+    mkdirSync(storageRoot, { recursive: true });
+    writeFileSync(sentinelFile, "precious");
+
+    const v1Dir = makeMinimalAppDir(work, "math-quiz", "1.0.0", ["app.storage.rw"]);
+    const v2Dir = makeMinimalAppDir(work, "math-quiz", "2.0.0", []);
+
+    // Install v1 (with app.storage.rw)
+    execFileSync(process.execPath, [cli, "--storage-root", storageRoot, v1Dir], { stdio: "pipe" });
+    let policy = JSON.parse(readFileSync(join(storageRoot, "installed-apps-policy.json"), "utf8"));
+    assert.deepEqual(policy.apps["math-quiz"].allowedCapabilities, ["app.storage.rw"]);
+
+    // Upgrade to v2 (empty capabilities) -> saves v1 rollback auth snapshot
+    execFileSync(process.execPath, [cli, "--storage-root", storageRoot, v2Dir], { stdio: "pipe" });
+    policy = JSON.parse(readFileSync(join(storageRoot, "installed-apps-policy.json"), "utf8"));
+    assert.deepEqual(policy.apps["math-quiz"].allowedCapabilities, []);
+    assert.ok(existsSync(join(storageRoot, "InstalledApps", ".rollback", "math-quiz.auth.json")));
+
+    // Finding #4: Reject invalid/traversal appIds on both --uninstall and --rollback
+    for (const badId of ["..", "../keep-me.txt", ".", "math-quiz/sub", "Bad_ID"]) {
+      for (const flag of ["--uninstall", "--rollback"]) {
+        const res = spawnSync(process.execPath, [cli, "--storage-root", storageRoot, flag, badId], {
+          encoding: "utf8",
+        });
+        assert.notEqual(res.status, 0, `${flag} ${badId} must fail`);
+      }
+    }
+    assert.equal(readFileSync(sentinelFile, "utf8"), "precious");
+    assert.ok(existsSync(join(storageRoot, "InstalledApps", "math-quiz", "manifest.json")));
+
+    // Finding #7: Rollback restores v1 manifest AND v1 authorization snapshot!
+    execFileSync(process.execPath, [cli, "--storage-root", storageRoot, "--rollback", "math-quiz"], { stdio: "pipe" });
+    const restoredManifest = JSON.parse(
+      readFileSync(join(storageRoot, "InstalledApps", "math-quiz", "manifest.json"), "utf8")
+    );
+    assert.equal(restoredManifest.version, "1.0.0");
+    policy = JSON.parse(readFileSync(join(storageRoot, "installed-apps-policy.json"), "utf8"));
+    assert.deepEqual(policy.apps["math-quiz"].allowedCapabilities, ["app.storage.rw"]);
+
+    // Legacy rollback without .auth.json requiring extra capabilities requires --approve-escalation
+    rmSync(join(storageRoot, "InstalledApps", ".rollback", "math-quiz.auth.json"));
+    // Rollback to v2 (no extra caps) succeeds, then remove auth again and try rolling back to v1 (needs app.storage.rw)
+    execFileSync(process.execPath, [cli, "--storage-root", storageRoot, "--rollback", "math-quiz"], { stdio: "pipe" });
+    rmSync(join(storageRoot, "InstalledApps", ".rollback", "math-quiz.auth.json"));
+    const blocked = spawnSync(process.execPath, [cli, "--storage-root", storageRoot, "--rollback", "math-quiz"], {
+      encoding: "utf8",
+    });
+    assert.equal(blocked.status, 3);
+    // Approving escalation succeeds
+    execFileSync(
+      process.execPath,
+      [cli, "--storage-root", storageRoot, "--rollback", "math-quiz", "--approve-escalation"],
+      { stdio: "pipe" }
+    );
+    policy = JSON.parse(readFileSync(join(storageRoot, "installed-apps-policy.json"), "utf8"));
+    assert.deepEqual(policy.apps["math-quiz"].allowedCapabilities, ["app.storage.rw"]);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Finding #8: Release uninstall .command passes --uninstall and propagates status
+// ---------------------------------------------------------------------------
+test("package-release.sh uninstall command template passes --uninstall and propagates exit status", () => {
+  const pkgScript = readFileSync(join(REPO_ROOT, "Ops", "package-release.sh"), "utf8");
+  const match = pkgScript.match(/cat > "\$STAGE_DIR\/卸载小芽学习桌面\.command" <<'EOF'\n([\s\S]*?)\nEOF/);
+  assert.ok(match, "uninstall .command template must exist in package-release.sh");
+  const cmdBody = match[1];
+  assert.ok(cmdBody.includes('uninstall-admin.sh" --uninstall'));
+
+  const work = mkdtempSync(join(tmpdir(), "xiaoya-uninstall-cmd-"));
+  try {
+    const toolsDir = join(work, "tools");
+    const binDir = join(work, "bin");
+    mkdirSync(toolsDir, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+
+    const cmdFile = join(work, "uninstall.command");
+    writeFileSync(cmdFile, cmdBody);
+    chmodSync(cmdFile, 0o755);
+
+    const argsLog = join(work, "args.log");
+    // Stub sudo that executes its arguments directly
+    writeFileSync(join(binDir, "sudo"), "#!/bin/sh\nexec \"$@\"\n");
+    chmodSync(join(binDir, "sudo"), 0o755);
+
+    // Stub uninstall-admin.sh that logs args and returns configurable status
+    writeFileSync(
+      join(toolsDir, "uninstall-admin.sh"),
+      `#!/bin/sh\nprintf '%s' "$*" > "${argsLog}"\nexit "\${STUB_EXIT:-0}"\n`
+    );
+    chmodSync(join(toolsDir, "uninstall-admin.sh"), 0o755);
+
+    const envBase = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+    const okRun = spawnSync("/bin/sh", [cmdFile], { env: { ...envBase, STUB_EXIT: "0" }, encoding: "utf8" });
+    assert.equal(okRun.status, 0);
+    assert.equal(readFileSync(argsLog, "utf8"), "--uninstall");
+
+    const failRun = spawnSync("/bin/sh", [cmdFile], { env: { ...envBase, STUB_EXIT: "7" }, encoding: "utf8" });
+    assert.equal(failRun.status, 7);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

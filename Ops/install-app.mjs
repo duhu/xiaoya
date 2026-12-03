@@ -5,7 +5,7 @@
  * Usage:
  *   node Ops/install-app.mjs <appDir | package.zip | package.xiaoyaapp>
  *   node Ops/install-app.mjs --list
- *   node Ops/install-app.mjs --rollback <appId>
+ *   node Ops/install-app.mjs --rollback <appId> [--approve-escalation]
  *   node Ops/install-app.mjs --uninstall <appId>
  *
  * Optional:
@@ -26,8 +26,42 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validateAppDirectory } from "./validate-app.mjs";
+
+export const APP_ID_REGEX = /^[a-z0-9][a-z0-9-]{1,62}$/;
+
+export function isValidAppId(appId) {
+  return typeof appId === "string" && APP_ID_REGEX.test(appId);
+}
+
+export function resolveDirectChild(parentDir, childName) {
+  if (typeof childName !== "string" || !childName || childName.includes("/") || childName.includes("\\") || childName === "." || childName === "..") {
+    throw new Error(`不合法的目录名：${String(childName)}`);
+  }
+  const resolvedParent = resolve(parentDir);
+  const resolvedChild = resolve(resolvedParent, childName);
+  if (dirname(resolvedChild) !== resolvedParent || basename(resolvedChild) !== childName) {
+    throw new Error(`路径越界：${childName} 不在受管目录 ${resolvedParent} 的直属子级`);
+  }
+  return resolvedChild;
+}
+
+export function resolveManagedAppPaths(storageRoot, appId) {
+  if (!isValidAppId(appId)) {
+    throw new Error(`不合法的 appId：${String(appId)}（仅允许小写字母、数字和连字符，长度 2–63）`);
+  }
+  const root = resolve(storageRoot);
+  const installedRoot = join(root, "InstalledApps");
+  const rollbackRoot = join(installedRoot, ".rollback");
+  const stagingRoot = join(installedRoot, ".staging");
+  const policyPath = join(root, "installed-apps-policy.json");
+  const targetDir = resolveDirectChild(installedRoot, appId);
+  const rollbackDir = resolveDirectChild(rollbackRoot, appId);
+  const rollbackAuthPath = resolveDirectChild(rollbackRoot, `${appId}.auth.json`);
+  return { root, installedRoot, rollbackRoot, stagingRoot, policyPath, targetDir, rollbackDir, rollbackAuthPath };
+}
 
 function defaultStorageRoot() {
   return join(homedir(), "Library", "Application Support", "XiaoyaLauncher");
@@ -52,6 +86,43 @@ function writeInstalledPolicy(policyPath, policy) {
   const tmp = `${policyPath}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(tmp, JSON.stringify(policy, null, 2) + "\n", "utf8");
   renameSync(tmp, policyPath);
+}
+
+function writeRollbackAuthSnapshot(authPath, snapshot) {
+  mkdirSync(dirname(authPath), { recursive: true });
+  const tmp = `${authPath}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify(snapshot, null, 2) + "\n", "utf8");
+  renameSync(tmp, authPath);
+}
+
+function readRollbackAuthSnapshot(authPath, appId) {
+  if (!existsSync(authPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(authPath, "utf8"));
+    if (parsed && parsed.schemaVersion === 1 && parsed.appId === appId && parsed.rule && typeof parsed.rule === "object") {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function readManifestSafe(appDir) {
+  const mPath = join(appDir, "manifest.json");
+  if (!existsSync(mPath)) return null;
+  try {
+    return JSON.parse(readFileSync(mPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function ruleFromManifest(manifest) {
+  return {
+    enabled: true,
+    allowDesktopWidget: Boolean(manifest?.desktopWidget?.enabled),
+    allowedCapabilities: Array.isArray(manifest?.capabilities) ? [...manifest.capabilities] : [],
+    allowedConnectOrigins: Array.isArray(manifest?.connectOrigins) ? [...manifest.connectOrigins] : [],
+  };
 }
 
 function unwrapExtractedRoot(unpackedDir) {
@@ -98,6 +169,7 @@ function main() {
   let storageRoot = defaultStorageRoot();
   let mode = "install";
   let targetArg = null;
+  let approveEscalation = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -111,12 +183,14 @@ function main() {
     } else if (arg === "--rollback" && args[i + 1]) {
       mode = "rollback";
       targetArg = args[++i];
+    } else if (arg === "--approve-escalation") {
+      approveEscalation = true;
     } else if (arg === "-h" || arg === "--help") {
       console.log(
         "用法:\n" +
           "  node Ops/install-app.mjs <appDir | package.zip | package.xiaoyaapp>\n" +
           "  node Ops/install-app.mjs --list\n" +
-          "  node Ops/install-app.mjs --rollback <appId>\n" +
+          "  node Ops/install-app.mjs --rollback <appId> [--approve-escalation]\n" +
           "  node Ops/install-app.mjs --uninstall <appId>"
       );
       process.exit(0);
@@ -162,13 +236,19 @@ function main() {
       console.error("请指定要卸载的 appId。");
       process.exit(2);
     }
-    const targetDir = join(installedRoot, targetArg);
-    const rbDir = join(rollbackRoot, targetArg);
-    if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });
-    if (existsSync(rbDir)) rmSync(rbDir, { recursive: true, force: true });
-    const policy = readInstalledPolicy(policyPath);
+    let paths;
+    try {
+      paths = resolveManagedAppPaths(storageRoot, targetArg);
+    } catch (err) {
+      console.error(`✖ ${err.message}`);
+      process.exit(2);
+    }
+    if (existsSync(paths.targetDir)) rmSync(paths.targetDir, { recursive: true, force: true });
+    if (existsSync(paths.rollbackDir)) rmSync(paths.rollbackDir, { recursive: true, force: true });
+    if (existsSync(paths.rollbackAuthPath)) rmSync(paths.rollbackAuthPath, { force: true });
+    const policy = readInstalledPolicy(paths.policyPath);
     delete policy.apps[targetArg];
-    writeInstalledPolicy(policyPath, policy);
+    writeInstalledPolicy(paths.policyPath, policy);
     console.log(`✔ 已卸载 ${targetArg}（重启或家长面板重载后生效）。`);
     process.exit(0);
   }
@@ -178,19 +258,105 @@ function main() {
       console.error("请指定要回滚的 appId。");
       process.exit(2);
     }
-    const targetDir = join(installedRoot, targetArg);
-    const rbDir = join(rollbackRoot, targetArg);
-    if (!existsSync(rbDir)) {
+    let paths;
+    try {
+      paths = resolveManagedAppPaths(storageRoot, targetArg);
+    } catch (err) {
+      console.error(`✖ ${err.message}`);
+      process.exit(2);
+    }
+    if (!existsSync(paths.rollbackDir) || !lstatSync(paths.rollbackDir).isDirectory()) {
       console.error(`✖ 未找到 ${targetArg} 的可回滚备份。`);
       process.exit(1);
     }
-    mkdirSync(stagingRoot, { recursive: true });
-    const swapDir = join(stagingRoot, `swap-${targetArg}-${Date.now()}`);
-    if (existsSync(targetDir)) renameSync(targetDir, swapDir);
-    renameSync(rbDir, targetDir);
-    if (existsSync(swapDir)) renameSync(swapDir, rbDir);
-    console.log(`✔ 已将 ${targetArg} 回滚至上一版本。`);
-    process.exit(0);
+
+    const rollbackManifest = readManifestSafe(paths.rollbackDir);
+    const currentManifest = existsSync(paths.targetDir) ? readManifestSafe(paths.targetDir) : null;
+    const policy = readInstalledPolicy(paths.policyPath);
+    const currentRule = policy.apps[targetArg] || null;
+    const savedSnapshot = readRollbackAuthSnapshot(paths.rollbackAuthPath, targetArg);
+
+    let restoredRule;
+    if (savedSnapshot) {
+      const mCaps = new Set(Array.isArray(rollbackManifest?.capabilities) ? rollbackManifest.capabilities : (savedSnapshot.rule.allowedCapabilities || []));
+      const mOrigins = new Set(Array.isArray(rollbackManifest?.connectOrigins) ? rollbackManifest.connectOrigins : (savedSnapshot.rule.allowedConnectOrigins || []));
+      restoredRule = {
+        enabled: (currentRule?.enabled ?? true) && (savedSnapshot.rule.enabled ?? true),
+        ...(currentRule?.minVersion ?? savedSnapshot.rule.minVersion ? { minVersion: currentRule?.minVersion ?? savedSnapshot.rule.minVersion } : {}),
+        allowDesktopWidget: (currentRule?.allowDesktopWidget ?? true) && (savedSnapshot.rule.allowDesktopWidget ?? false),
+        allowedCapabilities: (savedSnapshot.rule.allowedCapabilities || []).filter((c) => mCaps.has(c)),
+        allowedConnectOrigins: (savedSnapshot.rule.allowedConnectOrigins || []).filter((o) => mOrigins.has(o)),
+      };
+    } else {
+      const rbCaps = Array.isArray(rollbackManifest?.capabilities) ? rollbackManifest.capabilities : [];
+      const rbOrigins = Array.isArray(rollbackManifest?.connectOrigins) ? rollbackManifest.connectOrigins : [];
+      const curCaps = new Set(Array.isArray(currentRule?.allowedCapabilities) ? currentRule.allowedCapabilities : []);
+      const curOrigins = new Set(Array.isArray(currentRule?.allowedConnectOrigins) ? currentRule.allowedConnectOrigins : []);
+      const addedCaps = rbCaps.filter((c) => !curCaps.has(c));
+      const addedOrigins = rbOrigins.filter((o) => !curOrigins.has(o));
+      if ((addedCaps.length > 0 || addedOrigins.length > 0) && !approveEscalation) {
+        console.error(
+          `✖ 旧版备份 ${targetArg} 缺少授权快照，恢复需要重新审批新增权限（能力：${addedCaps.join("、") || "无"}；外联：${addedOrigins.join("、") || "无"}）。请附加 --approve-escalation 确认。`
+        );
+        process.exit(3);
+      }
+      restoredRule = {
+        enabled: currentRule?.enabled ?? true,
+        ...(currentRule?.minVersion ? { minVersion: currentRule.minVersion } : {}),
+        allowDesktopWidget: (currentRule?.allowDesktopWidget ?? true) && Boolean(rollbackManifest?.desktopWidget?.enabled),
+        allowedCapabilities: rbCaps,
+        allowedConnectOrigins: rbOrigins,
+      };
+    }
+
+    mkdirSync(paths.stagingRoot, { recursive: true });
+    const swapDir = join(paths.stagingRoot, `swap-${targetArg}-${Date.now()}`);
+    const hadCurrent = existsSync(paths.targetDir);
+    const priorAuthRaw = existsSync(paths.rollbackAuthPath) ? readFileSync(paths.rollbackAuthPath) : null;
+
+    if (hadCurrent) renameSync(paths.targetDir, swapDir);
+    try {
+      renameSync(paths.rollbackDir, paths.targetDir);
+      if (hadCurrent) renameSync(swapDir, paths.rollbackDir);
+
+      if (currentRule || currentManifest) {
+        writeRollbackAuthSnapshot(paths.rollbackAuthPath, {
+          schemaVersion: 1,
+          appId: targetArg,
+          version: currentManifest?.version || null,
+          rule: currentRule || ruleFromManifest(currentManifest),
+        });
+      } else if (existsSync(paths.rollbackAuthPath)) {
+        rmSync(paths.rollbackAuthPath, { force: true });
+      }
+
+      policy.apps[targetArg] = restoredRule;
+      writeInstalledPolicy(paths.policyPath, policy);
+      console.log(`✔ 已将 ${targetArg} 回滚至上一版本并恢复对应授权快照。`);
+      process.exit(0);
+    } catch (err) {
+      // Revert directory swap and auth snapshot atomically on any failure
+      if (existsSync(paths.targetDir) && existsSync(paths.rollbackDir)) {
+        const tmpBack = join(paths.stagingRoot, `revert-${targetArg}-${Date.now()}`);
+        try {
+          renameSync(paths.rollbackDir, tmpBack);
+          renameSync(paths.targetDir, paths.rollbackDir);
+          renameSync(tmpBack, paths.targetDir);
+        } catch {}
+      } else if (existsSync(paths.targetDir) && !existsSync(paths.rollbackDir)) {
+        try { renameSync(paths.targetDir, paths.rollbackDir); } catch {}
+        if (hadCurrent && existsSync(swapDir)) {
+          try { renameSync(swapDir, paths.targetDir); } catch {}
+        }
+      }
+      if (priorAuthRaw !== null) {
+        try { writeFileSync(paths.rollbackAuthPath, priorAuthRaw); } catch {}
+      } else if (existsSync(paths.rollbackAuthPath)) {
+        try { rmSync(paths.rollbackAuthPath, { force: true }); } catch {}
+      }
+      console.error(`✖ 回滚失败，已自动恢复原状：${err.message || err}`);
+      process.exit(1);
+    }
   }
 
   if (!targetArg) {
@@ -212,30 +378,62 @@ function main() {
     }
 
     const manifest = JSON.parse(readFileSync(join(staged.contentDir, "manifest.json"), "utf8"));
-    const appId = manifest.id;
-    mkdirSync(installedRoot, { recursive: true });
-    mkdirSync(rollbackRoot, { recursive: true });
+    const paths = resolveManagedAppPaths(storageRoot, manifest.id);
+    mkdirSync(paths.installedRoot, { recursive: true });
+    mkdirSync(paths.rollbackRoot, { recursive: true });
 
-    const destDir = join(installedRoot, appId);
-    const rbDir = join(rollbackRoot, appId);
-    const isUpdate = existsSync(destDir);
+    const policy = readInstalledPolicy(paths.policyPath);
+    const previousRule = policy.apps[manifest.id] || null;
+    const isUpdate = existsSync(paths.targetDir);
+    const previousManifest = isUpdate ? readManifestSafe(paths.targetDir) : null;
+    const priorAuthRaw = existsSync(paths.rollbackAuthPath) ? readFileSync(paths.rollbackAuthPath) : null;
+    let priorRbBackup = null;
+
     if (isUpdate) {
-      if (existsSync(rbDir)) rmSync(rbDir, { recursive: true, force: true });
-      renameSync(destDir, rbDir);
+      if (existsSync(paths.rollbackDir)) {
+        priorRbBackup = join(paths.stagingRoot, `old-rb-${manifest.id}-${Date.now()}`);
+        renameSync(paths.rollbackDir, priorRbBackup);
+      }
+      renameSync(paths.targetDir, paths.rollbackDir);
     }
-    renameSync(staged.contentDir, destDir);
 
-    const policy = readInstalledPolicy(policyPath);
-    policy.apps[appId] = {
-      enabled: true,
-      allowDesktopWidget: Boolean(manifest.desktopWidget?.enabled),
-      allowedCapabilities: Array.isArray(manifest.capabilities) ? manifest.capabilities : [],
-      allowedConnectOrigins: Array.isArray(manifest.connectOrigins) ? manifest.connectOrigins : [],
-    };
-    writeInstalledPolicy(policyPath, policy);
+    try {
+      renameSync(staged.contentDir, paths.targetDir);
+      if (isUpdate) {
+        writeRollbackAuthSnapshot(paths.rollbackAuthPath, {
+          schemaVersion: 1,
+          appId: manifest.id,
+          version: previousManifest?.version || null,
+          rule: previousRule || ruleFromManifest(previousManifest),
+        });
+      }
+      policy.apps[manifest.id] = ruleFromManifest(manifest);
+      writeInstalledPolicy(paths.policyPath, policy);
+      if (priorRbBackup && existsSync(priorRbBackup)) {
+        rmSync(priorRbBackup, { recursive: true, force: true });
+      }
+    } catch (err) {
+      if (isUpdate) {
+        if (existsSync(paths.targetDir)) {
+          try { renameSync(paths.targetDir, staged.contentDir); } catch {}
+        }
+        if (existsSync(paths.rollbackDir)) {
+          try { renameSync(paths.rollbackDir, paths.targetDir); } catch {}
+        }
+        if (priorRbBackup && existsSync(priorRbBackup)) {
+          try { renameSync(priorRbBackup, paths.rollbackDir); } catch {}
+        }
+        if (priorAuthRaw !== null) {
+          try { writeFileSync(paths.rollbackAuthPath, priorAuthRaw); } catch {}
+        } else if (existsSync(paths.rollbackAuthPath)) {
+          try { rmSync(paths.rollbackAuthPath, { force: true }); } catch {}
+        }
+      }
+      throw err;
+    }
 
     console.log(
-      `✔ ${isUpdate ? "已更新" : "已安装"} ${manifest.name} (${appId}) v${manifest.version} -> ${destDir}`
+      `✔ ${isUpdate ? "已更新" : "已安装"} ${manifest.name} (${manifest.id}) v${manifest.version} -> ${paths.targetDir}`
     );
   } finally {
     if (staged?.workDir && existsSync(staged.workDir)) {
@@ -244,4 +442,6 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

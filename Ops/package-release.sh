@@ -104,6 +104,23 @@ esac
 /usr/bin/codesign --verify --deep --strict "$BUILT_APP"
 echo "  codesign --verify --deep --strict 通过！"
 
+ENTITLEMENTS_XML="$(/usr/bin/codesign -d --entitlements :- "$BUILT_APP" 2>/dev/null || true)"
+for required_ent in com.apple.security.device.camera com.apple.security.device.audio-input; do
+  if ! printf '%s' "$ENTITLEMENTS_XML" | python3 -c "import plistlib, sys; d = plistlib.loads(sys.stdin.buffer.read()); sys.exit(0 if d.get('$required_ent') is True else 1)"; then
+    echo "错误：发行包签名缺少必需媒体权限 entitlement：$required_ent" >&2
+    exit 1
+  fi
+done
+echo "  媒体采集 entitlements (camera + audio-input) 校验通过！"
+
+for required_usage in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+  if ! /usr/libexec/PlistBuddy -c "Print :$required_usage" "$BUILT_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "错误：Info.plist 缺少必需隐私用途说明：$required_usage" >&2
+    exit 1
+  fi
+done
+echo "  Info.plist 摄像头与麦克风用途说明校验通过！"
+
 echo "==> [4/5] 组装跨机一键安装包目录"
 mkdir -p "$OUT_DIR"
 STAGE_DIR="$OUT_DIR/$PACKAGE_NAME"
@@ -189,10 +206,19 @@ cat > "$STAGE_DIR/卸载小芽学习桌面.command" <<'EOF'
 set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 echo "即将卸载 /Applications/XiaoyaLauncher.app（需要管理员密码）..."
-sudo "$SCRIPT_DIR/tools/uninstall-admin.sh"
-echo ""
-echo "卸载完成。按回车键关闭窗口。"
-read -r _
+status=0
+if sudo "$SCRIPT_DIR/tools/uninstall-admin.sh" --uninstall; then
+  echo ""
+  echo "卸载完成。按回车键关闭窗口。"
+else
+  status=$?
+  echo ""
+  echo "卸载失败（退出码：${status}）。按回车键关闭窗口。" >&2
+fi
+if [ -t 0 ]; then
+  read -r _
+fi
+exit "$status"
 EOF
 chmod 755 "$STAGE_DIR/卸载小芽学习桌面.command"
 

@@ -654,4 +654,208 @@ struct WebRuntimeTests {
         #expect(!staticPrompt.contains("app.saveDocument"))
         #expect(staticPrompt.contains("零内联脚本"))
     }
+
+    @Test("Review regressions: admin policy ceiling merge, missing-resource precheck, rollback auth snapshot, and appId guard")
+    func reviewRegressionsInstalledManagerAndAdminPolicyMerge() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xiaoya-review-reg-\(UUID().uuidString)", isDirectory: true)
+        let storageRoot = root.appendingPathComponent("storage", isDirectory: true)
+        let adminDir = root.appendingPathComponent("admin", isDirectory: true)
+        let bundledAppsRoot = root.appendingPathComponent("bundled-apps", isDirectory: true)
+        let bundledHomeRoot = root.appendingPathComponent("bundled-home", isDirectory: true)
+        let defaultPolicyURL = root.appendingPathComponent("DefaultPolicy.json")
+        try fm.createDirectory(at: storageRoot, withIntermediateDirectories: true)
+        try fm.createDirectory(at: adminDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundledAppsRoot, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundledHomeRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "<h1>home</h1>".write(to: bundledHomeRoot.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        let manager = InstalledAppManager(storageRoot: storageRoot)
+
+        func makePkg(
+            folderName: String,
+            id: String = "strict-app",
+            version: String,
+            caps: [String],
+            origins: [String] = [],
+            widgetEntry: String? = nil,
+            createIndex: Bool = true,
+            indexAsDir: Bool = false,
+            createIcon: Bool = true,
+            createWidgetFile: Bool = true
+        ) throws -> URL {
+            let dir = root.appendingPathComponent(folderName, isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            var widgetJSON = ""
+            if let widgetEntry {
+                widgetJSON = ", \"desktopWidget\": { \"enabled\": true, \"entryPath\": \"\(widgetEntry)\", \"minColSpan\": 4, \"minRowSpan\": 3, \"defaultColSpan\": 4, \"defaultRowSpan\": 3 }"
+                if createWidgetFile {
+                    try "<html><body>widget</body></html>".write(to: dir.appendingPathComponent(widgetEntry), atomically: true, encoding: .utf8)
+                }
+            }
+            let capsList = caps.map { "\"\($0)\"" }.joined(separator: ",")
+            let originsList = origins.map { "\"\($0)\"" }.joined(separator: ",")
+            let manifest = """
+            {
+              "schemaVersion": 1,
+              "id": "\(id)",
+              "name": "Strict App \(version)",
+              "version": "\(version)",
+              "type": "web",
+              "category": "training",
+              "icon": "icon.svg",
+              "entry": { "kind": "bundled", "path": "index.html" },
+              "capabilities": [\(capsList)],
+              "offline": "bundled",
+              "connectOrigins": [\(originsList)]\(widgetJSON)
+            }
+            """
+            try manifest.write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+            if createIcon {
+                try "<svg></svg>".write(to: dir.appendingPathComponent("icon.svg"), atomically: true, encoding: .utf8)
+            }
+            if indexAsDir {
+                try fm.createDirectory(at: dir.appendingPathComponent("index.html"), withIntermediateDirectories: true)
+            } else if createIndex {
+                try "<html><body>\(version)</body></html>".write(to: dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+            }
+            return dir
+        }
+
+        // --- Finding #6: Missing entry, missing icon, missing widget entry, and directory-as-entry rejected ---
+        let missingIndex = try makePkg(folderName: "bad-no-index", version: "1.0.0", caps: [], createIndex: false)
+        let missingIcon = try makePkg(folderName: "bad-no-icon", version: "1.0.0", caps: [], createIcon: false)
+        let missingWidget = try makePkg(folderName: "bad-no-widget", version: "1.0.0", caps: [], widgetEntry: "widget.html", createWidgetFile: false)
+        let dirIndex = try makePkg(folderName: "bad-dir-index", version: "1.0.0", caps: [], indexAsDir: true)
+
+        for bad in [missingIndex, missingIcon, missingWidget, dirIndex] {
+            #expect(throws: AppInstallError.self) {
+                _ = try manager.inspectPackage(at: bad)
+            }
+        }
+
+        // --- Finding #7: Install v1 (with app.storage.rw), upgrade to v2 ([]), rollback restores v1 + auth ---
+        let v1 = try makePkg(folderName: "good-v1", version: "2.0.0", caps: ["app.storage.rw"], origins: ["http://127.0.0.1:8090"])
+        let v2 = try makePkg(folderName: "good-v2", version: "2.1.0", caps: [], origins: [])
+
+        let inspV1 = try manager.inspectPackage(at: v1)
+        try manager.commitInstall(inspV1)
+        #expect(manager.loadInstalledPolicyRules()["strict-app"]?.allowedCapabilities == [.appStorageRW])
+
+        // Broken update must NOT replace working v1 or alter rollback/policy
+        #expect(throws: AppInstallError.self) {
+            _ = try manager.inspectPackage(at: missingIndex)
+        }
+        #expect(manager.isInstalled(appId: "strict-app"))
+        #expect(manager.hasRollback(appId: "strict-app") == false)
+
+        let inspV2 = try manager.inspectPackage(at: v2)
+        try manager.commitInstall(inspV2)
+        #expect(manager.loadInstalledPolicyRules()["strict-app"]?.allowedCapabilities.isEmpty == true)
+        #expect(manager.hasRollback(appId: "strict-app") == true)
+
+        try manager.rollback(appId: "strict-app")
+        #expect(manager.loadInstalledPolicyRules()["strict-app"]?.allowedCapabilities == [.appStorageRW])
+        #expect(manager.loadInstalledPolicyRules()["strict-app"]?.allowedConnectOrigins == ["http://127.0.0.1:8090"])
+
+        // Rollback preserves later parent disablement decision
+        try manager.setPolicyOverride(
+            appId: "strict-app",
+            rule: AppPolicyRule(enabled: false, minVersion: nil, allowedCapabilities: [.appStorageRW], allowDesktopWidget: false, allowedConnectOrigins: ["http://127.0.0.1:8090"])
+        )
+        try manager.rollback(appId: "strict-app") // back to v2 (empty caps)
+        #expect(manager.loadInstalledPolicyRules()["strict-app"]?.enabled == false)
+
+        // Legacy rollback backup missing .auth.json requiring extra capabilities throws rollbackRequiresApproval
+        let authSnapshotURL = try manager.rollbackAuthSnapshotURL(for: "strict-app")
+        try fm.removeItem(at: authSnapshotURL)
+        #expect(throws: AppInstallError.self) {
+            try manager.rollback(appId: "strict-app")
+        }
+        try manager.rollback(appId: "strict-app", approveLegacyEscalation: true)
+        #expect(manager.loadInstalledPolicyRules()["strict-app"]?.allowedCapabilities == [.appStorageRW])
+
+        // --- Finding #4: Invalid / traversal appId rejected on Swift rollback & uninstall ---
+        let sibling = storageRoot.appendingPathComponent("keep-sibling.txt")
+        try "safe".write(to: sibling, atomically: true, encoding: .utf8)
+        for badId in ["..", "../keep-sibling.txt", "strict-app/sub", "Bad_ID"] {
+            #expect(throws: AppInstallError.self) {
+                try manager.rollback(appId: badId)
+            }
+            #expect(throws: AppInstallError.self) {
+                _ = try manager.uninstall(appId: badId)
+            }
+        }
+        #expect(fm.fileExists(atPath: sibling.path))
+
+        // --- Finding #3: Admin policy ceiling is never widened by installed-apps-policy ---
+        // Re-enable strict-app in installed policy with widened capabilities/origins & install v2.2.0
+        let vWide = try makePkg(
+            folderName: "good-wide",
+            version: "2.2.0",
+            caps: ["app.storage.rw", "media.camera.capture"],
+            origins: ["http://127.0.0.1:8090", "https://evil.example"]
+        )
+        try manager.commitInstall(try manager.inspectPackage(at: vWide))
+
+        // Admin policy strictly caps strict-app to minVersion 2.0.0, only app.storage.rw, and only http://127.0.0.1:8090
+        let adminPolicyJSON = """
+        {
+          "schemaVersion": 1,
+          "kioskEnabledByDefault": false,
+          "parentGrantTtlSeconds": 300,
+          "apps": {
+            "strict-app": {
+              "enabled": true,
+              "minVersion": "2.0.0",
+              "allowedCapabilities": ["app.storage.rw"],
+              "allowDesktopWidget": false,
+              "allowedConnectOrigins": ["http://127.0.0.1:8090"]
+            }
+          }
+        }
+        """
+        try adminPolicyJSON.write(to: adminDir.appendingPathComponent("policy.json"), atomically: true, encoding: .utf8)
+        try adminPolicyJSON.write(to: defaultPolicyURL, atomically: true, encoding: .utf8)
+
+        let layout = BundledAssetsLayout(
+            launcherRoot: bundledHomeRoot,
+            appsRoot: bundledAppsRoot,
+            defaultPolicyURL: defaultPolicyURL
+        )
+        let adminStore = AdminPolicyStore(adminDirectory: adminDir)
+
+        let loadedWide = try BundledRegistryLoader.load(
+            layout: layout,
+            adminStore: adminStore,
+            installedAppManager: manager
+        )
+        let regWide = loadedWide.registry.app(id: "strict-app")
+        #expect(regWide != nil)
+        #expect(regWide?.effectiveCapabilities == [.appStorageRW])
+        #expect(regWide?.effectiveConnectOrigins == ["http://127.0.0.1:8090"])
+        #expect(regWide?.supportsDesktopWidget == false)
+        #expect(loadedWide.policy.apps["strict-app"]?.minVersion == "2.0.0")
+
+        // Installing v1.5.0 below admin minVersion 2.0.0 must be blocked from running!
+        let vTooOld = try makePkg(folderName: "good-old", version: "1.5.0", caps: ["app.storage.rw"])
+        try manager.commitInstall(try manager.inspectPackage(at: vTooOld))
+        let loadedOld = try BundledRegistryLoader.load(
+            layout: layout,
+            adminStore: adminStore,
+            installedAppManager: manager
+        )
+        #expect(loadedOld.registry.app(id: "strict-app") == nil)
+
+        // Brand-new app NOT listed in admin policy still installs & runs normally
+        let brandNew = try makePkg(folderName: "brand-new", id: "fresh-app", version: "1.0.0", caps: ["app.storage.rw"])
+        try manager.commitInstall(try manager.inspectPackage(at: brandNew))
+        let loadedFresh = try BundledRegistryLoader.load(
+            layout: layout,
+            adminStore: adminStore,
+            installedAppManager: manager
+        )
+        #expect(loadedFresh.registry.app(id: "fresh-app") != nil)
+    }
 }

@@ -367,15 +367,28 @@ final class ParentCenterViewModel: ObservableObject {
     }
 
     func downloadAndInspectFeedItem(_ item: AppMarketCatalogItem) {
+        guard grant.isValid(at: Date()) else {
+            noticeBanner = "家长授权已到期，请重新解锁后再安装应用。"
+            noticeIsError = true
+            return
+        }
         downloadingItemId = item.id
         let client = feedClient
         Task { @MainActor [weak self] in
-            guard let self else { return }
             do {
                 let pkgURL = try await client.downloadPackage(for: item)
+                guard let self else {
+                    try? FileManager.default.removeItem(at: pkgURL)
+                    return
+                }
                 self.downloadingItemId = nil
+                guard self.grant.isValid(at: Date()) else {
+                    try? FileManager.default.removeItem(at: pkgURL)
+                    return
+                }
                 self.onInstallDownloadedPackage(pkgURL)
             } catch {
+                guard let self else { return }
                 self.downloadingItemId = nil
                 self.noticeBanner = error.localizedDescription
                 self.noticeIsError = true

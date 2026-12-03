@@ -33,6 +33,8 @@ targets:
     info:
       path: App/Resources/Info.plist
       properties:
+        NSCameraUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。"
+        NSMicrophoneUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如语音问生字）请求时使用麦克风。"
         XiaoyaRequiredTeamIdentifier: "$(XIAOYA_REQUIRED_TEAM_ID)"
         XiaoyaAllowAdHocRelease: "$(XIAOYA_ALLOW_ADHOC_RELEASE)"
     settings:
@@ -40,6 +42,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher
         PRODUCT_NAME: XiaoyaLauncher
         ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: App/Resources/XiaoyaLauncher.entitlements
     postCompileScripts:
       - name: Embed XiaoyaSupervisor and LaunchAgent Plist
         inputFiles:
