@@ -383,21 +383,37 @@ final class HostWindowController: NSWindowController {
         window.contentView = contentHost
 
         appToolbar.wantsLayer = true
-        appToolbar.layer?.backgroundColor = NSColor(calibratedRed: 0.16, green: 0.21, blue: 0.18, alpha: 1).cgColor
+        appToolbar.layer?.backgroundColor = NSColor(calibratedRed: 0.962, green: 0.970, blue: 0.957, alpha: 1.0).cgColor
         appToolbar.translatesAutoresizingMaskIntoConstraints = false
 
-        let backBtn = NSButton(title: "← 返回首页", target: self, action: #selector(handleBackHome))
-        backBtn.bezelStyle = .rounded
-        backBtn.translatesAutoresizingMaskIntoConstraints = false
+        let toolbarDivider = NSView()
+        toolbarDivider.wantsLayer = true
+        toolbarDivider.layer?.backgroundColor = NSColor(calibratedRed: 0.08, green: 0.21, blue: 0.17, alpha: 0.10).cgColor
+        toolbarDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        let backBtn = makeToolbarPillButton(
+            title: "返回首页",
+            symbolName: "chevron.left",
+            backgroundColor: NSColor(calibratedRed: 0.890, green: 0.955, blue: 0.922, alpha: 1.0),
+            borderColor: NSColor(calibratedRed: 0.043, green: 0.431, blue: 0.310, alpha: 0.20),
+            foregroundColor: NSColor(calibratedRed: 0.043, green: 0.365, blue: 0.265, alpha: 1.0),
+            action: #selector(handleBackHome)
+        )
 
         appTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        appTitleLabel.textColor = .white
+        appTitleLabel.textColor = NSColor(calibratedRed: 0.078, green: 0.208, blue: 0.176, alpha: 1.0)
         appTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let parentBtn = NSButton(title: "家长入口", target: self, action: #selector(handleParentButton))
-        parentBtn.bezelStyle = .rounded
-        parentBtn.translatesAutoresizingMaskIntoConstraints = false
+        let parentBtn = makeToolbarPillButton(
+            title: "家长入口",
+            symbolName: "lock.fill",
+            backgroundColor: NSColor.white.withAlphaComponent(0.92),
+            borderColor: NSColor(calibratedRed: 0.078, green: 0.208, blue: 0.176, alpha: 0.14),
+            foregroundColor: NSColor(calibratedRed: 0.078, green: 0.208, blue: 0.176, alpha: 1.0),
+            action: #selector(handleParentButton)
+        )
 
+        appToolbar.addSubview(toolbarDivider)
         appToolbar.addSubview(backBtn)
         appToolbar.addSubview(appTitleLabel)
         appToolbar.addSubview(parentBtn)
@@ -418,14 +434,21 @@ final class HostWindowController: NSWindowController {
             appToolbar.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
             toolbarHeightConstraint,
 
-            backBtn.leadingAnchor.constraint(equalTo: appToolbar.leadingAnchor, constant: 16),
+            toolbarDivider.leadingAnchor.constraint(equalTo: appToolbar.leadingAnchor),
+            toolbarDivider.trailingAnchor.constraint(equalTo: appToolbar.trailingAnchor),
+            toolbarDivider.bottomAnchor.constraint(equalTo: appToolbar.bottomAnchor),
+            toolbarDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            backBtn.leadingAnchor.constraint(equalTo: appToolbar.leadingAnchor, constant: 14),
             backBtn.centerYAnchor.constraint(equalTo: appToolbar.centerYAnchor),
+            backBtn.heightAnchor.constraint(equalToConstant: 30),
 
             appTitleLabel.centerXAnchor.constraint(equalTo: appToolbar.centerXAnchor),
             appTitleLabel.centerYAnchor.constraint(equalTo: appToolbar.centerYAnchor),
 
-            parentBtn.trailingAnchor.constraint(equalTo: appToolbar.trailingAnchor, constant: -16),
+            parentBtn.trailingAnchor.constraint(equalTo: appToolbar.trailingAnchor, constant: -14),
             parentBtn.centerYAnchor.constraint(equalTo: appToolbar.centerYAnchor),
+            parentBtn.heightAnchor.constraint(equalToConstant: 30),
 
             webContainerArea.topAnchor.constraint(equalTo: appToolbar.bottomAnchor),
             webContainerArea.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
@@ -1650,6 +1673,41 @@ final class HostWindowController: NSWindowController {
                 }
             }
         }
+    }
+
+    private func makeToolbarPillButton(
+        title: String,
+        symbolName: String,
+        backgroundColor: NSColor,
+        borderColor: NSColor,
+        foregroundColor: NSColor,
+        action: Selector
+    ) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        button.wantsLayer = true
+        button.layer?.backgroundColor = backgroundColor.cgColor
+        button.layer?.cornerRadius = 15
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = borderColor.cgColor
+        button.target = self
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: foregroundColor
+        ]
+        button.attributedTitle = NSAttributedString(string: "  \(title)  ", attributes: attrs)
+        if let sym = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold)) {
+            button.image = sym
+            button.contentTintColor = foregroundColor
+            button.imagePosition = .imageLeading
+            button.attributedTitle = NSAttributedString(string: " \(title)  ", attributes: attrs)
+        }
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+        return button
     }
 
     private func mountFill(_ child: NSView, inside parent: NSView) {

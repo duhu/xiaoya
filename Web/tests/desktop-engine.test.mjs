@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  BUILTIN_LAYOUT_PRESETS,
+  buildPresetLayout,
+  deleteCustomLayoutSlot,
+  loadCustomLayoutSlots,
+  saveCustomLayoutSlot,
+} from "../launcher/layout-presets.js";
+import {
   addWidget,
   cycleWidgetSize,
   formatClockAnchor,
@@ -132,4 +139,55 @@ test("GridStack v14 integration uses makeWidget(el, opts) and removes prior node
   const removeAllIdx = launcherSrc.indexOf("state.grid.removeAll(");
   const batchIdx = launcherSrc.indexOf("state.grid.batchUpdate()");
   assert.ok(removeAllIdx > 0 && batchIdx > 0 && removeAllIdx < batchIdx, "removeAll must execute before batchUpdate to avoid leaking DOM nodes");
+});
+
+test("built-in desktop layout presets stay within 12 columns without overlap and custom layout slots persist cleanly", () => {
+  const appSets = [
+    [
+      { id: "focus-timer", supportsDesktopWidget: true },
+      { id: "mental-math", supportsDesktopWidget: true },
+      { id: "demo-reader", supportsDesktopWidget: false },
+    ],
+    [{ id: "demo-hello", supportsDesktopWidget: false }],
+  ];
+
+  const overlaps = (a, b) =>
+    a.col < b.col + b.colSpan &&
+    a.col + a.colSpan > b.col &&
+    a.row < b.row + b.rowSpan &&
+    a.row + a.rowSpan > b.row;
+
+  for (const apps of appSets) {
+    for (const preset of BUILTIN_LAYOUT_PRESETS) {
+      const layout = buildPresetLayout(preset.id, apps, null);
+      assert.equal(layout.columns, 12);
+      assert.ok(layout.widgets.length >= 3);
+      for (let i = 0; i < layout.widgets.length; i += 1) {
+        const w = layout.widgets[i];
+        assert.ok(w.col >= 0 && w.col + w.colSpan <= 12, `${preset.id}:${w.id} exceeds 12 cols`);
+        for (let j = i + 1; j < layout.widgets.length; j += 1) {
+          assert.equal(overlaps(w, layout.widgets[j]), false, `${preset.id} has overlap`);
+        }
+      }
+    }
+  }
+
+  // Custom saved layout slots
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  const sampleLayout = buildPresetLayout("focus-studio", appSets[0], null);
+  const saved = saveCustomLayoutSlot({ name: "周末画画桌", layout: sampleLayout }, mockStorage);
+  assert.equal(saved.slots.length, 1);
+  assert.equal(loadCustomLayoutSlots(mockStorage)[0].name, "周末画画桌");
+
+  // Same name updates in place rather than duplicating
+  saveCustomLayoutSlot({ name: "周末画画桌", layout: buildPresetLayout("minimal", appSets[0], null) }, mockStorage);
+  assert.equal(loadCustomLayoutSlots(mockStorage).length, 1);
+
+  const afterDel = deleteCustomLayoutSlot(saved.slot.id, mockStorage);
+  assert.equal(afterDel.length, 0);
 });
