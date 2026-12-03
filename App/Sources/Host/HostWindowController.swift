@@ -156,6 +156,7 @@ final class HostWindowController: NSWindowController {
     private let assetsLayout: BundledAssetsLayout
     private let installedAppManager = InstalledAppManager()
     private let marketFeedClient = AppMarketFeedClient()
+    private let platformPairingClient = PlatformPairingClient()
     private let pinVerifier: ParentPinVerifier
     private let launchAgentManager = LaunchAgentServiceManager()
     private let supervisorClient: any SupervisorClientProtocol
@@ -1544,6 +1545,7 @@ final class HostWindowController: NSWindowController {
                     showDevControls: isDevFeaturesEnabled,
                     installedAppsFolderURL: installedAppManager.installedAppsRoot,
                     feedClient: marketFeedClient,
+                    platformPairingClient: platformPairingClient,
                     onInstallOrUpdateLocal: { [weak self] in
                         self?.handleInstallOrUpdateLocalApp(grant: grant)
                     },

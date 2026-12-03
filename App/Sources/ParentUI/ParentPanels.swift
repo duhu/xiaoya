@@ -250,6 +250,7 @@ final class ParentCenterViewModel: ObservableObject {
     let showDevControls: Bool
     let installedAppsFolderURL: URL
     let feedClient: AppMarketFeedClient
+    let platformPairingClient: PlatformPairingClient
 
     let onInstallOrUpdateLocal: () -> Void
     let onInstallDownloadedPackage: (URL) -> Void
@@ -272,6 +273,7 @@ final class ParentCenterViewModel: ObservableObject {
         showDevControls: Bool,
         installedAppsFolderURL: URL,
         feedClient: AppMarketFeedClient,
+        platformPairingClient: PlatformPairingClient,
         onInstallOrUpdateLocal: @escaping () -> Void,
         onInstallDownloadedPackage: @escaping (URL) -> Void,
         onToggleAppEnabled: @escaping (String, Bool) -> Void,
@@ -292,6 +294,7 @@ final class ParentCenterViewModel: ObservableObject {
         self.showDevControls = showDevControls
         self.installedAppsFolderURL = installedAppsFolderURL
         self.feedClient = feedClient
+        self.platformPairingClient = platformPairingClient
         self.feedURL = feedClient.loadConfig().feedURL
         self.onInstallOrUpdateLocal = onInstallOrUpdateLocal
         self.onInstallDownloadedPackage = onInstallDownloadedPackage
@@ -1452,6 +1455,10 @@ private struct ParentCenterView: View {
                 }
 
                 if vm.showDevControls {
+                    settingsCard(title: "管理后台配对", symbol: "link") {
+                        PlatformPairingView(client: vm.platformPairingClient)
+                    }
+
                     settingsCard(title: "开发者联调工具（仅 Debug / --dev 模式）", symbol: "wrench.and.screwdriver.fill") {
                         HStack(spacing: 10) {
                             Button("切换模拟在线 / 离线", action: vm.onToggleOffline)

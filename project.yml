@@ -33,6 +33,8 @@ targets:
     info:
       path: App/Resources/Info.plist
       properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSCameraUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。"
         NSMicrophoneUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如语音问生字）请求时使用麦克风。"
         XiaoyaRequiredTeamIdentifier: "$(XIAOYA_REQUIRED_TEAM_ID)"

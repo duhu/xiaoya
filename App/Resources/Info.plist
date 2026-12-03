@@ -18,6 +18,11 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。</string>
 	<key>NSMicrophoneUsageDescription</key>
