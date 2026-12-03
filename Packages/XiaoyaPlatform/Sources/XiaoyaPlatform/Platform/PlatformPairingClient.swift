@@ -36,7 +36,7 @@ public enum PlatformPairingError: LocalizedError, Equatable {
         }
     }
 
-    fileprivate var needsNewPairing: Bool {
+    var needsNewPairing: Bool {
         switch self {
         case .rejected(code: "DEVICE_REVOKED", message: _),
              .rejected(code: "DEVICE_AUTH_REQUIRED", message: _):
@@ -98,7 +98,7 @@ struct DevicePairingKeychain: PlatformPairingPersistence {
     }
 }
 
-private final class NoPairingRedirects: NSObject, URLSessionTaskDelegate {
+final class NoPlatformRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -107,6 +107,19 @@ private final class NoPairingRedirects: NSObject, URLSessionTaskDelegate {
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+}
+
+
+struct PlatformDeviceBinding: Equatable, Sendable {
+    let url: URL
+    let identity: PlatformDeviceIdentity
+    let credential: String
+
+    func request(path: String) -> URLRequest {
+        var request = URLRequest(url: url.appending(path: "api/v1/device/" + path))
+        request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        return request
     }
 }
 
@@ -127,7 +140,7 @@ public actor PlatformPairingClient {
         case revoked(URL)
     }
 
-    private struct ErrorEnvelope: Decodable {
+    struct ErrorEnvelope: Decodable {
         struct Details: Decodable {
             let code: String
             let message: String
@@ -138,6 +151,7 @@ public actor PlatformPairingClient {
     private let persistence: any PlatformPairingPersistence
     private let request: Request
     private var inFlight = false
+    private var bindingListeners: [UUID: AsyncStream<PlatformDeviceBinding?>.Continuation] = [:]
 
     public init(keychainAccount: String = "desktop") {
         persistence = DevicePairingKeychain(account: keychainAccount)
@@ -146,7 +160,7 @@ public actor PlatformPairingClient {
         config.timeoutIntervalForResource = 10
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        let session = URLSession(configuration: config, delegate: NoPairingRedirects(), delegateQueue: nil)
+        let session = URLSession(configuration: config, delegate: NoPlatformRedirects(), delegateQueue: nil)
         request = { request in
             let (body, response) = try await session.data(for: request)
             guard let response = response as? HTTPURLResponse else {
@@ -174,8 +188,7 @@ public actor PlatformPairingClient {
         case let .revoked(url):
             return .revoked(url)
         case let .paired(url, identity, credential):
-            var check = URLRequest(url: url.appending(path: "api/v1/device/session"))
-            check.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+            let check = PlatformDeviceBinding(url: url, identity: identity, credential: credential).request(path: "session")
             let remote: PlatformDeviceIdentity
             do {
                 remote = try await device(from: check, status: 200)
@@ -252,6 +265,50 @@ public actor PlatformPairingClient {
         return identity
     }
 
+
+    func bindingUpdates() throws -> AsyncStream<PlatformDeviceBinding?> {
+        let initial = try deviceBinding()
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: PlatformDeviceBinding?.self, bufferingPolicy: .bufferingNewest(1)
+        )
+        bindingListeners[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeBindingListener(id) }
+        }
+        continuation.yield(initial)
+        return stream
+    }
+
+    func refreshBinding() throws {
+        sendBindingUpdate(try deviceBinding())
+    }
+
+    func invalidateBinding(_ binding: PlatformDeviceBinding) throws {
+        if try deviceBinding() == binding {
+            try save(.revoked(binding.url))
+        }
+    }
+
+    private func deviceBinding() throws -> PlatformDeviceBinding? {
+        Self.deviceBinding(try load())
+    }
+
+    private static func deviceBinding(_ stored: Stored?) -> PlatformDeviceBinding? {
+        guard case let .paired(url, identity, credential) = stored else { return nil }
+        return PlatformDeviceBinding(url: url, identity: identity, credential: credential)
+    }
+
+    private func sendBindingUpdate(_ binding: PlatformDeviceBinding?) {
+        for listener in bindingListeners.values {
+            listener.yield(binding)
+        }
+    }
+
+    private func removeBindingListener(_ id: UUID) {
+        bindingListeners[id] = nil
+    }
+
     private func load() throws -> Stored? {
         guard let data = try persistence.load() else { return nil }
         return try JSONDecoder().decode(Stored.self, from: data)
@@ -259,6 +316,7 @@ public actor PlatformPairingClient {
 
     private func save(_ binding: Stored) throws {
         try persistence.save(JSONEncoder().encode(binding))
+        sendBindingUpdate(Self.deviceBinding(binding))
     }
 
     private static func serviceURL(_ address: String) throws -> URL {

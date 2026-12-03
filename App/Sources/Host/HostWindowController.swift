@@ -201,6 +201,8 @@ final class HostWindowController: NSWindowController {
     private var activeSheetWindow: NSWindow?
     private var bootTimeoutTask: Task<Void, Never>?
     private var syncLoopTask: Task<Void, Never>?
+    private var platformSyncTask: Task<Void, Never>?
+    private var platformWakeTask: Task<Void, Never>?
     private var parentGrantExpiryTask: Task<Void, Never>?
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
@@ -321,6 +323,7 @@ final class HostWindowController: NSWindowController {
         window?.makeKeyAndOrderFront(nil)
         kioskController.activate()
         startBackgroundSyncLoop()
+        startPlatformDesktopSync()
 
         Task { @MainActor in
             if let dbErr = persistentDatabaseError {
@@ -958,6 +961,20 @@ final class HostWindowController: NSWindowController {
                 await self.reloadInstalledAppsRuntime(reopenParentConsole: grant, notice: msg)
             } catch {
                 _ = self.presentAlert(title: "卸载失败", message: error.localizedDescription, style: .critical)
+            }
+        }
+    }
+
+    private func startPlatformDesktopSync() {
+        guard let fileDesktopStore, persistentDatabaseError == nil, !startInRecoveryMode else { return }
+        let sync = PlatformDesktopSync(pairing: platformPairingClient, rootDirectory: fileDesktopStore.rootDirectory)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        platformSyncTask?.cancel()
+        platformWakeTask?.cancel()
+        platformSyncTask = Task { await sync.run(launcherVersion: version) }
+        platformWakeTask = Task { @MainActor in
+            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
+                await sync.refreshConnection()
             }
         }
     }
@@ -1691,6 +1708,8 @@ final class HostWindowController: NSWindowController {
 
             case .restoreSystemUIAndTerminate:
                 syncLoopTask?.cancel()
+                platformSyncTask?.cancel()
+                platformWakeTask?.cancel()
                 teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
                 loopbackServer?.stopAll()

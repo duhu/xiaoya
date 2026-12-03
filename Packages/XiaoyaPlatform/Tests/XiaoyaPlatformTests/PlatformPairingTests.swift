@@ -59,6 +59,8 @@ struct PlatformPairingTests {
         }
         let restarted = PlatformPairingClient(persistence: persistence, request: request)
         #expect(try await restarted.status() == .pending(url))
+        var bindingUpdates = try await restarted.bindingUpdates().makeAsyncIterator()
+        #expect(await bindingUpdates.next() == .some(nil))
         let result = try await restarted.pair(
             address: address + "/", code: "045621", deviceName: "重启后桌面", launcherVersion: "1.1"
         )
@@ -66,6 +68,11 @@ struct PlatformPairingTests {
             Issue.record("Expected a paired device.")
             return
         }
+
+        let nextUpdate = await bindingUpdates.next()
+        let binding = try #require(nextUpdate.flatMap { $0 })
+        #expect(binding.identity == identity)
+        #expect(binding.request(path: "events").url?.path == "/api/v1/device/events")
 
         let bodies = await fixture.claims
         let claims = try bodies.map { try JSONDecoder().decode([String: String].self, from: $0) }
@@ -78,6 +85,7 @@ struct PlatformPairingTests {
 
         await fixture.revoke()
         #expect(try await restarted.status() == .revoked(url))
+        #expect(await bindingUpdates.next() == .some(nil))
         #expect(persistence.load()?.range(of: Data(credential.utf8)) == nil)
         let other = PlatformPairingClient(persistence: persistence, request: request)
         #expect(try await other.status() == .revoked(url))
