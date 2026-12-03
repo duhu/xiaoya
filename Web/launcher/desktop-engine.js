@@ -1,6 +1,10 @@
 export const GRID_COLUMNS = 12;
+export const GRID_ROWS = 6;
 export const MAX_WIDGETS = 24;
-export const MAX_ROW_INDEX = 40;
+
+export function computeResponsiveCellHeight(canvasHeight) {
+  return Math.max(1, Math.floor(canvasHeight / GRID_ROWS));
+}
 
 export function cloneLayout(layout) {
   return JSON.parse(JSON.stringify(layout));
@@ -31,7 +35,7 @@ export function isWithinGridBounds(rect, columns = GRID_COLUMNS) {
     rect.colSpan >= 1 &&
     rect.rowSpan >= 1 &&
     rect.col + rect.colSpan <= columns &&
-    rect.row + rect.rowSpan <= MAX_ROW_INDEX
+    rect.row + rect.rowSpan <= GRID_ROWS
   );
 }
 
@@ -64,7 +68,7 @@ export function canPlaceWidget(layout, candidate, catalogByType, ignoreId = cand
 
 export function findFirstFreeSlot(layout, colSpan, rowSpan) {
   const columns = layout.columns || GRID_COLUMNS;
-  for (let row = 0; row <= MAX_ROW_INDEX - rowSpan; row++) {
+  for (let row = 0; row <= GRID_ROWS - rowSpan; row++) {
     for (let col = 0; col <= columns - colSpan; col++) {
       const candidate = { col, row, colSpan, rowSpan };
       if (!hasCollision(layout.widgets, candidate, null)) {
@@ -73,6 +77,42 @@ export function findFirstFreeSlot(layout, colSpan, rowSpan) {
     }
   }
   return null;
+}
+
+export function fitLayoutToGrid(layout, catalogByType) {
+  const fitted = { ...layout, widgets: [] };
+  const displaced = [];
+  for (const widget of orderedForNarrowViewport(layout.widgets)) {
+    if (canPlaceWidget(fitted, widget, catalogByType, null)) {
+      fitted.widgets.push(widget);
+    } else {
+      displaced.push(widget);
+    }
+  }
+
+  for (const widget of displaced) {
+    const { colSpan, rowSpan } = widget;
+    const entry = catalogByType.get(widget.type);
+    const sizes = [
+      { colSpan, rowSpan: Math.min(rowSpan, GRID_ROWS) },
+      ...(entry?.allowedSizes ?? []),
+      { colSpan: entry?.minColSpan ?? colSpan, rowSpan: entry?.minRowSpan ?? Math.min(rowSpan, GRID_ROWS) },
+    ];
+    for (const size of sizes) {
+      if (size.colSpan > colSpan || size.rowSpan > rowSpan) continue;
+      if (!isAllowedSize(widget.type, size.colSpan, size.rowSpan, catalogByType)) continue;
+      const slot = findFirstFreeSlot(fitted, size.colSpan, size.rowSpan);
+      if (!slot) continue;
+      fitted.widgets.push({ ...widget, ...size, ...slot });
+      break;
+    }
+  }
+
+  const byId = new Map(fitted.widgets.map((widget) => [widget.id, widget]));
+  return {
+    layout: { ...layout, widgets: layout.widgets.map(({ id }) => byId.get(id)).filter(Boolean) },
+    removed: layout.widgets.length - fitted.widgets.length,
+  };
 }
 
 export function placeWidgetAt(layout, widgetId, targetCol, targetRow, catalogByType) {

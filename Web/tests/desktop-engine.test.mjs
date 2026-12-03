@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  createDefaultDockConfig,
+  loadDockConfig,
+  moveDockApp,
+  resetDockConfig,
+  resolveDockApps,
+  saveDockConfig,
+  toggleDockApp,
+} from "../launcher/dock-config.js";
+import {
   BUILTIN_LAYOUT_PRESETS,
   buildPresetLayout,
   deleteCustomLayoutSlot,
@@ -9,10 +18,14 @@ import {
   saveCustomLayoutSlot,
 } from "../launcher/layout-presets.js";
 import {
+  GRID_ROWS,
   addWidget,
+  computeResponsiveCellHeight,
   cycleWidgetSize,
+  fitLayoutToGrid,
   formatClockAnchor,
   formatClockSnapshot,
+  isWithinGridBounds,
   moveWidget,
   orderedForNarrowViewport,
   placeWidgetAt,
@@ -141,7 +154,7 @@ test("GridStack v14 integration uses makeWidget(el, opts) and removes prior node
   assert.ok(removeAllIdx > 0 && batchIdx > 0 && removeAllIdx < batchIdx, "removeAll must execute before batchUpdate to avoid leaking DOM nodes");
 });
 
-test("built-in desktop layout presets stay within 12 columns without overlap and custom layout slots persist cleanly", () => {
+test("built-in desktop layout presets fit the 12×6 grid without overlap and custom slots persist", () => {
   const appSets = [
     [
       { id: "focus-timer", supportsDesktopWidget: true },
@@ -164,7 +177,7 @@ test("built-in desktop layout presets stay within 12 columns without overlap and
       assert.ok(layout.widgets.length >= 3);
       for (let i = 0; i < layout.widgets.length; i += 1) {
         const w = layout.widgets[i];
-        assert.ok(w.col >= 0 && w.col + w.colSpan <= 12, `${preset.id}:${w.id} exceeds 12 cols`);
+        assert.ok(isWithinGridBounds(w), `${preset.id}:${w.id} exceeds the desktop grid`);
         for (let j = i + 1; j < layout.widgets.length; j += 1) {
           assert.equal(overlaps(w, layout.widgets[j]), false, `${preset.id} has overlap`);
         }
@@ -190,4 +203,70 @@ test("built-in desktop layout presets stay within 12 columns without overlap and
 
   const afterDel = deleteCustomLayoutSlot(saved.slot.id, mockStorage);
   assert.equal(afterDel.length, 0);
+});
+
+test("six responsive rows fit the canvas with the component library open or closed", () => {
+  assert.equal(GRID_ROWS, 6);
+  assert.equal(computeResponsiveCellHeight(756), 126);
+  assert.equal(computeResponsiveCellHeight(214), 35);
+});
+
+test("reflows legacy rows, shrinks displaced widgets to a supported size, and omits only unplaced widgets", () => {
+  const base = makeBaseLayout();
+  base.widgets.push(
+    { ...base.widgets[1], id: "wide", row: 2, col: 0, rowSpan: 4, colSpan: 9, type: "extra" },
+    { ...base.widgets[1], id: "tall", row: 8, col: 9, rowSpan: 2, colSpan: 6 },
+    { ...base.widgets[1], id: "legacy", row: 12, col: 0 },
+    { ...base.widgets[1], id: "overflow", row: 14, col: 0 },
+    { ...base.widgets[1], id: "last", row: 16, col: 0 },
+  );
+  const result = fitLayoutToGrid(base, catalog);
+  assert.equal(result.removed, 1);
+  assert.deepEqual(result.layout.widgets.slice(0, 3), base.widgets.slice(0, 3));
+  assert.deepEqual(result.layout.widgets.slice(3).map(({ id, col, row, colSpan }) => [id, col, row, colSpan]), [
+    ["tall", 8, 0, 3],
+    ["legacy", 9, 2, 3],
+    ["overflow", 9, 4, 3],
+  ]);
+  assert.equal(base.widgets.at(-1).row, 16);
+  assert.deepEqual(fitLayoutToGrid(result.layout, catalog), { layout: result.layout, removed: 0 });
+});
+
+test("Dock persists pin order, size and tools, including temporarily disabled apps", () => {
+  const store = new Map();
+  const mockStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const apps = [
+    { id: "focus-timer", name: "小米成长" },
+    { id: "demo-reader", name: "电子课本" },
+    { id: "mental-math", name: "口算小达人" },
+  ];
+
+  let cfg = createDefaultDockConfig();
+  assert.deepEqual(resolveDockApps(apps, cfg).map((a) => a.id), ["focus-timer", "demo-reader", "mental-math"]);
+
+  cfg = saveDockConfig(moveDockApp(cfg, "mental-math", -1, apps), mockStorage);
+  assert.deepEqual(resolveDockApps(apps, cfg).map((a) => a.id), ["focus-timer", "mental-math", "demo-reader"]);
+
+  cfg = saveDockConfig(toggleDockApp(cfg, "demo-reader", apps), mockStorage);
+  assert.deepEqual(resolveDockApps(apps, cfg).map((a) => a.id), ["focus-timer", "mental-math"]);
+
+  cfg = saveDockConfig({ ...cfg, size: "compact", showQuickActions: false }, mockStorage);
+  let reloaded = loadDockConfig(mockStorage);
+  assert.equal(reloaded.size, "compact");
+  assert.equal(reloaded.showQuickActions, false);
+  const enabled = apps.filter((app) => app.id !== "focus-timer");
+  reloaded = toggleDockApp(reloaded, "demo-reader", enabled);
+  reloaded = saveDockConfig(moveDockApp(reloaded, "demo-reader", -1, enabled), mockStorage);
+  assert.deepEqual(resolveDockApps(apps, loadDockConfig(mockStorage)).map((app) => app.id), [
+    "focus-timer", "demo-reader", "mental-math",
+  ]);
+
+  const restored = resetDockConfig(mockStorage);
+  assert.equal(restored.pinnedAppIds, null);
+  assert.equal(restored.size, "normal");
+  assert.deepEqual(loadDockConfig(mockStorage), createDefaultDockConfig());
 });

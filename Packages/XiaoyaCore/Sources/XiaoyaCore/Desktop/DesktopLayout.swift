@@ -304,7 +304,7 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
     public static let defaultColumns = 12
     public static let maxWidgets = 24
     public static let maxLiveAppWidgets = 3
-    public static let maxRowIndex = 40
+    public static let maxRowIndex = 6
 
     public let schemaVersion: Int
     public let columns: Int
@@ -625,7 +625,8 @@ public enum DesktopLayoutValidator {
         }
     }
 
-    public static func validate(_ layout: DesktopLayout) throws {
+    public static func validate(_ layout: DesktopLayout, allowLegacyRows: Bool = false) throws {
+        let maxRowIndex = allowLegacyRows ? 40 : DesktopLayout.maxRowIndex
         guard layout.schemaVersion == XiaoyaCoreInfo.desktopLayoutSchemaVersion else {
             throw DesktopLayoutValidationError.unsupportedSchemaVersion(layout.schemaVersion)
         }
@@ -685,8 +686,8 @@ public enum DesktopLayoutValidator {
                 widget.row >= 0,
                 widget.colSpan >= 1,
                 widget.rowSpan >= 1,
-                widget.col + widget.colSpan <= layout.columns,
-                widget.row + widget.rowSpan <= DesktopLayout.maxRowIndex
+                widget.col <= layout.columns - widget.colSpan,
+                widget.row <= maxRowIndex - widget.rowSpan
             else {
                 throw DesktopLayoutValidationError.invalidWidgetBounds(widget.id)
             }

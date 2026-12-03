@@ -22,6 +22,15 @@ import {
 import { callBridge, onHostLifecycleEvent } from "./bridge.js";
 import { initDabingDesktopPet } from "./dabing-pet.js";
 import {
+  loadDockConfig,
+  materializePinnedIds,
+  moveDockApp,
+  resetDockConfig,
+  resolveDockApps,
+  saveDockConfig,
+  toggleDockApp,
+} from "./dock-config.js";
+import {
   BUILTIN_LAYOUT_PRESETS,
   buildPresetLayout,
   deleteCustomLayoutSlot,
@@ -31,9 +40,15 @@ import {
 import { describeConnection } from "./status.js";
 import {
   GRID_COLUMNS,
+  GRID_ROWS,
+  MAX_WIDGETS,
   addWidget,
+  canPlaceWidget,
   cloneLayout,
+  computeResponsiveCellHeight,
   cycleWidgetSize,
+  findFirstFreeSlot,
+  fitLayoutToGrid,
   formatAnalogAngles,
   formatClockAnchor,
   formatClockSnapshot,
@@ -52,8 +67,10 @@ const btnParentEl = document.getElementById("btn-parent");
 const btnToggleGalleryEl = document.getElementById("btn-toggle-gallery");
 const btnOpenWallpaperEl = document.getElementById("btn-open-wallpaper");
 const btnOpenLayoutsEl = document.getElementById("btn-open-layouts");
+const btnOpenDockConfigEl = document.getElementById("btn-open-dock-config");
 
 const desktopStageEl = document.getElementById("desktop-stage");
+const desktopCanvasEl = document.getElementById("desktop-canvas-wrap");
 const desktopGridEl = document.getElementById("desktop-grid");
 const dockEl = document.getElementById("dock");
 const wallpaperImgEl = document.getElementById("wallpaper-img");
@@ -70,6 +87,11 @@ const layoutPresetGridEl = document.getElementById("layout-preset-grid");
 const inputCustomLayoutNameEl = document.getElementById("input-custom-layout-name");
 const btnSaveCustomLayoutEl = document.getElementById("btn-save-custom-layout");
 const customLayoutListEl = document.getElementById("custom-layout-list");
+const dockPopoverEl = document.getElementById("dock-popover");
+const dockSizeSegEl = document.getElementById("dock-size-seg");
+const chkDockQuickActionsEl = document.getElementById("chk-dock-quick-actions");
+const dockAppConfigListEl = document.getElementById("dock-app-config-list");
+const btnResetDockConfigEl = document.getElementById("btn-reset-dock-config");
 const sliderScrimEl = document.getElementById("slider-scrim");
 const sliderBlurEl = document.getElementById("slider-blur");
 const scrimValueEl = document.getElementById("scrim-value");
@@ -79,7 +101,6 @@ const contextMenuEl = document.getElementById("context-menu");
 const toastPillEl = document.getElementById("toast-pill");
 
 const PRESET_CLASSES = ["wp-morning-paper", "wp-forest-mist", "wp-sky-breeze", "wp-warm-linen", "wp-custom-active"];
-const CELL_HEIGHT = 86;
 
 const state = {
   apps: [],
@@ -100,6 +121,8 @@ const state = {
   grid: null,
   syncingGrid: false,
   liveSyncRaf: null,
+  dockConfig: loadDockConfig(),
+  currentCellHeight: null,
 };
 
 function makeIcon(iconDef, size = 16) {
@@ -112,8 +135,10 @@ function hydrateStaticIcons() {
   btnToggleGalleryEl.replaceChildren(makeIcon(Plus, 13), document.createTextNode(" 添加组件"));
   btnOpenWallpaperEl.replaceChildren(makeIcon(ImageIcon, 13), document.createTextNode(" 壁纸"));
   btnOpenLayoutsEl.replaceChildren(makeIcon(LayoutGrid, 13), document.createTextNode(" 布局方案"));
+  btnOpenDockConfigEl.replaceChildren(makeIcon(SlidersHorizontal, 13), document.createTextNode(" 程序坞"));
   document.getElementById("btn-close-wallpaper").replaceChildren(makeIcon(X, 14));
   document.getElementById("btn-close-layouts").replaceChildren(makeIcon(X, 14));
+  document.getElementById("btn-close-dock-config").replaceChildren(makeIcon(X, 14));
   btnPickCustomWpEl.replaceChildren(makeIcon(ImageIcon, 14), document.createTextNode(" 导入本机图片…"));
 }
 
@@ -730,6 +755,7 @@ function isAnyOverlayCoveringCanvas() {
     !inspectorPopoverEl.classList.contains("hidden") ||
     !wallpaperPopoverEl.classList.contains("hidden") ||
     !layoutsPopoverEl.classList.contains("hidden") ||
+    !dockPopoverEl.classList.contains("hidden") ||
     !contextMenuEl.classList.contains("hidden")
   );
 }
@@ -791,12 +817,25 @@ function renderWidgetContentsInPlace() {
 /* ===========================================================================
    GridStack Initialization & Two-Way Sync
    =========================================================================== */
+function updateResponsiveGridMetrics() {
+  const nextCellH = computeResponsiveCellHeight(desktopCanvasEl.clientHeight);
+  if (nextCellH === state.currentCellHeight) return;
+  state.currentCellHeight = nextCellH;
+  desktopGridEl.style.setProperty("--grid-cell-h", `${nextCellH}px`);
+  if (state.grid) {
+    state.grid.cellHeight(nextCellH);
+    scheduleLiveWidgetsSync();
+  }
+}
+
 function initGridStack() {
   if (state.grid) return;
+  updateResponsiveGridMetrics();
   state.grid = GridStack.init(
     {
       column: GRID_COLUMNS,
-      cellHeight: CELL_HEIGHT,
+      maxRow: GRID_ROWS,
+      cellHeight: state.currentCellHeight,
       margin: 8,
       float: true,
       animate: true,
@@ -846,6 +885,11 @@ function initGridStack() {
         showToast("桌面最多同时运行 3 个实时交互应用");
         return;
       }
+      if (state.draftLayout.widgets.length >= MAX_WIDGETS) {
+        showToast("桌面组件已达到数量上限");
+        return;
+      }
+      syncDraftCoordsFromGrid();
       const id = `w-${spec.type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       const w = spec.colSpan || entry.defaultSize.colSpan;
       const h = spec.rowSpan || entry.defaultSize.rowSpan;
@@ -860,6 +904,15 @@ function initGridStack() {
         rowSpan: h,
         settings: spec.settings || {},
       };
+      if (!canPlaceWidget(state.draftLayout, instance, state.catalogByType)) {
+        const slot = findFirstFreeSlot(state.draftLayout, w, h);
+        if (!slot) {
+          showToast("桌面没有足够的空间");
+          return;
+        }
+        Object.assign(instance, slot);
+        if (!canPlaceWidget(state.draftLayout, instance, state.catalogByType)) return;
+      }
       state.draftLayout.widgets.push(instance);
       state.selectedWidgetId = id;
       mountSingleWidgetInGrid(instance, true);
@@ -908,10 +961,10 @@ function mountSingleWidgetInGrid(widget, animatePop = false) {
     y: widget.row,
     w: widget.colSpan,
     h: widget.rowSpan,
-    minW: entry?.minColSpan ?? 2,
+    minW: entry?.minColSpan ?? 1,
     maxW: entry?.maxColSpan ?? GRID_COLUMNS,
-    minH: entry?.minRowSpan ?? 2,
-    maxH: entry?.maxRowSpan ?? 8,
+    minH: entry?.minRowSpan ?? 1,
+    maxH: Math.min(entry?.maxRowSpan ?? GRID_ROWS, GRID_ROWS),
   });
   state.syncingGrid = prevSyncing;
 
@@ -938,6 +991,7 @@ function rebuildGridFromLayout() {
     stale.remove();
   }
   state.grid.setStatic(!state.isEditing);
+  updateResponsiveGridMetrics();
   state.grid.batchUpdate();
   for (const widget of layout.widgets) {
     if (!state.catalogByType.has(widget.type) && !state.isEditing) continue;
@@ -978,15 +1032,22 @@ function deleteWidgetById(widgetId) {
    =========================================================================== */
 function renderDock() {
   dockEl.textContent = "";
+  dockEl.classList.remove("dock-size-compact", "dock-size-normal", "dock-size-large");
+  dockEl.classList.add(`dock-size-${state.dockConfig.size}`);
 
-  for (const app of state.apps) {
+  const visibleApps = resolveDockApps(state.apps, state.dockConfig);
+  dockEl.classList.toggle("hidden", visibleApps.length === 0 && !state.dockConfig.showQuickActions);
+
+  for (const app of visibleApps) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "dock-item";
+    btn.dataset.dockAppId = app.id;
     btn.setAttribute("aria-label", app.name);
     const img = document.createElement("img");
     img.src = app.iconUrl;
     img.alt = app.name;
+    img.draggable = false;
     const tip = document.createElement("span");
     tip.className = "dock-tooltip";
     tip.textContent = app.name;
@@ -998,53 +1059,164 @@ function renderDock() {
     dockEl.appendChild(btn);
   }
 
-  const sep = document.createElement("span");
-  sep.className = "dock-sep";
-  dockEl.appendChild(sep);
-
-  const editDockBtn = document.createElement("button");
-  editDockBtn.type = "button";
-  editDockBtn.className = `dock-item action${state.isEditing ? " active" : ""}`;
-  editDockBtn.append(makeIcon(LayoutGrid, 20));
-  const editTip = document.createElement("span");
-  editTip.className = "dock-tooltip";
-  editTip.textContent = state.isEditing ? "小组件库" : "编辑桌面";
-  editDockBtn.appendChild(editTip);
-  editDockBtn.addEventListener("click", () => {
-    if (!state.isEditing) {
-      enterEditMode(true);
-    } else {
-      toggleGallery();
+  if (state.dockConfig.showQuickActions) {
+    if (visibleApps.length > 0) {
+      const sep = document.createElement("span");
+      sep.className = "dock-sep";
+      dockEl.appendChild(sep);
     }
-  });
 
-  const wpDockBtn = document.createElement("button");
-  wpDockBtn.type = "button";
-  wpDockBtn.className = "dock-item action";
-  wpDockBtn.append(makeIcon(ImageIcon, 20));
-  const wpTip = document.createElement("span");
-  wpTip.className = "dock-tooltip";
-  wpTip.textContent = "壁纸与氛围";
-  wpDockBtn.appendChild(wpTip);
-  wpDockBtn.addEventListener("click", () => {
-    if (!state.isEditing) enterEditMode(false);
-    openWallpaperPopover();
-  });
+    const editDockBtn = document.createElement("button");
+    editDockBtn.type = "button";
+    editDockBtn.className = `dock-item action${state.isEditing ? " active" : ""}`;
+    editDockBtn.append(makeIcon(LayoutGrid, 20));
+    const editTip = document.createElement("span");
+    editTip.className = "dock-tooltip";
+    editTip.textContent = state.isEditing ? "小组件库" : "编辑桌面";
+    editDockBtn.setAttribute("aria-label", editTip.textContent);
+    editDockBtn.appendChild(editTip);
+    editDockBtn.addEventListener("click", () => {
+      if (!state.isEditing) {
+        enterEditMode(true);
+      } else {
+        toggleGallery();
+      }
+    });
 
-  const refreshDockBtn = document.createElement("button");
-  refreshDockBtn.type = "button";
-  refreshDockBtn.className = "dock-item action";
-  refreshDockBtn.append(makeIcon(RefreshCw, 19));
-  const refTip = document.createElement("span");
-  refTip.className = "dock-tooltip";
-  refTip.textContent = "刷新状态";
-  refreshDockBtn.appendChild(refTip);
-  refreshDockBtn.addEventListener("click", () => {
-    refreshStatus();
-    showToast("已刷新桌面状态与摘要");
-  });
+    const wpDockBtn = document.createElement("button");
+    wpDockBtn.type = "button";
+    wpDockBtn.className = "dock-item action";
+    wpDockBtn.append(makeIcon(ImageIcon, 20));
+    const wpTip = document.createElement("span");
+    wpTip.className = "dock-tooltip";
+    wpTip.textContent = "壁纸与氛围";
+    wpDockBtn.setAttribute("aria-label", wpTip.textContent);
+    wpDockBtn.appendChild(wpTip);
+    wpDockBtn.addEventListener("click", () => {
+      if (!state.isEditing) enterEditMode(false);
+      openWallpaperPopover();
+    });
 
-  dockEl.append(editDockBtn, wpDockBtn, refreshDockBtn);
+    const dockCfgBtn = document.createElement("button");
+    dockCfgBtn.type = "button";
+    dockCfgBtn.className = "dock-item action";
+    dockCfgBtn.append(makeIcon(SlidersHorizontal, 19));
+    const cfgTip = document.createElement("span");
+    cfgTip.className = "dock-tooltip";
+    cfgTip.textContent = "自定义程序坞";
+    dockCfgBtn.setAttribute("aria-label", cfgTip.textContent);
+    dockCfgBtn.appendChild(cfgTip);
+    dockCfgBtn.addEventListener("click", () => {
+      openDockConfigPopover();
+    });
+
+    const refreshDockBtn = document.createElement("button");
+    refreshDockBtn.type = "button";
+    refreshDockBtn.className = "dock-item action";
+    refreshDockBtn.append(makeIcon(RefreshCw, 19));
+    const refTip = document.createElement("span");
+    refTip.className = "dock-tooltip";
+    refTip.textContent = "刷新状态";
+    refreshDockBtn.setAttribute("aria-label", refTip.textContent);
+    refreshDockBtn.appendChild(refTip);
+    refreshDockBtn.addEventListener("click", () => {
+      refreshStatus();
+      showToast("已刷新桌面状态与摘要");
+    });
+
+    dockEl.append(editDockBtn, wpDockBtn, dockCfgBtn, refreshDockBtn);
+  }
+}
+
+function renderDockConfigPopover(focusAppId, focusAction) {
+  for (const btn of dockSizeSegEl.querySelectorAll("[data-dock-size]")) {
+    const selected = btn.dataset.dockSize === state.dockConfig.size;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-pressed", String(selected));
+  }
+  chkDockQuickActionsEl.checked = state.dockConfig.showQuickActions;
+
+  dockAppConfigListEl.textContent = "";
+  const pinnedIds = materializePinnedIds(state.dockConfig, state.apps);
+  const pinnedSet = new Set(pinnedIds);
+
+  // Show pinned apps first in their custom order, followed by unpinned enabled apps
+  const ordered = [
+    ...pinnedIds.map((id) => state.appsById.get(id)).filter(Boolean),
+    ...state.apps.filter((a) => !pinnedSet.has(a.id)),
+  ];
+
+  for (const app of ordered) {
+    const isPinned = pinnedSet.has(app.id);
+    const idx = pinnedIds.indexOf(app.id);
+
+    const row = document.createElement("div");
+    row.className = "dock-app-config-row";
+
+    const left = document.createElement("label");
+    left.className = "dock-app-config-left";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = isPinned;
+    chk.addEventListener("change", () => {
+      state.dockConfig = saveDockConfig(toggleDockApp(state.dockConfig, app.id, state.apps));
+      renderDock();
+      renderDockConfigPopover(app.id, "pin");
+    });
+    const img = document.createElement("img");
+    img.src = app.iconUrl;
+    img.alt = "";
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = app.name;
+    left.append(chk, img, nameSpan);
+
+    const btns = document.createElement("div");
+    btns.className = "dock-app-config-btns";
+    let nextFocus = chk;
+    if (isPinned) {
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "pill-btn sm ghost";
+      upBtn.textContent = "↑";
+      upBtn.title = "向左移动";
+      upBtn.setAttribute("aria-label", `将${app.name}向左移动`);
+      upBtn.disabled = idx <= 0;
+      upBtn.addEventListener("click", () => {
+        state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, app.id, -1, state.apps));
+        renderDock();
+        renderDockConfigPopover(app.id, "left");
+      });
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "pill-btn sm ghost";
+      downBtn.textContent = "↓";
+      downBtn.title = "向右移动";
+      downBtn.setAttribute("aria-label", `将${app.name}向右移动`);
+      downBtn.disabled = idx < 0 || idx >= pinnedIds.length - 1;
+      downBtn.addEventListener("click", () => {
+        state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, app.id, 1, state.apps));
+        renderDock();
+        renderDockConfigPopover(app.id, "right");
+      });
+      btns.append(upBtn, downBtn);
+      if (focusAction === "left" && !upBtn.disabled) nextFocus = upBtn;
+      if (focusAction === "right" && !downBtn.disabled) nextFocus = downBtn;
+    }
+
+    row.append(left, btns);
+    dockAppConfigListEl.appendChild(row);
+    if (app.id === focusAppId) nextFocus.focus();
+  }
+}
+
+function openDockConfigPopover() {
+  closePopovers();
+  renderDockConfigPopover();
+  dockPopoverEl.classList.remove("hidden");
+  dockSizeSegEl.querySelector(".active")?.focus();
+  scheduleLiveWidgetsSync();
+  animate(dockPopoverEl, { y: [10, 0], opacity: [0, 1] }, { type: "spring", stiffness: 420, damping: 28 });
 }
 
 /* ===========================================================================
@@ -1229,6 +1401,7 @@ function closePopovers() {
   inspectorPopoverEl.classList.add("hidden");
   wallpaperPopoverEl.classList.add("hidden");
   layoutsPopoverEl.classList.add("hidden");
+  dockPopoverEl.classList.add("hidden");
   contextMenuEl.classList.add("hidden");
   scheduleLiveWidgetsSync();
 }
@@ -1275,13 +1448,24 @@ function switchAppWidgetMode(widgetId, targetType) {
       return;
     }
   }
+  const candidate = { ...widget, type: targetType };
   const targetEntry = state.catalogByType.get(targetType);
   if (targetEntry) {
-    widget.colSpan = Math.min(targetEntry.maxColSpan, Math.max(targetEntry.minColSpan, widget.colSpan));
-    widget.rowSpan = Math.min(targetEntry.maxRowSpan, Math.max(targetEntry.minRowSpan, widget.rowSpan));
-    widget.col = Math.min(widget.col, Math.max(0, GRID_COLUMNS - widget.colSpan));
+    candidate.colSpan = Math.min(targetEntry.maxColSpan, Math.max(targetEntry.minColSpan, widget.colSpan));
+    candidate.rowSpan = Math.min(targetEntry.maxRowSpan, Math.max(targetEntry.minRowSpan, widget.rowSpan));
+    candidate.col = Math.min(widget.col, GRID_COLUMNS - candidate.colSpan);
+    candidate.row = Math.min(widget.row, GRID_ROWS - candidate.rowSpan);
   }
-  widget.type = targetType;
+  if (!canPlaceWidget(targetLayout, candidate, state.catalogByType)) {
+    const others = { ...targetLayout, widgets: targetLayout.widgets.filter((item) => item.id !== widgetId) };
+    const slot = findFirstFreeSlot(others, candidate.colSpan, candidate.rowSpan);
+    if (!slot) {
+      showToast("桌面没有足够的空间切换组件形态");
+      return;
+    }
+    Object.assign(candidate, slot);
+  }
+  Object.assign(widget, candidate);
   closePopovers();
   rebuildGridFromLayout();
   if (state.isEditing) {
@@ -1528,11 +1712,13 @@ function showContextMenu(x, y, items) {
     });
     contextMenuEl.appendChild(btn);
   }
-  const left = Math.min(window.innerWidth - 204, Math.max(8, x));
-  const top = Math.min(window.innerHeight - 220, Math.max(44, y));
+  contextMenuEl.classList.remove("hidden");
+  const menuW = contextMenuEl.offsetWidth || 204;
+  const menuH = contextMenuEl.offsetHeight || 220;
+  const left = Math.min(window.innerWidth - menuW - 8, Math.max(8, x));
+  const top = Math.min(window.innerHeight - menuH - 8, Math.max(44, y));
   contextMenuEl.style.left = `${left}px`;
   contextMenuEl.style.top = `${top}px`;
-  contextMenuEl.classList.remove("hidden");
   scheduleLiveWidgetsSync();
   animate(contextMenuEl, { scale: [0.94, 1], opacity: [0, 1] }, { duration: 0.14 });
 }
@@ -1596,6 +1782,11 @@ desktopStageEl.addEventListener("contextmenu", (e) => {
         openLayoutsPopover();
       },
     },
+    {
+      label: "自定义程序坞（Dock）…",
+      icon: SlidersHorizontal,
+      action: () => openDockConfigPopover(),
+    },
     "sep",
     {
       label: "刷新桌面状态",
@@ -1605,10 +1796,93 @@ desktopStageEl.addEventListener("contextmenu", (e) => {
   ]);
 });
 
+// Dedicated native-style context menu for Dock icons & Dock background (no WebKit image menu!)
+dockEl.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const appBtn = e.target.closest("[data-dock-app-id]");
+  if (appBtn) {
+    const appId = appBtn.dataset.dockAppId;
+    const app = state.appsById.get(appId);
+    const pinnedIds = materializePinnedIds(state.dockConfig, state.apps);
+    const idx = pinnedIds.indexOf(appId);
+    const items = [
+      {
+        label: `打开「${app?.name || appId}」`,
+        icon: Maximize2,
+        action: () => openApp(appId),
+      },
+    ];
+    if (idx > 0) {
+      items.push({
+        label: "向左移动",
+        icon: Minus,
+        action: () => {
+          state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, appId, -1, state.apps));
+          renderDock();
+        },
+      });
+    }
+    if (idx >= 0 && idx < pinnedIds.length - 1) {
+      items.push({
+        label: "向右移动",
+        icon: Plus,
+        action: () => {
+          state.dockConfig = saveDockConfig(moveDockApp(state.dockConfig, appId, 1, state.apps));
+          renderDock();
+        },
+      });
+    }
+    items.push(
+      "sep",
+      {
+        label: "从程序坞移除",
+        icon: Trash2,
+        danger: true,
+        action: () => {
+          state.dockConfig = saveDockConfig(toggleDockApp(state.dockConfig, appId, state.apps));
+          renderDock();
+          showToast(`已将「${app?.name || appId}」从程序坞移除`);
+        },
+      },
+      {
+        label: "自定义程序坞…",
+        icon: SlidersHorizontal,
+        action: () => openDockConfigPopover(),
+      }
+    );
+    showContextMenu(e.clientX, e.clientY, items);
+    return;
+  }
+
+  showContextMenu(e.clientX, e.clientY, [
+    {
+      label: "自定义程序坞（Dock）…",
+      icon: SlidersHorizontal,
+      action: () => openDockConfigPopover(),
+    },
+    {
+      label: "恢复默认程序坞",
+      icon: RotateCcw,
+      action: () => {
+        state.dockConfig = resetDockConfig();
+        renderDock();
+        showToast("已恢复默认程序坞");
+      },
+    },
+  ]);
+});
+
+// Suppress WebKit's native browser context menu (Open Image in New Window / Copy Image / Look Up) everywhere outside text inputs
+document.addEventListener("contextmenu", (e) => {
+  if (e.target.closest("input, textarea, [contenteditable='true']")) return;
+  e.preventDefault();
+});
+
 document.addEventListener("pointerdown", (e) => {
   if (
     !e.target.closest(
-      "#inspector-popover, #wallpaper-popover, #layouts-popover, #context-menu, .widget-badge-more, #btn-open-wallpaper, #btn-open-layouts"
+      "#inspector-popover, #wallpaper-popover, #layouts-popover, #dock-popover, #context-menu, .widget-badge-more, #btn-open-wallpaper, #btn-open-layouts, #btn-open-dock-config, .dock-item.action"
     )
   ) {
     closePopovers();
@@ -1691,14 +1965,15 @@ function renderMiniGridPreview(widgets) {
 
 function applyDraftLayoutSnapshot(nextLayout, toastText) {
   if (!state.isEditing) enterEditMode(false);
-  state.draftLayout = cloneLayout(nextLayout);
+  const fitted = fitLayoutToGrid(cloneLayout(nextLayout), state.catalogByType);
+  state.draftLayout = fitted.layout;
   if (!state.draftLayout.columns) state.draftLayout.columns = GRID_COLUMNS;
   if (!state.draftLayout.wallpaperBackdrop) {
     state.draftLayout.wallpaperBackdrop = { scrimOpacity: 0.16, blurRadius: 0 };
   }
   rebuildGridFromLayout();
   if (state.isGalleryOpen) renderGallery();
-  showToast(toastText);
+  showToast(fitted.removed ? `${toastText}，${fitted.removed} 个组件因空间不足未放入` : toastText);
 }
 
 function renderLayoutsPopover() {
@@ -1843,6 +2118,7 @@ document.addEventListener("keydown", (e) => {
       !inspectorPopoverEl.classList.contains("hidden") ||
       !wallpaperPopoverEl.classList.contains("hidden") ||
       !layoutsPopoverEl.classList.contains("hidden") ||
+      !dockPopoverEl.classList.contains("hidden") ||
       !contextMenuEl.classList.contains("hidden")
     ) {
       closePopovers();
@@ -1902,12 +2178,15 @@ document.addEventListener("keydown", (e) => {
    =========================================================================== */
 async function loadDesktopConfig() {
   const data = await callBridge("launcher.getDesktop", {});
-  state.savedLayout = data.layout;
   state.presets = data.presets || [];
   state.widgetCatalog = data.widgetCatalog || [];
   state.catalogByType = new Map(state.widgetCatalog.map((item) => [item.type, item]));
+  const fitted = fitLayoutToGrid(data.layout, state.catalogByType);
+  state.savedLayout = fitted.layout;
   if (data.recoveredFromCorruption && data.recoveryDiagnostic) {
     showRecoveryNotice(data.recoveryDiagnostic);
+  } else if (fitted.removed) {
+    showRecoveryNotice(`桌面已重排为 6 行，有 ${fitted.removed} 个组件因空间不足未放入。`);
   }
 }
 
@@ -1945,6 +2224,7 @@ btnEditDesktopEl.addEventListener("click", () => enterEditMode(false));
 btnToggleGalleryEl.addEventListener("click", toggleGallery);
 btnOpenWallpaperEl.addEventListener("click", openWallpaperPopover);
 btnOpenLayoutsEl.addEventListener("click", openLayoutsPopover);
+btnOpenDockConfigEl.addEventListener("click", openDockConfigPopover);
 btnSaveCustomLayoutEl.addEventListener("click", handleSaveCurrentAsCustomLayout);
 inputCustomLayoutNameEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
@@ -1952,11 +2232,29 @@ inputCustomLayoutNameEl.addEventListener("keydown", (e) => {
     handleSaveCurrentAsCustomLayout();
   }
 });
+dockSizeSegEl.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-dock-size]");
+  if (!btn) return;
+  state.dockConfig = saveDockConfig({ ...state.dockConfig, size: btn.dataset.dockSize });
+  renderDock();
+  renderDockConfigPopover();
+});
+chkDockQuickActionsEl.addEventListener("change", () => {
+  state.dockConfig = saveDockConfig({ ...state.dockConfig, showQuickActions: chkDockQuickActionsEl.checked });
+  renderDock();
+});
+btnResetDockConfigEl.addEventListener("click", () => {
+  state.dockConfig = resetDockConfig();
+  renderDock();
+  renderDockConfigPopover();
+  showToast("已恢复默认程序坞");
+});
 document.getElementById("btn-cancel-edit").addEventListener("click", cancelEditMode);
 document.getElementById("btn-save-edit").addEventListener("click", saveEditMode);
 document.getElementById("btn-close-gallery").addEventListener("click", () => setGalleryOpen(false));
 document.getElementById("btn-close-wallpaper").addEventListener("click", closePopovers);
 document.getElementById("btn-close-layouts").addEventListener("click", closePopovers);
+document.getElementById("btn-close-dock-config").addEventListener("click", closePopovers);
 document.getElementById("btn-dismiss-banner").addEventListener("click", () => recoveryBannerEl.classList.add("hidden"));
 
 btnParentEl.addEventListener("click", async () => {
@@ -1975,10 +2273,16 @@ document.addEventListener("visibilitychange", () => {
 });
 
 desktopStageEl.addEventListener("scroll", scheduleLiveWidgetsSync, { passive: true });
-window.addEventListener("resize", scheduleLiveWidgetsSync);
+window.addEventListener("resize", () => {
+  updateResponsiveGridMetrics();
+  scheduleLiveWidgetsSync();
+});
 if (typeof ResizeObserver !== "undefined") {
-  const ro = new ResizeObserver(scheduleLiveWidgetsSync);
-  ro.observe(desktopStageEl);
+  const ro = new ResizeObserver(() => {
+    updateResponsiveGridMetrics();
+    scheduleLiveWidgetsSync();
+  });
+  ro.observe(desktopCanvasEl);
 }
 
 onHostLifecycleEvent((event) => {

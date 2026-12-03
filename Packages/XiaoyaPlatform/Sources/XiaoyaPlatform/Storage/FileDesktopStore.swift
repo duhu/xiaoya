@@ -72,7 +72,8 @@ public actor FileDesktopStore: DesktopStoreProtocol {
         do {
             rawData = try Data(contentsOf: layoutFileURL)
             let decoded = try JSONDecoder().decode(DesktopLayout.self, from: rawData)
-            try DesktopLayoutValidator.validate(decoded)
+            // The launcher reflows older layouts before submitting a new save.
+            try DesktopLayoutValidator.validate(decoded, allowLegacyRows: true)
             return normalizeLoadedWallpaper(decoded)
         } catch {
             let backupName = backupCorruptLayout(from: layoutFileURL)

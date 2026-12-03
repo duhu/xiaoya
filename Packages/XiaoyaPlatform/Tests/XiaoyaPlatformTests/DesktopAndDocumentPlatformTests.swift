@@ -173,6 +173,18 @@ struct DesktopAndDocumentPlatformTests {
         #expect(recovered.layout.widgets.contains(where: { $0.type == "clock" }))
         let rootFiles = try fm.contentsOfDirectory(atPath: storeDir.path)
         #expect(rootFiles.contains(where: { $0.hasPrefix("desktop-layout.corrupt.") }))
+
+        // Old coordinates load for reflow, but cannot be written back as a new layout.
+        let legacy = DesktopLayout(widgets: [
+            DesktopWidgetInstance(id: "legacy-clock", type: "clock", col: 0, row: 8, colSpan: 4, rowSpan: 2)
+        ])
+        try JSONEncoder().encode(legacy).write(to: store.layoutFileURL)
+        let legacyLoad = await store.loadDesktop(enabledAppIds: [])
+        #expect(legacyLoad.layout == legacy)
+        #expect(!legacyLoad.recoveredFromCorruption)
+        await #expect(throws: DesktopLayoutValidationError.invalidWidgetBounds("legacy-clock")) {
+            _ = try await store.saveDesktop(legacy)
+        }
     }
 
     @Test("SchemeAssetServer serves __wallpapers only to launcher home and blocks traversal/non-images")
