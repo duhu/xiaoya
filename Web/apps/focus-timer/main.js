@@ -1781,6 +1781,7 @@
         longestFocusMs: 0,
         curFocusRunMs: 0,
       };
+      publishDesktopActivity();
       document.getElementById('active-goal-text').textContent = session.goal;
       ensureActiveOrchard();
       updateFocusButtons();
@@ -1921,6 +1922,7 @@
       lastCompletedSession = { payload, homeworkId: session.homeworkId, homeworkTitle: session.homeworkTitle };
       stopVisionCapture();
       session = null;
+      publishDesktopActivity();
       document.getElementById('dock-live-timer').hidden = true;
       lastStarSettlement = null;
       updateDabingSyncState({
@@ -1952,6 +1954,7 @@
     function cancelFocusSession() {
       stopVisionCapture();
       session = null;
+      publishDesktopActivity();
       document.getElementById('dock-live-timer').hidden = true;
       navigate('SETUP');
       toast('已取消本轮计时');
@@ -3630,6 +3633,25 @@
 
     setInterval(refreshSleepCurtain, 2000);
 
+    let reportedDesktopActivity = null;
+    let desktopActivityInFlight = false;
+    async function publishDesktopActivity() {
+      const active = session !== null;
+      if (desktopActivityInFlight || reportedDesktopActivity === active) return;
+      desktopActivityInFlight = true;
+      try {
+        await callBridge('app.setDesktopActivity', { active });
+        reportedDesktopActivity = active;
+      } catch {
+        // Retry on lifecycle resume or the next desktop status update.
+      } finally {
+        desktopActivityInFlight = false;
+      }
+      if (reportedDesktopActivity === active && active !== (session !== null)) {
+        publishDesktopActivity();
+      }
+    }
+
     let lastPublishedSummaryKey = '';
     function publishXiaoyaSummary() {
       try {
@@ -3741,6 +3763,7 @@
         publishXiaoyaSummary();
       } else if (ev?.type === 'lifecycle.resume' || ev?.type === 'lifecycle.displayModeChanged') {
         fitStage();
+        publishDesktopActivity();
         if (ev?.type === 'lifecycle.resume') sendHeartbeat();
       }
     });
@@ -3749,8 +3772,12 @@
     (async () => {
       await callBridge('app.ready', { sdkVersion: '2.0.0' }).catch(() => {});
       await hydrateXiaoyaStorage();
+      publishDesktopActivity();
       fitStage();
       restartServerConnections();
       setInterval(sendHeartbeat, 4000);
-      setInterval(publishXiaoyaSummary, 3000);
+      setInterval(() => {
+        publishXiaoyaSummary();
+        publishDesktopActivity();
+      }, 3000);
     })();

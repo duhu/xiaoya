@@ -65,6 +65,10 @@ export function appReady(sdkVersion = "2.0.0") {
   return callBridge("app.ready", { sdkVersion });
 }
 
+export function setDesktopActivity(active: boolean) {
+  return callBridge("app.setDesktopActivity", { active });
+}
+
 export function getAppDocument() {
   return callBridge("app.getDocument", {});
 }

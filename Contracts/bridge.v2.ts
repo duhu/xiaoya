@@ -244,6 +244,10 @@ export interface BridgeMethodMap {
       serverTimeMs: number;
     };
   };
+  "app.setDesktopActivity": {
+    params: { active: boolean };
+    result: { tracked: boolean };
+  };
   "learning.getContext": {
     params: Record<string, never>;
     result: {

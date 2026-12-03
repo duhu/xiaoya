@@ -623,5 +623,65 @@ struct DesktopAndAppDocumentTests {
         #expect(await coordinator.isEmbeddedWidgetExpanded("w-focus") == false)
         // Session is STILL alive and writable after shrinking back to desktop!
         #expect(await router.route(request: .init(requestId: "fs2", method: "app.saveDocument", params: ["document": .object(["sec": .number(43)])]), context: focusCtx).reply.ok)
+
+        func report(_ active: Bool, from context: BridgeCallContext) async -> (reply: BridgeReply, effects: [CoordinatorEffect]) {
+            await router.route(
+                request: .init(requestId: UUID().uuidString, method: "app.setDesktopActivity", params: ["active": .bool(active)]),
+                context: context
+            )
+        }
+
+        let focusFrame = EmbeddedWidgetFrame(x: 10, y: 50, width: 400, height: 360)
+        let readerFrame = EmbeddedWidgetFrame(x: 430, y: 50, width: 400, height: 360)
+        let focusTarget = DesktopFocusTarget(widgetId: "w-focus", frame: focusFrame)
+        let readerTarget = DesktopFocusTarget(widgetId: "w-reader", frame: readerFrame)
+        let started = await report(true, from: focusCtx)
+        #expect(started.reply.result?.objectValue?["tracked"] == .bool(true))
+        #expect(started.effects == [.updateDesktopFocus(target: focusTarget, revision: 1)])
+
+        #expect(await coordinator.handle(.embeddedWidgetInteracted(epoch: focusSession.epoch)).isEmpty)
+        #expect(await report(true, from: readerCtx).effects.isEmpty)
+        #expect(await coordinator.handle(.embeddedWidgetInteracted(epoch: readerSession.epoch)) == [
+            .updateDesktopFocus(target: readerTarget, revision: 2)
+        ])
+        #expect(await report(true, from: readerCtx).effects.isEmpty)
+
+        let expanded = await coordinator.handle(.expandEmbeddedWidget(widgetId: "w-focus"))
+        #expect(expanded.last == .updateDesktopFocus(target: nil, revision: 3))
+        // The expanded window or an obscured desktop window can still update its own activity.
+        #expect(await report(false, from: readerCtx).reply.ok)
+        #expect(await coordinator.handle(.returnHomeRequested).last == .updateDesktopFocus(target: focusTarget, revision: 4))
+
+        let regReader = try #require(registry.app(id: "live-reader"))
+        let movedFrame = EmbeddedWidgetFrame(x: 20, y: 68, width: 385, height: 342)
+        let slots = [
+            EmbeddedWidgetSlotSpec(widgetId: "w-focus", app: regFocus, frame: movedFrame),
+            EmbeddedWidgetSlotSpec(widgetId: "w-reader", app: regReader, frame: readerFrame)
+        ]
+        let movedTarget = DesktopFocusTarget(widgetId: "w-focus", frame: movedFrame)
+        #expect(await coordinator.handle(.syncEmbeddedWidgets(visible: false, slots: slots)).last == .updateDesktopFocus(target: nil, revision: 5))
+        #expect(await coordinator.handle(.syncEmbeddedWidgets(visible: true, slots: slots)).last == .updateDesktopFocus(target: movedTarget, revision: 6))
+        #expect(await coordinator.handle(.parentUnlockRequested).last == .updateDesktopFocus(target: nil, revision: 7))
+        #expect(await coordinator.handle(.parentAuthCancelledOrFailed).last == .updateDesktopFocus(target: movedTarget, revision: 8))
+
+        #expect(await coordinator.handle(.webContentTerminated(kind: .controlledApp, epoch: focusSession.epoch)).last == .updateDesktopFocus(target: nil, revision: 9))
+        #expect(await report(true, from: focusCtx).reply.error?.code == .staleSession)
+        #expect(await report(true, from: readerCtx).effects == [.updateDesktopFocus(target: readerTarget, revision: 10)])
+        #expect(await report(false, from: readerCtx).effects == [.updateDesktopFocus(target: nil, revision: 11)])
+
+        let standaloneApp = try #require(registry.app(id: "no-widget-app"))
+        let standaloneEffects = await coordinator.handle(.openAppRequested(app: standaloneApp, taskId: nil))
+        guard case let .mountAppWebView(standalone, _) = try #require(standaloneEffects.first) else {
+            Issue.record("Expected standalone app")
+            return
+        }
+        let standaloneCtx = BridgeCallContext(
+            containerKind: .controlledApp, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.appScheme, originHost: standalone.appId,
+            epoch: standalone.epoch, payloadByteCount: 128
+        )
+        let standaloneReport = await report(true, from: standaloneCtx)
+        #expect(standaloneReport.reply.result?.objectValue?["tracked"] == .bool(false))
+        #expect(standaloneReport.effects.isEmpty)
     }
 }

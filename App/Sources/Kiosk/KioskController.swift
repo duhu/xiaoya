@@ -4,8 +4,20 @@ import XiaoyaCore
 /// Borderless window capable of becoming key/main in Kiosk mode without using `.screenSaver` level
 /// so Chinese IMK input candidate panels and system TCC permission prompts remain visible.
 final class KioskWindow: NSWindow {
+    var onInteraction: ((NSEvent) -> Void)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown:
+            onInteraction?(event)
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
 }
 
 @MainActor

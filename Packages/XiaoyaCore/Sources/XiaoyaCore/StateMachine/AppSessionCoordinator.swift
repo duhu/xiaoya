@@ -136,6 +136,11 @@ public struct EmbeddedWidgetSlotSpec: Sendable, Equatable {
     }
 }
 
+public struct DesktopFocusTarget: Sendable, Equatable {
+    public let widgetId: String
+    public let frame: EmbeddedWidgetFrame
+}
+
 public enum CoordinatorEvent: Sendable, Equatable {
     case appDidFinishLaunching
     case enterRecoveryMode(failure: RecoveryFailure)
@@ -143,6 +148,8 @@ public enum CoordinatorEvent: Sendable, Equatable {
     case homeBootTimedOut(epoch: UInt64)
     case openAppRequested(app: RegisteredApp, taskId: String?)
     case syncEmbeddedWidgets(visible: Bool, slots: [EmbeddedWidgetSlotSpec])
+    case embeddedWidgetInteracted(epoch: UInt64)
+    case clearDesktopActivity(epochs: [UInt64])
     case expandEmbeddedWidget(widgetId: String)
     case appReady(epoch: UInt64)
     case appLoadFailed(epoch: UInt64, reason: String)
@@ -170,6 +177,7 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case mountAppWebView(session: ActiveAppSession, entryURL: URL)
     case mountEmbeddedAppWebView(widgetId: String, session: ActiveAppSession, entryURL: URL, frame: EmbeddedWidgetFrame, visible: Bool)
     case updateEmbeddedAppWebViewFrame(widgetId: String, frame: EmbeddedWidgetFrame, visible: Bool)
+    case updateDesktopFocus(target: DesktopFocusTarget?, revision: UInt64)
     case promoteEmbeddedWidgetToFullscreen(widgetId: String, session: ActiveAppSession)
     case demoteFullscreenAppToEmbeddedWidget(widgetId: String, session: ActiveAppSession)
     case sendLifecycleEventToApp(epoch: UInt64, event: HostAppLifecycleEvent)
@@ -198,6 +206,10 @@ public actor AppSessionCoordinator {
     private var activeAppRegistryEntry: [UInt64: RegisteredApp] = [:]
     private var embeddedSessions: [String: ActiveAppSession] = [:]
     private var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
+    private var embeddedDesktopVisible = false
+    private var activeDesktopEpochs: [UInt64] = []
+    private var desktopInteractionOrder: [UInt64] = []
+    private var desktopFocusRevision: UInt64 = 0
     private var expandedWidgetId: String?
     private var closingSessions: [UInt64: ClosingSessionEntry] = [:]
     private var homeNeedsReloadOnReturn: Bool = false
@@ -276,7 +288,8 @@ public actor AppSessionCoordinator {
             return (false, [])
         }
         guard activeGrant.isValid(at: clock.now()) else {
-            return (false, restore(returnTo: returnTo, dismissParent: true))
+            let effects = restore(returnTo: returnTo, dismissParent: true)
+            return (false, effects + desktopFocusChange(from: nil))
         }
         return (true, [])
     }
@@ -291,6 +304,46 @@ public actor AppSessionCoordinator {
         default:
             return nil
         }
+    }
+
+    public func desktopActivitySession(epoch: UInt64) -> ActiveAppSession? {
+        embeddedSessions.values.first { $0.epoch == epoch } ?? validateActiveAppSession(epoch: epoch)
+    }
+
+    public func setDesktopActivity(epoch: UInt64, active: Bool) -> (tracked: Bool, effects: [CoordinatorEffect])? {
+        guard desktopActivitySession(epoch: epoch) != nil else { return nil }
+        guard embeddedSessions.values.contains(where: { $0.epoch == epoch }) else { return (false, []) }
+        let previous = currentDesktopFocus()
+        if active {
+            if !activeDesktopEpochs.contains(epoch) { activeDesktopEpochs.append(epoch) }
+        } else {
+            activeDesktopEpochs.removeAll { $0 == epoch }
+        }
+        return (true, desktopFocusChange(from: previous))
+    }
+
+    private func currentDesktopFocus() -> DesktopFocusTarget? {
+        guard case .home = state, embeddedDesktopVisible else { return nil }
+        let active = Set(activeDesktopEpochs)
+        var candidates: [UInt64: DesktopFocusTarget] = [:]
+        for (widgetId, session) in embeddedSessions where active.contains(session.epoch) {
+            guard let frame = embeddedFrames[widgetId], frame.width >= 24, frame.height >= 24 else { continue }
+            candidates[session.epoch] = DesktopFocusTarget(widgetId: widgetId, frame: frame)
+        }
+        return desktopInteractionOrder.reversed().compactMap { candidates[$0] }.first
+            ?? activeDesktopEpochs.reversed().compactMap { candidates[$0] }.first
+    }
+
+    private func desktopFocusChange(from previous: DesktopFocusTarget?) -> [CoordinatorEffect] {
+        let current = currentDesktopFocus()
+        guard current != previous else { return [] }
+        desktopFocusRevision &+= 1
+        return [.updateDesktopFocus(target: current, revision: desktopFocusRevision)]
+    }
+
+    private func removeDesktopActivity(epoch: UInt64) {
+        activeDesktopEpochs.removeAll { $0 == epoch }
+        desktopInteractionOrder.removeAll { $0 == epoch }
     }
 
     /// Validates sessions allowed to write a final checkpoint/completion, including the bounded
@@ -314,6 +367,12 @@ public actor AppSessionCoordinator {
 
     @discardableResult
     public func handle(_ event: CoordinatorEvent) -> [CoordinatorEffect] {
+        let previous = currentDesktopFocus()
+        let effects = handleEvent(event)
+        return effects + desktopFocusChange(from: previous)
+    }
+
+    private func handleEvent(_ event: CoordinatorEvent) -> [CoordinatorEffect] {
         switch event {
         case .appDidFinishLaunching:
             homeNeedsReloadOnReturn = false
@@ -386,6 +445,7 @@ public actor AppSessionCoordinator {
 
         case let .syncEmbeddedWidgets(visible, slots):
             guard case .home = state else { return [] }
+            embeddedDesktopVisible = visible
             var effects: [CoordinatorEffect] = []
 
             var validSlots: [EmbeddedWidgetSlotSpec] = []
@@ -407,6 +467,7 @@ public actor AppSessionCoordinator {
                 }
                 embeddedSessions.removeValue(forKey: widgetId)
                 embeddedFrames.removeValue(forKey: widgetId)
+                removeDesktopActivity(epoch: existing.epoch)
                 activeAppRegistryEntry.removeValue(forKey: existing.epoch)
                 if closeGraceMilliseconds > 0 {
                     let expires = clock.now().addingTimeInterval(Double(closeGraceMilliseconds) / 1000.0)
@@ -459,6 +520,17 @@ public actor AppSessionCoordinator {
                 }
             }
             return effects
+
+        case let .embeddedWidgetInteracted(epoch):
+            guard case .home = state, embeddedDesktopVisible,
+                  embeddedSessions.values.contains(where: { $0.epoch == epoch }) else { return [] }
+            desktopInteractionOrder.removeAll { $0 == epoch }
+            desktopInteractionOrder.append(epoch)
+            return []
+
+        case let .clearDesktopActivity(epochs):
+            for epoch in epochs { removeDesktopActivity(epoch: epoch) }
+            return []
 
         case let .expandEmbeddedWidget(widgetId):
             guard case let .home(homeEpoch) = state, let session = embeddedSessions[widgetId] else {
@@ -568,6 +640,7 @@ public actor AppSessionCoordinator {
                     expandedWidgetId = nil
                     embeddedSessions.removeValue(forKey: widgetId)
                     embeddedFrames.removeValue(forKey: widgetId)
+                    removeDesktopActivity(epoch: epoch)
                     activeAppRegistryEntry.removeValue(forKey: epoch)
                     var effects: [CoordinatorEffect] = [
                         .destroyAppWebView(epoch: epoch),
@@ -618,6 +691,7 @@ public actor AppSessionCoordinator {
                 if let (widgetId, embedded) = embeddedSessions.first(where: { $0.value.epoch == epoch }) {
                     embeddedSessions.removeValue(forKey: widgetId)
                     embeddedFrames.removeValue(forKey: widgetId)
+                    removeDesktopActivity(epoch: epoch)
                     activeAppRegistryEntry.removeValue(forKey: epoch)
                     return [
                         .destroyAppWebView(epoch: epoch),
@@ -807,6 +881,9 @@ public actor AppSessionCoordinator {
         let sessions = embeddedSessions.values.sorted { $0.epoch < $1.epoch }
         embeddedSessions.removeAll()
         embeddedFrames.removeAll()
+        embeddedDesktopVisible = false
+        activeDesktopEpochs.removeAll()
+        desktopInteractionOrder.removeAll()
         var effects: [CoordinatorEffect] = []
         for session in sessions {
             activeAppRegistryEntry.removeValue(forKey: session.epoch)
@@ -832,6 +909,7 @@ public actor AppSessionCoordinator {
     }
 
     private func handleHomeProcessTermination(attempts: Int) -> [CoordinatorEffect] {
+        embeddedDesktopVisible = false
         if attempts < 1 {
             let newEpoch = allocateEpoch()
             state = .booting(
@@ -851,7 +929,7 @@ public actor AppSessionCoordinator {
                 canRetry: true
             )
             state = .recovery(failure: failure)
-            return [.showNativeRecoveryScreen(failure: failure)]
+            return teardownAllEmbeddedSessions() + [.showNativeRecoveryScreen(failure: failure)]
         }
     }
 

@@ -179,6 +179,7 @@ final class HostWindowController: NSWindowController {
     private let appToolbar = NSView()
     private let appTitleLabel = NSTextField(labelWithString: "")
     private let webContainerArea = NSView()
+    private let desktopFocusOverlay = DesktopFocusOverlayView(frame: .zero)
     private let bootOverlay = NSTextField(labelWithString: "正在启动小芽学习桌面…")
 
     private var toolbarHeightConstraint: NSLayoutConstraint!
@@ -190,6 +191,8 @@ final class HostWindowController: NSWindowController {
     private var embeddedEpochs: [String: UInt64] = [:]
     private var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
     private var embeddedAppIds: [String: String] = [:]
+    private var latestDesktopFocusRevision: UInt64 = 0
+    private var lastDesktopInteractionEpoch: UInt64?
     private var lastEmbeddedVisible: Bool = true
     private var expandedWidgetId: String?
     private var closingContainers: [UInt64: MountedWebContainer] = [:]
@@ -282,6 +285,7 @@ final class HostWindowController: NSWindowController {
         window.minSize = NSSize(width: 900, height: 600)
         window.collectionBehavior = [.fullScreenNone]
         super.init(window: window)
+        window.onInteraction = { [weak self] event in self?.recordDesktopInteraction(event) }
 
         self.kioskController = KioskController(
             isKioskMode: launchConfig.isKioskMode,
@@ -426,6 +430,7 @@ final class HostWindowController: NSWindowController {
         contentHost.addSubview(appToolbar)
         contentHost.addSubview(webContainerArea)
         contentHost.addSubview(bootOverlay)
+        mountFill(desktopFocusOverlay, inside: webContainerArea)
 
         toolbarHeightConstraint = appToolbar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
@@ -524,6 +529,7 @@ final class HostWindowController: NSWindowController {
 
     private func stopRunningInstances(forAppId appId: String) {
         let matchingWidgetIds = embeddedAppIds.compactMap { $0.value == appId ? $0.key : nil }
+        let epochs = matchingWidgetIds.compactMap { embeddedEpochs[$0] }
         for widgetId in matchingWidgetIds {
             if let container = embeddedContainers.removeValue(forKey: widgetId) {
                 container.teardown()
@@ -542,6 +548,13 @@ final class HostWindowController: NSWindowController {
         }
         activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
         loopbackServer?.stop(appId: appId)
+        if !epochs.isEmpty {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let effects = await coordinator.handle(.clearDesktopActivity(epochs: epochs))
+                apply(effects: effects)
+            }
+        }
     }
 
     private func verifyParentGrantOrDismiss(_ grant: ParentAuthGrant) async -> Bool {
@@ -1073,6 +1086,39 @@ final class HostWindowController: NSWindowController {
         hostView.setHoverRevealEnabled(!hidden)
     }
 
+    private func recordDesktopInteraction(_ event: NSEvent) {
+        guard homeContainer?.webView.isHidden == false, let window else { return }
+        let widget = embeddedHostViews.first { _, hostView in
+            guard !hostView.isHidden else { return false }
+            if event.type == .keyDown {
+                return (window.firstResponder as? NSView)?.isDescendant(of: hostView) == true
+            }
+            return hostView.bounds.contains(hostView.convert(event.locationInWindow, from: nil))
+        }
+        guard let widget, let epoch = embeddedEpochs[widget.key], epoch != lastDesktopInteractionEpoch else { return }
+        lastDesktopInteractionEpoch = epoch
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let effects = await coordinator.handle(.embeddedWidgetInteracted(epoch: epoch))
+            apply(effects: effects)
+        }
+    }
+
+    private func applyDesktopFocus(target: DesktopFocusTarget?, revision: UInt64) {
+        guard revision > latestDesktopFocusRevision else { return }
+        latestDesktopFocusRevision = revision
+        let onDesktop = homeContainer?.webView.isHidden == false && expandedWidgetId == nil && appContainer == nil
+        guard onDesktop, let target, embeddedHostViews[target.widgetId]?.isHidden == false else {
+            desktopFocusOverlay.show(aperture: nil, cornerRadius: 0, animated: onDesktop)
+            return
+        }
+        let frame = target.frame
+        desktopFocusOverlay.show(
+            aperture: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+            cornerRadius: frame.cornerRadius
+        )
+    }
+
     private func resolveControlledAppTarget(
         appId: String,
         entryURL: URL,
@@ -1152,7 +1198,7 @@ final class HostWindowController: NSWindowController {
                     }
                 )
                 homeContainer = container
-                mountFill(container.webView, inside: webContainerArea)
+                mountFill(container.webView, inside: webContainerArea, positioned: .below)
                 container.webView.isHidden = true
                 container.webView.load(URLRequest(url: url))
 
@@ -1292,7 +1338,7 @@ final class HostWindowController: NSWindowController {
                 let expandBtn = makeEmbeddedExpandButton(widgetId: widgetId)
                 let hostView = EmbeddedWidgetHostView(webView: container.webView, expandButton: expandBtn)
                 embeddedHostViews[widgetId] = hostView
-                webContainerArea.addSubview(hostView)
+                webContainerArea.addSubview(hostView, positioned: .below, relativeTo: desktopFocusOverlay)
                 applyEmbeddedFrame(widgetId: widgetId, visible: visible)
                 loadWebView(container.webView, url: embeddedTarget.loadURL, authCookie: embeddedTarget.authCookie)
 
@@ -1300,6 +1346,9 @@ final class HostWindowController: NSWindowController {
                 lastEmbeddedVisible = visible
                 embeddedFrames[widgetId] = frame
                 applyEmbeddedFrame(widgetId: widgetId, visible: visible)
+
+            case let .updateDesktopFocus(target, revision):
+                applyDesktopFocus(target: target, revision: revision)
 
             case let .promoteEmbeddedWidgetToFullscreen(widgetId, session):
                 guard let container = embeddedContainers[widgetId],
@@ -1710,9 +1759,9 @@ final class HostWindowController: NSWindowController {
         return button
     }
 
-    private func mountFill(_ child: NSView, inside parent: NSView) {
+    private func mountFill(_ child: NSView, inside parent: NSView, positioned: NSWindow.OrderingMode = .above) {
         child.translatesAutoresizingMaskIntoConstraints = false
-        parent.addSubview(child)
+        parent.addSubview(child, positioned: positioned, relativeTo: nil)
         NSLayoutConstraint.activate([
             child.topAnchor.constraint(equalTo: parent.topAnchor),
             child.leadingAnchor.constraint(equalTo: parent.leadingAnchor),

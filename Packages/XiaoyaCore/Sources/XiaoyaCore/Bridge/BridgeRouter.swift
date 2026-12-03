@@ -207,6 +207,7 @@ public actor BridgeRouter {
         "learning.getContext": .init(maxRequests: 5, windowSeconds: 1.0),
         "learning.saveProgress": .init(maxRequests: 2, windowSeconds: 1.0),
         "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0),
+        "app.setDesktopActivity": .init(maxRequests: 8, windowSeconds: 1.0),
         "app.getDocument": .init(maxRequests: 5, windowSeconds: 1.0),
         "app.saveDocument": .init(maxRequests: 4, windowSeconds: 1.0),
         "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0)
@@ -515,7 +516,9 @@ public actor BridgeRouter {
             request.method == "app.publishSummary"
         )
         let resolvedSession: ActiveAppSession?
-        if isGraceWriteMethod {
+        if request.method == "app.setDesktopActivity" {
+            resolvedSession = await coordinator.desktopActivitySession(epoch: context.epoch)
+        } else if isGraceWriteMethod {
             resolvedSession = await coordinator.validateWritableAppSession(epoch: context.epoch)
         } else {
             resolvedSession = await coordinator.validateActiveAppSession(epoch: context.epoch)
@@ -548,6 +551,18 @@ public actor BridgeRouter {
                     ])
                 ),
                 effects
+            )
+
+        case "app.setDesktopActivity":
+            guard case let .bool(active)? = request.params["active"] else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "active must be a boolean"), [])
+            }
+            guard let activity = await coordinator.setDesktopActivity(epoch: session.epoch, active: active) else {
+                return (.failure(requestId: request.requestId, code: .staleSession), [])
+            }
+            return (
+                .success(requestId: request.requestId, result: .object(["tracked": .bool(activity.tracked)])),
+                activity.effects
             )
 
         case "learning.getContext":
