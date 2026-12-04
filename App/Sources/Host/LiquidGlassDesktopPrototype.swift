@@ -1099,9 +1099,16 @@ struct LiquidGlassDesktopPrototypeView: View {
                     HStack(spacing: 4) {
                         let style = widget.settings["clockStyle"]?.stringValue ?? "digital"
                         let surface = widget.settings["surface"]?.stringValue ?? "glass"
+                        let styleLabel = style == "analog" ? "表盘" : (style == "flip" ? "翻页" : "数字")
 
-                        Button(style == "analog" ? "表盘" : "数字") {
-                            let nextStyle = (style == "analog") ? "digital" : "analog"
+                        Button(styleLabel) {
+                            let nextStyle: String = {
+                                switch style {
+                                case "digital": return "flip"
+                                case "flip": return "analog"
+                                default: return "digital"
+                                }
+                            }()
                             updateWidgetSettings(widgetId: widget.id, patch: ["clockStyle": .string(nextStyle)])
                         }
                         .buttonStyle(.plain)
@@ -1158,45 +1165,79 @@ struct LiquidGlassDesktopPrototypeView: View {
         case "clock":
             let clockStyle = widget.settings["clockStyle"]?.stringValue ?? "digital"
             let surface = widget.settings["surface"]?.stringValue ?? "glass"
+            let showSeconds: Bool = {
+                if case let .bool(v)? = widget.settings["showSeconds"] { return v }
+                return false
+            }()
             NativeGlassClockWidget(
                 now: now,
                 accent: effectiveAccent,
                 clockStyle: clockStyle,
                 surface: surface,
+                showSeconds: showSeconds,
                 width: width,
-                height: height
+                height: height,
+                onUpdateSettings: { nextStyle, nextSurface, nextSeconds in
+                    updateWidgetSettings(
+                        widgetId: widget.id,
+                        patch: [
+                            "clockStyle": .string(nextStyle),
+                            "surface": .string(nextSurface),
+                            "showSeconds": .bool(nextSeconds),
+                        ]
+                    )
+                }
             )
         case "timer":
-            let initialMode = widget.settings["mode"]?.stringValue ?? "countdown"
+            let initialMode = widget.settings["mode"]?.stringValue ?? "pomodoro"
             let initialMinutes = widget.settings["defaultMinutes"]?.intValue ?? 25
+            let initialShortBreak = widget.settings["shortBreakMinutes"]?.intValue ?? 5
+            let initialLongBreak = widget.settings["longBreakMinutes"]?.intValue ?? 15
+            let initialTag = widget.settings["focusTag"]?.stringValue ?? "专注学习"
             NativeGlassTimerWidget(
                 accent: effectiveAccent,
                 initialMode: initialMode,
                 initialMinutes: initialMinutes,
+                initialShortBreakMinutes: initialShortBreak,
+                initialLongBreakMinutes: initialLongBreak,
+                initialFocusTag: initialTag,
                 width: width,
                 height: height,
-                onPersistPreferences: { mode, minutes in
+                onPersistPreferences: { mode, minutes, shortBreak, longBreak, tag in
                     updateWidgetSettings(
                         widgetId: widget.id,
                         patch: [
                             "mode": .string(mode),
                             "defaultMinutes": .number(Double(minutes)),
+                            "shortBreakMinutes": .number(Double(shortBreak)),
+                            "longBreakMinutes": .number(Double(longBreak)),
+                            "focusTag": .string(tag),
                         ]
                     )
                 },
-                onFocusStateChanged: { running in
+                onFocusStateChanged: { running, tag in
                     DabingPetEventBus.shared.emit(PetCompanionEvent(
                         sourceAppId: "native.timer",
                         event: running ? .focusStarted : .focusInterrupted,
+                        message: running ? "嘘～大饼乖乖陪你专注「\(tag)」" : nil,
                         priority: .high
                     ))
                 },
-                onFocusCompleted: {
+                onFocusCompleted: { tag, mins in
                     DabingPetEventBus.shared.emit(PetCompanionEvent(
                         sourceAppId: "native.timer",
                         event: .focusCompleted,
+                        message: "太棒啦！！完成 \(mins) 分钟「\(tag)」，大饼为你欢呼！",
                         rewardXp: 10,
                         priority: .high
+                    ))
+                },
+                onBreakStarted: { breakMins in
+                    DabingPetEventBus.shared.emit(PetCompanionEvent(
+                        sourceAppId: "native.timer",
+                        event: .breakSuggested,
+                        message: "进入 \(breakMins) 分钟休息啦，和大饼一起喝口水、眺望一下远处吧！",
+                        priority: .normal
                     ))
                 }
             )
@@ -1360,7 +1401,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
             addWidgetRow(
                 title: "时钟",
-                subtitle: "数字 / 指针表盘 / 透明大时钟（16×8）",
+                subtitle: "极简数字 / 玻璃翻页钟 / 瑞士机械表盘（16×8）",
                 symbol: "clock.fill",
                 disabled: viewModel.hasWidget(type: "clock"),
                 disabledBadge: "已添加"
@@ -1369,8 +1410,8 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
 
             addWidgetRow(
-                title: "计时器",
-                subtitle: "倒计时圆环 / 正计时与快捷加时（16×10）",
+                title: "番茄钟与计时器",
+                subtitle: "专注/休息循环、番茄进度点、倒计时与正计时（16×10）",
                 symbol: "timer",
                 disabled: viewModel.hasWidget(type: "timer"),
                 disabledBadge: "已添加"
@@ -1652,8 +1693,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 existing: viewModel.layout.widgets
             ) {
                 let settings: [String: JSONValue] = type == "clock"
-                    ? ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("glass")]
-                    : ["mode": .string("countdown"), "defaultMinutes": .number(25), "surface": .string("glass")]
+                    ? ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("glass"), "showSeconds": .bool(false)]
+                    : ["mode": .string("pomodoro"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
                 let instance = DesktopWidgetInstance(
                     id: "widget-\(type)-\(UUID().uuidString.prefix(8).lowercased())",
                     type: type,
