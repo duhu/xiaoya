@@ -2080,196 +2080,555 @@ body.gallery-open .dock-wrap {
   transform: scale(1.15);
 }
 
-.widget-shell[data-type="timer"] { padding: 10px 13px; }
+/* =========================================================================
+   Widget Contents: Redesigned Built-in Desktop Timer
+   ========================================================================= */
+.widget-shell[data-type="timer"] {
+  padding: clamp(10px, 5cqh, 16px) clamp(12px, 5cqw, 18px);
+}
 
 .timer-widget {
-  --timer-ink: #173e30;
-  --timer-jade: #347b58;
-  --timer-track: #dce7d9;
-  --timer-progress: 0%;
-  --timer-dial-size: min(62cqw, max(52px, calc(100cqh - 54px)));
+  --timer-ink: #173628;
+  --timer-muted: #5a6f62;
+  --timer-accent: #25563d;
+  --timer-accent-bright: #2f7250;
+  --timer-accent-soft: rgba(37, 86, 61, 0.11);
+  --timer-track: rgba(37, 86, 61, 0.13);
+  --timer-dial-size: min(74cqw, max(92px, calc(100cqh - 114px)));
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: clamp(2px, 1.8cqh, 12px);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: clamp(6px, 2.6cqh, 12px);
   color: var(--timer-ink);
-  font-size: clamp(11px, 5cqw, 16px);
+  outline: none;
 }
 
-.timer-widget[data-mode="stopwatch"] { --timer-jade: #60886e; }
-.timer-widget[data-finished="true"] { --timer-jade: #a36532; }
-.timer-widget [hidden] { display: none; }
+.timer-widget[data-mode="stopwatch"] {
+  --timer-accent: #2e6b5e;
+  --timer-accent-bright: #3c8676;
+  --timer-accent-soft: rgba(46, 107, 94, 0.12);
+  --timer-track: rgba(46, 107, 94, 0.14);
+}
+
+.timer-widget[data-state="finished"] {
+  --timer-accent: #b86820;
+  --timer-accent-bright: #d4822e;
+  --timer-accent-soft: rgba(184, 104, 32, 0.14);
+  --timer-track: rgba(184, 104, 32, 0.18);
+}
+
+.timer-widget [hidden] {
+  display: none !important;
+}
 
 .timer-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.timer-header strong { font-weight: 720; white-space: nowrap; }
-
 .timer-mode {
-  display: grid;
+  display: inline-grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid #38664d2b;
+  padding: 3px;
   border-radius: 999px;
-  background: #edf4ebaa;
-}
-
-.timer-mode-button, .timer-action, .timer-set-time, .timer-duration input {
-  font: inherit;
-  color: inherit;
-  border: 0;
-}
-
-.timer-mode-button, .timer-action, .timer-set-time {
-  cursor: pointer;
+  background: rgba(23, 54, 40, 0.07);
+  border: 1px solid rgba(23, 54, 40, 0.06);
 }
 
 .timer-mode-button {
-  border-radius: inherit;
+  border: 0;
+  border-radius: 999px;
   background: transparent;
-  padding: 2px clamp(5px, 3.6cqw, 13px);
-  font-weight: 650;
+  padding: 4px clamp(9px, 4cqw, 14px);
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--timer-muted);
   white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .timer-mode-button[aria-pressed="true"] {
-  background: var(--timer-jade);
-  color: #fff;
+  background: #fffefa;
+  color: var(--timer-accent);
+  box-shadow: 0 2px 6px rgba(23, 54, 40, 0.1);
+}
+
+.timer-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(23, 54, 40, 0.09);
+  background: rgba(255, 254, 250, 0.72);
+  color: var(--timer-muted);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.timer-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.timer-icon-btn:hover:not(:disabled) {
+  background: #fff;
+  color: var(--timer-accent);
+}
+
+.timer-icon-btn[aria-pressed="true"] {
+  color: var(--timer-accent);
+}
+
+.timer-stage {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
 }
 
 .timer-dial {
   width: var(--timer-dial-size);
-  align-self: center;
-  justify-self: center;
+  max-width: 230px;
   aspect-ratio: 1;
   position: relative;
   display: grid;
-  isolation: isolate;
   place-items: center;
 }
 
-.timer-dial::before {
-  content: "";
-  z-index: -1;
+.timer-ring-svg {
   position: absolute;
   inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(var(--timer-jade) var(--timer-progress), var(--timer-track) 0);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.timer-ring-ticks {
+  opacity: 0.42;
+}
+
+.timer-tick {
+  stroke: var(--timer-muted);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.timer-tick.major {
+  stroke-width: 2.1;
+  opacity: 0.9;
+}
+
+.timer-ring-track {
+  fill: rgba(255, 254, 250, 0.45);
+  stroke: var(--timer-track);
+  stroke-width: 7.5;
+}
+
+.timer-ring-progress {
+  fill: none;
+  stroke: var(--timer-accent);
+  stroke-width: 7.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.28s linear, stroke 0.25s ease;
+}
+
+.timer-widget[data-state="running"] .timer-ring-progress {
+  filter: drop-shadow(0 0 6px rgba(37, 86, 61, 0.28));
+}
+
+.timer-widget[data-state="finished"] .timer-ring-progress {
+  animation: timer-finish-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes timer-finish-pulse {
+  0%, 100% { stroke-opacity: 1; filter: drop-shadow(0 0 4px rgba(184, 104, 32, 0.25)); }
+  50% { stroke-opacity: 0.55; filter: drop-shadow(0 0 12px rgba(184, 104, 32, 0.5)); }
+}
+
+.timer-ring-knob-group {
+  transition: transform 0.28s linear, opacity 0.2s ease;
+}
+
+.timer-ring-knob {
+  fill: #fffefa;
+  stroke: var(--timer-accent);
+  stroke-width: 2.6;
+  filter: drop-shadow(0 1px 3px rgba(23, 54, 40, 0.22));
+}
+
+.timer-readout {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 74%;
+}
+
+.timer-reading-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 10px;
+  color: var(--timer-ink);
+  transition: background 0.14s ease, transform 0.1s ease;
+}
+
+.timer-reading-btn:hover:not(:disabled) {
+  background: var(--timer-accent-soft);
+}
+
+.timer-reading-btn:disabled {
+  cursor: default;
 }
 
 .timer-reading {
-  font-size: clamp(19px, calc(var(--timer-dial-size) * 0.32), 64px);
+  display: block;
+  font-size: clamp(22px, calc(var(--timer-dial-size) * 0.255), 52px);
   font-variant-numeric: tabular-nums;
-  font-weight: 720;
+  font-weight: 760;
   line-height: 1;
-  letter-spacing: -0.065em;
-  padding-right: 0.065em;
+  letter-spacing: -0.04em;
+  color: var(--timer-ink);
 }
 
 .timer-widget[data-long-time="true"] .timer-reading {
-  font-size: clamp(14px, calc(var(--timer-dial-size) * 0.24), 52px);
+  font-size: clamp(17px, calc(var(--timer-dial-size) * 0.2), 42px);
 }
 
-.timer-set-time, .timer-status {
-  position: absolute;
-  top: 69%;
+.timer-substatus {
+  font-size: clamp(10px, calc(var(--timer-dial-size) * 0.075), 12.5px);
+  font-weight: 640;
+  color: var(--timer-muted);
   white-space: nowrap;
-  font-size: clamp(9px, 4.5cqw, 13px);
-  line-height: 1.25;
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
-.timer-set-time {
-  background: transparent;
-  padding: 1px 4px;
-  color: var(--timer-ink);
-  border-radius: 6px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.timer-widget[data-state="running"] .timer-substatus {
+  color: var(--timer-accent);
+  background: var(--timer-accent-soft);
 }
 
-.timer-status { top: 13%; color: #7d4328; }
+.timer-widget[data-state="finished"] .timer-substatus {
+  color: #8f4c12;
+  background: rgba(232, 168, 72, 0.24);
+}
 
-.timer-duration {
-  position: absolute;
-  z-index: 1;
+/* Inline custom duration stepper inside dial */
+.timer-custom-form {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(255, 254, 250, 0.96);
+  border: 1px solid rgba(37, 86, 61, 0.18);
+  box-shadow: 0 10px 24px rgba(23, 54, 40, 0.14);
+}
+
+.timer-custom-row {
   display: flex;
   align-items: center;
-  border: 1px solid #c0d6c7;
-  border-radius: 12px;
-  box-shadow: 0 3px 14px #173e301c;
-  background: #f7faf4;
-  gap: 4px;
-  padding: 4px;
-  white-space: nowrap;
+  gap: 6px;
 }
 
-.timer-duration input {
-  width: 3.5em;
-  padding: 2px;
+.timer-step-btn {
+  border: 1px solid rgba(37, 86, 61, 0.16);
+  background: var(--timer-accent-soft);
+  color: var(--timer-accent);
+  border-radius: 9px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 0.14s ease, transform 0.08s ease;
+}
+
+.timer-step-btn:hover {
+  background: rgba(37, 86, 61, 0.2);
+}
+
+.timer-custom-input {
+  width: 58px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(37, 86, 61, 0.28);
+  background: #fff;
   text-align: center;
-  background: #e7f0e6;
-  border-radius: 6px;
+  font-size: 16px;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+  color: var(--timer-ink);
 }
 
+.timer-custom-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-custom-unit {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--timer-muted);
+  margin-right: 2px;
+}
+
+.timer-mini-btn {
+  border: 1px solid rgba(37, 86, 61, 0.15);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--timer-ink);
+  border-radius: 8px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 680;
+}
+
+.timer-mini-btn.primary {
+  border-color: var(--timer-accent);
+  background: var(--timer-accent);
+  color: #fff;
+}
+
+/* Linear progress bar (hidden in dial mode, shown in compact strip mode) */
+.timer-linear-track {
+  display: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--timer-track);
+  overflow: hidden;
+}
+
+.timer-linear-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--timer-accent);
+  transform-origin: left center;
+  transition: transform 0.28s linear, background 0.25s ease;
+}
+
+/* Quick preset & extend chips */
+.timer-quick-bar {
+  display: flex;
+  justify-content: center;
+}
+
+.timer-chip-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.timer-chip {
+  border: 1px solid rgba(23, 54, 40, 0.1);
+  background: rgba(255, 254, 250, 0.72);
+  color: var(--timer-ink);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.08s ease;
+}
+
+.timer-chip:hover:not(:disabled) {
+  background: #fff;
+  border-color: rgba(37, 86, 61, 0.34);
+}
+
+.timer-chip:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.timer-chip[aria-pressed="true"] {
+  background: var(--timer-accent-soft);
+  border-color: rgba(37, 86, 61, 0.36);
+  color: var(--timer-accent);
+}
+
+.timer-chip-custom {
+  display: inline-grid;
+  place-items: center;
+  padding: 4px 7px;
+  color: var(--timer-muted);
+}
+
+.timer-chip-custom svg {
+  width: 12px;
+  height: 12px;
+}
+
+.timer-chip-extend {
+  background: var(--timer-accent-soft);
+  border-color: rgba(37, 86, 61, 0.2);
+  color: var(--timer-accent);
+}
+
+/* Bottom Primary / Secondary Action Bar */
 .timer-actions {
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: clamp(4px, 3cqw, 14px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
 }
 
 .timer-action {
-  min-height: clamp(22px, 18cqh, 38px);
-  padding: 1px 8px;
-  border-radius: 11px;
-  font-weight: 680;
+  height: clamp(32px, 14cqh, 40px);
+  padding: 0 14px;
+  border-radius: 13px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
   white-space: nowrap;
+  transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.timer-action:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.timer-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.timer-action-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .timer-action-primary {
-  color: white;
-  background: var(--timer-jade);
+  background: linear-gradient(180deg, var(--timer-accent-bright) 0%, var(--timer-accent) 100%);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(23, 54, 40, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.timer-action-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 
 .timer-action-secondary {
-  background: #f9fbf78a;
-  border: 1px solid #38664d30;
+  background: rgba(255, 254, 250, 0.78);
+  border: 1px solid rgba(23, 54, 40, 0.12);
+  color: var(--timer-ink);
+  padding: 0 12px;
 }
 
-.timer-widget button:hover:not(:disabled) { filter: brightness(0.94); }
-.timer-widget button:focus-visible, .timer-widget input:focus-visible {
-  outline: 2px solid #33654c;
-  outline-offset: 2px;
+.timer-action-secondary:hover:not(:disabled) {
+  background: #fff;
+  border-color: rgba(37, 86, 61, 0.3);
 }
-.timer-widget button:disabled { cursor: default; }
-.timer-widget .timer-action:disabled { opacity: 0.65; }
 
-@container (min-height: 175px) {
-  .timer-widget { --timer-dial-size: min(65cqw, max(88px, calc(100cqh - 100px))); }
-  .timer-header { flex-direction: column; }
-  .timer-dial::before {
-    mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4.5px));
+.timer-widget button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.timer-widget .timer-reading-btn:disabled {
+  opacity: 1;
+}
+
+/* Medium-short container: tighten ring & hide ticks */
+@container (max-height: 225px) {
+  .timer-widget {
+    --timer-dial-size: min(64cqw, max(78px, calc(100cqh - 96px)));
+    gap: 5px;
+  }
+  .timer-ring-ticks {
+    display: none;
+  }
+  .timer-chip {
+    padding: 2px 7px;
+    font-size: 11px;
   }
 }
 
-@container (max-height: 112px) {
-  .timer-widget { --timer-dial-size: 100%; }
-  .timer-dial { aspect-ratio: auto; min-height: 29px; }
-  .timer-dial::before {
-    inset: auto 2px 0;
-    height: 2px;
-    border-radius: 2px;
-    background: linear-gradient(to right, var(--timer-jade) var(--timer-progress), var(--timer-track) 0);
-    mask: none;
+/* Narrow width: collapse reset text to icon-only */
+@container (max-width: 210px) {
+  .timer-reset-label {
+    display: none;
   }
-  .timer-reading, .timer-widget[data-long-time="true"] .timer-reading { font-size: clamp(20px, 13cqw, 29px); }
-  .timer-set-time, .timer-status { inset: auto 0 auto auto; }
-  .timer-widget[data-finished="true"] .timer-set-time { inset: auto auto auto 0; }
+  .timer-action-secondary {
+    width: clamp(32px, 14cqh, 40px);
+    padding: 0;
+  }
+}
+
+/* Ultra-short strip container: clean horizontal bar layout with zero overlap */
+@container (max-height: 145px) {
+  .timer-widget {
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .timer-header {
+    grid-column: 1 / -1;
+  }
+  .timer-stage {
+    grid-column: 1;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .timer-dial {
+    width: 100%;
+    max-width: none;
+    aspect-ratio: auto;
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-start;
+  }
+  .timer-ring-svg {
+    display: none;
+  }
+  .timer-readout {
+    flex-direction: row;
+    align-items: baseline;
+    max-width: 100%;
+    gap: 8px;
+  }
+  .timer-reading,
+  .timer-widget[data-long-time="true"] .timer-reading {
+    font-size: clamp(22px, 11cqw, 32px);
+  }
+  .timer-linear-track {
+    display: block;
+  }
+  .timer-quick-bar {
+    display: none;
+  }
+  .timer-actions {
+    grid-column: 2;
+  }
+  .timer-reset-label {
+    display: none;
+  }
+  .timer-action-secondary {
+    width: 34px;
+    padding: 0;
+  }
 }
