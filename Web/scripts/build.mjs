@@ -56,6 +56,8 @@ try {
     await mkdir(dirname(targetIcon), { recursive: true });
     await copyFile(assetPath(source, manifest.icon), targetIcon);
     await copyFile(manifestFile, join(target, "manifest.json"));
+    const adminFile = join(source, "admin.json");
+    if (existsSync(adminFile)) await copyFile(adminFile, join(target, "admin.json"));
   }
   await rm(dist, { recursive: true, force: true });
   await rename(staging, dist);

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "appId": "focus-timer",
+  "appVersion": "1.0.1",
+  "minLauncherVersion": "1.0.0",
+  "management": {
+    "version": 1,
+    "sections": [
+      {
+        "id": "today",
+        "type": "summary",
+        "title": "今日概览",
+        "source": "today",
+        "fields": [
+          { "key": "rounds", "label": "专注次数", "format": "integer" },
+          { "key": "focusMs", "label": "专注时长", "format": "durationMs" },
+          { "key": "energyCells", "label": "成长能量", "format": "integer" }
+        ]
+      },
+      {
+        "id": "recent-focus",
+        "type": "records",
+        "title": "最近专注记录",
+        "source": "sessions",
+        "fields": [
+          { "key": "created", "label": "开始时间", "format": "timestampMs" },
+          { "key": "goal", "label": "专注目标" },
+          { "key": "total", "label": "总时长", "format": "durationMs" },
+          { "key": "energyCells", "label": "成长能量", "format": "integer" }
+        ]
+      }
+    ]
+  }
+}
