@@ -170,6 +170,35 @@ export interface DesktopLayoutDTO {
   widgets: DesktopWidgetInstanceDTO[];
 }
 
+export type PetEventType =
+  | "focus.started"
+  | "focus.completed"
+  | "focus.interrupted"
+  | "task.completed"
+  | "milestone.achieved"
+  | "break.suggested"
+  | "encourage"
+  | "snack.reward"
+  | "play.invite";
+
+export type PetEventPriority = "low" | "normal" | "high";
+
+export interface PetEmitEventParams {
+  event: PetEventType;
+  message?: string;
+  rewardXp?: number;
+  priority?: PetEventPriority;
+}
+
+export interface PetStateDTO {
+  visible: boolean;
+  mode: string;
+  bondLevel: number;
+  bondTitle: string;
+  scarfId: string;
+  accessory: string;
+}
+
 export interface BridgeMethodMap {
   "launcher.ready": {
     params: Record<string, never>;
@@ -308,6 +337,17 @@ export interface BridgeMethodMap {
       summary: AppSummaryDTO | null;
       updatedAtMs: number;
     };
+  };
+  "pet.emitEvent": {
+    params: PetEmitEventParams;
+    result: {
+      accepted: boolean;
+      throttled?: boolean;
+    };
+  };
+  "pet.getState": {
+    params: Record<string, never>;
+    result: PetStateDTO;
   };
 }
 

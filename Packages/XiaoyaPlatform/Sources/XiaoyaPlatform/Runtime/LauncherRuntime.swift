@@ -311,6 +311,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     private let backend: any LearningBackendProtocol
     private let syncCoordinator: OutboxSyncCoordinator
     private let wallpaperPicker: @Sendable () async throws -> PickedWallpaperAsset?
+    private let petStateProvider: @Sendable () async -> JSONValue
 
     public init(
         registry: AppRegistry,
@@ -320,7 +321,17 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         documentStore: any AppDocumentStoreProtocol = InMemoryAppDocumentStore(),
         desktopStore: any DesktopStoreProtocol = InMemoryDesktopStore(),
         platformDesktopSync: PlatformDesktopSync? = nil,
-        wallpaperPicker: @escaping @Sendable () async throws -> PickedWallpaperAsset? = { nil }
+        wallpaperPicker: @escaping @Sendable () async throws -> PickedWallpaperAsset? = { nil },
+        petStateProvider: @escaping @Sendable () async -> JSONValue = {
+            .object([
+                "visible": .bool(true),
+                "mode": .string("rest"),
+                "bondLevel": .number(1),
+                "bondTitle": .string("暖心小伴"),
+                "scarfId": .string("classic"),
+                "accessory": .string("none")
+            ])
+        }
     ) {
         self.registry = registry
         self.store = store
@@ -330,6 +341,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         self.backend = backend
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
         self.wallpaperPicker = wallpaperPicker
+        self.petStateProvider = petStateProvider
     }
 
     public func updateRegistry(_ newRegistry: AppRegistry) async {
@@ -568,5 +580,9 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         summary: AppSummaryInput?
     ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64) {
         try await documentStore.publishSummary(appId: session.appId, summary: summary)
+    }
+
+    public func petStatePayload() async -> JSONValue {
+        await petStateProvider()
     }
 }

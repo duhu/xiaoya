@@ -174,6 +174,7 @@ public protocol BridgeServiceDelegate: Sendable {
         for session: ActiveAppSession,
         summary: AppSummaryInput?
     ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64)
+    func petStatePayload() async -> JSONValue
 }
 
 public extension BridgeServiceDelegate {
@@ -183,6 +184,17 @@ public extension BridgeServiceDelegate {
     }
 
     func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws {}
+
+    func petStatePayload() async -> JSONValue {
+        .object([
+            "visible": .bool(true),
+            "mode": .string("rest"),
+            "bondLevel": .number(1),
+            "bondTitle": .string("暖心小伴"),
+            "scarfId": .string("classic"),
+            "accessory": .string("none")
+        ])
+    }
 }
 
 public struct RateLimitRule: Sendable {
@@ -201,8 +213,12 @@ public actor BridgeRouter {
     private let delegate: any BridgeServiceDelegate
     private let clock: any ClockProviding
     private var rateHistory: [String: [Date]] = [:]
+    private var petEventLastAcceptedAt: [String: Date] = [:]
     private var taskCompletionByEpoch: [UInt64: Task<String, any Error>] = [:]
     private var isWallpaperPickerActive: Bool = false
+
+    private static let petEventThrottleSeconds: TimeInterval = 3.0
+    private static let maxPetMessageLength: Int = 80
 
     private static let rateRules: [String: RateLimitRule] = [
         "launcher.getStatus": .init(maxRequests: 5, windowSeconds: 1.0),
@@ -222,7 +238,9 @@ public actor BridgeRouter {
         "app.setDesktopActivity": .init(maxRequests: 8, windowSeconds: 1.0),
         "app.getDocument": .init(maxRequests: 5, windowSeconds: 1.0),
         "app.saveDocument": .init(maxRequests: 4, windowSeconds: 1.0),
-        "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0)
+        "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0),
+        "pet.emitEvent": .init(maxRequests: 5, windowSeconds: 1.0),
+        "pet.getState": .init(maxRequests: 5, windowSeconds: 1.0)
     ]
 
     public init(
@@ -545,7 +563,8 @@ public actor BridgeRouter {
             request.method == "learning.saveProgress" ||
             request.method == "learning.finishTask" ||
             request.method == "app.saveDocument" ||
-            request.method == "app.publishSummary"
+            request.method == "app.publishSummary" ||
+            request.method == "pet.emitEvent"
         )
         let resolvedSession: ActiveAppSession?
         if request.method == "app.setDesktopActivity" {
@@ -653,7 +672,24 @@ public actor BridgeRouter {
                 return (.failure(requestId: request.requestId, code: .staleSession), [])
             }
             do {
-                let eventId = try await recordCompletion(for: session, summary: summary, durationSec: durationSec)
+                let (eventId, isFirstRecord) = try await recordCompletion(for: session, summary: summary, durationSec: durationSec)
+                var effects: [CoordinatorEffect] = []
+                if isFirstRecord {
+                    let taskTitle = summary["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let msg: String?
+                    if let taskTitle, !taskTitle.isEmpty {
+                        msg = "完成「\(String(taskTitle.prefix(24)))」啦！大饼为你鼓掌～"
+                    } else {
+                        msg = nil
+                    }
+                    effects.append(.petEvent(PetCompanionEvent(
+                        sourceAppId: session.appId,
+                        event: .taskCompleted,
+                        message: msg,
+                        rewardXp: 4,
+                        priority: .high
+                    )))
+                }
                 return (
                     .success(
                         requestId: request.requestId,
@@ -662,7 +698,7 @@ public actor BridgeRouter {
                             "recorded": .bool(true)
                         ])
                     ),
-                    []
+                    effects
                 )
             } catch {
                 return (.failure(requestId: request.requestId, code: .internalError, message: "Finish failed"), [])
@@ -797,6 +833,90 @@ public actor BridgeRouter {
                 return (.failure(requestId: request.requestId, code: .internalError, message: "Publish summary failed"), [])
             }
 
+        case "pet.emitEvent":
+            guard let rawEvent = request.params["event"]?.stringValue,
+                  let petEventType = PetEventType(rawValue: rawEvent)
+            else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid pet event type"), [])
+            }
+            let parsedMessage: String?
+            if let rawMessage = request.params["message"] {
+                if case .null = rawMessage {
+                    parsedMessage = nil
+                } else if let s = rawMessage.stringValue {
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    parsedMessage = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.maxPetMessageLength))
+                } else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "message must be a string"), [])
+                }
+            } else {
+                parsedMessage = nil
+            }
+            let parsedRewardXp: Int?
+            if let rawXp = request.params["rewardXp"] {
+                if case .null = rawXp {
+                    parsedRewardXp = nil
+                } else if let xp = rawXp.intValue {
+                    parsedRewardXp = min(5, max(0, xp))
+                } else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "rewardXp must be an integer"), [])
+                }
+            } else {
+                parsedRewardXp = nil
+            }
+            let parsedPriority: PetEventPriority
+            if let rawPriority = request.params["priority"] {
+                if case .null = rawPriority {
+                    parsedPriority = .normal
+                } else if let s = rawPriority.stringValue, let p = PetEventPriority(rawValue: s) {
+                    parsedPriority = p
+                } else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid priority"), [])
+                }
+            } else {
+                parsedPriority = .normal
+            }
+
+            // Throttle per appId (3s window) unless focus lifecycle transition
+            let now = clock.now()
+            let isFocusTransition = (petEventType == .focusStarted || petEventType == .focusCompleted || petEventType == .focusInterrupted)
+            if !isFocusTransition,
+               let last = petEventLastAcceptedAt[session.appId],
+               now.timeIntervalSince(last) < Self.petEventThrottleSeconds {
+                return (
+                    .success(
+                        requestId: request.requestId,
+                        result: .object([
+                            "accepted": .bool(false),
+                            "throttled": .bool(true)
+                        ])
+                    ),
+                    []
+                )
+            }
+            petEventLastAcceptedAt[session.appId] = now
+            let companionEvent = PetCompanionEvent(
+                sourceAppId: session.appId,
+                event: petEventType,
+                message: parsedMessage,
+                rewardXp: parsedRewardXp,
+                priority: parsedPriority
+            )
+            return (
+                .success(
+                    requestId: request.requestId,
+                    result: .object([
+                        "accepted": .bool(true),
+                        "throttled": .bool(false)
+                    ])
+                ),
+                [.petEvent(companionEvent)]
+            )
+
+        case "pet.getState":
+            let statePayload = await delegate.petStatePayload()
+            return (.success(requestId: request.requestId, result: statePayload), [])
+
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for app"), [])
         }
@@ -806,9 +926,9 @@ public actor BridgeRouter {
         for session: ActiveAppSession,
         summary: [String: JSONValue],
         durationSec: Int
-    ) async throws -> String {
+    ) async throws -> (eventId: String, isFirstRecord: Bool) {
         if let existing = taskCompletionByEpoch[session.epoch] {
-            return try await existing.value
+            return (try await existing.value, false)
         }
         let task = Task {
             do {
@@ -819,6 +939,6 @@ public actor BridgeRouter {
             }
         }
         taskCompletionByEpoch[session.epoch] = task
-        return try await task.value
+        return (try await task.value, true)
     }
 }

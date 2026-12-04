@@ -169,6 +169,46 @@ public enum CoordinatorEvent: Sendable, Equatable {
     case recoveryRetryRequested
 }
 
+public enum PetEventType: String, Sendable, Codable, Equatable, CaseIterable {
+    case focusStarted = "focus.started"
+    case focusCompleted = "focus.completed"
+    case focusInterrupted = "focus.interrupted"
+    case taskCompleted = "task.completed"
+    case milestoneAchieved = "milestone.achieved"
+    case breakSuggested = "break.suggested"
+    case encourage = "encourage"
+    case snackReward = "snack.reward"
+    case playInvite = "play.invite"
+}
+
+public enum PetEventPriority: String, Sendable, Codable, Equatable {
+    case low
+    case normal
+    case high
+}
+
+public struct PetCompanionEvent: Sendable, Codable, Equatable {
+    public let sourceAppId: String
+    public let event: PetEventType
+    public let message: String?
+    public let rewardXp: Int?
+    public let priority: PetEventPriority
+
+    public init(
+        sourceAppId: String,
+        event: PetEventType,
+        message: String? = nil,
+        rewardXp: Int? = nil,
+        priority: PetEventPriority = .normal
+    ) {
+        self.sourceAppId = sourceAppId
+        self.event = event
+        self.message = message
+        self.rewardXp = rewardXp
+        self.priority = priority
+    }
+}
+
 public enum CoordinatorEffect: Sendable, Equatable {
     case mountNativeBootScreen
     case loadHomeWebView(epoch: UInt64, url: URL)
@@ -191,6 +231,7 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case restoreSystemUIAndTerminate
     case showNativeRecoveryScreen(failure: RecoveryFailure)
     case reportDiagnostic(code: String, message: String)
+    case petEvent(PetCompanionEvent)
 }
 
 public actor AppSessionCoordinator {

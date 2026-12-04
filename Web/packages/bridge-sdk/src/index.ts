@@ -5,10 +5,25 @@ import type {
   BridgeReply,
   BridgeRequest,
   HostLifecycleEvent,
+  PetEmitEventParams,
+  PetEventPriority,
+  PetEventType,
+  PetStateDTO,
 } from "../../../../Contracts/bridge.v2.js";
 import { BRIDGE_PROTOCOL_VERSION } from "../../../../Contracts/bridge.v2.js";
 
-export type { AppSummaryInput, BridgeMethod, BridgeMethodMap, BridgeReply, BridgeRequest, HostLifecycleEvent };
+export type {
+  AppSummaryInput,
+  BridgeMethod,
+  BridgeMethodMap,
+  BridgeReply,
+  BridgeRequest,
+  HostLifecycleEvent,
+  PetEmitEventParams,
+  PetEventPriority,
+  PetEventType,
+  PetStateDTO,
+};
 
 declare global {
   interface Window {
@@ -91,6 +106,14 @@ export function saveAppDocument(
 
 export function publishAppSummary(summary: AppSummaryInput | null) {
   return callBridge("app.publishSummary", { summary });
+}
+
+export function emitPetEvent(params: PetEmitEventParams) {
+  return callBridge("pet.emitEvent", params);
+}
+
+export function getPetState() {
+  return callBridge("pet.getState", {});
 }
 
 const listeners = new Set<(event: HostLifecycleEvent) => void>();

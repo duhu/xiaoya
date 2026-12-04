@@ -2,7 +2,7 @@
     import { OrchardRenderer } from './orchard/renderer.js';
     import { DabingYardRenderer, DABING_SCARF_STYLES } from './orchard/dabing_yard.js';
     import { FOCUS_COMPANION_WHISPERS } from './orchard/dabing_sprite.js';
-    import { callBridge, onHostLifecycleEvent } from './bridge.js';
+    import { callBridge, emitPetEvent, onHostLifecycleEvent } from './bridge.js';
     import { createFocusOutboxSync } from './focus-sync.js';
     import { createHoldToTalkController } from './mic-controller.js';
 
@@ -1075,6 +1075,11 @@
           if (archOrchardRenderer) archOrchardRenderer.reactToSnack(speciesId);
           if (soundEnabled && registry && registry.sfx) registry.sfx.play('pop');
           const gain = Number(res.affectionGain || 2);
+          emitPetEvent({
+            event: 'snack.reward',
+            message: `咔嚓咔嚓！${res.fruitName || '果园果子'}零食真香～`,
+            rewardXp: Math.min(5, Math.max(1, gain)),
+          });
           toast(`喂大饼吃了 1 颗${res.fruitName || '果子'}零食，大饼超开心！亲密 +${gain}`);
         } else if (res?.error === 'insufficient_fruit') {
           toast('果篮里这种果子已经吃光啦，等结新果再摘吧！');
@@ -1585,6 +1590,12 @@
       const remaining = homeworkItems.filter((x) => x.status !== 'done').length;
       if (remaining === 0 && homeworkItems.length > 0) {
         if (soundEnabled) registry.sfx.play('celebrate');
+        emitPetEvent({
+          event: 'milestone.achieved',
+          message: '今日作业全部通关啦！大饼为你欢呼！',
+          rewardXp: 5,
+          priority: 'high',
+        });
         toast('今日作业全部通关啦！');
         speakPet(true);
       }
@@ -1782,6 +1793,11 @@
         curFocusRunMs: 0,
       };
       publishDesktopActivity();
+      emitPetEvent({
+        event: 'focus.started',
+        message: `嘘～大饼乖乖陪你专注「${String(session.goal || '学习').slice(0, 18)}」`,
+        priority: 'high',
+      });
       document.getElementById('active-goal-text').textContent = session.goal;
       ensureActiveOrchard();
       updateFocusButtons();
@@ -1928,6 +1944,14 @@
       updateDabingSyncState({
         completedSessionsCount: (dabingSyncState.completedSessionsCount || 0) + 1,
       });
+      emitPetEvent({
+        event: 'focus.completed',
+        message: early
+          ? `「${String(payload.goal || '专注').slice(0, 16)}」先告一段落，大饼给你加油！`
+          : `太棒啦！完成「${String(payload.goal || '专注').slice(0, 16)}」，大饼为你欢呼！`,
+        rewardXp: early ? 2 : 5,
+        priority: 'high',
+      });
       enqueueFocus(lastCompletedSession);
       await flushPendingFocus();
       document.getElementById('rev-title').textContent = early
@@ -1955,6 +1979,10 @@
       stopVisionCapture();
       session = null;
       publishDesktopActivity();
+      emitPetEvent({
+        event: 'focus.interrupted',
+        priority: 'high',
+      });
       document.getElementById('dock-live-timer').hidden = true;
       navigate('SETUP');
       toast('已取消本轮计时');
@@ -2440,6 +2468,12 @@
         if (vocabState.requestId !== requestId) return;
         vocabState.summaryRes = res.session;
         vocabState.stage = 'summary';
+        emitPetEvent({
+          event: 'task.completed',
+          message: `完成一轮英语自然拼读（拼对 ${res.session.correctCount || 0}/${res.session.totalCount || 0} 词）！`,
+          rewardXp: 4,
+          priority: 'normal',
+        });
         if (currentScreen === 'HANZI' && studySubTab === 'vocab' && soundEnabled) registry.sfx.play('celebrate');
         renderVocabView();
         loadVocabSummary();

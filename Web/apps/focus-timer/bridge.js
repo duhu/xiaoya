@@ -37,3 +37,14 @@ export function onHostLifecycleEvent(fn) {
   }
   return () => listeners.delete(fn);
 }
+
+export function emitPetEvent(params) {
+  return callBridge("pet.emitEvent", params).catch(() => ({
+    accepted: false,
+    throttled: false,
+  }));
+}
+
+export function getPetState() {
+  return callBridge("pet.getState", {}).catch(() => null);
+}

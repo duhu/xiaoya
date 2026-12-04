@@ -452,6 +452,9 @@ struct LiquidGlassDesktopPrototypeView: View {
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
         .foregroundStyle(effectivePrimaryInk)
         .tint(effectiveAccent)
+        .onAppear {
+            DabingPetEventBus.shared.attach(dabingPet)
+        }
         .onReceive(ticker) { date in
             now = date
         }
@@ -1182,10 +1185,19 @@ struct LiquidGlassDesktopPrototypeView: View {
                     )
                 },
                 onFocusStateChanged: { running in
-                    dabingPet.setFocusActive(running)
+                    DabingPetEventBus.shared.emit(PetCompanionEvent(
+                        sourceAppId: "native.timer",
+                        event: running ? .focusStarted : .focusInterrupted,
+                        priority: .high
+                    ))
                 },
                 onFocusCompleted: {
-                    dabingPet.celebrateFocusComplete()
+                    DabingPetEventBus.shared.emit(PetCompanionEvent(
+                        sourceAppId: "native.timer",
+                        event: .focusCompleted,
+                        rewardXp: 10,
+                        priority: .high
+                    ))
                 }
             )
         case "today-tasks":
@@ -1195,7 +1207,13 @@ struct LiquidGlassDesktopPrototypeView: View {
                 onToggleTask: { taskId, completed in
                     onToggleTask(taskId, completed)
                     if completed, let task = viewModel.tasks.first(where: { $0.id == taskId }) {
-                        dabingPet.celebrateTaskComplete(title: task.title)
+                        DabingPetEventBus.shared.emit(PetCompanionEvent(
+                            sourceAppId: "native.today-tasks",
+                            event: .taskCompleted,
+                            message: "完成「\(task.title)」啦！大饼给你比个心～",
+                            rewardXp: 4,
+                            priority: .normal
+                        ))
                     }
                 },
                 onOpenApp: { appId, taskId in onOpenApp(appId, taskId) }

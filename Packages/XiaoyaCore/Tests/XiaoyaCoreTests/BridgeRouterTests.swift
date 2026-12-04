@@ -464,4 +464,110 @@ struct BridgeRouterTests {
         )
         #expect(third.reply.ok == true)
     }
+
+    @Test("Dabing Companion Protocol: pet.emitEvent, throttling, XP clamp, pet.getState, and finishTask auto-emit")
+    func petCompanionProtocol() async throws {
+        let f = await makeFixture(allowCompletion: true)
+        let app = try await openTool(router: f.router, homeEpoch: f.homeEpoch)
+
+        // 1. pet.getState returns live state snapshot
+        let stateRes = await f.router.route(
+            request: BridgeRequest(requestId: "p-state", method: "pet.getState"),
+            context: app
+        )
+        #expect(stateRes.reply.ok == true)
+        #expect(stateRes.reply.result?.objectValue?["bondLevel"]?.intValue == 1)
+
+        // 2. pet.emitEvent validates event type and clamps rewardXp to 0...5
+        let badEvent = await f.router.route(
+            request: BridgeRequest(requestId: "p-bad", method: "pet.emitEvent", params: ["event": .string("unknown.event")]),
+            context: app
+        )
+        #expect(badEvent.reply.error?.code == .badRequest)
+
+        let firstEmit = await f.router.route(
+            request: BridgeRequest(
+                requestId: "p-1",
+                method: "pet.emitEvent",
+                params: [
+                    "event": .string("milestone.achieved"),
+                    "message": .string("背完 20 个单词啦！"),
+                    "rewardXp": .number(99),
+                    "priority": .string("high")
+                ]
+            ),
+            context: app
+        )
+        #expect(firstEmit.reply.ok == true)
+        #expect(firstEmit.reply.result?.objectValue?["accepted"] == .bool(true))
+        #expect(firstEmit.effects == [.petEvent(PetCompanionEvent(
+            sourceAppId: "demo-hello",
+            event: .milestoneAchieved,
+            message: "背完 20 个单词啦！",
+            rewardXp: 5,
+            priority: .high
+        ))])
+
+        // 3. Immediate follow-up non-focus event within 3s is gracefully throttled
+        let throttledEmit = await f.router.route(
+            request: BridgeRequest(
+                requestId: "p-2",
+                method: "pet.emitEvent",
+                params: ["event": .string("encourage")]
+            ),
+            context: app
+        )
+        #expect(throttledEmit.reply.ok == true)
+        #expect(throttledEmit.reply.result?.objectValue?["accepted"] == .bool(false))
+        #expect(throttledEmit.reply.result?.objectValue?["throttled"] == .bool(true))
+        #expect(throttledEmit.effects.isEmpty)
+
+        // 4. Focus lifecycle transitions bypass the 3s non-focus throttle
+        let focusStart = await f.router.route(
+            request: BridgeRequest(
+                requestId: "p-3",
+                method: "pet.emitEvent",
+                params: ["event": .string("focus.started")]
+            ),
+            context: app
+        )
+        #expect(focusStart.reply.ok == true)
+        #expect(focusStart.effects == [.petEvent(PetCompanionEvent(
+            sourceAppId: "demo-hello",
+            event: .focusStarted,
+            priority: .normal
+        ))])
+
+        // 5. After 3.1s, normal events are accepted again
+        f.clock.advance(by: 3.1)
+        let afterCooldown = await f.router.route(
+            request: BridgeRequest(
+                requestId: "p-4",
+                method: "pet.emitEvent",
+                params: ["event": .string("break.suggested")]
+            ),
+            context: app
+        )
+        #expect(afterCooldown.reply.ok == true)
+        #expect(afterCooldown.reply.result?.objectValue?["accepted"] == .bool(true))
+        #expect(afterCooldown.effects.count == 1)
+
+        // 6. learning.finishTask automatically emits a task.completed pet effect once
+        let finish = await f.router.route(
+            request: BridgeRequest(
+                requestId: "p-finish",
+                method: "learning.finishTask",
+                params: ["summary": .object(["title": .string("口算 20 题")]), "durationSec": .number(180)]
+            ),
+            context: app
+        )
+        #expect(finish.reply.ok == true)
+        #expect(finish.effects == [.petEvent(PetCompanionEvent(
+            sourceAppId: "demo-hello",
+            event: .taskCompleted,
+            message: "完成「口算 20 题」啦！大饼为你鼓掌～",
+            rewardXp: 4,
+            priority: .high
+        ))])
+    }
 }

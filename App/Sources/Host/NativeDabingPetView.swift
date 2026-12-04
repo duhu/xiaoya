@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 
-// MARK: - Dabing Scarf Styles & Pet Profile
+// MARK: - Dabing Scarf Styles & Pet Settings
 
 struct DabingScarfStyle: Identifiable, Equatable, Sendable {
     let id: String
@@ -27,6 +28,230 @@ struct DabingScarfStyle: Identifiable, Equatable, Sendable {
 
     static func resolve(_ id: String) -> DabingScarfStyle {
         all.first { $0.id == id } ?? all[0]
+    }
+}
+
+enum DabingScalePreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case mini
+    case standard
+    case large
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .mini: return "迷你"
+        case .standard: return "标准"
+        case .large: return "大只"
+        }
+    }
+    var factor: CGFloat {
+        switch self {
+        case .mini: return 0.78
+        case .standard: return 1.0
+        case .large: return 1.22
+        }
+    }
+}
+
+enum DabingAnglePreference: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto
+    case front
+    case side
+    case curled
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: return "智能切换"
+        case .front: return "3/4 正面"
+        case .side: return "侧身站姿"
+        case .curled: return "蜷缩趴卧"
+        }
+    }
+}
+
+enum DabingActivityLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+    case quiet
+    case balanced
+    case lively
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .quiet: return "安静静伴"
+        case .balanced: return "自然适中"
+        case .lively: return "活泼好动"
+        }
+    }
+}
+
+enum DabingRoamZone: String, Codable, CaseIterable, Identifiable, Sendable {
+    case corner
+    case bottomEdge
+    case fullDesktop
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .corner: return "仅角落"
+        case .bottomEdge: return "底边巡逻"
+        case .fullDesktop: return "全桌面漫游"
+        }
+    }
+}
+
+enum DabingMoveSpeed: String, Codable, CaseIterable, Identifiable, Sendable {
+    case slow
+    case normal
+    case fast
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .slow: return "慢悠悠"
+        case .normal: return "正常"
+        case .fast: return "欢快小跑"
+        }
+    }
+    var pointsPerSecond: Double {
+        switch self {
+        case .slow: return 52
+        case .normal: return 82
+        case .fast: return 122
+        }
+    }
+    var walkCadence: Double {
+        switch self {
+        case .slow: return 8.2
+        case .normal: return 11.5
+        case .fast: return 15.2
+        }
+    }
+}
+
+enum DabingSpeechMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case frequent
+    case interactive
+    case silent
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .frequent: return "常聊"
+        case .interactive: return "仅互动"
+        case .silent: return "静音"
+        }
+    }
+}
+
+enum DabingFocusBehavior: String, Codable, CaseIterable, Identifiable, Sendable {
+    case sleep
+    case sitQuiet
+    case hide
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .sleep: return "安静打盹"
+        case .sitQuiet: return "乖乖陪读"
+        case .hide: return "专注隐藏"
+        }
+    }
+}
+
+enum DabingAccessory: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none
+    case glasses
+    case bow
+    case sleepCap
+    case sprout
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: return "无"
+        case .glasses: return "小眼镜"
+        case .bow: return "蝴蝶结"
+        case .sleepCap: return "小睡帽"
+        case .sprout: return "小嫩芽"
+        }
+    }
+}
+
+enum DabingReminderInterval: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case off = 0
+    case thirtyMin = 30
+    case fortyFiveMin = 45
+    case sixtyMin = 60
+
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .off: return "关闭"
+        case .thirtyMin: return "30分钟"
+        case .fortyFiveMin: return "45分钟"
+        case .sixtyMin: return "60分钟"
+        }
+    }
+    var seconds: Double { Double(rawValue) * 60.0 }
+}
+
+enum DabingDayPeriod: Sendable {
+    case morning, afternoon, evening, night
+
+    static func current(for date: Date = Date()) -> DabingDayPeriod {
+        let h = Calendar.current.component(.hour, from: date)
+        switch h {
+        case 6..<12: return .morning
+        case 12..<18: return .afternoon
+        case 18..<21: return .evening
+        default: return .night
+        }
+    }
+}
+
+struct DabingPetSettings: Codable, Equatable, Sendable {
+    var scalePreset: DabingScalePreset = .standard
+    var anglePreference: DabingAnglePreference = .auto
+    var activityLevel: DabingActivityLevel = .balanced
+    var roamZone: DabingRoamZone = .bottomEdge
+    var moveSpeed: DabingMoveSpeed = .normal
+    var speechMode: DabingSpeechMode = .frequent
+    var focusBehavior: DabingFocusBehavior = .sleep
+    var accessory: DabingAccessory = .none
+    var reminderInterval: DabingReminderInterval = .fortyFiveMin
+    var enableCircadianRhythm: Bool = true
+    var enablePhysics: Bool = true
+    var enableEyeTracking: Bool = true
+    var enableHoverPetting: Bool = true
+    var enableParticles: Bool = true
+    var enableHaptics: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case scalePreset, anglePreference, activityLevel, roamZone, moveSpeed
+        case speechMode, focusBehavior, accessory, reminderInterval, enableCircadianRhythm
+        case enablePhysics, enableEyeTracking, enableHoverPetting, enableParticles, enableHaptics
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        scalePreset = try c.decodeIfPresent(DabingScalePreset.self, forKey: .scalePreset) ?? .standard
+        anglePreference = try c.decodeIfPresent(DabingAnglePreference.self, forKey: .anglePreference) ?? .auto
+        activityLevel = try c.decodeIfPresent(DabingActivityLevel.self, forKey: .activityLevel) ?? .balanced
+        roamZone = try c.decodeIfPresent(DabingRoamZone.self, forKey: .roamZone) ?? .bottomEdge
+        moveSpeed = try c.decodeIfPresent(DabingMoveSpeed.self, forKey: .moveSpeed) ?? .normal
+        speechMode = try c.decodeIfPresent(DabingSpeechMode.self, forKey: .speechMode) ?? .frequent
+        focusBehavior = try c.decodeIfPresent(DabingFocusBehavior.self, forKey: .focusBehavior) ?? .sleep
+        accessory = try c.decodeIfPresent(DabingAccessory.self, forKey: .accessory) ?? .none
+        reminderInterval = try c.decodeIfPresent(DabingReminderInterval.self, forKey: .reminderInterval) ?? .fortyFiveMin
+        enableCircadianRhythm = try c.decodeIfPresent(Bool.self, forKey: .enableCircadianRhythm) ?? true
+        enablePhysics = try c.decodeIfPresent(Bool.self, forKey: .enablePhysics) ?? true
+        enableEyeTracking = try c.decodeIfPresent(Bool.self, forKey: .enableEyeTracking) ?? true
+        enableHoverPetting = try c.decodeIfPresent(Bool.self, forKey: .enableHoverPetting) ?? true
+        enableParticles = try c.decodeIfPresent(Bool.self, forKey: .enableParticles) ?? true
+        enableHaptics = try c.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? true
     }
 }
 
@@ -69,6 +294,31 @@ struct DabingPetProfile: Codable, Equatable, Sendable {
     var offsetXFromRight: Double = 28
     var offsetYFromBottom: Double = 86
     var flipX: Bool = false
+    var settings: DabingPetSettings = DabingPetSettings()
+
+    enum CodingKeys: String, CodingKey {
+        case visible, scarfId, mood, energy, hydration, fluff, bondXp
+        case streakDays, lastCheckInDate, offsetXFromRight, offsetYFromBottom, flipX, settings
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        scarfId = try c.decodeIfPresent(String.self, forKey: .scarfId) ?? "classic"
+        mood = try c.decodeIfPresent(Double.self, forKey: .mood) ?? 86
+        energy = try c.decodeIfPresent(Double.self, forKey: .energy) ?? 82
+        hydration = try c.decodeIfPresent(Double.self, forKey: .hydration) ?? 78
+        fluff = try c.decodeIfPresent(Double.self, forKey: .fluff) ?? 84
+        bondXp = try c.decodeIfPresent(Int.self, forKey: .bondXp) ?? 12
+        streakDays = try c.decodeIfPresent(Int.self, forKey: .streakDays) ?? 0
+        lastCheckInDate = try c.decodeIfPresent(String.self, forKey: .lastCheckInDate)
+        offsetXFromRight = try c.decodeIfPresent(Double.self, forKey: .offsetXFromRight) ?? 28
+        offsetYFromBottom = try c.decodeIfPresent(Double.self, forKey: .offsetYFromBottom) ?? 86
+        flipX = try c.decodeIfPresent(Bool.self, forKey: .flipX) ?? false
+        settings = try c.decodeIfPresent(DabingPetSettings.self, forKey: .settings) ?? DabingPetSettings()
+    }
 
     static func load() -> DabingPetProfile {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
@@ -85,16 +335,18 @@ struct DabingPetProfile: Codable, Equatable, Sendable {
     }
 }
 
-enum DabingPetMode: Equatable, Sendable {
+enum DabingPetMode: String, Equatable, Sendable {
     case sleep
     case rest
     case curious
     case happy
+    case petting
     case play
     case snack
     case patrol
     case drink
     case groom
+    case stretch
 
     var displayLabel: String {
         switch self {
@@ -102,17 +354,19 @@ enum DabingPetMode: Equatable, Sendable {
         case .rest: return "乖乖陪你"
         case .curious: return "好奇张望"
         case .happy: return "超开心"
+        case .petting: return "被撸得好舒服"
         case .play: return "玩毛线球"
         case .snack: return "吃零食"
         case .patrol: return "巡逻散步中"
         case .drink: return "喝温水中"
         case .groom: return "梳毛中"
+        case .stretch: return "伸懒腰中"
         }
     }
 }
 
 struct DabingParticle: Identifiable {
-    enum Kind { case heart, star, zzz, drop, dust }
+    enum Kind { case heart, star, zzz, drop, dust, crumb }
     let id = UUID()
     let kind: Kind
     var x: Double
@@ -124,12 +378,22 @@ struct DabingParticle: Identifiable {
     var size: Double
 }
 
+enum DabingFetchPhase: Equatable, Sendable {
+    case idle
+    case watchingThrow
+    case chasing
+    case catching
+    case returning
+    case returned
+}
+
 struct DabingYarnBall {
     var x: Double
     var y: Double
     var vx: Double
     var vy: Double
-    var radius: Double = 12
+    var floorY: Double
+    var radius: Double = 14
     var rotation: Double = 0
 }
 
@@ -139,7 +403,56 @@ struct DabingSnackFlight {
     var progress: Double = 0
 }
 
-// MARK: - Dabing State Controller (No Per-Frame UserDefaults I/O)
+// MARK: - Unified Companion Protocol Event Bus (Native Widgets + JS Bridge v2)
+
+@MainActor
+final class DabingPetEventBus {
+    static let shared = DabingPetEventBus()
+
+    private weak var controller: NativeDabingPetController?
+    private var pendingEvents: [PetCompanionEvent] = []
+
+    private init() {}
+
+    func attach(_ controller: NativeDabingPetController) {
+        self.controller = controller
+        guard !pendingEvents.isEmpty else { return }
+        let queued = pendingEvents
+        pendingEvents.removeAll()
+        for event in queued {
+            controller.handleCompanionEvent(event)
+        }
+    }
+
+    func emit(_ event: PetCompanionEvent) {
+        if let controller {
+            controller.handleCompanionEvent(event)
+        } else {
+            if pendingEvents.count >= 8 {
+                pendingEvents.removeFirst()
+            }
+            pendingEvents.append(event)
+        }
+    }
+
+    func currentStateSnapshot() -> JSONValue {
+        if let controller {
+            return controller.stateSnapshotJSON()
+        }
+        let profile = DabingPetProfile.load()
+        let bond = DabingBondInfo.compute(xp: profile.bondXp)
+        return .object([
+            "visible": .bool(profile.visible),
+            "mode": .string("rest"),
+            "bondLevel": .number(Double(bond.level)),
+            "bondTitle": .string(bond.title),
+            "scarfId": .string(profile.scarfId),
+            "accessory": .string(profile.settings.accessory.rawValue)
+        ])
+    }
+}
+
+// MARK: - Dabing State Controller
 
 @MainActor
 final class NativeDabingPetController: ObservableObject {
@@ -147,23 +460,72 @@ final class NativeDabingPetController: ObservableObject {
     @Published var mode: DabingPetMode = .rest
     @Published var speechText: String? = nil
     @Published var isHovered: Bool = false
-    @Published var showScarfTray: Bool = false
+    @Published var showMenuPopover: Bool = false
+    @Published var menuTab: Int = 0 // 0 = 互动操作, 1 = 宠物设置
     @Published var playCombo: Int = 0
     @Published var focusActive: Bool = false
     @Published var particles: [DabingParticle] = []
     @Published var yarnBall: DabingYarnBall? = nil
+    @Published var fetchPhase: DabingFetchPhase = .idle
     @Published var snackFlight: DabingSnackFlight? = nil
 
+    // Smooth 60fps physics & gaze state
+    @Published var lookTarget: CGPoint = .zero
+    @Published var smoothLook: CGPoint = .zero
+    @Published var dragSwingAngle: Double = 0
+    @Published var landingBounceAge: Double? = nil
+    @Published var pawSwatAge: Double? = nil
+
     private var modeUntil: Date? = nil
-    private var patrolTargetOffsetFromRight: Double? = nil
+    private var patrolTargetX: Double? = nil
+    private var patrolTargetY: Double? = nil
+    private var fetchOriginOffsetX: Double = 28
+    private var fetchOriginOffsetY: Double = 86
+    private var fetchPhaseElapsed: Double = 0
     private var speechDismissTask: Task<Void, Never>? = nil
     private var lastTickTime: Date = Date()
     private var zzzAccum: Double = 0
     private var dustAccum: Double = 0
+    private var crumbAccum: Double = 0
+    private var dropAccum: Double = 0
+    private var groomSparkleAccum: Double = 0
     private var actionElapsed: Double = 0
 
-    static let canvasWidth: CGFloat = 200
-    static let canvasHeight: CGFloat = 164
+    // External companion protocol guardrails (per-app XP minute cap & stage reference)
+    private var externalXpLedger: [String: [(date: Date, amount: Int)]] = [:]
+    private var lastStageSize: CGSize = CGSize(width: 1180, height: 760)
+
+    // Autonomous idle AI, circadian rhythm & care reminder timers
+    private var idleElapsed: Double = 0
+    private var nextIdleActionDelay: Double = 32
+    private var reminderElapsed: Double = 0
+    private var nextReminderIsWater: Bool = true
+    private var careDecayAccum: Double = 0
+
+    // Drag pendulum spring state
+    private var dragSwingVelocity: Double = 0
+    private var targetDragSwing: Double = 0
+
+    // Hover petting rub detector
+    private var lastHoverPoint: CGPoint? = nil
+    private var rubDistanceAccum: Double = 0
+    private var rubDecayTimer: Double = 0
+    private var pettingRewardAccum: Double = 0
+
+    static let baseCanvasWidth: CGFloat = 200
+    static let baseCanvasHeight: CGFloat = 164
+
+    var effectiveCanvasWidth: CGFloat {
+        Self.baseCanvasWidth * profile.settings.scalePreset.factor
+    }
+
+    var effectiveCanvasHeight: CGFloat {
+        Self.baseCanvasHeight * profile.settings.scalePreset.factor
+    }
+
+    var isHiddenForFocus: Bool {
+        focusActive && profile.settings.focusBehavior == .hide
+    }
 
     private static let snacks: [(emoji: String, line: String)] = [
         ("🍎", "咔嚓咔嚓！苹果脆片真香～"),
@@ -178,13 +540,18 @@ final class NativeDabingPetController: ObservableObject {
         "贴贴！再摸一下好不好？",
         "大饼感觉充满了能量！",
     ]
+    private static let rubLines = [
+        "呼噜呼噜～挠头顶太舒服啦…",
+        "眯起眼睛享受中，别停呀～",
+        "软乎乎的毛线被你揉蓬松啦！",
+    ]
     private static let wakeLines = [
         "唔…睡得好香呀，伸个懒腰！",
         "早呀！大饼醒过来陪你啦～",
         "揉揉眼睛，今天也要开心学习哦！",
     ]
     private static let focusLines = [
-        "嘘～大饼乖乖趴着，陪你专心长大",
+        "嘘～大饼乖乖陪着你，专心长大",
         "认真的时候最酷啦，大饼帮你守着角落",
         "加油加油，大饼等你这轮结束一起玩！",
     ]
@@ -210,18 +577,52 @@ final class NativeDabingPetController: ObservableObject {
         profile.save()
     }
 
+    func updateSettings(_ mutate: (inout DabingPetSettings) -> Void) {
+        mutate(&profile.settings)
+        if !profile.settings.enableParticles {
+            particles.removeAll()
+        }
+        if !profile.settings.enableEyeTracking {
+            lookTarget = .zero
+            smoothLook = .zero
+        }
+        if focusActive {
+            applyFocusBehaviorState()
+        }
+        persistProfile()
+    }
+
+    func resetSettings() {
+        profile.settings = DabingPetSettings()
+        persistProfile()
+        say("已恢复大饼默认设置啦～", duration: 2.2, interactive: true)
+    }
+
+    func performHaptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
+        guard profile.settings.enableHaptics else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .default)
+    }
+
     func toggleVisible() {
         profile.visible.toggle()
         if profile.visible {
-            triggerHappy("大饼跑出来陪你啦！", xpGain: 2, moodGain: 4)
+            triggerHappy("大饼跑出来陪你啦！右键可以唤出菜单哦～", xpGain: 2, moodGain: 4)
         } else {
-            showScarfTray = false
+            showMenuPopover = false
             isHovered = false
             persistProfile()
         }
     }
 
-    func say(_ text: String, duration: Double = 3.2) {
+    func say(_ text: String, duration: Double = 3.2, interactive: Bool = false) {
+        switch profile.settings.speechMode {
+        case .silent:
+            return
+        case .interactive:
+            guard interactive else { return }
+        case .frequent:
+            break
+        }
         speechDismissTask?.cancel()
         speechText = text
         speechDismissTask = Task { @MainActor [weak self] in
@@ -236,29 +637,202 @@ final class NativeDabingPetController: ObservableObject {
         focusActive = active
         if active {
             yarnBall = nil
-            patrolTargetOffsetFromRight = nil
+            patrolTargetX = nil
+            patrolTargetY = nil
+            applyFocusBehaviorState()
+            if profile.settings.focusBehavior != .hide {
+                say(Self.focusLines.randomElement() ?? "嘘～大饼乖乖陪你专注", duration: 3.4)
+            }
+        } else {
+            mode = .rest
+        }
+    }
+
+    private func applyFocusBehaviorState() {
+        switch profile.settings.focusBehavior {
+        case .sleep:
             mode = .sleep
             modeUntil = nil
-            say(Self.focusLines.randomElement() ?? "嘘～大饼乖乖陪你专注", duration: 3.4)
+        case .sitQuiet:
+            mode = .rest
+            modeUntil = nil
+        case .hide:
+            mode = .sleep
+            modeUntil = nil
         }
     }
 
     func celebrateFocusComplete() {
         focusActive = false
+        performHaptic(.levelChange)
         triggerHappy("太棒啦！！刚刚完成一轮专注，大饼为你欢呼！亲密 +10", xpGain: 10, moodGain: 15, duration: 4.2)
     }
 
     func celebrateTaskComplete(title: String) {
         guard profile.visible else { return }
+        performHaptic(.generic)
         triggerHappy("完成「\(title)」啦！大饼给你比个心～", xpGain: 4, moodGain: 8, duration: 3.4)
     }
 
-    func cancelPatrolForDrag() {
-        patrolTargetOffsetFromRight = nil
+    func stateSnapshotJSON() -> JSONValue {
+        let bond = bondInfo
+        return .object([
+            "visible": .bool(profile.visible && !isHiddenForFocus),
+            "mode": .string(mode.rawValue),
+            "bondLevel": .number(Double(bond.level)),
+            "bondTitle": .string(bond.title),
+            "scarfId": .string(profile.scarfId),
+            "accessory": .string(profile.settings.accessory.rawValue)
+        ])
+    }
+
+    private func grantCappedXp(sourceAppId: String, requested: Int) -> Int {
+        guard requested > 0 else { return 0 }
+        if sourceAppId.hasPrefix("native.") {
+            return min(15, requested)
+        }
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-60.0)
+        var entries = (externalXpLedger[sourceAppId] ?? []).filter { $0.date > cutoff }
+        let used = entries.reduce(0) { $0 + $1.amount }
+        let remaining = max(0, 15 - used)
+        let granted = min(5, min(requested, remaining))
+        if granted > 0 {
+            entries.append((date: now, amount: granted))
+        }
+        externalXpLedger[sourceAppId] = entries
+        return granted
+    }
+
+    func handleCompanionEvent(_ event: PetCompanionEvent) {
+        let customMsg = event.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyMsg = (customMsg?.isEmpty == false) ? customMsg : nil
+
+        switch event.event {
+        case .focusStarted:
+            setFocusActive(true)
+            if let msg = nonEmptyMsg, profile.settings.focusBehavior != .hide {
+                say(msg, duration: 3.4, interactive: false)
+            }
+
+        case .focusCompleted:
+            focusActive = false
+            performHaptic(.levelChange)
+            let defaultXp = event.sourceAppId.hasPrefix("native.") ? 10 : 5
+            let xp = grantCappedXp(sourceAppId: event.sourceAppId, requested: event.rewardXp ?? defaultXp)
+            let xpSuffix = xp > 0 ? " 亲密 +\(xp)" : ""
+            let line = nonEmptyMsg ?? "太棒啦！！刚刚完成一轮专注，大饼为你欢呼！\(xpSuffix)"
+            triggerHappy(line, xpGain: xp, moodGain: 15, duration: 4.2)
+
+        case .focusInterrupted:
+            guard focusActive else { return }
+            focusActive = false
+            mode = .rest
+            modeUntil = nil
+            say(nonEmptyMsg ?? "先歇一会儿也没关系，准备好再继续哦～", duration: 2.8, interactive: true)
+
+        case .taskCompleted:
+            let xp = grantCappedXp(sourceAppId: event.sourceAppId, requested: event.rewardXp ?? 4)
+            if focusActive {
+                if xp > 0 {
+                    profile.bondXp += xp
+                    profile.mood = min(100, profile.mood + 4)
+                    persistProfile()
+                }
+                spawnParticles(.heart, count: 2)
+                return
+            }
+            guard profile.visible else {
+                if xp > 0 { profile.bondXp += xp; persistProfile() }
+                return
+            }
+            performHaptic(.generic)
+            triggerHappy(nonEmptyMsg ?? "任务完成啦！大饼给你比个心～", xpGain: xp, moodGain: 8, duration: 3.4)
+
+        case .milestoneAchieved:
+            let xp = grantCappedXp(sourceAppId: event.sourceAppId, requested: event.rewardXp ?? 5)
+            if focusActive {
+                if xp > 0 {
+                    profile.bondXp += xp
+                    profile.mood = min(100, profile.mood + 6)
+                    persistProfile()
+                }
+                spawnParticles(.star, count: 4)
+                return
+            }
+            performHaptic(.levelChange)
+            spawnParticles(.star, count: 8)
+            spawnParticles(.heart, count: 6)
+            triggerHappy(nonEmptyMsg ?? "太厉害啦！！解锁了新的学习里程碑！", xpGain: xp, moodGain: 14, duration: 4.4)
+
+        case .breakSuggested:
+            guard !focusActive, profile.visible else { return }
+            performHaptic(.generic)
+            if nextReminderIsWater {
+                nextReminderIsWater = false
+                mode = .drink
+                actionElapsed = 0
+                dropAccum = 0
+                modeUntil = Date().addingTimeInterval(4.4)
+                spawnParticles(.drop, count: 4, x: 54, y: 122)
+                say(nonEmptyMsg ?? "💧 学了一阵啦，和大饼一起喝口温水歇歇吧！", duration: 4.2, interactive: true)
+            } else {
+                nextReminderIsWater = true
+                mode = .stretch
+                actionElapsed = 0
+                modeUntil = Date().addingTimeInterval(2.2)
+                spawnParticles(.star, count: 5)
+                say(nonEmptyMsg ?? "👀 眼睛休息 20 秒看看远处，顺便伸个大懒腰吧！", duration: 4.2, interactive: true)
+            }
+
+        case .encourage:
+            guard !focusActive, profile.visible else { return }
+            let xp = grantCappedXp(sourceAppId: event.sourceAppId, requested: event.rewardXp ?? 1)
+            if xp > 0 {
+                profile.bondXp += xp
+                profile.mood = min(100, profile.mood + 3)
+                persistProfile()
+            }
+            mode = .curious
+            modeUntil = Date().addingTimeInterval(3.6)
+            spawnParticles(.heart, count: 3)
+            say(nonEmptyMsg ?? "别着急，大饼一直在角落给你加油呢！", duration: 3.4, interactive: true)
+
+        case .snackReward:
+            guard !focusActive, profile.visible else { return }
+            feedSnack()
+            if let msg = nonEmptyMsg {
+                say(msg, duration: 3.2, interactive: true)
+            }
+
+        case .playInvite:
+            guard !focusActive, profile.visible else { return }
+            throwYarnBall(stageSize: lastStageSize)
+            if let msg = nonEmptyMsg {
+                say(msg, duration: 3.0, interactive: true)
+            }
+        }
+    }
+
+    func beginDragLift() {
+        showMenuPopover = false
+        patrolTargetX = nil
+        patrolTargetY = nil
+        landingBounceAge = nil
         if mode == .sleep || mode == .patrol {
             mode = .curious
-            say("哎呀被抱起来啦，要带我去哪个角落？", duration: 2.2)
         }
+        performHaptic(.alignment)
+        say("哎呀被拎起来啦，要带我去哪个角落？", duration: 2.0, interactive: true)
+    }
+
+    func updateDragVelocity(dx: Double, dt: Double) {
+        guard profile.settings.enablePhysics else {
+            targetDragSwing = 0
+            return
+        }
+        let vx = dx / max(0.008, dt)
+        targetDragSwing = max(-0.42, min(0.42, -vx * 0.00048))
     }
 
     func commitDragPosition(offsetFromRight: Double, offsetFromBottom: Double, facingLeft: Bool?) {
@@ -267,22 +841,70 @@ final class NativeDabingPetController: ObservableObject {
         if let facingLeft {
             profile.flipX = facingLeft
         }
+        targetDragSwing = 0
+        if profile.settings.enablePhysics {
+            landingBounceAge = 0
+            spawnParticles(.dust, count: 3, x: Double(Self.baseCanvasWidth) * 0.5, y: Double(Self.baseCanvasHeight) - 16)
+        }
+        performHaptic(.alignment)
         persistProfile()
     }
 
-    func handleTapOnPet() {
+    func handleCanvasHoverMove(localPoint: CGPoint, canvasSize: CGSize) {
+        guard canvasSize.width > 1, canvasSize.height > 1 else { return }
+        let nx = (localPoint.x / canvasSize.width) * 2.0 - 1.0
+        let ny = (localPoint.y / canvasSize.height) * 2.0 - 1.0
+        if profile.settings.enableEyeTracking {
+            lookTarget = CGPoint(x: max(-1, min(1, nx)), y: max(-1, min(1, ny)))
+        }
+
+        if profile.settings.enableHoverPetting, !focusActive, mode != .patrol, mode != .play, mode != .drink, mode != .groom, mode != .snack {
+            let inHeadZone = localPoint.y < canvasSize.height * 0.72 && abs(nx) < 0.72
+            if inHeadZone, let prev = lastHoverPoint {
+                let dx = Double(localPoint.x - prev.x)
+                let dy = Double(localPoint.y - prev.y)
+                let dist = hypot(dx, dy)
+                if dist > 1.5 && dist < 45 {
+                    rubDistanceAccum += dist
+                    rubDecayTimer = 0.45
+                    if rubDistanceAccum >= 52 {
+                        if mode != .petting {
+                            mode = .petting
+                            modeUntil = Date().addingTimeInterval(1.1)
+                            performHaptic(.alignment)
+                            spawnParticles(.heart, count: 3, x: Double(Self.baseCanvasWidth) * 0.5, y: 58)
+                            say(Self.rubLines.randomElement() ?? "呼噜呼噜～太舒服啦", duration: 2.4, interactive: true)
+                        } else {
+                            modeUntil = Date().addingTimeInterval(0.9)
+                        }
+                    }
+                }
+            }
+            lastHoverPoint = localPoint
+        }
+    }
+
+    func handleCanvasHoverExit() {
+        lastHoverPoint = nil
+        rubDistanceAccum = 0
+        lookTarget = .zero
+    }
+
+    func handleTapOnPet(stageSize: CGSize) {
+        performHaptic(.alignment)
         if focusActive {
             spawnParticles(.heart, count: 3)
-            say(Self.focusLines.randomElement() ?? "嘘～专注中哦", duration: 2.8)
+            say(Self.focusLines.randomElement() ?? "嘘～专注中哦", duration: 2.8, interactive: true)
             return
         }
         if mode == .sleep {
-            mode = .curious
-            modeUntil = Date().addingTimeInterval(4.0)
+            mode = .stretch
+            actionElapsed = 0
+            modeUntil = Date().addingTimeInterval(1.65)
             spawnParticles(.star, count: 3)
-            say(Self.wakeLines.randomElement() ?? "大饼醒过来啦！")
+            say(Self.wakeLines.randomElement() ?? "唔…伸个大懒腰，大饼醒过来啦！", interactive: true)
         } else if mode == .play {
-            batYarnBall()
+            throwYarnBall(stageSize: stageSize)
         } else {
             triggerHappy(Self.petLines.randomElement() ?? "摸头最舒服啦～", xpGain: 2, moodGain: 6)
         }
@@ -305,142 +927,187 @@ final class NativeDabingPetController: ObservableObject {
         mode = .happy
         modeUntil = Date().addingTimeInterval(4.2)
         yarnBall = nil
-        patrolTargetOffsetFromRight = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
+        performHaptic(.levelChange)
         spawnParticles(.star, count: 8)
         spawnParticles(.heart, count: 6)
         let lvNote = bondInfo.level > prevLevel ? " 升级为 Lv.\(bondInfo.level)「\(bondInfo.title)」！" : ""
-        say("✨ 今日打卡成功！连续 \(profile.streakDays) 天，亲密 +\(reward)！\(lvNote)", duration: 4.2)
+        say("✨ 今日打卡成功！连续 \(profile.streakDays) 天，亲密 +\(reward)！\(lvNote)", duration: 4.2, interactive: true)
         persistProfile()
     }
 
-    func togglePatrol(stageWidth: CGFloat) {
+    func togglePatrol(stageSize: CGSize) {
         if focusActive {
-            say("专注中大饼先乖乖守在角落，结束再去散步哦～")
+            say("专注中大饼先乖乖陪你，结束再去散步哦～", interactive: true)
             return
         }
         if mode == .patrol {
             mode = .rest
-            patrolTargetOffsetFromRight = nil
+            patrolTargetX = nil
+            patrolTargetY = nil
             modeUntil = nil
-            say("好呀，停下来歇一歇～", duration: 2.2)
+            say("好呀，停下来歇一歇～", duration: 2.2, interactive: true)
             persistProfile()
             return
         }
-        let maxOffset = max(60.0, Double(stageWidth - Self.canvasWidth - 28))
-        let current = profile.offsetXFromRight
-        let target: Double = current > maxOffset * 0.5
-            ? Double.random(in: 24...max(44, maxOffset * 0.34))
-            : Double.random(in: max(44, maxOffset * 0.66)...maxOffset)
+        if profile.settings.roamZone == .corner {
+            say("当前活动范围设为「仅角落」，右键进设置放开就能散步啦～", duration: 2.8, interactive: true)
+            return
+        }
+
+        let maxX = max(60.0, Double(stageSize.width - effectiveCanvasWidth - 28))
+        let maxY = max(92.0, Double(stageSize.height - effectiveCanvasHeight - 84))
+        let currentX = profile.offsetXFromRight
+        let targetX: Double = currentX > maxX * 0.5
+            ? Double.random(in: 24...max(44, maxX * 0.34))
+            : Double.random(in: max(44, maxX * 0.66)...maxX)
+
+        let targetY: Double
+        if profile.settings.roamZone == .fullDesktop {
+            targetY = Double.random(in: 86...max(110, maxY * 0.82))
+        } else {
+            targetY = min(maxY, max(78, profile.offsetYFromBottom))
+        }
+
         mode = .patrol
-        patrolTargetOffsetFromRight = target
-        modeUntil = Date().addingTimeInterval(15)
+        patrolTargetX = targetX
+        patrolTargetY = targetY
+        modeUntil = Date().addingTimeInterval(18)
         yarnBall = nil
         profile.mood = min(100, profile.mood + 5)
         profile.energy = max(20, profile.energy - 3)
         profile.bondXp += 2
-        say("哒哒哒～大饼去桌面巡逻散个步！")
+        say("哒哒哒～大饼去桌面巡逻散个步！", interactive: true)
         persistProfile()
     }
 
-    func startOrBatYarn() {
+    func throwYarnBall(stageSize: CGSize) {
         if focusActive {
-            say("正在专注中呢，等这轮专注结束大饼再陪你玩毛线球！")
+            say("正在专注中呢，等这轮专注结束大饼再陪你扔球追球！", interactive: true)
             return
         }
-        if mode == .play, yarnBall != nil {
-            batYarnBall()
-            return
-        }
-        mode = .play
-        playCombo = 1
-        patrolTargetOffsetFromRight = nil
-        modeUntil = Date().addingTimeInterval(14)
-        yarnBall = DabingYarnBall(x: 42, y: 66, vx: 78, vy: -125)
-        profile.mood = min(100, profile.mood + 8)
-        profile.energy = max(20, profile.energy - 4)
-        profile.bondXp += 3
-        spawnParticles(.star, count: 4, x: 48, y: 72)
-        say("耶！毛线球来啦，点毛线球或大饼一起颠球！")
-        persistProfile()
-    }
+        let stageW = max(360.0, Double(stageSize.width))
+        let stageH = max(260.0, Double(stageSize.height))
+        let cw = Double(effectiveCanvasWidth)
+        let sf = Double(profile.settings.scalePreset.factor)
 
-    func batYarnBall() {
-        guard var ball = yarnBall else {
-            startOrBatYarn()
-            return
+        let petCenterX = stageW - profile.offsetXFromRight - cw * 0.5
+        let petGroundY = stageH - profile.offsetYFromBottom - 18.0 * sf
+        let ballFloorY = min(stageH - 84.0, max(160.0, petGroundY - 10.0))
+
+        // Throw far toward whichever side has more desktop room
+        let throwLeft = petCenterX > stageW * 0.48
+        let dir: Double = throwLeft ? -1.0 : 1.0
+        let availableSpan = throwLeft ? max(180.0, petCenterX - 60.0) : max(180.0, stageW - petCenterX - 60.0)
+        let launchVx = dir * min(540.0, max(280.0, availableSpan * Double.random(in: 0.72...0.95)))
+        let launchVy = -Double.random(in: 330.0...430.0)
+
+        if mode != .play {
+            playCombo = 1
+            fetchOriginOffsetX = profile.offsetXFromRight
+            fetchOriginOffsetY = profile.offsetYFromBottom
+        } else {
+            playCombo += 1
         }
-        playCombo += 1
-        modeUntil = Date().addingTimeInterval(12)
-        ball.vx = (ball.x < Double(Self.canvasWidth) * 0.5 ? 1 : -1) * Double.random(in: 85...135)
-        ball.vy = -Double.random(in: 135...185)
-        yarnBall = ball
-        profile.bondXp += 1
-        spawnParticles(.star, count: 5, x: ball.x, y: ball.y)
-        say("接住啦！漂亮！（连颠 ×\(playCombo)）", duration: 2.2)
+
+        mode = .play
+        fetchPhase = .watchingThrow
+        fetchPhaseElapsed = 0
+        patrolTargetX = nil
+        patrolTargetY = nil
+        pawSwatAge = nil
+        modeUntil = Date().addingTimeInterval(22)
+        profile.flipX = throwLeft
+        yarnBall = DabingYarnBall(
+            x: petCenterX + dir * 26.0,
+            y: max(60.0, ballFloorY - 46.0),
+            vx: launchVx,
+            vy: launchVy,
+            floorY: ballFloorY,
+            radius: 14.0,
+            rotation: 0
+        )
+        profile.mood = min(100, profile.mood + 6)
+        profile.energy = max(20, profile.energy - 3)
+        profile.bondXp += 2
+        performHaptic(.alignment)
+        spawnParticles(.star, count: 4, x: Double(Self.baseCanvasWidth) * (throwLeft ? 0.28 : 0.72), y: 74)
+        say(playCombo == 1 ? "嗖——毛线球扔出去啦！大饼冲去追！！" : "再扔一次！大饼冲呀！！（第 \(playCombo) 回合）", duration: 2.6, interactive: true)
         persistProfile()
     }
 
     func feedSnack() {
         let pick = Self.snacks.randomElement() ?? Self.snacks[0]
         mode = .snack
-        modeUntil = Date().addingTimeInterval(3.2)
+        actionElapsed = 0
+        crumbAccum = 0
+        modeUntil = Date().addingTimeInterval(4.4)
         yarnBall = nil
-        patrolTargetOffsetFromRight = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
         snackFlight = DabingSnackFlight(emoji: pick.emoji, line: pick.line, progress: 0)
         profile.mood = min(100, profile.mood + 7)
         profile.energy = min(100, profile.energy + 14)
         profile.bondXp += 3
+        performHaptic(.alignment)
         persistProfile()
     }
 
     func drinkWater() {
         mode = .drink
         actionElapsed = 0
-        modeUntil = Date().addingTimeInterval(3.6)
+        dropAccum = 0
+        modeUntil = Date().addingTimeInterval(4.4)
         yarnBall = nil
-        patrolTargetOffsetFromRight = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
         profile.hydration = min(100, profile.hydration + 26)
         profile.energy = min(100, profile.energy + 8)
         profile.mood = min(100, profile.mood + 5)
         profile.bondXp += 3
-        spawnParticles(.drop, count: 6, x: 64, y: 112)
-        say("咕嘟咕嘟～小朋友也要记得喝口温水哦！", duration: 3.4)
+        spawnParticles(.drop, count: 4, x: 54, y: 122)
+        say("咕嘟咕嘟～喝完甩甩嘴边小水珠！", duration: 3.6, interactive: true)
         persistProfile()
     }
 
     func groomCoat() {
         mode = .groom
         actionElapsed = 0
-        modeUntil = Date().addingTimeInterval(3.6)
+        groomSparkleAccum = 0
+        modeUntil = Date().addingTimeInterval(4.4)
         yarnBall = nil
-        patrolTargetOffsetFromRight = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
         profile.fluff = min(100, profile.fluff + 28)
         profile.mood = min(100, profile.mood + 10)
         profile.bondXp += 3
-        spawnParticles(.star, count: 5)
-        spawnParticles(.heart, count: 4)
-        say("毛线梳得蓬松软乎乎，好舒服呀～", duration: 3.4)
+        spawnParticles(.star, count: 4, x: 100, y: 74)
+        spawnParticles(.heart, count: 3, x: 108, y: 68)
+        say("毛线梳得好舒服，后腿都蹬起来啦～最后抖一抖蓬松毛！", duration: 3.8, interactive: true)
         persistProfile()
     }
 
     func toggleSleep() {
         yarnBall = nil
-        patrolTargetOffsetFromRight = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
         if mode == .sleep {
-            mode = .curious
-            modeUntil = Date().addingTimeInterval(4.5)
+            mode = .stretch
+            actionElapsed = 0
+            modeUntil = Date().addingTimeInterval(1.65)
             spawnParticles(.star, count: 3)
-            say(Self.wakeLines.randomElement() ?? "大饼醒啦！")
+            say(Self.wakeLines.randomElement() ?? "唔…伸个大懒腰，大饼醒啦！", interactive: true)
         } else {
             mode = .sleep
+            actionElapsed = 0
             modeUntil = nil
-            say(Self.sleepLines.randomElement() ?? "呼呼…先打个小盹")
+            say(Self.sleepLines.randomElement() ?? "踩踩窝，先打个小盹哦…", interactive: true)
         }
     }
 
     func selectScarf(_ style: DabingScarfStyle) {
         profile.scarfId = style.id
-        showScarfTray = false
         triggerHappy("换上「\(style.name)」围巾啦，好看吗？", xpGain: 2, moodGain: 6)
     }
 
@@ -449,104 +1116,360 @@ final class NativeDabingPetController: ObservableObject {
         mode = .happy
         modeUntil = Date().addingTimeInterval(duration)
         yarnBall = nil
-        patrolTargetOffsetFromRight = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
         profile.mood = min(100, profile.mood + moodGain)
         profile.bondXp += xpGain
         spawnParticles(.heart, count: 5)
         spawnParticles(.star, count: 4)
         if bondInfo.level > prevLevel {
-            say("🎉 升级啦！亲密达到 Lv.\(bondInfo.level)「\(bondInfo.title)」！", duration: duration + 0.8)
+            performHaptic(.levelChange)
+            say("🎉 升级啦！亲密达到 Lv.\(bondInfo.level)「\(bondInfo.title)」！", duration: duration + 0.8, interactive: true)
         } else {
-            say(line, duration: duration)
+            say(line, duration: duration, interactive: true)
         }
         persistProfile()
     }
 
-    func stepAnimation(now: Date, stageWidth: CGFloat, isDragging: Bool) {
+    func stepAnimation(now: Date, stageSize: CGSize, isDragging: Bool) {
+        if stageSize.width > 100 && stageSize.height > 100 {
+            lastStageSize = stageSize
+        }
         let dt = min(0.05, max(0.001, now.timeIntervalSince(lastTickTime)))
         lastTickTime = now
 
+        // 1. Smooth gaze interpolation
+        let gazeLerp = min(1.0, dt * 11.0)
+        smoothLook = CGPoint(
+            x: smoothLook.x + (lookTarget.x - smoothLook.x) * gazeLerp,
+            y: smoothLook.y + (lookTarget.y - smoothLook.y) * gazeLerp
+        )
+
+        // 2. Spring-damper drag pendulum
+        if isDragging && profile.settings.enablePhysics {
+            let stiffness = 95.0
+            let damping = 11.0
+            let force = (targetDragSwing - dragSwingAngle) * stiffness - dragSwingVelocity * damping
+            dragSwingVelocity += force * dt
+            dragSwingAngle = max(-0.46, min(0.46, dragSwingAngle + dragSwingVelocity * dt))
+            targetDragSwing *= max(0, 1.0 - dt * 6.5)
+        } else if abs(dragSwingAngle) > 0.001 || abs(dragSwingVelocity) > 0.001 {
+            dragSwingAngle *= max(0, 1.0 - dt * 14.0)
+            dragSwingVelocity = 0
+        }
+
+        // 3. Landing bounce & paw swat decay
+        if let age = landingBounceAge {
+            let nextAge = age + dt
+            landingBounceAge = nextAge >= 0.52 ? nil : nextAge
+        }
+        if let swat = pawSwatAge {
+            let nextSwat = swat + dt
+            pawSwatAge = nextSwat >= 0.36 ? nil : nextSwat
+        }
+
+        // 4. Hover petting decay & continuous reward
+        if rubDecayTimer > 0 {
+            rubDecayTimer -= dt
+            if rubDecayTimer <= 0 {
+                rubDistanceAccum = 0
+            }
+        }
+        if mode == .petting {
+            pettingRewardAccum += dt
+            if pettingRewardAccum >= 1.15 {
+                pettingRewardAccum = 0
+                profile.mood = min(100, profile.mood + 2)
+                profile.bondXp += 1
+                spawnParticles(.heart, count: 2, x: Double(Self.baseCanvasWidth) * 0.5, y: 56)
+                performHaptic(.alignment)
+                persistProfile()
+            }
+        } else {
+            pettingRewardAccum = 0
+        }
+
+        // 5. Mode expiration
         if let until = modeUntil, now >= until {
             let wasPatrol = (mode == .patrol)
             modeUntil = nil
             yarnBall = nil
-            patrolTargetOffsetFromRight = nil
-            mode = focusActive ? .sleep : .rest
+            patrolTargetX = nil
+            patrolTargetY = nil
+            if focusActive {
+                applyFocusBehaviorState()
+            } else {
+                mode = .rest
+            }
             if wasPatrol { persistProfile() }
         }
 
-        if mode == .sleep {
+        // 6. Sleep Zzz particles
+        if mode == .sleep && !isHiddenForFocus {
             profile.energy = min(100, profile.energy + dt * 0.35)
             zzzAccum += dt
             if zzzAccum >= 1.5 {
                 zzzAccum = 0
-                spawnParticles(.zzz, count: 1, x: Double(Self.canvasWidth) * 0.58, y: Double(Self.canvasHeight) * 0.40)
+                spawnParticles(.zzz, count: 1, x: Double(Self.baseCanvasWidth) * 0.58, y: Double(Self.baseCanvasHeight) * 0.40)
             }
         }
 
-        if mode == .patrol, !isDragging, let target = patrolTargetOffsetFromRight {
-            let maxOffset = max(40.0, Double(stageWidth - Self.canvasWidth - 20))
-            let delta = target - profile.offsetXFromRight
-            let step = 78.0 * dt
-            if abs(delta) <= step + 2 {
-                profile.offsetXFromRight = min(maxOffset, max(16, target))
-                patrolTargetOffsetFromRight = nil
+        // 6b. Gentle long-session care stat decay + Autonomous Idle AI + Care Reminders
+        if !isDragging && !isHiddenForFocus {
+            careDecayAccum += dt
+            if careDecayAccum >= 60.0 {
+                careDecayAccum = 0
+                if mode != .sleep {
+                    profile.energy = max(38, profile.energy - 0.8)
+                }
+                profile.hydration = max(35, profile.hydration - 1.0)
+                profile.fluff = max(40, profile.fluff - 0.6)
+            }
+
+            if profile.settings.reminderInterval != .off {
+                reminderElapsed += dt
+                if !focusActive && (mode == .rest || mode == .curious || mode == .sleep) && reminderElapsed >= profile.settings.reminderInterval.seconds {
+                    reminderElapsed = 0
+                    triggerCareReminder()
+                }
+            }
+
+            if !focusActive && mode == .rest && !showMenuPopover {
+                idleElapsed += dt
+                if idleElapsed >= nextIdleActionDelay {
+                    idleElapsed = 0
+                    performAutonomousIdleAction(now: now, stageSize: stageSize)
+                }
+            } else if mode != .rest {
+                idleElapsed = 0
+            }
+        }
+
+        // 7. 1D/2D Patrol movement
+        if mode == .patrol, !isDragging, let tx = patrolTargetX {
+            let ty = patrolTargetY ?? profile.offsetYFromBottom
+            let maxX = max(40.0, Double(stageSize.width - effectiveCanvasWidth - 20))
+            let maxY = max(86.0, Double(stageSize.height - effectiveCanvasHeight - 64))
+            let dx = tx - profile.offsetXFromRight
+            let dy = ty - profile.offsetYFromBottom
+            let dist = hypot(dx, dy)
+            let step = profile.settings.moveSpeed.pointsPerSecond * dt
+
+            if dist <= step + 2 {
+                profile.offsetXFromRight = min(maxX, max(16, tx))
+                profile.offsetYFromBottom = min(maxY, max(78, ty))
+                patrolTargetX = nil
+                patrolTargetY = nil
                 mode = .rest
                 modeUntil = nil
                 say("巡逻完毕！桌面一切安全，乖乖坐好～", duration: 2.5)
                 persistProfile()
             } else {
-                let dir: Double = delta > 0 ? 1 : -1
-                profile.offsetXFromRight = min(maxOffset, max(16, profile.offsetXFromRight + dir * step))
-                // Larger offsetXFromRight = moving LEFT on screen -> flipX = true
-                profile.flipX = (dir > 0)
+                let ux = dx / dist
+                let uy = dy / dist
+                profile.offsetXFromRight = min(maxX, max(16, profile.offsetXFromRight + ux * step))
+                profile.offsetYFromBottom = min(maxY, max(78, profile.offsetYFromBottom + uy * step))
+                if abs(ux) > 0.12 {
+                    profile.flipX = (ux > 0)
+                }
                 dustAccum += dt
-                if dustAccum >= 0.32 {
+                if dustAccum >= 0.30 {
                     dustAccum = 0
-                    spawnParticles(.dust, count: 1, x: Double(Self.canvasWidth) * (profile.flipX ? 0.66 : 0.34), y: Double(Self.canvasHeight) - 14)
+                    spawnParticles(
+                        .dust,
+                        count: 1,
+                        x: Double(Self.baseCanvasWidth) * (profile.flipX ? 0.66 : 0.34),
+                        y: Double(Self.baseCanvasHeight) - 14
+                    )
                 }
             }
         }
 
-        if mode == .drink || mode == .groom {
+        // 8. Multi-phase action timers & ambient particles
+        if mode == .drink {
+            let prev = actionElapsed
+            actionElapsed += dt
+            dropAccum += dt
+            if actionElapsed < 2.35 && dropAccum >= 0.50 {
+                dropAccum = 0
+                spawnParticles(.drop, count: 1, x: 52, y: 126)
+            } else if prev < 3.15 && actionElapsed >= 3.15 {
+                performHaptic(.alignment)
+                spawnParticles(.drop, count: 4, x: 86, y: 82)
+            }
+        } else if mode == .groom {
+            let prev = actionElapsed
+            actionElapsed += dt
+            groomSparkleAccum += dt
+            if actionElapsed < 2.85 && groomSparkleAccum >= 0.40 {
+                groomSparkleAccum = 0
+                spawnParticles(.star, count: 1, x: 96 + Double.random(in: -18...18), y: 74 + Double.random(in: -10...8))
+            } else if prev < 2.95 && actionElapsed >= 2.95 {
+                performHaptic(.alignment)
+                spawnParticles(.star, count: 7, x: 100, y: 82)
+                spawnParticles(.heart, count: 3, x: 100, y: 62)
+            }
+        } else if mode == .snack {
+            let prev = actionElapsed
+            actionElapsed += dt
+            if snackFlight == nil && actionElapsed < 1.95 {
+                crumbAccum += dt
+                if crumbAccum >= 0.30 {
+                    crumbAccum = 0
+                    spawnParticles(.crumb, count: 2, x: 100, y: 88)
+                }
+            } else if snackFlight == nil && prev < 2.0 && actionElapsed >= 2.0 {
+                spawnParticles(.heart, count: 3, x: 100, y: 66)
+            }
+        } else if mode == .sleep || mode == .stretch {
             actionElapsed += dt
         }
 
-        if mode == .play, var ball = yarnBall {
-            ball.vy += 320 * dt
-            ball.x += ball.vx * dt
-            ball.y += ball.vy * dt
-            ball.rotation += ball.vx * 0.03 * dt
-            let floorY = Double(Self.canvasHeight) - 20
-            if ball.y + ball.radius > floorY {
-                ball.y = floorY - ball.radius
-                ball.vy = -abs(ball.vy) * 0.72
-                ball.vx *= 0.90
-                if abs(ball.vy) < 30 { ball.vy = -90 }
+        // 9. Full-Stage Puppy Fetch Physics (Throw -> Sprint Chase -> Catch -> Carry Back in Mouth -> Celebrate)
+        if mode == .play {
+            fetchPhaseElapsed += dt
+            let stageW = max(360.0, Double(stageSize.width))
+            let cw = Double(effectiveCanvasWidth)
+            let maxX = max(24.0, stageW - cw - 20.0)
+            let petCenterX = stageW - profile.offsetXFromRight - cw * 0.5
+
+            // Step stage yarn ball physics when ball is on the stage (not in mouth)
+            if var ball = yarnBall {
+                ball.vy += 760.0 * dt
+                ball.x += ball.vx * dt
+                ball.y += ball.vy * dt
+                ball.rotation += ball.vx * 0.042 * dt
+
+                if ball.y >= ball.floorY {
+                    ball.y = ball.floorY
+                    if abs(ball.vy) > 55.0 {
+                        ball.vy = -abs(ball.vy) * 0.58
+                        ball.vx *= 0.84
+                    } else {
+                        ball.vy = 0
+                        ball.vx *= max(0, 1.0 - dt * 2.4)
+                        if abs(ball.vx) < 8.0 { ball.vx = 0 }
+                    }
+                }
+                if ball.x - ball.radius < 22.0 {
+                    ball.x = 22.0 + ball.radius
+                    ball.vx = abs(ball.vx) * 0.70
+                } else if ball.x + ball.radius > stageW - 22.0 {
+                    ball.x = stageW - 22.0 - ball.radius
+                    ball.vx = -abs(ball.vx) * 0.70
+                }
+                yarnBall = ball
             }
-            if ball.x - ball.radius < 12 {
-                ball.x = 12 + ball.radius
-                ball.vx = abs(ball.vx) * 0.85
-            } else if ball.x + ball.radius > Double(Self.canvasWidth) - 12 {
-                ball.x = Double(Self.canvasWidth) - 12 - ball.radius
-                ball.vx = -abs(ball.vx) * 0.85
+
+            if !isDragging {
+                switch fetchPhase {
+                case .watchingThrow:
+                    if let ball = yarnBall {
+                        profile.flipX = ball.x < petCenterX
+                    }
+                    if fetchPhaseElapsed >= 0.24 {
+                        fetchPhase = .chasing
+                        fetchPhaseElapsed = 0
+                    }
+
+                case .chasing:
+                    if let ball = yarnBall {
+                        let targetOffsetFromRight = min(maxX, max(16.0, stageW - ball.x - cw * 0.5))
+                        let deltaX = targetOffsetFromRight - profile.offsetXFromRight
+                        let sprintSpeed = max(175.0, profile.settings.moveSpeed.pointsPerSecond * 1.95)
+                        let step = sprintSpeed * dt
+
+                        if abs(deltaX) <= 32.0 && ball.y >= ball.floorY - 48.0 {
+                            fetchPhase = .catching
+                            fetchPhaseElapsed = 0
+                            pawSwatAge = 0
+                            performHaptic(.alignment)
+                            spawnParticles(.star, count: 6, x: Double(Self.baseCanvasWidth) * (profile.flipX ? 0.30 : 0.70), y: 118)
+                        } else if abs(deltaX) > 3.0 {
+                            let dir: Double = deltaX > 0 ? 1.0 : -1.0
+                            profile.offsetXFromRight = min(maxX, max(16.0, profile.offsetXFromRight + dir * min(step, abs(deltaX))))
+                            profile.flipX = (dir > 0)
+                            dustAccum += dt
+                            if dustAccum >= 0.16 {
+                                dustAccum = 0
+                                spawnParticles(.dust, count: 1, x: Double(Self.baseCanvasWidth) * (profile.flipX ? 0.68 : 0.32), y: Double(Self.baseCanvasHeight) - 14)
+                            }
+                        }
+                    }
+
+                case .catching:
+                    if fetchPhaseElapsed >= 0.28 {
+                        // Pick up yarn ball into mouth and trot proudly back!
+                        yarnBall = nil
+                        fetchPhase = .returning
+                        fetchPhaseElapsed = 0
+                        say("抓住啦！叼回去给你～", duration: 2.0, interactive: true)
+                    }
+
+                case .returning:
+                    let homeX = min(maxX, max(16.0, fetchOriginOffsetX))
+                    let deltaX = homeX - profile.offsetXFromRight
+                    let trotSpeed = max(128.0, profile.settings.moveSpeed.pointsPerSecond * 1.38)
+                    let step = trotSpeed * dt
+                    if abs(deltaX) <= step + 4.0 {
+                        profile.offsetXFromRight = homeX
+                        fetchPhase = .returned
+                        fetchPhaseElapsed = 0
+                        modeUntil = Date().addingTimeInterval(5.5)
+                        // Drop the yarn ball gently right in front of Dabing
+                        let droppedCenterX = stageW - homeX - cw * 0.5
+                        let sf = Double(profile.settings.scalePreset.factor)
+                        let floorY = min(Double(stageSize.height) - 84.0, max(160.0, Double(stageSize.height) - profile.offsetYFromBottom - 28.0 * sf))
+                        let dropDir: Double = profile.flipX ? -1.0 : 1.0
+                        yarnBall = DabingYarnBall(
+                            x: min(stageW - 36, max(36, droppedCenterX + dropDir * 44.0)),
+                            y: floorY - 26.0,
+                            vx: dropDir * 42.0,
+                            vy: -115.0,
+                            floorY: floorY,
+                            radius: 14.0,
+                            rotation: 0
+                        )
+                        performHaptic(.alignment)
+                        spawnParticles(.heart, count: 4)
+                        spawnParticles(.star, count: 4)
+                        say("叼回来啦！点我或点毛线球再扔一次～（第 \(playCombo) 回合）", duration: 3.4, interactive: true)
+                        persistProfile()
+                    } else {
+                        let dir: Double = deltaX > 0 ? 1.0 : -1.0
+                        profile.offsetXFromRight = min(maxX, max(16.0, profile.offsetXFromRight + dir * step))
+                        profile.flipX = (dir > 0)
+                        dustAccum += dt
+                        if dustAccum >= 0.24 {
+                            dustAccum = 0
+                            spawnParticles(.dust, count: 1, x: Double(Self.baseCanvasWidth) * (profile.flipX ? 0.66 : 0.34), y: Double(Self.baseCanvasHeight) - 14)
+                        }
+                    }
+
+                case .returned, .idle:
+                    break
+                }
             }
-            profile.flipX = ball.x < Double(Self.canvasWidth) * 0.5
-            yarnBall = ball
+        } else if fetchPhase != .idle {
+            fetchPhase = .idle
         }
 
+        // 10. Snack flight arc -> catch -> chewing transition
         if var sf = snackFlight {
-            sf.progress += dt * 1.45
+            sf.progress += dt * 1.4
             if sf.progress >= 1.0 {
                 snackFlight = nil
-                spawnParticles(.heart, count: 4)
-                spawnParticles(.star, count: 5)
-                say(sf.line, duration: 3.0)
+                actionElapsed = 0
+                spawnParticles(.crumb, count: 4, x: 100, y: 86)
+                spawnParticles(.heart, count: 3, x: 100, y: 66)
+                performHaptic(.alignment)
+                say(sf.line, duration: 3.0, interactive: true)
             } else {
                 snackFlight = sf
             }
         }
 
+        // 11. Particles update
         if !particles.isEmpty {
             particles = particles.compactMap { p in
                 var next = p
@@ -559,6 +1482,10 @@ final class NativeDabingPetController: ObservableObject {
                 } else if next.kind == .dust {
                     next.x += next.vx * dt
                     next.y -= 10 * dt
+                } else if next.kind == .crumb {
+                    next.x += next.vx * dt
+                    next.y += next.vy * dt
+                    next.vy += 160 * dt
                 } else {
                     next.x += next.vx * dt
                     next.y += next.vy * dt
@@ -572,20 +1499,136 @@ final class NativeDabingPetController: ObservableObject {
     var currentActionElapsed: Double { actionElapsed }
 
     private func spawnParticles(_ kind: DabingParticle.Kind, count: Int, x: Double = 100, y: Double = 82) {
+        guard profile.settings.enableParticles else { return }
         for _ in 0..<count {
-            let angle = -Double.pi / 2 + Double.random(in: -0.7...0.7)
-            let speed = kind == .dust ? Double.random(in: 16...32) : Double.random(in: 26...64)
+            let angle = kind == .crumb
+                ? Double.random(in: -Double.pi * 0.85 ... -Double.pi * 0.15)
+                : (-Double.pi / 2 + Double.random(in: -0.7...0.7))
+            let speed = kind == .dust ? Double.random(in: 16...32)
+                : kind == .crumb ? Double.random(in: 35...72)
+                : Double.random(in: 26...64)
             particles.append(
                 DabingParticle(
                     kind: kind,
-                    x: x + Double.random(in: -14...14),
-                    y: y + Double.random(in: -8...8),
+                    x: x + Double.random(in: -12...12),
+                    y: y + Double.random(in: -6...6),
                     vx: cos(angle) * speed,
                     vy: sin(angle) * speed - (kind == .dust ? 4 : 10),
-                    maxLife: kind == .dust ? Double.random(in: 0.45...0.7) : Double.random(in: 0.85...1.45),
-                    size: kind == .zzz ? Double.random(in: 11...15) : kind == .dust ? Double.random(in: 5...9) : Double.random(in: 10...15)
+                    maxLife: kind == .dust ? Double.random(in: 0.45...0.7)
+                        : kind == .crumb ? Double.random(in: 0.45...0.75)
+                        : Double.random(in: 0.85...1.45),
+                    size: kind == .zzz ? Double.random(in: 11...15)
+                        : kind == .dust ? Double.random(in: 5...9)
+                        : kind == .crumb ? Double.random(in: 3.5...5.5)
+                        : Double.random(in: 10...15)
                 )
             )
+        }
+    }
+
+    private func performAutonomousIdleAction(now: Date, stageSize: CGSize) {
+        let period = profile.settings.enableCircadianRhythm ? DabingDayPeriod.current(for: now) : .afternoon
+        let activity = profile.settings.activityLevel
+
+        switch activity {
+        case .quiet:
+            nextIdleActionDelay = Double.random(in: 75...115)
+        case .balanced:
+            nextIdleActionDelay = Double.random(in: 28...50)
+        case .lively:
+            nextIdleActionDelay = Double.random(in: 14...28)
+        }
+
+        if period == .night {
+            mode = .sleep
+            actionElapsed = 0
+            modeUntil = nil
+            say("夜深啦，早点休息哦，大饼先蜷起来陪你睡啦…", duration: 3.4)
+            return
+        }
+
+        if activity == .quiet {
+            if profile.energy < 55 || Bool.random() {
+                mode = .sleep
+                actionElapsed = 0
+                modeUntil = Date().addingTimeInterval(Double.random(in: 45...90))
+            } else {
+                mode = .stretch
+                actionElapsed = 0
+                modeUntil = Date().addingTimeInterval(1.65)
+            }
+            return
+        }
+
+        let roll = Int.random(in: 0..<100)
+        let canRoam = (profile.settings.roamZone != .corner)
+        let roamThreshold = (activity == .lively) ? 45 : 28
+
+        if canRoam && roll < roamThreshold {
+            let maxX = max(60.0, Double(stageSize.width - effectiveCanvasWidth - 28))
+            let maxY = max(92.0, Double(stageSize.height - effectiveCanvasHeight - 84))
+            let delta = Double.random(in: -220...220)
+            patrolTargetX = min(maxX, max(24, profile.offsetXFromRight + delta))
+            if profile.settings.roamZone == .fullDesktop {
+                patrolTargetY = min(maxY, max(82, profile.offsetYFromBottom + Double.random(in: -120...120)))
+            } else {
+                patrolTargetY = profile.offsetYFromBottom
+            }
+            mode = .patrol
+            modeUntil = Date().addingTimeInterval(14)
+            let strollLines: [String] = period == .morning
+                ? ["早上的桌面好清爽，大饼溜达一圈～", "哒哒哒，巡逻一下今天的小角落！"]
+                : ["活动一下小短腿～", "大饼换个舒服的角落陪你！"]
+            if Int.random(in: 0..<100) < 55 {
+                say(strollLines.randomElement() ?? "活动一下小短腿～", duration: 2.6)
+            }
+        } else if roll < roamThreshold + 24 {
+            mode = .stretch
+            actionElapsed = 0
+            modeUntil = Date().addingTimeInterval(1.65)
+            if Int.random(in: 0..<100) < 50 {
+                say("呼呀～伸个大懒腰真舒服！", duration: 2.4)
+            }
+        } else if roll < roamThreshold + 48 {
+            mode = .curious
+            modeUntil = Date().addingTimeInterval(3.8)
+            if Int.random(in: 0..<100) < 45 {
+                let chatLines: [String] = period == .evening
+                    ? ["傍晚啦，今天的学习辛苦啦～", "要不要陪大饼玩一局扔毛线球？"]
+                    : ["大饼在看你认真学习呢！", "右键大饼可以换围巾和头饰哦～"]
+                say(chatLines.randomElement() ?? "大饼乖乖陪着你呢！", duration: 2.8)
+            }
+        } else if profile.energy < 65 || period == .afternoon {
+            mode = .sleep
+            actionElapsed = 0
+            modeUntil = Date().addingTimeInterval(Double.random(in: 35...70))
+            if Int.random(in: 0..<100) < 40 {
+                say("有点暖洋洋的，大饼打个小盹哦…", duration: 2.6)
+            }
+        } else {
+            mode = .stretch
+            actionElapsed = 0
+            modeUntil = Date().addingTimeInterval(1.65)
+        }
+    }
+
+    private func triggerCareReminder() {
+        performHaptic(.generic)
+        if nextReminderIsWater {
+            nextReminderIsWater = false
+            mode = .drink
+            actionElapsed = 0
+            dropAccum = 0
+            modeUntil = Date().addingTimeInterval(4.4)
+            spawnParticles(.drop, count: 4, x: 54, y: 122)
+            say("💧 已经学习好一会儿啦，和大饼一起喝口温水吧！", duration: 4.5, interactive: true)
+        } else {
+            nextReminderIsWater = true
+            mode = .stretch
+            actionElapsed = 0
+            modeUntil = Date().addingTimeInterval(2.2)
+            spawnParticles(.star, count: 5)
+            say("👀 眼睛休息 20 秒看看远处，顺便和大饼伸个大懒腰吧！", duration: 4.5, interactive: true)
         }
     }
 
@@ -603,7 +1646,40 @@ final class NativeDabingPetController: ObservableObject {
     }
 }
 
-// MARK: - Floating Liquid Glass Dabing Overlay (Zero-Jitter Global Coordinate Drag)
+// MARK: - Lightweight Right-Click Event Monitor (Zero Interference with Left Drag/Tap/Hover)
+
+@MainActor
+private final class DabingRightClickMonitor: ObservableObject {
+    private var monitor: Any?
+    var isTargetHovered: Bool = false
+    var onRightClick: (() -> Void)?
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            guard let self, self.isTargetHovered else { return event }
+            DispatchQueue.main.async {
+                self.onRightClick?()
+            }
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+}
+
+// MARK: - Floating Liquid Glass Dabing Overlay (Clean Desktop + Right-Click Floating Menu)
 
 @MainActor
 struct NativeDabingPetOverlay: View {
@@ -612,22 +1688,36 @@ struct NativeDabingPetOverlay: View {
     let accent: Color
     let primaryInk: Color
 
+    @StateObject private var rightClickMonitor = DabingRightClickMonitor()
     @State private var isDragging = false
     @State private var liveDragDelta: CGSize = .zero
+    @State private var lastDragTranslationX: CGFloat = 0
+    @State private var lastDragTimestamp: Date = Date()
 
     var body: some View {
         GeometryReader { proxy in
-            if controller.profile.visible {
-                let maxFromRight = max(20.0, Double(proxy.size.width - NativeDabingPetController.canvasWidth - 20))
-                let maxFromBottom = max(86.0, Double(proxy.size.height - NativeDabingPetController.canvasHeight - 64))
+            if controller.profile.visible && !controller.isHiddenForFocus {
+                let cw = controller.effectiveCanvasWidth
+                let ch = controller.effectiveCanvasHeight
+                let maxFromRight = max(20.0, Double(proxy.size.width - cw - 20))
+                let maxFromBottom = max(86.0, Double(proxy.size.height - ch - 64))
                 let effectiveRight = min(maxFromRight, max(14.0, controller.profile.offsetXFromRight - Double(liveDragDelta.width)))
                 let effectiveBottom = min(maxFromBottom, max(78.0, controller.profile.offsetYFromBottom - Double(liveDragDelta.height)))
 
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear
 
+                    if controller.mode == .play, let ball = controller.yarnBall {
+                        StageYarnBallView(ball: ball, scarf: controller.scarfStyle) {
+                            controller.throwYarnBall(stageSize: proxy.size)
+                        }
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                        .opacity(isEditingDesktop ? 0.35 : 1.0)
+                        .allowsHitTesting(!isEditingDesktop)
+                    }
+
                     petCluster(
-                        stageWidth: proxy.size.width,
+                        stageSize: proxy.size,
                         maxFromRight: maxFromRight,
                         maxFromBottom: maxFromBottom
                     )
@@ -637,12 +1727,26 @@ struct NativeDabingPetOverlay: View {
                     .allowsHitTesting(!isEditingDesktop)
                 }
                 .coordinateSpace(name: "dabingStage")
+                .onAppear {
+                    DabingPetEventBus.shared.attach(controller)
+                    rightClickMonitor.onRightClick = { [weak controller] in
+                        guard let controller, !isEditingDesktop else { return }
+                        controller.showMenuPopover.toggle()
+                    }
+                    rightClickMonitor.start()
+                }
+                .onDisappear {
+                    rightClickMonitor.stop()
+                }
             }
         }
     }
 
-    private func petCluster(stageWidth: CGFloat, maxFromRight: Double, maxFromBottom: Double) -> some View {
-        VStack(spacing: 6) {
+    private func petCluster(stageSize: CGSize, maxFromRight: Double, maxFromBottom: Double) -> some View {
+        let cw = controller.effectiveCanvasWidth
+        let ch = controller.effectiveCanvasHeight
+
+        return VStack(spacing: 4) {
             if let speech = controller.speechText, !speech.isEmpty {
                 Text(speech)
                     .font(.system(size: 12, weight: .semibold))
@@ -650,12 +1754,8 @@ struct NativeDabingPetOverlay: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .frame(maxWidth: 220)
+                    .frame(maxWidth: 224)
                     .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-
-            if controller.isHovered && !isDragging {
-                careStatusCard
             }
 
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
@@ -665,31 +1765,59 @@ struct NativeDabingPetOverlay: View {
                     }
                     return controller.profile.flipX
                 }()
+
                 DabingSpriteCanvas(
                     timeSec: timeline.date.timeIntervalSinceReferenceDate,
                     mode: controller.mode,
+                    fetchPhase: controller.fetchPhase,
+                    focusActive: controller.focusActive,
+                    settings: controller.profile.settings,
                     scarf: controller.scarfStyle,
                     flipX: displayFlipX,
+                    isDragging: isDragging,
+                    dragSwingAngle: controller.dragSwingAngle,
+                    landingBounceAge: controller.landingBounceAge,
+                    pawSwatAge: controller.pawSwatAge,
+                    lookOffset: controller.smoothLook,
                     actionElapsed: controller.currentActionElapsed,
-                    yarnBall: controller.yarnBall,
                     snackFlight: controller.snackFlight,
                     particles: controller.particles
                 )
-                .frame(width: NativeDabingPetController.canvasWidth, height: NativeDabingPetController.canvasHeight)
-                .scaleEffect(isDragging ? 1.04 : 1.0)
+                .frame(width: cw, height: ch)
                 .contentShape(Rectangle())
+                .onContinuousHover(coordinateSpace: .local) { phase in
+                    switch phase {
+                    case .active(let pt):
+                        controller.isHovered = true
+                        rightClickMonitor.isTargetHovered = true
+                        controller.handleCanvasHoverMove(localPoint: pt, canvasSize: CGSize(width: cw, height: ch))
+                    case .ended:
+                        controller.isHovered = false
+                        rightClickMonitor.isTargetHovered = false
+                        controller.handleCanvasHoverExit()
+                    }
+                }
                 .onChange(of: timeline.date) { _, newDate in
-                    controller.stepAnimation(now: newDate, stageWidth: stageWidth, isDragging: isDragging)
+                    controller.stepAnimation(now: newDate, stageSize: stageSize, isDragging: isDragging)
                 }
                 .onTapGesture {
-                    controller.handleTapOnPet()
+                    controller.handleTapOnPet(stageSize: stageSize)
                 }
                 .gesture(
                     DragGesture(minimumDistance: 5, coordinateSpace: .named("dabingStage"))
                         .onChanged { value in
+                            let now = Date()
                             if !isDragging {
                                 isDragging = true
-                                controller.cancelPatrolForDrag()
+                                lastDragTranslationX = value.translation.width
+                                lastDragTimestamp = now
+                                controller.beginDragLift()
+                            } else {
+                                let dx = Double(value.translation.width - lastDragTranslationX)
+                                let dt = now.timeIntervalSince(lastDragTimestamp)
+                                controller.updateDragVelocity(dx: dx, dt: dt)
+                                lastDragTranslationX = value.translation.width
+                                lastDragTimestamp = now
                             }
                             liveDragDelta = value.translation
                         }
@@ -698,6 +1826,7 @@ struct NativeDabingPetOverlay: View {
                             let finalBottom = min(maxFromBottom, max(78.0, controller.profile.offsetYFromBottom - Double(value.translation.height)))
                             let facingLeft: Bool? = abs(value.translation.width) > 10 ? (value.translation.width < 0) : nil
                             liveDragDelta = .zero
+                            lastDragTranslationX = 0
                             isDragging = false
                             controller.commitDragPosition(
                                 offsetFromRight: finalRight,
@@ -706,68 +1835,321 @@ struct NativeDabingPetOverlay: View {
                             )
                         }
                 )
-            }
-
-            if controller.isHovered && !isDragging {
-                if controller.showScarfTray {
-                    scarfTrayView
+                .popover(isPresented: $controller.showMenuPopover, arrowEdge: .top) {
+                    DabingRightClickMenuPopover(
+                        controller: controller,
+                        stageSize: stageSize,
+                        accent: accent
+                    )
                 }
-                actionBar(stageWidth: stageWidth)
-            }
-        }
-        .onHover { hovering in
-            controller.isHovered = hovering
-            if !hovering {
-                controller.showScarfTray = false
             }
         }
     }
+}
 
-    private var careStatusCard: some View {
-        let bond = controller.bondInfo
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("大饼 · \(controller.mode.displayLabel)")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(primaryInk)
-                Spacer()
-                Text("Lv.\(bond.level) \(bond.title)")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(accent.opacity(0.14), in: Capsule())
+// MARK: - Right-Click Floating Menu Popover (Actions + Care Status + Settings)
+
+@MainActor
+private struct DabingRightClickMenuPopover: View {
+    @ObservedObject var controller: NativeDabingPetController
+    let stageSize: CGSize
+    let accent: Color
+
+    private var s: DabingPetSettings { controller.profile.settings }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header + Tab Switcher
+            HStack(spacing: 8) {
+                let bond = controller.bondInfo
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("大饼 · \(controller.mode.displayLabel)")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("Lv.\(bond.level) \(bond.title)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(accent.opacity(0.14), in: Capsule())
+                    }
+                    Text(controller.isCheckedInToday
+                         ? "今日已打卡 · 连续 \(controller.profile.streakDays) 天 · 轻蹭头顶可撸毛"
+                         : "今日未打卡 · 点「打卡」领亲密奖励")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+            // Segmented Tab Bar
+            HStack(spacing: 6) {
+                tabButton("互动与照料", index: 0)
+                tabButton("宠物设置", index: 1)
+            }
+
+            Divider()
+
+            if controller.menuTab == 0 {
+                actionsTabContent
+            } else {
+                settingsTabContent
+            }
+        }
+        .padding(14)
+        .frame(width: 312)
+    }
+
+    private func tabButton(_ title: String, index: Int) -> some View {
+        let active = controller.menuTab == index
+        return Button {
+            controller.menuTab = index
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(active ? accent.opacity(0.20) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(active ? accent : Color.clear, lineWidth: 1.2)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var actionsTabContent: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            // 4 Care Meters
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 miniMeter("心情", value: controller.profile.mood, color: Color(red: 0.89, green: 0.42, blue: 0.55))
                 miniMeter("精力", value: controller.profile.energy, color: Color(red: 0.06, green: 0.72, blue: 0.50))
                 miniMeter("水分", value: controller.profile.hydration, color: Color(red: 0.01, green: 0.52, blue: 0.78))
                 miniMeter("蓬松", value: controller.profile.fluff, color: Color(red: 0.85, green: 0.47, blue: 0.02))
             }
 
-            Text(controller.isCheckedInToday
-                 ? "今日已打卡 · 连续 \(controller.profile.streakDays) 天 · 围巾：\(controller.scarfStyle.name)"
-                 : "今日未打卡 · 点「打卡」领亲密奖励")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(primaryInk.opacity(0.68))
-                .lineLimit(1)
+            // Action Grid
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                actionTile(
+                    controller.isCheckedInToday ? "已打卡" : "打卡",
+                    symbol: "checkmark.seal.fill",
+                    highlight: !controller.isCheckedInToday
+                ) {
+                    controller.showMenuPopover = false
+                    controller.performDailyCheckIn()
+                }
+                actionTile(
+                    controller.mode == .patrol ? "停下" : "散步",
+                    symbol: "figure.walk"
+                ) {
+                    controller.showMenuPopover = false
+                    controller.togglePatrol(stageSize: stageSize)
+                }
+                actionTile("玩球", symbol: "circle.dotted.circle") {
+                    controller.showMenuPopover = false
+                    controller.throwYarnBall(stageSize: stageSize)
+                }
+                actionTile("零食", symbol: "birthday.cake.fill") {
+                    controller.showMenuPopover = false
+                    controller.feedSnack()
+                }
+                actionTile("喝水", symbol: "drop.fill") {
+                    controller.showMenuPopover = false
+                    controller.drinkWater()
+                }
+                actionTile("梳毛", symbol: "sparkles") {
+                    controller.showMenuPopover = false
+                    controller.groomCoat()
+                }
+                actionTile(
+                    controller.mode == .sleep ? "叫醒" : "打盹",
+                    symbol: controller.mode == .sleep ? "sun.max.fill" : "moon.zzz.fill"
+                ) {
+                    controller.showMenuPopover = false
+                    controller.toggleSleep()
+                }
+                actionTile("收起", symbol: "eye.slash") {
+                    controller.showMenuPopover = false
+                    controller.toggleVisible()
+                }
+            }
+
+            Divider()
+
+            // Inline Scarf Picker
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("围巾装扮")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(controller.scarfStyle.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 10) {
+                    ForEach(DabingScarfStyle.all) { style in
+                        let active = style.id == controller.profile.scarfId
+                        Button {
+                            controller.selectScarf(style)
+                        } label: {
+                            Circle()
+                                .fill(style.main)
+                                .frame(width: 24, height: 24)
+                                .overlay(
+                                    Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.4 : 1)
+                                )
+                                .shadow(color: active ? style.main.opacity(0.45) : .clear, radius: 4)
+                        }
+                        .buttonStyle(.plain)
+                        .help(style.name)
+                    }
+                }
+            }
+
+            // Inline Head Accessory Picker
+            VStack(alignment: .leading, spacing: 6) {
+                Text("头饰配饰")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    ForEach(DabingAccessory.allCases) { acc in
+                        optionChip(acc.label, selected: s.accessory == acc) {
+                            controller.updateSettings { $0.accessory = acc }
+                            controller.say(acc == .none ? "摘下头饰轻轻松松～" : "戴上「\(acc.label)」啦，精神吗？", duration: 2.2, interactive: true)
+                        }
+                    }
+                }
+            }
         }
-        .padding(10)
-        .frame(width: 218)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    private var settingsTabContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 11) {
+                settingChipRow(title: "体型大小") {
+                    ForEach(DabingScalePreset.allCases) { item in
+                        optionChip(item.label, selected: s.scalePreset == item) {
+                            controller.updateSettings { $0.scalePreset = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "待机视角") {
+                    ForEach(DabingAnglePreference.allCases) { item in
+                        optionChip(item.label, selected: s.anglePreference == item) {
+                            controller.updateSettings { $0.anglePreference = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "活动范围") {
+                    ForEach(DabingRoamZone.allCases) { item in
+                        optionChip(item.label, selected: s.roamZone == item) {
+                            controller.updateSettings { $0.roamZone = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "移动速度") {
+                    ForEach(DabingMoveSpeed.allCases) { item in
+                        optionChip(item.label, selected: s.moveSpeed == item) {
+                            controller.updateSettings { $0.moveSpeed = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "自主活跃度") {
+                    ForEach(DabingActivityLevel.allCases) { item in
+                        optionChip(item.label, selected: s.activityLevel == item) {
+                            controller.updateSettings { $0.activityLevel = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "对话气泡") {
+                    ForEach(DabingSpeechMode.allCases) { item in
+                        optionChip(item.label, selected: s.speechMode == item) {
+                            controller.updateSettings { $0.speechMode = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "专注期陪伴") {
+                    ForEach(DabingFocusBehavior.allCases) { item in
+                        optionChip(item.label, selected: s.focusBehavior == item) {
+                            controller.updateSettings { $0.focusBehavior = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "护眼与喝水提醒") {
+                    ForEach(DabingReminderInterval.allCases) { item in
+                        optionChip(item.label, selected: s.reminderInterval == item) {
+                            controller.updateSettings { $0.reminderInterval = item }
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("生命感与交互体验")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    toggleRow("昼夜作息感知（夜晚自动静眠）", isOn: Binding(
+                        get: { s.enableCircadianRhythm },
+                        set: { v in controller.updateSettings { $0.enableCircadianRhythm = v } }
+                    ))
+                    toggleRow("拎起晃动与落地弹性", isOn: Binding(
+                        get: { s.enablePhysics },
+                        set: { v in controller.updateSettings { $0.enablePhysics = v } }
+                    ))
+                    toggleRow("眼神与头部跟随鼠标", isOn: Binding(
+                        get: { s.enableEyeTracking },
+                        set: { v in controller.updateSettings { $0.enableEyeTracking = v } }
+                    ))
+                    toggleRow("鼠标轻蹭头顶撸毛", isOn: Binding(
+                        get: { s.enableHoverPetting },
+                        set: { v in controller.updateSettings { $0.enableHoverPetting = v } }
+                    ))
+                    toggleRow("爱心 / 星星 / 足迹粒子", isOn: Binding(
+                        get: { s.enableParticles },
+                        set: { v in controller.updateSettings { $0.enableParticles = v } }
+                    ))
+                    toggleRow("触控板轻触感反馈", isOn: Binding(
+                        get: { s.enableHaptics },
+                        set: { v in controller.updateSettings { $0.enableHaptics = v } }
+                    ))
+                }
+
+                HStack {
+                    Spacer()
+                    Button("恢复默认设置") {
+                        controller.resetSettings()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                }
+            }
+            .padding(.trailing, 2)
+        }
+        .frame(maxHeight: 390)
     }
 
     private func miniMeter(_ label: String, value: Double, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(label)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(primaryInk.opacity(0.75))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Text("\(Int(round(value)))")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(primaryInk.opacity(0.7))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -775,94 +2157,122 @@ struct NativeDabingPetOverlay: View {
                     Capsule().fill(color).frame(width: g.size.width * min(1, max(0, value / 100)))
                 }
             }
-            .frame(height: 4)
+            .frame(height: 5)
         }
     }
 
-    private var scarfTrayView: some View {
-        HStack(spacing: 7) {
-            ForEach(DabingScarfStyle.all) { style in
-                let active = style.id == controller.profile.scarfId
-                Button {
-                    controller.selectScarf(style)
-                } label: {
-                    Circle()
-                        .fill(style.main)
-                        .frame(width: 20, height: 20)
-                        .overlay(
-                            Circle().stroke(active ? Color.white : Color.white.opacity(0.55), lineWidth: active ? 2.4 : 1)
-                        )
-                        .shadow(color: active ? style.main.opacity(0.5) : .clear, radius: 4)
-                }
-                .buttonStyle(.plain)
-                .help(style.name)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .xiaoyaLiquidGlass(in: Capsule())
-    }
-
-    private func actionBar(stageWidth: CGFloat) -> some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 4) {
-                petChip(controller.isCheckedInToday ? "已打卡" : "打卡", highlight: !controller.isCheckedInToday) {
-                    controller.performDailyCheckIn()
-                }
-                petChip(controller.mode == .patrol ? "停下" : "散步") {
-                    controller.togglePatrol(stageWidth: stageWidth)
-                }
-                petChip("玩球") {
-                    controller.startOrBatYarn()
-                }
-                petChip("零食") {
-                    controller.feedSnack()
-                }
-                petChip("喝水") {
-                    controller.drinkWater()
-                }
-            }
-            HStack(spacing: 4) {
-                petChip("梳毛") {
-                    controller.groomCoat()
-                }
-                petChip(controller.mode == .sleep ? "叫醒" : "打盹") {
-                    controller.toggleSleep()
-                }
-                petChip("围巾") {
-                    controller.showScarfTray.toggle()
-                }
-                petChip("收起") {
-                    controller.toggleVisible()
-                }
-            }
-        }
-        .padding(7)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private func petChip(_ title: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
+    private func actionTile(_ title: String, symbol: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(highlight ? Color.white : primaryInk)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(highlight ? accent : Color.white.opacity(0.45), in: Capsule())
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(highlight ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                highlight ? accent : Color.primary.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
         }
         .buttonStyle(.plain)
     }
+
+    private func settingChipRow<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                content()
+            }
+        }
+    }
+
+    private func optionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .semibold))
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 5)
+            .background(
+                selected ? accent.opacity(0.22) : Color.primary.opacity(0.07),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(selected ? accent : Color.clear, lineWidth: 1.2)
+            )
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+    }
 }
 
-// MARK: - Faithful 1:1 Knitted Plush Dabing Canvas Renderer (ported from dabing_sprite.js)
+// MARK: - Faithful 1:1 Knitted Plush Dabing Canvas Renderer + Distinct Action Animations
+
+private struct StageYarnBallView: View {
+    let ball: DabingYarnBall
+    let scarf: DabingScarfStyle
+    let onTap: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            let heightAboveFloor = max(0, ball.floorY - ball.y)
+            let shScale = max(0.35, 1.0 - heightAboveFloor / 260.0)
+            Ellipse()
+                .fill(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.18 * shScale))
+                .frame(width: CGFloat(ball.radius * 2.1 * shScale), height: CGFloat(ball.radius * 0.65 * shScale))
+                .position(x: ball.x, y: ball.floorY + ball.radius * 0.9)
+                .allowsHitTesting(false)
+
+            Canvas { ctx, size in
+                let r = min(size.width, size.height) * 0.44
+                ctx.translateBy(x: size.width * 0.5, y: size.height * 0.5)
+                ctx.rotate(by: .radians(ball.rotation))
+                let circle = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+                ctx.fill(circle, with: .radialGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), center: CGPoint(x: -r * 0.3, y: -r * 0.3), startRadius: 1, endRadius: r * 1.2))
+                ctx.stroke(circle, with: .color(scarf.dark), lineWidth: 1.4)
+                var t1 = Path()
+                t1.addArc(center: CGPoint(x: -2.5, y: -2.5), radius: r * 0.68, startAngle: .radians(0.2), endAngle: .radians(2.5), clockwise: false)
+                ctx.stroke(t1, with: .color(.white.opacity(0.72)), lineWidth: 1.8)
+                var t2 = Path()
+                t2.addArc(center: CGPoint(x: 3.0, y: 2.5), radius: r * 0.56, startAngle: .radians(3.2), endAngle: .radians(5.6), clockwise: false)
+                ctx.stroke(t2, with: .color(.white.opacity(0.72)), lineWidth: 1.8)
+                var t3 = Path()
+                t3.addArc(center: CGPoint(x: -1.0, y: 3.0), radius: r * 0.42, startAngle: .radians(1.0), endAngle: .radians(3.6), clockwise: false)
+                ctx.stroke(t3, with: .color(scarf.light.opacity(0.85)), lineWidth: 1.3)
+            }
+            .frame(width: CGFloat(ball.radius * 2.4), height: CGFloat(ball.radius * 2.4))
+            .contentShape(Circle())
+            .position(x: ball.x, y: ball.y)
+            .onTapGesture(perform: onTap)
+            .help("点一下再把毛线球扔出去！")
+        }
+    }
+}
 
 private struct DabingSpriteCanvas: View {
     let timeSec: Double
     let mode: DabingPetMode
+    let fetchPhase: DabingFetchPhase
+    let focusActive: Bool
+    let settings: DabingPetSettings
     let scarf: DabingScarfStyle
     let flipX: Bool
+    let isDragging: Bool
+    let dragSwingAngle: Double
+    let landingBounceAge: Double?
+    let pawSwatAge: Double?
+    let lookOffset: CGPoint
     let actionElapsed: Double
-    let yarnBall: DabingYarnBall?
     let snackFlight: DabingSnackFlight?
     let particles: [DabingParticle]
 
@@ -880,52 +2290,94 @@ private struct DabingSpriteCanvas: View {
     private let tasselLight = Color(red: 0.667, green: 0.659, blue: 0.667)
     private let tasselDark = Color(red: 0.529, green: 0.518, blue: 0.525)
     private let brown = Color(red: 0.541, green: 0.384, blue: 0.294)
+    private let tonguePink = Color(red: 0.93, green: 0.50, blue: 0.54)
     private let eyeDark = Color(red: 0.141, green: 0.078, blue: 0.051)
     private let eyeRim = Color(red: 0.357, green: 0.208, blue: 0.125)
     private let blush = Color(red: 0.957, green: 0.596, blue: 0.494, opacity: 0.26)
+    private let blushStrong = Color(red: 0.957, green: 0.486, blue: 0.434, opacity: 0.44)
 
     var body: some View {
-        Canvas { ctx, size in
-            let cx = size.width * 0.5
-            let groundY = size.height - 18
+        Canvas { rawCtx, _ in
+            let sf = settings.scalePreset.factor
+            var ctx = rawCtx
+            ctx.scaleBy(x: sf, y: sf)
 
-            switch mode {
-            case .patrol:
-                drawSideWalkingDabing(in: &ctx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX)
-            case .happy, .play, .snack:
-                let hopX: CGFloat = (mode == .play && yarnBall != nil)
-                    ? max(-14, min(14, CGFloat((yarnBall!.x - Double(cx)) * 0.22)))
-                    : 0
-                drawFrontCheeringDabing(in: &ctx, x: cx + hopX, y: groundY, scale: 0.98)
-            case .sleep, .rest, .curious, .drink, .groom:
-                drawCurledCompanionDabing(in: &ctx, x: cx, y: groundY, scale: 1.02, flipX: mode == .drink ? false : flipX)
+            let logicalW = NativeDabingPetController.baseCanvasWidth
+            let logicalH = NativeDabingPetController.baseCanvasHeight
+            let cx = logicalW * 0.5
+            let groundY = logicalH - 18
+
+            // Compute landing squash & stretch anchored at groundY
+            var petCtx = ctx
+            if let age = landingBounceAge, settings.enablePhysics {
+                let damp = exp(-7.5 * age) * cos(age * 20.0)
+                let squashX = CGFloat(1.0 + 0.14 * damp)
+                let squashY = CGFloat(1.0 - 0.14 * damp)
+                petCtx.translateBy(x: cx, y: groundY)
+                petCtx.scaleBy(x: squashX, y: squashY)
+                petCtx.translateBy(x: -cx, y: -groundY)
             }
 
-            if mode == .drink {
-                drawWaterBowl(in: &ctx, x: cx - 50, y: groundY - 4)
-            } else if mode == .groom {
-                drawGroomBrush(in: &ctx, x: cx + CGFloat(sin(actionElapsed * 7.5) * 22), y: groundY - 56)
+            if isDragging && settings.enablePhysics {
+                drawDanglingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, swingAngle: dragSwingAngle)
+            } else {
+                switch mode {
+                case .patrol:
+                    drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: true)
+                case .play:
+                    switch fetchPhase {
+                    case .watchingThrow:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: false)
+                    case .chasing:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: true, isSprinting: true)
+                    case .catching:
+                        drawPlayingYarnDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX)
+                    case .returning:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: true, isSprinting: false, carryingBallInMouth: true)
+                    case .returned, .idle:
+                        drawFrontCheeringDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98)
+                    }
+                case .snack:
+                    drawEatingSnackDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98)
+                case .drink:
+                    drawDrinkingDabing(in: &petCtx, x: cx + 16, y: groundY, scale: 0.98)
+                case .groom:
+                    drawGroomingDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0)
+                case .stretch:
+                    drawStretchingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX)
+                case .happy:
+                    drawFrontCheeringDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98)
+                case .petting:
+                    drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: true)
+                case .sleep:
+                    drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
+                case .rest, .curious:
+                    switch settings.anglePreference {
+                    case .curled:
+                        drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
+                    case .side:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: false)
+                    case .auto, .front:
+                        drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: false)
+                    }
+                }
             }
 
-            if mode == .play, let ball = yarnBall {
-                var bCtx = ctx
-                bCtx.translateBy(x: ball.x, y: ball.y)
-                bCtx.rotate(by: .radians(ball.rotation))
-                let r = CGFloat(ball.radius)
-                bCtx.fill(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)), with: .color(scarf.main))
-                var t1 = Path()
-                t1.addArc(center: CGPoint(x: -2, y: -2), radius: r * 0.65, startAngle: .radians(0.2), endAngle: .radians(2.4), clockwise: false)
-                bCtx.stroke(t1, with: .color(.white.opacity(0.68)), lineWidth: 1.6)
-                var t2 = Path()
-                t2.addArc(center: CGPoint(x: 3, y: 2), radius: r * 0.55, startAngle: .radians(3.3), endAngle: .radians(5.6), clockwise: false)
-                bCtx.stroke(t2, with: .color(.white.opacity(0.68)), lineWidth: 1.6)
+            // Props drawn in front when appropriate
+            if mode == .drink && actionElapsed < 3.4 {
+                drawWaterBowl(in: &ctx, x: cx - 44, y: groundY - 2)
+            } else if mode == .groom && actionElapsed < 2.85 {
+                let sweep = sin(actionElapsed * 6.8)
+                let bx = cx + CGFloat(sweep * 26)
+                let by = groundY - 68 + CGFloat(abs(sweep) * 8)
+                drawGroomBrush(in: &ctx, x: bx, y: by, angle: sweep * 0.28 - 0.12)
             }
 
             if let sf = snackFlight {
                 let u = min(1, max(0, sf.progress))
-                let sx = 28 + (cx - 28) * u
-                let sy = 36 + (groundY - 56 - 36) * u - sin(u * .pi) * 52
-                ctx.draw(Text(sf.emoji).font(.system(size: 21)), at: CGPoint(x: sx, y: sy))
+                let sx = 24 + (cx - 24) * u
+                let sy = 40 + (groundY - 62 - 40) * u - sin(u * .pi) * 54
+                ctx.draw(Text(sf.emoji).font(.system(size: 22)), at: CGPoint(x: sx, y: sy))
             }
 
             for p in particles {
@@ -938,6 +2390,12 @@ private struct DabingSpriteCanvas: View {
                     pCtx.fill(
                         Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
                         with: .color(Color(red: 0.71, green: 0.77, blue: 0.73).opacity(0.55))
+                    )
+                case .crumb:
+                    let r = CGFloat(p.size * 0.5)
+                    pCtx.fill(
+                        Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
+                        with: .color(Color(red: 0.90, green: 0.66, blue: 0.34))
                     )
                 case .heart:
                     pCtx.draw(Text("♥").font(.system(size: p.size, weight: .bold)).foregroundStyle(Color(red: 0.89, green: 0.42, blue: 0.55)), at: CGPoint(x: p.x, y: p.y))
@@ -952,21 +2410,796 @@ private struct DabingSpriteCanvas: View {
         }
     }
 
-    // MARK: 1. Authentic Side-Profile Walking Pose (facing +X, flipped when walking left)
+    // MARK: A. Dedicated Playing-Yarn Pose (Dynamic Ball Tracking + Paw Swat + Pounce Lean)
 
-    private func drawSideWalkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool) {
-        let walkCycle = timeSec * 11.5
-        let swing = sin(walkCycle) * 0.36
-        let jumpZ = CGFloat(abs(sin(walkCycle))) * 5.0
-        let wag = sin(timeSec * 10.5) * 0.30
-        let scarfSway = sin(timeSec * 8.0) * 0.11
+    private func drawPlayingYarnDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool) {
+        let shiftX: CGFloat = 0
+        let swatPulse: Double = {
+            guard let age = pawSwatAge else { return 0.5 }
+            return sin(min(1.0, age / 0.36) * .pi)
+        }()
+        let crouch = CGFloat(4.5) * s
+        let wag = sin(timeSec * 18.0) * 0.34
+        let strokeW = max(1.15, 1.55 * s)
+        let headAim: Double = 0.22
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x + shiftX, y: y)
+
+        // Ground shadow
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 4 * s - 10 * s, width: 72 * s, height: 20 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.16))
+        )
+
+        if facingLeft { ctx.scaleBy(x: -1, y: 1) }
+
+        // Back legs planted in athletic pounce stance
+        drawFlaredKnitLeg(in: &ctx, x: -20 * s, y: -26 * s + crouch * 0.4, w: 18 * s, h: 31 * s, angle: 0.26, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: -24 * s, y: -25 * s + crouch * 0.4, w: 18.5 * s, h: 31 * s, angle: 0.14, isBack: false)
+
+        // Fast wagging tail
+        var tailCtx = ctx
+        tailCtx.translateBy(x: -30 * s, y: -42 * s + crouch * 0.5)
+        tailCtx.rotate(by: .radians(-0.55 + wag))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -22 * s, y: -3 * s), control: CGPoint(x: -14 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -12 * s, y: 6 * s), control: CGPoint(x: -24 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -26.5 * s, y: -9.5 * s, width: 17 * s, height: 17 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Forward-leaning torso (pounce angle)
+        var bodyCtx = ctx
+        bodyCtx.translateBy(x: 0, y: crouch * 0.6)
+        bodyCtx.rotate(by: .radians(0.08 - swatPulse * 0.14))
+
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -30 * s, y: -42 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 6 * s, y: -46 * s), control: CGPoint(x: -10 * s, y: -37 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 11 * s, y: -66 * s), control: CGPoint(x: 10 * s, y: -58 * s))
+        torsoPath.addLine(to: CGPoint(x: 27 * s, y: -64 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 30 * s, y: -37 * s), control: CGPoint(x: 30 * s, y: -52 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -19 * s), control: CGPoint(x: 28 * s, y: -20 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -25 * s, y: -23 * s), control: CGPoint(x: -12 * s, y: -18 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -30 * s, y: -42 * s), control: CGPoint(x: -35 * s, y: -31 * s))
+        torsoPath.closeSubpath()
+        bodyCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -32 * s, y: -64 * s), endPoint: CGPoint(x: 30 * s, y: -18 * s)))
+        bodyCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -38 * s, y: -52 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 13 * s, y: -47 * s, width: 22 * s, height: 28 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -35 * s, y: -66 * s, width: 68 * s, height: 50 * s), step: 5.4 * s, color: knitMark)
+        }
+        bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        // Far front paw braced; Near front paw SWATTING UPWARD toward the yarn ball!
+        drawFlaredKnitLeg(in: &bodyCtx, x: 14 * s, y: -27 * s, w: 17.5 * s, h: 31 * s, angle: -0.18, isBack: true)
+        let swatAngle = -0.85 - swatPulse * 1.45 - max(0, -headAim) * 0.65
+        drawFlaredKnitLeg(in: &bodyCtx, x: 16 * s, y: -34 * s, w: 18.5 * s, h: 30 * s, angle: swatAngle, isBack: false)
+
+        // Scarf fluttering eagerly
+        drawTwoTailScarf(in: &bodyCtx, x: 19 * s, y: -54 * s, s: 28 * s, sway: sin(timeSec * 12) * 0.14 + swatPulse * 0.2, longLen: 42 * s, shortLen: 20 * s, strokeW: strokeW)
+
+        // Head locked onto the yarn ball!
+        var headCtx = bodyCtx
+        headCtx.translateBy(x: 22 * s, y: -72 * s)
+        headCtx.rotate(by: .radians(headAim))
+
+        let headRect = CGRect(x: -19.5 * s, y: -20 * s, width: 39 * s, height: 38 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 21 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.2 * s, width: 29 * s, height: 24.4 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Nose + excited open playful grin
+        headCtx.fill(Path(ellipseIn: CGRect(x: 20 * s, y: -2.6 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var mouth = Path()
+        mouth.move(to: CGPoint(x: 24 * s, y: 3.5 * s))
+        mouth.addLine(to: CGPoint(x: 23.5 * s, y: 8.0 * s))
+        mouth.move(to: CGPoint(x: 15 * s, y: 7.5 * s))
+        mouth.addQuadCurve(to: CGPoint(x: 28 * s, y: 7.0 * s), control: CGPoint(x: 22 * s, y: 13.5 * s))
+        headCtx.stroke(mouth, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        // Playful little tongue peeking out
+        headCtx.fill(Path(ellipseIn: CGRect(x: 20 * s, y: 8.5 * s, width: 5.2 * s, height: 4.5 * s)), with: .color(tonguePink))
+
+        // Wide focused eyes tracking the ball
+        let gaze = CGPoint(x: 0.65, y: max(-0.85, min(0.6, sin(headAim))))
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.5 * s, r: 3.5 * s, style: .open, gaze: gaze)
+        drawKnitEye(in: &headCtx, x: 18.5 * s, y: -8.5 * s, r: 2.7 * s, style: .open, gaze: gaze)
+
+        // Ear perked back with excitement
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -9 * s, s: 38 * s, rot: 0.42 + swatPulse * 0.25, dir: -1, strokeW: strokeW)
+    }
+
+    // MARK: B. Dedicated Eating-Snack Pose (Phase 1: Catch -> Phase 2: Chomping -> Phase 3: Lip-Licking Bliss)
+
+    private func drawEatingSnackDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let isCatching = (snackFlight != nil)
+        let isLicking = (!isCatching && actionElapsed >= 1.95)
+        let chewPhase = sin(timeSec * 16.5)
+        let chewPuff = (isCatching || isLicking) ? 0.0 : max(0, chewPhase)
+        let headBob = isCatching ? -4.0 * s : (isLicking ? sin(timeSec * 4.5) * 1.6 * s : CGFloat(abs(chewPhase)) * 3.4 * s)
+        let wag = sin(timeSec * (isCatching ? 14 : (isLicking ? 11 : 18))) * 0.28
         let strokeW = max(1.15, 1.55 * s)
 
         var ctx = rootCtx
         ctx.translateBy(x: x, y: y)
 
         // Ground shadow
-        let shScale = max(0.68, 1.0 - jumpZ * 0.012)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 3 * s - 9.5 * s, width: 72 * s, height: 19 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        // Tail wagging happily
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 21 * s, y: -22 * s)
+        tailCtx.rotate(by: .radians(0.68 + wag))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+
+        // Seated back feet
+        for (px, py, rot) in [(-22 * s, -9 * s, -0.18), (22 * s, -9 * s, 0.18)] {
+            var footCtx = ctx
+            footCtx.translateBy(x: px, y: py)
+            footCtx.rotate(by: .radians(rot))
+            let fp = Path(ellipseIn: CGRect(x: -11 * s, y: -7 * s, width: 22 * s, height: 14 * s))
+            footCtx.fill(fp, with: .color(whiteShade))
+            footCtx.stroke(fp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+        }
+
+        // Torso
+        let torsoRect = CGRect(x: -24 * s, y: -54 * s, width: 48 * s, height: 42 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 21 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -24 * s, y: -54 * s), endPoint: CGPoint(x: 24 * s, y: -12 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -14 * s, y: -49 * s, width: 28 * s, height: 31 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        // Front paws: raised eagerly while catching, or patting tummy/holding crumbs while chewing!
+        if isCatching {
+            drawFlaredKnitLeg(in: &ctx, x: -18 * s, y: -38 * s, w: 15 * s, h: 25 * s, angle: 1.55, isBack: false)
+            drawFlaredKnitLeg(in: &ctx, x: 18 * s, y: -38 * s, w: 15 * s, h: 25 * s, angle: -1.55, isBack: false)
+        } else {
+            let pat = sin(timeSec * 12) * 0.12
+            drawFlaredKnitLeg(in: &ctx, x: -13 * s, y: -30 * s, w: 15.5 * s, h: 27 * s, angle: -0.35 + pat, isBack: false)
+            drawFlaredKnitLeg(in: &ctx, x: 13 * s, y: -30 * s, w: 15.5 * s, h: 27 * s, angle: 0.35 - pat, isBack: false)
+        }
+
+        // Scarf
+        drawTwoTailScarf(in: &ctx, x: 0, y: -51 * s, s: 28 * s, sway: sin(timeSec * 6) * 0.06, longLen: 36 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        // Head
+        var headCtx = ctx
+        let headTilt = isCatching ? -0.14 : sin(timeSec * 8.2) * 0.06
+        headCtx.translateBy(x: isCatching ? -4 * s : 0, y: -72 * s + headBob)
+        headCtx.rotate(by: .radians(headTilt))
+
+        let earPerky = isCatching ? 0.34 : 0.16 + chewPuff * 0.10
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -6 * s, s: 37 * s, rot: earPerky, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -6 * s, s: 37 * s, rot: -earPerky, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        // Muzzle puffs wider when chewing!
+        let puffW = CGFloat(chewPuff) * 4.5 * s
+        let puffH = CGFloat(chewPuff) * 2.2 * s
+        let my = 7 * s
+        let muzRect = CGRect(x: -15 * s - puffW * 0.5, y: my - 11.5 * s - puffH * 0.3, width: 30 * s + puffW, height: 23 * s + puffH)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 17 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        // Nose + Catching "O" mouth OR Chewing munching mouth
+        let ny = my - 4.2 * s
+        headCtx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+
+        if isCatching {
+            // Wide open "Aah!" catching mouth
+            let openRect = CGRect(x: -5.5 * s, y: ny + 4.0 * s, width: 11.0 * s, height: 9.5 * s)
+            headCtx.fill(Path(ellipseIn: openRect), with: .color(Color(red: 0.45, green: 0.18, blue: 0.18)))
+            headCtx.fill(Path(ellipseIn: CGRect(x: -3.2 * s, y: ny + 8.5 * s, width: 6.4 * s, height: 4.5 * s)), with: .color(tonguePink))
+            headCtx.stroke(Path(ellipseIn: openRect), with: .color(brown), lineWidth: 1.3 * s)
+        } else if isLicking {
+            var smile = Path()
+            smile.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+            smile.addLine(to: CGPoint(x: 0, y: ny + 7.2 * s))
+            smile.move(to: CGPoint(x: -7.2 * s, y: ny + 6.6 * s))
+            smile.addQuadCurve(to: CGPoint(x: 7.2 * s, y: ny + 6.6 * s), control: CGPoint(x: 0, y: ny + 12.2 * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+            let lickSweep = CGFloat(sin(timeSec * 8.5)) * 7.5 * s
+            let lickUp = CGFloat(abs(sin(timeSec * 8.5))) * 3.2 * s
+            let tongueRect = CGRect(x: lickSweep - 3.2 * s, y: ny + 5.2 * s - lickUp, width: 6.4 * s, height: 6.8 * s)
+            headCtx.fill(Path(ellipseIn: tongueRect), with: .color(tonguePink))
+            headCtx.stroke(Path(ellipseIn: tongueRect), with: .color(brown.opacity(0.6)), lineWidth: 0.9 * s)
+        } else {
+            let jawOpen = CGFloat(chewPuff) * 3.8 * s
+            var chew = Path()
+            chew.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+            chew.addLine(to: CGPoint(x: 0, y: ny + 6.8 * s))
+            chew.move(to: CGPoint(x: -7.5 * s, y: ny + 6.5 * s))
+            chew.addQuadCurve(to: CGPoint(x: 7.5 * s, y: ny + 6.5 * s), control: CGPoint(x: 0, y: ny + 10.5 * s + jawOpen))
+            headCtx.stroke(chew, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        }
+
+        // Cheeks & Eyes
+        headCtx.fill(Path(ellipseIn: CGRect(x: -15.5 * s - puffW * 0.3, y: 1.2 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(isCatching ? blush : blushStrong))
+        headCtx.fill(Path(ellipseIn: CGRect(x: 7.3 * s + puffW * 0.3, y: 1.2 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(isCatching ? blush : blushStrong))
+
+        if isCatching {
+            // Sparkling wide eyes looking up-left at incoming snack
+            let gaze = CGPoint(x: -0.65, y: -0.75)
+            drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.6 * s, style: .open, gaze: gaze)
+            drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.6 * s, style: .open, gaze: gaze)
+        } else {
+            drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+            drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+        }
+    }
+
+    // MARK: C. Dedicated Drinking-Water Pose (Phase 1: Bow & Lap -> Phase 2: Lift & Swallow -> Phase 3: Puppy Head-Shake!)
+
+    private func drawDrinkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let isLapping = actionElapsed < 2.35
+        let isShaking = actionElapsed >= 3.05
+        let liftT = isLapping ? 0.0 : min(1.0, (actionElapsed - 2.35) / 0.55)
+        let lapWave = sin(timeSec * 8.2)
+        let dip = isLapping ? CGFloat(max(0, lapWave)) : 0.0
+        let headShake = isShaking ? sin(timeSec * 36.0) * 0.34 : 0.0
+        let wag = sin(timeSec * (isShaking ? 15.0 : 5.2)) * (isShaking ? 0.28 : 0.16)
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        // Ground shadow
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -38 * s, y: 4 * s - 10 * s, width: 76 * s, height: 20 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        // Face LEFT toward the water bowl (x - 60)
+        ctx.scaleBy(x: -1, y: 1)
+
+        // Planted standing legs leaning slightly forward
+        drawFlaredKnitLeg(in: &ctx, x: -20 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: 0.10, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 14 * s, y: -27 * s, w: 18 * s, h: 31 * s, angle: -0.18, isBack: true)
+
+        // Gently wagging tail
+        var tailCtx = ctx
+        tailCtx.translateBy(x: -32 * s, y: -44 * s)
+        tailCtx.rotate(by: .radians(-0.35 + wag))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -21 * s, y: -3 * s), control: CGPoint(x: -13 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -11 * s, y: 6 * s), control: CGPoint(x: -23 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -25.5 * s, y: -9.5 * s, width: 16 * s, height: 16 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Torso tilted forward toward bowl
+        var bodyCtx = ctx
+        bodyCtx.rotate(by: .radians(0.16 + Double(dip) * 0.05))
+
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -31 * s, y: -44 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 6 * s, y: -44 * s), control: CGPoint(x: -10 * s, y: -38 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 14 * s, y: -54 * s), control: CGPoint(x: 11 * s, y: -50 * s))
+        torsoPath.addLine(to: CGPoint(x: 31 * s, y: -46 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 30 * s, y: -28 * s), control: CGPoint(x: 32 * s, y: -38 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -19 * s), control: CGPoint(x: 26 * s, y: -20 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -26 * s, y: -23 * s), control: CGPoint(x: -12 * s, y: -18 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -31 * s, y: -44 * s), control: CGPoint(x: -37 * s, y: -31 * s))
+        torsoPath.closeSubpath()
+        bodyCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -34 * s, y: -56 * s), endPoint: CGPoint(x: 30 * s, y: -18 * s)))
+        bodyCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -39 * s, y: -53 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 13 * s, y: -43 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -36 * s, y: -56 * s, width: 70 * s, height: 42 * s), step: 5.4 * s, color: knitMark)
+        }
+        bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        // Near legs
+        drawFlaredKnitLeg(in: &ctx, x: -23 * s, y: -27 * s, w: 19 * s, h: 33 * s, angle: 0.08, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 9 * s, y: -26 * s, w: 19 * s, h: 31 * s, angle: -0.14, isBack: false)
+
+        // Scarf around lowered neck
+        drawTwoTailScarf(in: &bodyCtx, x: 22 * s, y: -44 * s, s: 27 * s, sway: Double(dip) * 0.14, longLen: 34 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        // Head smoothly lifts from water bowl -> swallows -> shakes off water droplets!
+        var headCtx = ctx
+        let headX = (35.0 - liftT * 11.0) * s
+        let headY = (-34.0 - liftT * 32.0) * s + dip * 10.0 * s
+        let headRot = (0.68 * (1.0 - liftT)) + Double(dip) * 0.24 + headShake
+        headCtx.translateBy(x: headX, y: headY)
+        headCtx.rotate(by: .radians(headRot))
+
+        let headRect = CGRect(x: -19 * s, y: -19.5 * s, width: 38 * s, height: 37 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 20 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.0 * s, width: 28 * s, height: 23.5 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        if isLapping && dip > 0.22 {
+            let tongueLen = (dip - 0.22) * 14.0 * s
+            let tPath = Path(roundedRect: CGRect(x: 22 * s, y: 6.5 * s, width: 5.6 * s, height: max(3.5 * s, tongueLen)), cornerRadius: 2.8 * s)
+            headCtx.fill(tPath, with: .color(tonguePink))
+            headCtx.stroke(tPath, with: .color(brown.opacity(0.65)), lineWidth: 0.9 * s)
+        }
+
+        headCtx.fill(Path(ellipseIn: CGRect(x: 19.5 * s, y: -2.6 * s, width: 7.8 * s, height: 6.0 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: 23.5 * s, y: 3.5 * s))
+        smile.addQuadCurve(to: CGPoint(x: 22.5 * s, y: 8.5 * s), control: CGPoint(x: 24.5 * s, y: 6.5 * s))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.5 * s), lineCap: .round))
+
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.2 * s, r: 3.2 * s, style: .happy)
+        drawKnitEye(in: &headCtx, x: 18.0 * s, y: -8.0 * s, r: 2.4 * s, style: .happy)
+
+        let earAngle = isShaking ? (0.45 + headShake * 1.9) : (-0.45 * (1.0 - liftT) + 0.22 * liftT - Double(dip) * 0.14)
+        drawFoldedEar(in: &headCtx, x: -9.5 * s, y: -6 * s, s: 37 * s, rot: earAngle, dir: -1, strokeW: strokeW)
+    }
+
+    // MARK: D. Dedicated Grooming Pose (Phase 1: Brush + Happy Leg Kick -> Phase 2: Full-Body Plush Fluff-Shake!)
+
+    private func drawGroomingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let isFluffShake = actionElapsed >= 2.85
+        let brushWave = isFluffShake ? sin(timeSec * 32.0) * 1.35 : sin(actionElapsed * 6.8)
+        let fluffPuff = isFluffShake ? CGFloat(0.11 + abs(sin(timeSec * 24.0)) * 0.05) : CGFloat(abs(brushWave)) * 0.075
+        let legKick = isFluffShake ? 0.0 : sin(timeSec * 15.0) * 0.34
+        let wag = sin(timeSec * (isFluffShake ? 22.0 : 14.0)) * 0.32
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 3 * s - 9.5 * s, width: 72 * s, height: 19 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        if isFluffShake {
+            ctx.scaleBy(x: 1.0 + fluffPuff, y: 1.0 + fluffPuff * 0.55)
+        } else {
+            ctx.scaleBy(x: 1.0 + fluffPuff, y: 1.0 - fluffPuff * 0.85)
+        }
+
+        // Wagging tail
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 21 * s, y: -22 * s)
+        tailCtx.rotate(by: .radians(0.68 + wag))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+
+        // Left back leg kicking happily in the air! Right back leg planted.
+        var kickFootCtx = ctx
+        kickFootCtx.translateBy(x: -22 * s, y: -14 * s)
+        kickFootCtx.rotate(by: .radians(-0.48 + legKick))
+        let kfp = Path(ellipseIn: CGRect(x: -11.5 * s, y: -7 * s, width: 23 * s, height: 14 * s))
+        kickFootCtx.fill(kfp, with: .color(whiteMain))
+        kickFootCtx.stroke(kfp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+
+        var plantedFootCtx = ctx
+        plantedFootCtx.translateBy(x: 22 * s, y: -9 * s)
+        plantedFootCtx.rotate(by: .radians(0.18))
+        let pfp = Path(ellipseIn: CGRect(x: -11 * s, y: -7 * s, width: 22 * s, height: 14 * s))
+        plantedFootCtx.fill(pfp, with: .color(whiteShade))
+        plantedFootCtx.stroke(pfp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+
+        // Plump torso leaning into the brush
+        var leanCtx = ctx
+        leanCtx.rotate(by: .radians(brushWave * 0.055))
+
+        let torsoRect = CGRect(x: -24 * s, y: -54 * s, width: 48 * s, height: 42 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 21 * s)
+        leanCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -24 * s, y: -54 * s), endPoint: CGPoint(x: 24 * s, y: -12 * s)))
+        leanCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -14 * s, y: -49 * s, width: 28 * s, height: 31 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        leanCtx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        // Front legs planted
+        drawFlaredKnitLeg(in: &leanCtx, x: -11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: 0.06, isBack: false)
+        drawFlaredKnitLeg(in: &leanCtx, x: 11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: -0.06, isBack: false)
+
+        // Scarf
+        drawTwoTailScarf(in: &leanCtx, x: 0, y: -51 * s, s: 28 * s, sway: brushWave * 0.08, longLen: 36 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        // Blissful head leaning into the brush
+        var headCtx = leanCtx
+        headCtx.translateBy(x: CGFloat(brushWave * 3.0) * s, y: -71 * s)
+        headCtx.rotate(by: .radians(brushWave * 0.09))
+
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -5 * s, s: 37 * s, rot: 0.24 - brushWave * 0.12, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -5 * s, s: 37 * s, rot: -0.24 - brushWave * 0.12, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let my = 7 * s
+        let muzRect = CGRect(x: -15 * s, y: my - 11.5 * s, width: 30 * s, height: 23 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        headCtx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+        smile.addLine(to: CGPoint(x: 0, y: ny + 8.0 * s))
+        smile.move(to: CGPoint(x: -6.8 * s, y: ny + 6.8 * s))
+        smile.addQuadCurve(to: CGPoint(x: 6.8 * s, y: ny + 6.8 * s), control: CGPoint(x: 0, y: ny + 13.0 * s))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+
+        // Strong rosy blush + blissful closed happy eyes
+        headCtx.fill(Path(ellipseIn: CGRect(x: -15.0 * s, y: 1.5 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(blushStrong))
+        headCtx.fill(Path(ellipseIn: CGRect(x: 6.8 * s, y: 1.5 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(blushStrong))
+        drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+        drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+    }
+
+    // MARK: E. Dedicated Puppy Play-Bow Morning Stretch & Big Yawn (when waking up)
+
+    private func drawStretchingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool) {
+        let prog = min(1.0, max(0.0, actionElapsed / 1.55))
+        let stretchAmt = CGFloat(sin(prog * .pi))
+        let yawnOpen = CGFloat(max(0, sin(min(1.0, max(0.0, (prog - 0.18) / 0.62)) * .pi)))
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -44 * s, y: 4 * s - 10 * s, width: 88 * s, height: 20 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        if facingLeft { ctx.scaleBy(x: -1, y: 1) }
+
+        drawFlaredKnitLeg(in: &ctx, x: -25 * s, y: -33 * s - stretchAmt * 6 * s, w: 18 * s, h: 36 * s, angle: 0.08, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: -29 * s, y: -32 * s - stretchAmt * 6 * s, w: 19 * s, h: 36 * s, angle: 0.04, isBack: false)
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: -36 * s, y: -52 * s - stretchAmt * 8 * s)
+        tailCtx.rotate(by: .radians(-0.85 + sin(timeSec * 8) * 0.18))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -22 * s, y: -3 * s), control: CGPoint(x: -14 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -12 * s, y: 6 * s), control: CGPoint(x: -24 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -26.5 * s, y: -9.5 * s, width: 17 * s, height: 17 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        drawFlaredKnitLeg(in: &ctx, x: 18 * s, y: -18 * s + stretchAmt * 6 * s, w: 17 * s, h: 32 * s, angle: -1.18 - Double(stretchAmt) * 0.28, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 14 * s, y: -17 * s + stretchAmt * 6 * s, w: 18 * s, h: 32 * s, angle: -1.08 - Double(stretchAmt) * 0.28, isBack: false)
+
+        var bodyCtx = ctx
+        bodyCtx.translateBy(x: 0, y: -4 * s)
+        bodyCtx.rotate(by: .radians(0.28 + Double(stretchAmt) * 0.22))
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -36 * s, y: -44 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -42 * s), control: CGPoint(x: -10 * s, y: -32 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 32 * s, y: -24 * s), control: CGPoint(x: 28 * s, y: -38 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 10 * s, y: -16 * s), control: CGPoint(x: 24 * s, y: -16 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -30 * s, y: -22 * s), control: CGPoint(x: -12 * s, y: -18 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -36 * s, y: -44 * s), control: CGPoint(x: -40 * s, y: -32 * s))
+        torsoPath.closeSubpath()
+        bodyCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -36 * s, y: -48 * s), endPoint: CGPoint(x: 32 * s, y: -16 * s)))
+        bodyCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -42 * s, y: -52 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 12 * s, y: -40 * s, width: 22 * s, height: 24 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -38 * s, y: -48 * s, width: 72 * s, height: 36 * s), step: 5.4 * s, color: knitMark)
+        }
+        bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        drawTwoTailScarf(in: &bodyCtx, x: 20 * s, y: -36 * s, s: 26 * s, sway: 0.14, longLen: 30 * s, shortLen: 16 * s, strokeW: strokeW)
+
+        var headCtx = ctx
+        headCtx.translateBy(x: 26 * s + stretchAmt * 6 * s, y: -40 * s + stretchAmt * 8 * s)
+        headCtx.rotate(by: .radians(-0.14 - Double(yawnOpen) * 0.16))
+
+        let headRect = CGRect(x: -19 * s, y: -19.5 * s, width: 38 * s, height: 37 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 20 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.0 * s, width: 28 * s, height: 23.5 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        headCtx.fill(Path(ellipseIn: CGRect(x: 19.5 * s, y: -2.6 * s, width: 7.8 * s, height: 6.0 * s)), with: .color(brown))
+        if yawnOpen > 0.15 {
+            let yh = (4.5 + yawnOpen * 8.5) * s
+            let yawnRect = CGRect(x: 16.5 * s, y: 4.5 * s, width: 9.5 * s, height: yh)
+            headCtx.fill(Path(ellipseIn: yawnRect), with: .color(Color(red: 0.45, green: 0.18, blue: 0.18)))
+            headCtx.fill(Path(ellipseIn: CGRect(x: 18.5 * s, y: 5.5 * s + yh * 0.45, width: 5.8 * s, height: yh * 0.48)), with: .color(tonguePink))
+            headCtx.stroke(Path(ellipseIn: yawnRect), with: .color(brown), lineWidth: 1.2 * s)
+        }
+
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.2 * s, r: 3.2 * s, style: .happy)
+        drawKnitEye(in: &headCtx, x: 18.0 * s, y: -8.0 * s, r: 2.4 * s, style: .happy)
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 37 * s, rot: 0.35 + Double(stretchAmt) * 0.15, dir: -1, strokeW: strokeW)
+    }
+
+    // MARK: 0. Physics-Lifted Dangling Pose (when dragged)
+
+    private func drawDanglingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, swingAngle: Double) {
+        let kick = sin(timeSec * 15.0) * 0.24
+        let earFlop = sin(timeSec * 11.0) * 0.10
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: x - 26 * s, y: y - 4 * s, width: 52 * s, height: 13 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.10))
+        )
+
+        let pivotY = y - 82 * s
+        ctx.translateBy(x: x, y: pivotY)
+        ctx.rotate(by: .radians(swingAngle))
+        ctx.translateBy(x: 0, y: 74 * s)
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 16 * s, y: -34 * s)
+        tailCtx.rotate(by: .radians(0.65 + sin(timeSec * 16) * 0.28))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -16 * s, width: 11 * s, height: 18 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -19.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.80)
+
+        drawFlaredKnitLeg(in: &ctx, x: -12 * s, y: -22 * s, w: 16.5 * s, h: 29 * s, angle: 0.16 + kick + swingAngle * 0.35, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 12 * s, y: -22 * s, w: 16.5 * s, h: 29 * s, angle: -0.16 - kick + swingAngle * 0.35, isBack: true)
+
+        let torsoRect = CGRect(x: -20 * s, y: -56 * s, width: 40 * s, height: 40 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 17 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -20 * s, y: -56 * s), endPoint: CGPoint(x: 20 * s, y: -16 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -12.5 * s, y: -50 * s, width: 25 * s, height: 29 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        drawFlaredKnitLeg(in: &ctx, x: -19 * s, y: -44 * s, w: 15 * s, h: 25 * s, angle: 0.45 - kick * 0.9 + swingAngle * 0.4, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 19 * s, y: -44 * s, w: 15 * s, h: 25 * s, angle: -0.45 + kick * 0.9 + swingAngle * 0.4, isBack: false)
+
+        drawTwoTailScarf(in: &ctx, x: 0, y: -54 * s, s: 28 * s, sway: swingAngle * 0.85 + sin(timeSec * 10) * 0.08, longLen: 38 * s, shortLen: 19 * s, strokeW: strokeW)
+
+        let hy = -74 * s
+        drawFoldedEar(in: &ctx, x: -18 * s, y: hy - 5 * s, s: 37 * s, rot: 0.24 + earFlop + swingAngle * 0.25, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &ctx, x: 18 * s, y: hy - 5 * s, s: 37 * s, rot: -0.24 - earFlop + swingAngle * 0.25, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: hy - 20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        ctx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: hy - 8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        ctx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        ctx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let my = hy + 7 * s
+        let muzRect = CGRect(x: -14.5 * s, y: my - 11 * s, width: 29 * s, height: 22 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        ctx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 15 * s))
+        ctx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        ctx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        ctx.stroke(Path(ellipseIn: CGRect(x: -2.8 * s, y: ny + 4.5 * s, width: 5.6 * s, height: 4.8 * s)), with: .color(brown), lineWidth: max(1.2, 1.45 * s))
+
+        drawKnitEye(in: &ctx, x: -7.5 * s, y: hy - 5.2 * s, r: 3.4 * s, style: .open, gaze: CGPoint(x: -swingAngle * 1.4, y: 0.45))
+        drawKnitEye(in: &ctx, x: 7.5 * s, y: hy - 5.2 * s, r: 3.4 * s, style: .open, gaze: CGPoint(x: -swingAngle * 1.4, y: 0.45))
+        ctx.fill(Path(ellipseIn: CGRect(x: -14.8 * s, y: hy + 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
+        ctx.fill(Path(ellipseIn: CGRect(x: 7.2 * s, y: hy + 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
+    }
+
+    // MARK: 1. 3/4 Seated Companion Pose (Eye-Tracking + Head Tilt + Petting Bliss)
+
+    private func drawThreeQuarterSeatedDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, blissful: Bool) {
+        let breathe = CGFloat(sin(timeSec * (blissful ? 3.2 : 2.0))) * 1.6 * s
+        let wagSpeed = blissful ? 16.5 : 4.2
+        let wagAmp = blissful ? 0.36 : 0.16
+        let wag = sin(timeSec * wagSpeed) * wagAmp
+        let blink = !blissful && (timeSec.truncatingRemainder(dividingBy: 4.3) > 4.14)
+        let strokeW = max(1.15, 1.55 * s)
+
+        let gx = settings.enableEyeTracking ? lookOffset.x : 0
+        let gy = settings.enableEyeTracking ? lookOffset.y : 0
+        let headTilt = Double(gx) * 0.11 + (blissful ? sin(timeSec * 5.0) * 0.06 : sin(timeSec * 1.3) * 0.025)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 3 * s - 9.5 * s, width: 72 * s, height: 19 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 21 * s, y: -22 * s - breathe * 0.3)
+        tailCtx.rotate(by: .radians(0.68 + wag))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+
+        for (px, py, rot) in [(-22 * s, -9 * s, -0.18), (22 * s, -9 * s, 0.18)] {
+            var footCtx = ctx
+            footCtx.translateBy(x: px, y: py)
+            footCtx.rotate(by: .radians(rot))
+            let fr = CGRect(x: -11 * s, y: -7 * s, width: 22 * s, height: 14 * s)
+            let fp = Path(ellipseIn: fr)
+            footCtx.fill(fp, with: .color(whiteShade))
+            footCtx.drawLayer { layer in
+                layer.clip(to: fp)
+                drawKnitStitches(in: &layer, rect: fr, step: 4.5 * s, color: whiteKnit)
+            }
+            footCtx.stroke(fp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+        }
+
+        let torsoRect = CGRect(x: -24 * s, y: -54 * s - breathe * 0.5, width: 48 * s, height: 42 * s + breathe * 0.5)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 21 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -24 * s, y: -54 * s), endPoint: CGPoint(x: 24 * s, y: -12 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -14 * s, y: -49 * s - breathe * 0.4, width: 28 * s, height: 31 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        drawFlaredKnitLeg(in: &ctx, x: -11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: 0.05, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: -0.05, isBack: false)
+
+        drawTwoTailScarf(in: &ctx, x: 0, y: -51 * s - breathe * 0.6, s: 28 * s, sway: sin(timeSec * 2.2) * 0.045, longLen: 36 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        var headCtx = ctx
+        let headX = gx * 3.5 * s
+        let headY = -72 * s - breathe * 0.8 + gy * 2.2 * s + (blissful ? 2.5 * s : 0)
+        headCtx.translateBy(x: headX, y: headY)
+        headCtx.rotate(by: .radians(headTilt))
+
+        let earLift = blissful ? 0.14 : (mode == .curious ? 0.16 : 0.0)
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -6 * s, s: 37 * s, rot: 0.16 + earLift - Double(gx) * 0.06, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -6 * s, s: 37 * s, rot: -0.16 - earLift - Double(gx) * 0.06, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let mx = gx * 2.4 * s
+        let my = 7 * s + gy * 1.5 * s
+        let muzRect = CGRect(x: mx - 15 * s, y: my - 11.5 * s, width: 30 * s, height: 23 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: mx - 3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: muzPath)
+            drawKnitStitches(in: &layer, rect: muzRect, step: 4.6 * s, color: whiteKnit)
+        }
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        headCtx.fill(Path(ellipseIn: CGRect(x: mx - 4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: mx, y: ny + 3.0 * s))
+        smile.addLine(to: CGPoint(x: mx, y: ny + 8.0 * s))
+        smile.move(to: CGPoint(x: mx - 6.4 * s, y: ny + 6.8 * s))
+        smile.addQuadCurve(to: CGPoint(x: mx + 6.4 * s, y: ny + 6.8 * s), control: CGPoint(x: mx, y: ny + (blissful ? 13.0 : 11.2) * s))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+
+        let cheekColor = blissful ? blushStrong : blush
+        headCtx.fill(Path(ellipseIn: CGRect(x: mx - 14.8 * s, y: 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(cheekColor))
+        headCtx.fill(Path(ellipseIn: CGRect(x: mx + 7.2 * s, y: 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(cheekColor))
+
+        let eyeStyle: EyeStyle = blissful ? .happy : (blink ? .blinking : .open)
+        let gazeVec = CGPoint(x: gx, y: gy)
+        drawKnitEye(in: &headCtx, x: mx - 7.6 * s, y: -5.4 * s + gy * 1.1 * s, r: 3.3 * s, style: eyeStyle, gaze: gazeVec)
+        drawKnitEye(in: &headCtx, x: mx + 7.6 * s, y: -5.4 * s + gy * 1.1 * s, r: 3.3 * s, style: eyeStyle, gaze: gazeVec)
+
+        var bL = Path()
+        bL.addArc(center: CGPoint(x: mx - 11.2 * s, y: -9.8 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.85), endAngle: .radians(-.pi * 0.30), clockwise: false)
+        headCtx.stroke(bL, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        var bR = Path()
+        bR.addArc(center: CGPoint(x: mx + 11.2 * s, y: -9.8 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.70), endAngle: .radians(-.pi * 0.15), clockwise: false)
+        headCtx.stroke(bR, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        drawHeadAccessory(in: &headCtx, cx: mx, eyeY: -5.4 * s + gy * 1.1 * s, topY: -20.0 * s, scale: s, isSide: false)
+    }
+
+    // MARK: 2. Authentic Side-Profile Walking / Standing Pose
+
+    private func drawSideWalkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool, isWalking: Bool, isSprinting: Bool = false, carryingBallInMouth: Bool = false) {
+        let cadence = isSprinting ? 17.5 : (carryingBallInMouth ? 13.5 : settings.moveSpeed.walkCadence)
+        let walkCycle = timeSec * cadence
+        let swing = isWalking ? sin(walkCycle) * (isSprinting ? 0.50 : 0.36) : 0.0
+        let jumpZ = isWalking ? CGFloat(abs(sin(walkCycle))) * (isSprinting ? 9.5 : 5.0) : CGFloat(sin(timeSec * 2.0)) * 0.9
+        let wag = sin(timeSec * (isSprinting ? 18.0 : (isWalking ? 10.5 : 4.2))) * (isSprinting ? 0.38 : (isWalking ? 0.30 : 0.16))
+        let scarfSway = sin(timeSec * (isSprinting ? 14.0 : (isWalking ? 8.0 : 2.4))) * (isSprinting ? 0.22 : (isWalking ? 0.11 : 0.04))
+        let blink = !isWalking && (timeSec.truncatingRemainder(dividingBy: 4.5) > 4.35)
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        let shScale = max(0.68, 1.0 - max(0, jumpZ) * 0.012)
         ctx.fill(
             Path(ellipseIn: CGRect(x: -38 * s * shScale, y: 4 * s - 11 * s * shScale, width: 76 * s * shScale, height: 22 * s * shScale)),
             with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.16))
@@ -975,11 +3208,9 @@ private struct DabingSpriteCanvas: View {
         ctx.translateBy(x: 0, y: -jumpZ * s)
         if facingLeft { ctx.scaleBy(x: -1, y: 1) }
 
-        // Far pair of flared bell-bottom legs
-        drawFlaredKnitLeg(in: &ctx, x: -21 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: -swing * 0.85 + 0.18, isBack: true)
-        drawFlaredKnitLeg(in: &ctx, x: 15 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: swing * 0.85 - 0.06, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: -21 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: -swing * 0.85 + 0.14, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 15 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: swing * 0.85 - 0.05, isBack: true)
 
-        // Curved knitted tail with glacier-blue pom-tip
         var tailCtx = ctx
         tailCtx.translateBy(x: -32 * s, y: -44 * s)
         tailCtx.rotate(by: .radians(-0.42 + wag))
@@ -997,7 +3228,6 @@ private struct DabingSpriteCanvas: View {
         }
         tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
 
-        // Authentic curved saddle-back knitted torso + upright cylindrical neck
         var torsoPath = Path()
         torsoPath.move(to: CGPoint(x: -31 * s, y: -44 * s))
         torsoPath.addQuadCurve(to: CGPoint(x: 6 * s, y: -46 * s), control: CGPoint(x: -10 * s, y: -37 * s))
@@ -1009,14 +3239,7 @@ private struct DabingSpriteCanvas: View {
         torsoPath.addQuadCurve(to: CGPoint(x: -31 * s, y: -44 * s), control: CGPoint(x: -37 * s, y: -31 * s))
         torsoPath.closeSubpath()
 
-        ctx.fill(
-            torsoPath,
-            with: .linearGradient(
-                Gradient(colors: [greyLight, greyMain, greyDark]),
-                startPoint: CGPoint(x: -34 * s, y: -64 * s),
-                endPoint: CGPoint(x: 30 * s, y: -18 * s)
-            )
-        )
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -34 * s, y: -64 * s), endPoint: CGPoint(x: 30 * s, y: -18 * s)))
         ctx.drawLayer { layer in
             layer.clip(to: torsoPath)
             layer.fill(Path(ellipseIn: CGRect(x: -39 * s, y: -53 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
@@ -1025,66 +3248,68 @@ private struct DabingSpriteCanvas: View {
         }
         ctx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
 
-        // Near pair of flared bell-bottom legs
-        drawFlaredKnitLeg(in: &ctx, x: -23 * s, y: -27 * s, w: 19.5 * s, h: 33 * s, angle: swing + 0.16, isBack: false)
-        drawFlaredKnitLeg(in: &ctx, x: 10 * s, y: -27 * s, w: 19.5 * s, h: 33 * s, angle: -swing - 0.04, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: -23 * s, y: -27 * s, w: 19.5 * s, h: 33 * s, angle: swing + 0.12, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 10 * s, y: -27 * s, w: 19.5 * s, h: 33 * s, angle: -swing - 0.03, isBack: false)
 
-        // Knotted 2-tail scarf with grey yarn tassels around upright neck
         drawTwoTailScarf(in: &ctx, x: 19 * s, y: -54 * s, s: 28 * s, sway: scarfSway, longLen: 44 * s, shortLen: 21 * s, strokeW: strokeW)
 
-        // Upright Real-Dabing Head FACING RIGHT (+X)!
         var headCtx = ctx
         headCtx.translateBy(x: 22 * s, y: -73 * s)
-        headCtx.rotate(by: .radians(-0.08 + sin(walkCycle * 2) * 0.03))
+        headCtx.rotate(by: .radians(-0.08 + (isWalking ? sin(walkCycle * 2) * 0.03 : sin(timeSec * 1.4) * 0.02)))
 
         let headRect = CGRect(x: -19.5 * s, y: -20 * s, width: 39 * s, height: 38 * s)
         let headPath = Path(ellipseIn: headRect)
-        headCtx.fill(
-            headPath,
-            with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 21 * s)
-        )
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 21 * s))
         headCtx.drawLayer { layer in
             layer.clip(to: headPath)
             drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
         }
         headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
 
-        // Big protruding ivory-white knitted muzzle ON THE RIGHT (+15.5)
         let muzRect = CGRect(x: 1 * s, y: -7.2 * s, width: 29 * s, height: 24.4 * s)
         let muzPath = Path(ellipseIn: muzRect)
-        headCtx.fill(
-            muzPath,
-            with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s)
-        )
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
         headCtx.drawLayer { layer in
             layer.clip(to: muzPath)
             drawKnitStitches(in: &layer, rect: muzRect, step: 4.8 * s, color: whiteKnit)
         }
         headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
 
-        // Cocoa oval nose + stitched smile on the right
         headCtx.fill(Path(ellipseIn: CGRect(x: 20 * s, y: -2.6 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
-        var smile = Path()
-        smile.move(to: CGPoint(x: 24 * s, y: 3.5 * s))
-        smile.addQuadCurve(to: CGPoint(x: 23 * s, y: 9.5 * s), control: CGPoint(x: 25 * s, y: 7.5 * s))
-        smile.move(to: CGPoint(x: 14 * s, y: 8.2 * s))
-        smile.addQuadCurve(to: CGPoint(x: 28.5 * s, y: 7.2 * s), control: CGPoint(x: 22 * s, y: 14 * s))
-        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        if carryingBallInMouth {
+            // Yarn ball held proudly right in Dabing's mouth!
+            let br = 10.5 * s
+            let bx = 26.5 * s
+            let by = 9.5 * s
+            let ballCircle = Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2))
+            headCtx.fill(ballCircle, with: .radialGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), center: CGPoint(x: bx - 3 * s, y: by - 3 * s), startRadius: 1, endRadius: br * 1.2))
+            headCtx.stroke(ballCircle, with: .color(scarf.dark), lineWidth: 1.2 * s)
+            var bt = Path()
+            bt.addArc(center: CGPoint(x: bx - 1.5 * s, y: by - 1.5 * s), radius: br * 0.6, startAngle: .radians(0.2), endAngle: .radians(2.5), clockwise: false)
+            headCtx.stroke(bt, with: .color(.white.opacity(0.7)), lineWidth: 1.4 * s)
+        } else {
+            var smile = Path()
+            smile.move(to: CGPoint(x: 24 * s, y: 3.5 * s))
+            smile.addQuadCurve(to: CGPoint(x: 23 * s, y: 9.5 * s), control: CGPoint(x: 25 * s, y: 7.5 * s))
+            smile.move(to: CGPoint(x: 14 * s, y: 8.2 * s))
+            smile.addQuadCurve(to: CGPoint(x: 28.5 * s, y: 7.2 * s), control: CGPoint(x: 22 * s, y: 14 * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        }
 
-        // Happy walking eyes
-        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.5 * s, r: 3.3 * s, style: .happy)
-        drawKnitEye(in: &headCtx, x: 18.5 * s, y: -8.5 * s, r: 2.5 * s, style: .happy)
+        let sideEye: EyeStyle = isWalking ? .happy : (blink ? .blinking : .open)
+        let localGaze = settings.enableEyeTracking ? CGPoint(x: facingLeft ? -lookOffset.x : lookOffset.x, y: lookOffset.y) : .zero
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.5 * s, r: 3.3 * s, style: sideEye, gaze: localGaze)
+        drawKnitEye(in: &headCtx, x: 18.5 * s, y: -8.5 * s, r: 2.5 * s, style: sideEye, gaze: localGaze)
 
-        // Stitched cocoa eyebrow
         var brow = Path()
         brow.addArc(center: CGPoint(x: 2.5 * s, y: -10.5 * s), radius: 5.2 * s, startAngle: .radians(-.pi * 0.92), endAngle: .radians(-.pi * 0.35), clockwise: false)
         headCtx.stroke(brow, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
 
-        // Long folded teardrop ear swinging behind
-        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 38 * s, rot: 0.24 + sin(walkCycle) * 0.08, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 38 * s, rot: 0.24 + (isWalking ? sin(walkCycle) * 0.08 : 0), dir: -1, strokeW: strokeW)
+        drawHeadAccessory(in: &headCtx, cx: 4 * s, eyeY: -7.0 * s, topY: -19.5 * s, scale: s, isSide: true)
     }
 
-    // MARK: 2. Authentic Front Cheering Pose (Happy / Play / Snack)
+    // MARK: 3. Front Cheering Pose (Happy Celebration)
 
     private func drawFrontCheeringDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
         let jumpZ = CGFloat(abs(sin(timeSec * 8.5))) * 16.0
@@ -1104,7 +3329,6 @@ private struct DabingSpriteCanvas: View {
 
         ctx.translateBy(x: 0, y: -jumpZ * s)
 
-        // Wagging tail behind
         var tailCtx = ctx
         tailCtx.translateBy(x: 19 * s, y: -36 * s)
         tailCtx.rotate(by: .radians(0.55 + wag * 1.2))
@@ -1116,17 +3340,12 @@ private struct DabingSpriteCanvas: View {
         }
         tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.80)
 
-        // Standing back legs
         drawFlaredKnitLeg(in: &ctx, x: -13 * s, y: -24 * s, w: 17 * s, h: 28 * s, angle: 0.10, isBack: true)
         drawFlaredKnitLeg(in: &ctx, x: 13 * s, y: -24 * s, w: 17 * s, h: 28 * s, angle: -0.10, isBack: true)
 
-        // Front rounded torso + centered glacier-blue chest patch
         let torsoRect = CGRect(x: -22 * s, y: -54 * s, width: 44 * s, height: 37 * s)
         let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 18 * s)
-        ctx.fill(
-            torsoPath,
-            with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -22 * s, y: -54 * s), endPoint: CGPoint(x: 22 * s, y: -17 * s))
-        )
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -22 * s, y: -54 * s), endPoint: CGPoint(x: 22 * s, y: -17 * s)))
         ctx.drawLayer { layer in
             layer.clip(to: torsoPath)
             layer.fill(Path(ellipseIn: CGRect(x: -13.5 * s, y: -48.5 * s, width: 27 * s, height: 29 * s)), with: .color(blueSoft))
@@ -1134,7 +3353,6 @@ private struct DabingSpriteCanvas: View {
         }
         ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
 
-        // Joyfully raised waving arms
         for side in [-1.0, 1.0] {
             var armCtx = ctx
             armCtx.translateBy(x: CGFloat(side) * 20 * s, y: -41 * s)
@@ -1142,41 +3360,31 @@ private struct DabingSpriteCanvas: View {
             drawFlaredKnitLeg(in: &armCtx, x: 0, y: 0, w: 15.5 * s, h: 26 * s, angle: 0, isBack: false)
         }
 
-        // Scarf
         drawTwoTailScarf(in: &ctx, x: 0, y: -52 * s, s: 28 * s, sway: scarfSway, longLen: 38 * s, shortLen: 19 * s, strokeW: strokeW)
 
-        // Centered Head + lifted ears
         let hy = -73 * s
         drawFoldedEar(in: &ctx, x: -18 * s, y: hy - 5 * s, s: 37 * s, rot: 0.36, dir: -1, strokeW: strokeW)
         drawFoldedEar(in: &ctx, x: 18 * s, y: hy - 5 * s, s: 37 * s, rot: -0.36, dir: 1, strokeW: strokeW)
 
         let headRect = CGRect(x: -20 * s, y: hy - 20.5 * s, width: 40 * s, height: 39 * s)
         let headPath = Path(ellipseIn: headRect)
-        ctx.fill(
-            headPath,
-            with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: hy - 8 * s), startRadius: 2 * s, endRadius: 22 * s)
-        )
+        ctx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: hy - 8 * s), startRadius: 2 * s, endRadius: 22 * s))
         ctx.drawLayer { layer in
             layer.clip(to: headPath)
             drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
         }
         ctx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
 
-        // Centered ivory muzzle
         let my = hy + 7 * s
         let muzRect = CGRect(x: -15 * s, y: my - 11.5 * s, width: 30 * s, height: 23 * s)
         let muzPath = Path(ellipseIn: muzRect)
-        ctx.fill(
-            muzPath,
-            with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s)
-        )
+        ctx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s))
         ctx.drawLayer { layer in
             layer.clip(to: muzPath)
             drawKnitStitches(in: &layer, rect: muzRect, step: 4.6 * s, color: whiteKnit)
         }
         ctx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
 
-        // Nose + smile
         let ny = my - 4.2 * s
         ctx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
         var smile = Path()
@@ -1186,11 +3394,9 @@ private struct DabingSpriteCanvas: View {
         smile.addQuadCurve(to: CGPoint(x: 6.8 * s, y: ny + 6.8 * s), control: CGPoint(x: 0, y: ny + 12.2 * s))
         ctx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
 
-        // Dual rosy cheeks
         ctx.fill(Path(ellipseIn: CGRect(x: -14.8 * s, y: hy + 1.7 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
         ctx.fill(Path(ellipseIn: CGRect(x: 7.2 * s, y: hy + 1.7 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
 
-        // Dual happy eyes + eyebrows
         drawKnitEye(in: &ctx, x: -7.5 * s, y: hy - 5.5 * s, r: 3.2 * s, style: .happy)
         drawKnitEye(in: &ctx, x: 7.5 * s, y: hy - 5.5 * s, r: 3.2 * s, style: .happy)
 
@@ -1200,14 +3406,15 @@ private struct DabingSpriteCanvas: View {
         var bR = Path()
         bR.addArc(center: CGPoint(x: 11.5 * s, y: hy - 9.5 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.70), endAngle: .radians(-.pi * 0.15), clockwise: false)
         ctx.stroke(bR, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        drawHeadAccessory(in: &ctx, cx: 0, eyeY: hy - 5.5 * s, topY: hy - 20.0 * s, scale: s, isSide: false)
     }
 
-    // MARK: 3. Authentic Curled Companion Pose (Sleep / Rest / Curious / Drink / Groom)
+    // MARK: 4. Curled Companion Pose (Sleep / Curled Rest)
 
     private func drawCurledCompanionDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale: CGFloat, flipX: Bool) {
         let s = 44.0 * scale
         let strokeW = max(1.25, s * 0.048)
-        let isSleep = (mode == .sleep || mode == .groom)
+        let isSleep = (mode == .sleep)
         let isCurious = (mode == .curious)
         let isRest = (!isSleep && !isCurious)
 
@@ -1220,13 +3427,11 @@ private struct DabingSpriteCanvas: View {
         ctx.translateBy(x: x, y: y)
         if flipX { ctx.scaleBy(x: -1, y: 1) }
 
-        // Ground shadow
         ctx.fill(
             Path(ellipseIn: CGRect(x: -s * 1.24, y: s * 0.06 - s * 0.28, width: s * 2.48, height: s * 0.56)),
             with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.14))
         )
 
-        // Tail tucked along right hip
         var tailCtx = ctx
         tailCtx.translateBy(x: s * 0.86, y: -s * 0.24 - breathe * 0.4)
         tailCtx.rotate(by: .radians(0.22 + (isCurious ? sin(timeSec * 2.8) * 0.16 : sin(timeSec) * 0.05)))
@@ -1240,15 +3445,11 @@ private struct DabingSpriteCanvas: View {
         }
         tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.90)
 
-        // Curled torso + glacier-blue rump & chest patches
         let bodyY = -s * 0.37 - breathe * 0.5
         let bodyRy = s * 0.45 + breathe * 0.45
         let bodyRect = CGRect(x: s * 0.05 - s * 0.96, y: bodyY - bodyRy, width: s * 1.92, height: bodyRy * 2)
         let bodyPath = Path(ellipseIn: bodyRect)
-        ctx.fill(
-            bodyPath,
-            with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -s * 0.8, y: bodyY - bodyRy), endPoint: CGPoint(x: s * 0.8, y: bodyY + bodyRy))
-        )
+        ctx.fill(bodyPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -s * 0.8, y: bodyY - bodyRy), endPoint: CGPoint(x: s * 0.8, y: bodyY + bodyRy)))
         ctx.drawLayer { layer in
             layer.clip(to: bodyPath)
             layer.fill(Path(ellipseIn: CGRect(x: s * 0.48, y: bodyY - bodyRy * 0.80, width: s * 0.68, height: bodyRy * 1.24)), with: .color(blueSoft))
@@ -1257,7 +3458,6 @@ private struct DabingSpriteCanvas: View {
         }
         ctx.stroke(bodyPath, with: .color(greyStroke), lineWidth: strokeW)
 
-        // Tucked ivory knitted boots
         for (px, py, isBack) in [(s * 0.44, -s * 0.03, true), (-s * 0.82, -s * 0.04, false), (-s * 0.34, -s * 0.01, false)] {
             let pr = CGRect(x: px - s * 0.29, y: py - s * 0.16, width: s * 0.58, height: s * 0.32)
             let pPath = Path(ellipseIn: pr)
@@ -1269,13 +3469,11 @@ private struct DabingSpriteCanvas: View {
             ctx.stroke(pPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
         }
 
-        // Knotted 2-tail scarf with tassels
         var scfCtx = ctx
         scfCtx.translateBy(x: -s * 0.30, y: -s * 0.38 - breathe * 0.45)
         scfCtx.rotate(by: .radians(-0.18))
         drawTwoTailScarf(in: &scfCtx, x: 0, y: 0, s: s * 0.82, sway: sin(timeSec * 1.4) * 0.035, longLen: s * 0.30, shortLen: s * 0.20, strokeW: strokeW, longAngle: -0.35)
 
-        // Curled Head (facing LEFT)
         var headCtx = ctx
         let headX = isCurious ? -s * 0.56 : -s * 0.62
         let headY = isCurious ? (-s * 0.72 - breathe * 0.35) : isRest ? (-s * 0.54 - breathe * 0.45) : (-s * 0.45 - breathe * 0.55)
@@ -1289,32 +3487,24 @@ private struct DabingSpriteCanvas: View {
 
         let headRect = CGRect(x: -s * 0.46, y: -s * 0.46, width: s * 0.92, height: s * 0.88)
         let headPath = Path(ellipseIn: headRect)
-        headCtx.fill(
-            headPath,
-            with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -s * 0.12, y: -s * 0.18), startRadius: s * 0.05, endRadius: s * 0.48)
-        )
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -s * 0.12, y: -s * 0.18), startRadius: s * 0.05, endRadius: s * 0.48))
         headCtx.drawLayer { layer in
             layer.clip(to: headPath)
             drawKnitStitches(in: &layer, rect: headRect, step: max(2.4, s * 0.145), color: knitMark)
         }
         headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
 
-        // Protruding ivory muzzle on left
         let muzzleX = isCurious ? -s * 0.14 : -s * 0.22
         let muzzleY = s * 0.16
         let muzRect = CGRect(x: muzzleX - s * 0.34, y: muzzleY - s * 0.25, width: s * 0.68, height: s * 0.50)
         let muzPath = Path(ellipseIn: muzRect)
-        headCtx.fill(
-            muzPath,
-            with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: muzzleX - s * 0.08, y: muzzleY - s * 0.08), startRadius: s * 0.03, endRadius: s * 0.36)
-        )
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: muzzleX - s * 0.08, y: muzzleY - s * 0.08), startRadius: s * 0.03, endRadius: s * 0.36))
         headCtx.drawLayer { layer in
             layer.clip(to: muzPath)
             drawKnitStitches(in: &layer, rect: muzRect, step: max(2.3, s * 0.135), color: whiteKnit)
         }
         headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
 
-        // Cocoa oval nose + stitched smile
         let noseX = isCurious ? -s * 0.18 : -s * 0.32
         let noseY = s * 0.07
         headCtx.fill(Path(ellipseIn: CGRect(x: noseX - s * 0.09, y: noseY - s * 0.068, width: s * 0.18, height: s * 0.136)), with: .color(brown))
@@ -1325,32 +3515,139 @@ private struct DabingSpriteCanvas: View {
         smile.addQuadCurve(to: CGPoint(x: noseX + s * 0.16, y: noseY + s * 0.14), control: CGPoint(x: noseX + s * 0.02, y: noseY + s * 0.25))
         headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.25, s * 0.038), lineCap: .round))
 
-        // Eyebrow & blush
         var brow = Path()
         brow.addArc(center: CGPoint(x: -s * 0.12, y: -s * 0.20), radius: s * 0.105, startAngle: .radians(-.pi * 0.78), endAngle: .radians(-.pi * 0.22), clockwise: false)
         headCtx.stroke(brow, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, s * 0.034), lineCap: .round))
         headCtx.fill(Path(ellipseIn: CGRect(x: -s * 0.105, y: s * 0.06, width: s * 0.17, height: s * 0.10)), with: .color(blush))
 
-        // Eyes
+        let localGaze = settings.enableEyeTracking ? CGPoint(x: flipX ? -lookOffset.x : lookOffset.x, y: lookOffset.y) : .zero
         if isCurious {
-            drawKnitEye(in: &headCtx, x: -s * 0.25, y: -s * 0.11, r: s * 0.068, style: blink ? .blinking : .open)
-            drawKnitEye(in: &headCtx, x: s * 0.04, y: -s * 0.12, r: s * 0.072, style: blink ? .blinking : .open)
+            drawKnitEye(in: &headCtx, x: -s * 0.25, y: -s * 0.11, r: s * 0.068, style: blink ? .blinking : .open, gaze: localGaze)
+            drawKnitEye(in: &headCtx, x: s * 0.04, y: -s * 0.12, r: s * 0.072, style: blink ? .blinking : .open, gaze: localGaze)
         } else if isRest {
             drawKnitEye(in: &headCtx, x: -s * 0.18, y: -s * 0.09, r: s * 0.074, style: .halfSquint)
         } else {
             drawKnitEye(in: &headCtx, x: -s * 0.18, y: -s * 0.07, r: s * 0.080, style: .sleeping)
         }
 
-        // Front teardrop ear
-        let earRot = isCurious ? -0.18 : isRest ? -0.04 : 0.08
+        let dreamTwitch = isSleep && (timeSec.truncatingRemainder(dividingBy: 7.2) > 6.75) ? sin(timeSec * 30.0) * 0.10 : 0.0
+        let earRot = (isCurious ? -0.18 : isRest ? -0.04 : 0.08) + dreamTwitch
         drawFoldedEar(in: &headCtx, x: s * 0.27, y: -s * 0.14, s: s * 0.86, rot: earRot, dir: 1, strokeW: strokeW)
+        drawHeadAccessory(in: &headCtx, cx: -s * 0.04, eyeY: -s * 0.10, topY: -s * 0.45, scale: s / 44.0, isSide: true)
     }
 
-    // MARK: Shared Authentic Primitives (Flared Bell-Bottom Leg, Folded Ear, Two-Tail Scarf + Tassels, Eyes)
+    // MARK: Head Accessories (Study Glasses / Bow / Sleep Cap / Little Sprout)
+
+    private var activeAccessory: DabingAccessory {
+        if settings.accessory == .none && focusActive && settings.focusBehavior == .sitQuiet {
+            return .glasses
+        }
+        return settings.accessory
+    }
+
+    private func drawHeadAccessory(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        switch activeAccessory {
+        case .none:
+            return
+        case .glasses:
+            let frameColor = Color(red: 0.34, green: 0.24, blue: 0.16)
+            let lensTint = Color.white.opacity(0.24)
+            if isSide {
+                let r = 6.2 * s
+                let lx = cx + 5.5 * s
+                let lens = Path(ellipseIn: CGRect(x: lx - r, y: eyeY - r, width: r * 2, height: r * 2))
+                ctx.fill(lens, with: .color(lensTint))
+                ctx.stroke(lens, with: .color(frameColor), lineWidth: max(1.1, 1.45 * s))
+                var arm = Path()
+                arm.move(to: CGPoint(x: lx - r, y: eyeY))
+                arm.addLine(to: CGPoint(x: lx - r - 11 * s, y: eyeY - 1.5 * s))
+                ctx.stroke(arm, with: .color(frameColor), lineWidth: max(1.0, 1.3 * s))
+            } else {
+                let r = 6.2 * s
+                let sep = 7.6 * s
+                let leftLens = Path(ellipseIn: CGRect(x: cx - sep - r, y: eyeY - r, width: r * 2, height: r * 2))
+                let rightLens = Path(ellipseIn: CGRect(x: cx + sep - r, y: eyeY - r, width: r * 2, height: r * 2))
+                ctx.fill(leftLens, with: .color(lensTint))
+                ctx.fill(rightLens, with: .color(lensTint))
+                ctx.stroke(leftLens, with: .color(frameColor), lineWidth: max(1.1, 1.45 * s))
+                ctx.stroke(rightLens, with: .color(frameColor), lineWidth: max(1.1, 1.45 * s))
+                var bridge = Path()
+                bridge.move(to: CGPoint(x: cx - sep + r, y: eyeY))
+                bridge.addQuadCurve(to: CGPoint(x: cx + sep - r, y: eyeY), control: CGPoint(x: cx, y: eyeY - 2.2 * s))
+                ctx.stroke(bridge, with: .color(frameColor), lineWidth: max(1.0, 1.35 * s))
+            }
+        case .bow:
+            var bCtx = ctx
+            bCtx.translateBy(x: cx + (isSide ? -4 * s : 11 * s), y: topY + 2 * s)
+            bCtx.rotate(by: .radians(isSide ? -0.18 : 0.24))
+            let bowMain = Color(red: 0.91, green: 0.42, blue: 0.56)
+            let bowDark = Color(red: 0.72, green: 0.26, blue: 0.40)
+            var leftWing = Path()
+            leftWing.move(to: .zero)
+            leftWing.addQuadCurve(to: CGPoint(x: -11 * s, y: -5 * s), control: CGPoint(x: -6 * s, y: -8 * s))
+            leftWing.addQuadCurve(to: CGPoint(x: -10 * s, y: 5 * s), control: CGPoint(x: -13 * s, y: 0))
+            leftWing.closeSubpath()
+            var rightWing = Path()
+            rightWing.move(to: .zero)
+            rightWing.addQuadCurve(to: CGPoint(x: 11 * s, y: -5 * s), control: CGPoint(x: 6 * s, y: -8 * s))
+            rightWing.addQuadCurve(to: CGPoint(x: 10 * s, y: 5 * s), control: CGPoint(x: 13 * s, y: 0))
+            rightWing.closeSubpath()
+            bCtx.fill(leftWing, with: .color(bowMain))
+            bCtx.fill(rightWing, with: .color(bowMain))
+            bCtx.stroke(leftWing, with: .color(bowDark), lineWidth: 1.0 * s)
+            bCtx.stroke(rightWing, with: .color(bowDark), lineWidth: 1.0 * s)
+            bCtx.fill(Path(ellipseIn: CGRect(x: -3 * s, y: -3 * s, width: 6 * s, height: 6 * s)), with: .color(bowDark))
+        case .sleepCap:
+            var cCtx = ctx
+            cCtx.translateBy(x: cx, y: topY + 3 * s)
+            var cap = Path()
+            cap.move(to: CGPoint(x: -15 * s, y: 2 * s))
+            cap.addQuadCurve(to: CGPoint(x: 14 * s, y: 2 * s), control: CGPoint(x: 0, y: -18 * s))
+            cap.addQuadCurve(to: CGPoint(x: -15 * s, y: 2 * s), control: CGPoint(x: 0, y: 5 * s))
+            cap.closeSubpath()
+            cCtx.fill(cap, with: .linearGradient(Gradient(colors: [blueSoft, scarf.main]), startPoint: CGPoint(x: -14 * s, y: -12 * s), endPoint: CGPoint(x: 14 * s, y: 4 * s)))
+            cCtx.stroke(cap, with: .color(greyStroke), lineWidth: 1.1 * s)
+            var tail = Path()
+            tail.move(to: CGPoint(x: 2 * s, y: -11 * s))
+            tail.addQuadCurve(to: CGPoint(x: -18 * s, y: -5 * s), control: CGPoint(x: -10 * s, y: -16 * s))
+            cCtx.stroke(tail, with: .color(scarf.main), style: StrokeStyle(lineWidth: 5.5 * s, lineCap: .round))
+            let cuff = Path(roundedRect: CGRect(x: -16 * s, y: -1.5 * s, width: 31 * s, height: 6 * s), cornerRadius: 3 * s)
+            cCtx.fill(cuff, with: .color(whiteMain))
+            cCtx.stroke(cuff, with: .color(greyStroke), lineWidth: 1.0 * s)
+            let pom = Path(ellipseIn: CGRect(x: -23 * s, y: -9 * s, width: 8.5 * s, height: 8.5 * s))
+            cCtx.fill(pom, with: .color(whiteMain))
+            cCtx.stroke(pom, with: .color(greyStroke), lineWidth: 1.0 * s)
+        case .sprout:
+            var sCtx = ctx
+            let sway = sin(timeSec * 3.4) * 0.12
+            sCtx.translateBy(x: cx, y: topY + 1 * s)
+            sCtx.rotate(by: .radians(sway))
+            let stemColor = Color(red: 0.25, green: 0.62, blue: 0.34)
+            let leafLight = Color(red: 0.44, green: 0.80, blue: 0.46)
+            var stem = Path()
+            stem.move(to: .zero)
+            stem.addQuadCurve(to: CGPoint(x: 0, y: -12 * s), control: CGPoint(x: 2.5 * s, y: -6 * s))
+            sCtx.stroke(stem, with: .color(stemColor), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+            var leafL = Path()
+            leafL.move(to: CGPoint(x: 0, y: -10 * s))
+            leafL.addQuadCurve(to: CGPoint(x: -10 * s, y: -16 * s), control: CGPoint(x: -6 * s, y: -18 * s))
+            leafL.addQuadCurve(to: CGPoint(x: 0, y: -10 * s), control: CGPoint(x: -5 * s, y: -8 * s))
+            var leafR = Path()
+            leafR.move(to: CGPoint(x: 0, y: -11 * s))
+            leafR.addQuadCurve(to: CGPoint(x: 10 * s, y: -17 * s), control: CGPoint(x: 6 * s, y: -19 * s))
+            leafR.addQuadCurve(to: CGPoint(x: 0, y: -11 * s), control: CGPoint(x: 5 * s, y: -9 * s))
+            sCtx.fill(leafL, with: .color(leafLight))
+            sCtx.fill(leafR, with: .color(leafLight))
+            sCtx.stroke(leafL, with: .color(stemColor), lineWidth: 1.0 * s)
+            sCtx.stroke(leafR, with: .color(stemColor), lineWidth: 1.0 * s)
+        }
+    }
+
+    // MARK: Shared Authentic Primitives
 
     private enum EyeStyle { case open, happy, sleeping, halfSquint, blinking }
 
-    private func drawKnitEye(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, r: CGFloat, style: EyeStyle) {
+    private func drawKnitEye(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, r: CGFloat, style: EyeStyle, gaze: CGPoint = .zero) {
         switch style {
         case .happy:
             var arc = Path()
@@ -1371,10 +3668,12 @@ private struct DabingSpriteCanvas: View {
             line.addLine(to: CGPoint(x: x + r, y: y))
             ctx.stroke(line, with: .color(eyeDark), style: StrokeStyle(lineWidth: max(1.3, r * 0.42), lineCap: .round))
         case .open:
+            let gx = max(-1, min(1, gaze.x)) * r * 0.28
+            let gy = max(-1, min(1, gaze.y)) * r * 0.26
             ctx.fill(Path(ellipseIn: CGRect(x: x - r * 1.08, y: y - r * 1.08, width: r * 2.16, height: r * 2.16)), with: .color(eyeRim))
-            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.88, y: y - r * 0.88, width: r * 1.76, height: r * 1.76)), with: .color(eyeDark))
-            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.65, y: y - r * 0.67, width: r * 0.70, height: r * 0.70)), with: .color(.white))
-            ctx.fill(Path(ellipseIn: CGRect(x: x + r * 0.14, y: y + r * 0.12, width: r * 0.32, height: r * 0.32)), with: .color(.white.opacity(0.55)))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.88 + gx * 0.5, y: y - r * 0.88 + gy * 0.5, width: r * 1.76, height: r * 1.76)), with: .color(eyeDark))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.65 + gx, y: y - r * 0.67 + gy, width: r * 0.70, height: r * 0.70)), with: .color(.white))
+            ctx.fill(Path(ellipseIn: CGRect(x: x + r * 0.14 + gx * 0.7, y: y + r * 0.12 + gy * 0.7, width: r * 0.32, height: r * 0.32)), with: .color(.white.opacity(0.55)))
         }
     }
 
@@ -1397,14 +3696,7 @@ private struct DabingSpriteCanvas: View {
         legPath.addQuadCurve(to: CGPoint(x: -topW, y: h * 0.02), control: CGPoint(x: -midW * 1.02, y: h * 0.48))
         legPath.closeSubpath()
 
-        ctx.fill(
-            legPath,
-            with: .linearGradient(
-                Gradient(colors: [isBack ? greyDark : greyLight, isBack ? greyDark : greyMain, greyDark]),
-                startPoint: CGPoint(x: -botW, y: 0),
-                endPoint: CGPoint(x: botW, y: h)
-            )
-        )
+        ctx.fill(legPath, with: .linearGradient(Gradient(colors: [isBack ? greyDark : greyLight, isBack ? greyDark : greyMain, greyDark]), startPoint: CGPoint(x: -botW, y: 0), endPoint: CGPoint(x: botW, y: h)))
         ctx.drawLayer { layer in
             layer.clip(to: legPath)
             drawKnitStitches(in: &layer, rect: CGRect(x: -botW, y: 0, width: botW * 2, height: h * 0.65), step: max(2.8, w * 0.24), color: knitMark)
@@ -1415,10 +3707,7 @@ private struct DabingSpriteCanvas: View {
             boot.addLine(to: CGPoint(x: botW * 1.25, y: h * 1.15))
             boot.addLine(to: CGPoint(x: -botW * 1.25, y: h * 1.15))
             boot.closeSubpath()
-            layer.fill(
-                boot,
-                with: .linearGradient(Gradient(colors: [isBack ? whiteShade : whiteMain, whiteShade]), startPoint: CGPoint(x: -botW, y: h * 0.56), endPoint: CGPoint(x: botW, y: h * 1.05))
-            )
+            layer.fill(boot, with: .linearGradient(Gradient(colors: [isBack ? whiteShade : whiteMain, whiteShade]), startPoint: CGPoint(x: -botW, y: h * 0.56), endPoint: CGPoint(x: botW, y: h * 1.05)))
             drawKnitStitches(in: &layer, rect: CGRect(x: -botW, y: h * 0.56, width: botW * 2, height: h * 0.5), step: max(2.8, w * 0.24), color: whiteKnit)
 
             var seam = Path()
@@ -1442,10 +3731,7 @@ private struct DabingSpriteCanvas: View {
         innerPath.addQuadCurve(to: CGPoint(x: -s * 0.02, y: 0), control: CGPoint(x: -s * 0.09, y: s * 0.12))
         innerPath.closeSubpath()
 
-        ctx.fill(
-            innerPath,
-            with: .linearGradient(Gradient(colors: [blueSoft, blueShade]), startPoint: CGPoint(x: -s * 0.12, y: 0), endPoint: CGPoint(x: s * 0.32, y: s * 0.80))
-        )
+        ctx.fill(innerPath, with: .linearGradient(Gradient(colors: [blueSoft, blueShade]), startPoint: CGPoint(x: -s * 0.12, y: 0), endPoint: CGPoint(x: s * 0.32, y: s * 0.80)))
         ctx.drawLayer { layer in
             layer.clip(to: innerPath)
             drawKnitStitches(in: &layer, rect: CGRect(x: -s * 0.20, y: 0, width: s * 0.56, height: s * 0.86), step: max(2.5, s * 0.145), color: blueKnit)
@@ -1465,7 +3751,6 @@ private struct DabingSpriteCanvas: View {
         var ctx = rootCtx
         ctx.translateBy(x: x, y: y)
 
-        // 1. Long draping tail + tassels
         var longCtx = ctx
         longCtx.translateBy(x: s * 0.22, y: s * 0.08)
         longCtx.rotate(by: .radians(longAngle + sway * 0.55))
@@ -1479,7 +3764,6 @@ private struct DabingSpriteCanvas: View {
         longCtx.stroke(longPath, with: .color(greyStroke), lineWidth: strokeW * 0.84)
         drawKnitTassels(in: &longCtx, x: -s * 0.02, y: longLen * 0.99, width: s * 0.28, len: s * 0.26, sway: sway * 0.4)
 
-        // 2. Short fluttering tail + tassels
         var shortCtx = ctx
         shortCtx.translateBy(x: s * 0.28, y: s * 0.04)
         shortCtx.rotate(by: .radians(-0.56 + longAngle * 0.4 + sway * 1.05))
@@ -1493,7 +3777,6 @@ private struct DabingSpriteCanvas: View {
         shortCtx.stroke(shortPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
         drawKnitTassels(in: &shortCtx, x: 0, y: shortLen * 0.98, width: s * 0.24, len: s * 0.22, sway: sway * 0.7)
 
-        // 3. Soft contoured neck wrap collar
         var wrapPath = Path()
         wrapPath.move(to: CGPoint(x: -s * 0.44, y: -s * 0.18))
         wrapPath.addQuadCurve(to: CGPoint(x: s * 0.42, y: -s * 0.14), control: CGPoint(x: 0, y: -s * 0.06))
@@ -1504,7 +3787,6 @@ private struct DabingSpriteCanvas: View {
         ctx.fill(wrapPath, with: .linearGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), startPoint: CGPoint(x: -s * 0.44, y: -s * 0.18), endPoint: CGPoint(x: s * 0.44, y: s * 0.24)))
         ctx.stroke(wrapPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
 
-        // 4. Knotted tie puff
         let knotPath = Path(ellipseIn: CGRect(x: s * 0.11, y: -s * 0.07, width: s * 0.30, height: s * 0.26))
         ctx.fill(knotPath, with: .color(scarf.main))
         ctx.stroke(knotPath, with: .color(greyStroke), lineWidth: strokeW * 0.84)
@@ -1554,20 +3836,30 @@ private struct DabingSpriteCanvas: View {
     }
 
     private func drawWaterBowl(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat) {
-        let bowl = Path(roundedRect: CGRect(x: x - 16, y: y - 12, width: 32, height: 14), cornerRadius: 6)
+        let bowl = Path(roundedRect: CGRect(x: x - 18, y: y - 13, width: 36, height: 15), cornerRadius: 7)
         ctx.fill(bowl, with: .color(.white))
         ctx.stroke(bowl, with: .color(blueShade), lineWidth: 1.5)
-        ctx.fill(Path(ellipseIn: CGRect(x: x - 13, y: y - 14, width: 26, height: 7)), with: .color(Color(red: 0.49, green: 0.83, blue: 0.99)))
+        ctx.fill(Path(ellipseIn: CGRect(x: x - 15, y: y - 15, width: 30, height: 8)), with: .color(Color(red: 0.49, green: 0.83, blue: 0.99)))
+        // Expanding water ripple synced with lapping!
+        let ripple = CGFloat(timeSec.truncatingRemainder(dividingBy: 0.76) / 0.76)
+        let rw = 6 + ripple * 20
+        let rh = 2 + ripple * 4.5
+        ctx.stroke(
+            Path(ellipseIn: CGRect(x: x - rw * 0.5, y: y - 11 - rh * 0.5, width: rw, height: rh)),
+            with: .color(.white.opacity(Double(1.0 - ripple) * 0.75)),
+            lineWidth: 1.1
+        )
     }
 
-    private func drawGroomBrush(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat) {
+    private func drawGroomBrush(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, angle: Double) {
         var bCtx = ctx
         bCtx.translateBy(x: x, y: y)
-        bCtx.rotate(by: .radians(sin(actionElapsed * 7.5) * 0.22 - 0.15))
-        let handle = Path(roundedRect: CGRect(x: -20, y: -6, width: 36, height: 11), cornerRadius: 5)
+        bCtx.rotate(by: .radians(angle))
+        let handle = Path(roundedRect: CGRect(x: -20, y: -6, width: 38, height: 11), cornerRadius: 5.5)
         bCtx.fill(handle, with: .color(Color(red: 0.83, green: 0.64, blue: 0.45)))
         bCtx.stroke(handle, with: .color(brown), lineWidth: 1.4)
-        let bristles = Path(roundedRect: CGRect(x: -16, y: 4, width: 24, height: 6), cornerRadius: 2)
+        let bristles = Path(roundedRect: CGRect(x: -16, y: 4, width: 24, height: 6.5), cornerRadius: 2.5)
         bCtx.fill(bristles, with: .color(whiteMain))
+        bCtx.stroke(bristles, with: .color(greyStroke.opacity(0.6)), lineWidth: 0.9)
     }
 }

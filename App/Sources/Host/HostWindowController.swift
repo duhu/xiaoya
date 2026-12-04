@@ -525,6 +525,11 @@ final class HostWindowController: NSWindowController {
             wallpaperPicker: { [weak self] in
                 guard let self else { return nil }
                 return try await self.presentWallpaperPicker()
+            },
+            petStateProvider: {
+                await MainActor.run {
+                    DabingPetEventBus.shared.currentStateSnapshot()
+                }
             }
         )
         self.bridgeService = service
@@ -1900,6 +1905,9 @@ final class HostWindowController: NSWindowController {
                         }
                     }
                 }
+
+            case let .petEvent(petEvent):
+                DabingPetEventBus.shared.emit(petEvent)
             }
         }
     }

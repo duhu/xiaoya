@@ -289,23 +289,19 @@ public enum XiaoyaAgentPromptBuilder {
             - **基础持久化**：宿主为每个 `appId` 分配独立持久化存储（`WKWebsiteDataStore`），`localStorage` / `IndexedDB` 重启不丢失且跨应用隔离。
             - **同步到宿主 SQLite 与桌面摘要卡**：请将以下零依赖 Bridge v2 封装放入应用，并在**普通浏览器独立预览时自动无报错降级**：
             ```js
-            const pendingBridge = new Map();
             export function isInXiaoyaHost() {
               return Boolean(window.webkit?.messageHandlers?.xiaoyaBridge);
             }
-            window.__xiaoyaHostReceive = (msg) => {
-              if (!msg || msg.kind !== "response" || !pendingBridge.has(msg.requestId)) return;
-              const { resolve, reject } = pendingBridge.get(msg.requestId);
-              pendingBridge.delete(msg.requestId);
-              msg.ok ? resolve(msg.result) : reject(Object.assign(new Error(msg.error?.message || "Bridge error"), { code: msg.error?.code }));
-            };
-            export function callBridge(method, params = {}) {
-              if (!isInXiaoyaHost()) return Promise.resolve(null);
-              return new Promise((resolve, reject) => {
-                const requestId = (crypto?.randomUUID?.()) || `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-                pendingBridge.set(requestId, { resolve, reject });
-                window.webkit.messageHandlers.xiaoyaBridge.postMessage({ protocolVersion: 2, requestId, method, params });
-              });
+            export async function callBridge(method, params = {}) {
+              const handler = window.webkit?.messageHandlers?.xiaoyaBridge;
+              if (!handler) return null;
+              const requestId = (crypto?.randomUUID?.()) || `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+              const reply = await handler.postMessage({ v: 2, requestId, method, params });
+              if (!reply || !reply.ok) {
+                const err = reply?.error ?? { code: "INTERNAL_ERROR" };
+                throw Object.assign(new Error(err.message || err.code), { code: err.code });
+              }
+              return reply.result;
             }
             ```
 
@@ -327,6 +323,11 @@ public enum XiaoyaAgentPromptBuilder {
                });
                ```
             4. 单独更新桌面摘要：`await callBridge("app.publishSummary", { summary: { ... } })`
+            5. **触发桌面陪伴宠物「大饼」联动（Dabing Companion Protocol v1，无需额外权限）**：
+               - 发送事件：`await callBridge("pet.emitEvent", { event: "focus.completed", message: "完成一轮单词背诵！", rewardXp: 5, priority: "high" })`
+               - 支持的标准事件枚举：`focus.started`、`focus.completed`、`focus.interrupted`、`task.completed`、`milestone.achieved`、`break.suggested`、`encourage`、`snack.reward`、`play.invite`
+               - 读取大饼状态：`const pet = await callBridge("pet.getState", {})`（返回 `{ visible, mode, bondLevel, bondTitle, scarfId, accessory }`）
+               - 宿主防刷与专注保护：单应用非专注切换事件每 3 秒限流 1 次（超频返回 `{ accepted: false, throttled: true }`）；外部 `rewardXp` 单次上限 `5`、每分钟上限 `15`；专注期间自动屏蔽娱乐打扰。
             """)
             nextSection += 1
         } else {
