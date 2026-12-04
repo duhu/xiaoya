@@ -569,6 +569,7 @@ private func capabilityDisplayName(_ cap: Capability) -> (title: String, symbol:
     case .learningTaskComplete: return ("标记任务完成", "checkmark.circle")
     case .appStorageRW: return ("私有数据存储", "internaldrive")
     case .appSummaryPublish: return ("桌面摘要卡片", "rectangle.text.below.rectangle")
+    case .growthEmit: return ("上报成长记录", "sparkles")
     case .mediaAudioOutput: return ("音频与语音播放", "speaker.wave.2")
     case .mediaMicCapture: return ("麦克风采集", "mic")
     case .mediaCameraCapture: return ("摄像头采集", "camera")
