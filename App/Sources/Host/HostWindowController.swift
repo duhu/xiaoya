@@ -203,8 +203,10 @@ final class HostWindowController: NSWindowController {
     private var syncLoopTask: Task<Void, Never>?
     private var platformDesktopSync: PlatformDesktopSync?
     private var platformSyncTask: Task<Void, Never>?
+    private var platformAppSyncTask: Task<Void, Never>?
     private var platformWakeTask: Task<Void, Never>?
     private var parentGrantExpiryTask: Task<Void, Never>?
+    private var appInstallInProgress = false
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
         let adminStore = resolveAdminPolicyStore(arguments: arguments)
@@ -318,6 +320,7 @@ final class HostWindowController: NSWindowController {
         kioskController.activate()
         startBackgroundSyncLoop()
         startPlatformDesktopSync()
+        startPlatformAppSync()
 
         Task { @MainActor in
             if let dbErr = persistentDatabaseError {
@@ -588,10 +591,11 @@ final class HostWindowController: NSWindowController {
         }
     }
 
+    @discardableResult
     private func reloadInstalledAppsRuntime(
         reopenParentConsole grant: ParentAuthGrant? = nil,
         notice: String? = nil
-    ) async {
+    ) async -> Bool {
         do {
             let loaded = try BundledRegistryLoader.load(
                 layout: assetsLayout,
@@ -614,7 +618,7 @@ final class HostWindowController: NSWindowController {
 
             dispatchStatusChangedToHome()
             if let grant {
-                guard await coordinator.validateParentGrant(grantId: grant.grantId) else { return }
+                guard await coordinator.validateParentGrant(grantId: grant.grantId) else { return true }
                 if let vm = activeParentCenterVM, vm.grant.grantId == grant.grantId {
                     vm.update(
                         managedApps: buildManagedAppRows(),
@@ -632,9 +636,10 @@ final class HostWindowController: NSWindowController {
                     isError: false
                 )
             }
+            return true
         } catch {
             if let grant, !(await coordinator.validateParentGrant(grantId: grant.grantId)) {
-                return
+                return false
             }
             if let vm = activeParentCenterVM,
                grant == nil || vm.grant.grantId == grant?.grantId {
@@ -645,6 +650,7 @@ final class HostWindowController: NSWindowController {
                     isError: true
                 )
             }
+            return false
         }
     }
 
@@ -753,6 +759,12 @@ final class HostWindowController: NSWindowController {
             }
             guard let self else { return }
             guard await self.verifyParentGrantOrDismiss(grant) else { return }
+            guard !self.appInstallInProgress else {
+                _ = self.presentAlert(title: "正在安装应用，请稍后再试", message: "")
+                return
+            }
+            self.appInstallInProgress = true
+            defer { self.appInstallInProgress = false }
 
             let inspection: StagedAppInspection
             do {
@@ -983,6 +995,59 @@ final class HostWindowController: NSWindowController {
                 await sync.refreshConnection()
             }
         }
+    }
+
+    private func startPlatformAppSync() {
+        guard persistentDatabaseError == nil, !startInRecoveryMode else { return }
+        let sync = PlatformAppSync(pairing: platformPairingClient, hostVersion: installedAppManager.hostVersion) { [weak self] deployment, package in
+            await self?.applyManagedApp(deployment, package: package)
+        }
+        platformAppSyncTask?.cancel()
+        platformAppSyncTask = Task { await sync.run() }
+    }
+
+    private func applyManagedApp(
+        _ deployment: PlatformAppDeployment, package: URL
+    ) async -> Result<Void, PlatformAppInstallFailure>? {
+        guard !Task.isCancelled, !appInstallInProgress else { return nil }
+        appInstallInProgress = true
+        defer { appInstallInProgress = false }
+
+        if !installedAppManager.hasCommittedManagedInstallation(
+            appId: deployment.appId, version: deployment.version, deploymentId: deployment.deploymentId
+        ) {
+            let inspection: StagedAppInspection
+            do {
+                inspection = try installedAppManager.inspectPackage(at: package, existingAppLookup: { id in
+                    self.registry.app(id: id)
+                })
+            } catch {
+                return .failure(.invalidPackage)
+            }
+            defer { installedAppManager.discardStaged(inspection) }
+            guard inspection.manifest.id == deployment.appId,
+                  inspection.manifest.version == deployment.version else { return .failure(.packageMismatch) }
+            if case .downgrade = inspection.changeKind { return .failure(.downgradeDenied) }
+            if let installed = installedAppManager.installedVersion(appId: deployment.appId).flatMap(SemVer.init(parsing:)),
+               let requested = SemVer(parsing: deployment.version), installed > requested {
+                return .failure(.downgradeDenied)
+            }
+            guard !Task.isCancelled else { return nil }
+            do {
+                stopRunningInstances(forAppId: deployment.appId)
+                try installedAppManager.commitInstall(inspection, managedInstallId: deployment.deploymentId)
+            } catch {
+                return .failure(.installFailed)
+            }
+        }
+
+        let reloaded = await reloadInstalledAppsRuntime(
+            notice: "后台已安装 \(deployment.appId) v\(deployment.version)。"
+        )
+        guard reloaded, registry.app(id: deployment.appId)?.manifest.version == deployment.version else {
+            return .failure(.runtimeReloadFailed)
+        }
+        return .success(())
     }
 
     private func dispatchPlatformDesktopChanged() {
@@ -1722,6 +1787,7 @@ final class HostWindowController: NSWindowController {
             case .restoreSystemUIAndTerminate:
                 syncLoopTask?.cancel()
                 platformSyncTask?.cancel()
+                platformAppSyncTask?.cancel()
                 platformWakeTask?.cancel()
                 teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()

@@ -75,6 +75,7 @@ public struct RollbackAuthSnapshot: Sendable, Codable, Equatable {
 public struct InstalledAppPolicyFile: Sendable, Codable, Equatable {
     public let schemaVersion: Int
     public var apps: [String: AppPolicyRule]
+    var managedInstallIds: [String: String]?
 
     public init(schemaVersion: Int = XiaoyaCoreInfo.policySchemaVersion, apps: [String: AppPolicyRule] = [:]) {
         self.schemaVersion = schemaVersion
@@ -181,22 +182,42 @@ public struct InstalledAppManager: Sendable {
     }
 
     public func loadInstalledPolicyRules() -> [String: AppPolicyRule] {
+        loadInstalledPolicyFile().apps
+    }
+
+    private func loadInstalledPolicyFile() -> InstalledAppPolicyFile {
         guard FileManager.default.fileExists(atPath: installedPolicyURL.path),
               let data = try? Data(contentsOf: installedPolicyURL),
               let decoded = try? JSONDecoder().decode(InstalledAppPolicyFile.self, from: data),
               decoded.schemaVersion == XiaoyaCoreInfo.policySchemaVersion else {
-            return [:]
+            return InstalledAppPolicyFile()
         }
-        return decoded.apps
+        return decoded
     }
 
     public func saveInstalledPolicyRules(_ rules: [String: AppPolicyRule]) throws {
+        var policy = loadInstalledPolicyFile()
+        policy.apps = rules
+        policy.managedInstallIds = policy.managedInstallIds?.filter { rules[$0.key] != nil }
+        try saveInstalledPolicyFile(policy)
+    }
+
+    private func saveInstalledPolicyFile(_ policy: InstalledAppPolicyFile) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: storageRoot, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let payload = try encoder.encode(InstalledAppPolicyFile(apps: rules))
+        let payload = try encoder.encode(policy)
         try payload.write(to: installedPolicyURL, options: .atomic)
+    }
+
+    public func hasCommittedManagedInstallation(appId: String, version: String, deploymentId: String) -> Bool {
+        loadInstalledPolicyFile().managedInstallIds?[appId] == deploymentId && installedVersion(appId: appId) == version
+    }
+
+    public func installedVersion(appId: String) -> String? {
+        guard let target = try? validatedDirectChild(appId: appId, under: installedAppsRoot) else { return nil }
+        return decodeManifestVersion(in: target)?.version
     }
 
     public func setPolicyOverride(appId: String, rule: AppPolicyRule) throws {
@@ -387,7 +408,8 @@ public struct InstalledAppManager: Sendable {
         _ inspection: StagedAppInspection,
         allowDesktopWidget: Bool? = nil,
         approvedCapabilities: Set<Capability>? = nil,
-        approvedConnectOrigins: [String]? = nil
+        approvedConnectOrigins: [String]? = nil,
+        managedInstallId: String? = nil
     ) throws {
         let fm = FileManager.default
         let appId = inspection.manifest.id
@@ -398,8 +420,8 @@ public struct InstalledAppManager: Sendable {
         try fm.createDirectory(at: installedAppsRoot, withIntermediateDirectories: true)
         try fm.createDirectory(at: rollbackRoot, withIntermediateDirectories: true)
 
-        var rules = loadInstalledPolicyRules()
-        let previousRule = rules[appId]
+        var policy = loadInstalledPolicyFile()
+        let previousRule = policy.apps[appId]
         let previousManifest = fm.fileExists(atPath: targetDir.path) ? decodeManifestVersion(in: targetDir) : nil
         let priorRollbackAuthData = try? Data(contentsOf: rollbackAuthURL)
         var priorRollbackBackupDir: URL?
@@ -457,14 +479,17 @@ public struct InstalledAppManager: Sendable {
             let finalWidget = allowDesktopWidget ?? (inspection.manifest.desktopWidget?.enabled == true)
             let finalCaps = approvedCapabilities ?? Set(inspection.manifest.capabilities)
             let finalOrigins = approvedConnectOrigins ?? inspection.manifest.connectOrigins
-            rules[appId] = AppPolicyRule(
+            policy.apps[appId] = AppPolicyRule(
                 enabled: true,
                 minVersion: nil,
                 allowedCapabilities: finalCaps,
                 allowDesktopWidget: finalWidget,
                 allowedConnectOrigins: finalOrigins
             )
-            try saveInstalledPolicyRules(rules)
+            var managedInstallIds = policy.managedInstallIds ?? [:]
+            managedInstallIds[appId] = managedInstallId
+            policy.managedInstallIds = managedInstallIds.isEmpty ? nil : managedInstallIds
+            try saveInstalledPolicyFile(policy)
 
             if let backup = priorRollbackBackupDir {
                 try? fm.removeItem(at: backup)
@@ -495,8 +520,8 @@ public struct InstalledAppManager: Sendable {
             throw AppInstallError.invalidManifest(issue.message)
         }
         let currentManifest = fm.fileExists(atPath: targetDir.path) ? decodeManifestVersion(in: targetDir) : nil
-        var rules = loadInstalledPolicyRules()
-        let currentRule = rules[appId]
+        var policy = loadInstalledPolicyFile()
+        let currentRule = policy.apps[appId]
         let savedSnapshot = loadRollbackAuthSnapshot(appId: appId)
 
         let restoredRule: AppPolicyRule
@@ -595,8 +620,9 @@ public struct InstalledAppManager: Sendable {
                 try? fm.removeItem(at: rollbackAuthURL)
             }
 
-            rules[appId] = restoredRule
-            try saveInstalledPolicyRules(rules)
+            policy.apps[appId] = restoredRule
+            policy.managedInstallIds?[appId] = nil
+            try saveInstalledPolicyFile(policy)
         } catch {
             revertSwap()
             throw AppInstallError.fileOperationFailed(error.localizedDescription)

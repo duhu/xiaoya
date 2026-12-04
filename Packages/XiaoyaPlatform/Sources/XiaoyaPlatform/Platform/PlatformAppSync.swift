@@ -1,0 +1,180 @@
+import CryptoKit
+import Foundation
+import OSLog
+import XiaoyaCore
+
+public struct PlatformAppDeployment: Decodable, Sendable {
+    public let deploymentId: String
+    public let deviceId: String
+    public let appId: String
+    public let version: String
+    public let sha256: String
+    let sizeBytes: Int
+    let minimumHostVersion: String?
+}
+
+public enum PlatformAppInstallFailure: String, Error, Encodable, Sendable {
+    case packageMismatch = "PACKAGE_MISMATCH"
+    case invalidPackage = "PACKAGE_INVALID"
+    case incompatibleHost = "HOST_INCOMPATIBLE"
+    case downgradeDenied = "DOWNGRADE_DENIED"
+    case installFailed = "INSTALL_FAILED"
+    case runtimeReloadFailed = "RUNTIME_RELOAD_FAILED"
+}
+
+public struct PlatformAppSync: Sendable {
+    public typealias Installer = @MainActor @Sendable (PlatformAppDeployment, URL) async -> Result<Void, PlatformAppInstallFailure>?
+
+    private struct Assignment: Decodable {
+        let deployment: PlatformAppDeployment?
+    }
+
+    private struct Receipt: Encodable {
+        let sha256: String
+        let status: String
+        let reasonCode: PlatformAppInstallFailure?
+
+        init(_ deployment: PlatformAppDeployment, result: Result<Void, PlatformAppInstallFailure>) {
+            sha256 = deployment.sha256
+            switch result {
+            case .success: (status, reasonCode) = ("installed", nil)
+            case let .failure(failure): (status, reasonCode) = ("failed", failure)
+            }
+        }
+    }
+
+    private let pairing: PlatformPairingClient
+    private let hostVersion: String
+    private let install: Installer
+    private let session: URLSession
+    private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "AppSync")
+    private let maxPackageSize = 32 * 1024 * 1024
+
+    public init(pairing: PlatformPairingClient, hostVersion: String, install: @escaping Installer) {
+        self.pairing = pairing
+        self.hostVersion = hostVersion
+        self.install = install
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 60
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        session = URLSession(configuration: configuration, delegate: NoPlatformRedirects(), delegateQueue: nil)
+    }
+
+    public func run() async {
+        while !Task.isCancelled {
+            do {
+                var connection: Task<Void, Never>?
+                for await binding in try await pairing.bindingUpdates() {
+                    connection?.cancel()
+                    await connection?.value
+                    guard !Task.isCancelled else { break }
+                    connection = binding.map { binding in Task { await poll(binding) } }
+                }
+                connection?.cancel()
+                await connection?.value
+                return
+            } catch {
+                logger.debug("Cannot read app delivery pairing: \(error.localizedDescription, privacy: .private)")
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    private func poll(_ binding: PlatformDeviceBinding) async {
+        var pendingReceipt: (id: String, receipt: Receipt)?
+        while !Task.isCancelled {
+            do {
+                if let pendingReceipt {
+                    do {
+                        try await submit(pendingReceipt.receipt, id: pendingReceipt.id, binding: binding)
+                    } catch let PlatformPairingError.rejected(code, _) where
+                        code == "APP_DEPLOYMENT_NOT_FOUND" || code == "APP_RECEIPT_CONFLICT" {
+                        logger.debug("The app deployment no longer accepts this receipt.")
+                    }
+                }
+                pendingReceipt = nil
+                let request = binding.request(path: "app-deployments")
+                let data = try await send(request)
+                if let deployment = try JSONDecoder().decode(Assignment.self, from: data).deployment {
+                    try validate(deployment, binding: binding)
+                    if let result = try await apply(deployment, binding: binding) {
+                        pendingReceipt = (deployment.deploymentId, Receipt(deployment, result: result))
+                        continue
+                    }
+                }
+            } catch let error as PlatformPairingError where error.needsNewPairing {
+                try? await pairing.invalidateBinding(binding)
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                logger.debug("App delivery interrupted: \(error.localizedDescription, privacy: .private)")
+            }
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
+
+    private func validate(_ deployment: PlatformAppDeployment, binding: PlatformDeviceBinding) throws {
+        guard deployment.deviceId == binding.identity.deviceId,
+              deployment.deploymentId.wholeMatch(of: /appdep_[a-f0-9]{32}/) != nil,
+              deployment.sha256.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+              SemVer(parsing: deployment.version) != nil,
+              (1...maxPackageSize).contains(deployment.sizeBytes) else {
+            throw PlatformPairingError.invalidResponse
+        }
+    }
+
+    private func apply(
+        _ deployment: PlatformAppDeployment, binding: PlatformDeviceBinding
+    ) async throws -> Result<Void, PlatformAppInstallFailure>? {
+        if let minimum = deployment.minimumHostVersion {
+            let installed = hostVersion.split(separator: ".").count == 2 ? hostVersion + ".0" : hostVersion
+            guard let required = SemVer(parsing: minimum), let current = SemVer(parsing: installed),
+                  current >= required else { return .failure(.incompatibleHost) }
+        }
+
+        var request = binding.request(path: "app-deployments/\(deployment.deploymentId)/package")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        let (bytes, rawResponse) = try await session.bytes(for: request)
+        guard let response = rawResponse as? HTTPURLResponse, response.statusCode == 200 else {
+            throw PlatformPairingError.invalidResponse
+        }
+        guard response.mimeType == "application/octet-stream",
+              response.expectedContentLength == Int64(deployment.sizeBytes) else {
+            return .failure(.packageMismatch)
+        }
+        var package = Data(capacity: deployment.sizeBytes)
+        for try await byte in bytes {
+            guard package.count < deployment.sizeBytes else { return .failure(.packageMismatch) }
+            package.append(byte)
+        }
+        let digest = SHA256.hash(data: package).map { String(format: "%02x", $0) }.joined()
+        guard package.count == deployment.sizeBytes, digest == deployment.sha256 else {
+            return .failure(.packageMismatch)
+        }
+        try Task.checkCancellation()
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".xiaoyaapp")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try package.write(to: temp, options: .atomic)
+        return await install(deployment, temp)
+    }
+
+    private func submit(_ receipt: Receipt, id: String, binding: PlatformDeviceBinding) async throws {
+        var request = binding.request(path: "app-deployments/\(id)/receipt")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(receipt)
+        _ = try await send(request)
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw PlatformPairingError.invalidResponse }
+        if response.statusCode == 200 { return data }
+        if let envelope = try? JSONDecoder().decode(PlatformPairingClient.ErrorEnvelope.self, from: data) {
+            throw PlatformPairingError.rejected(code: envelope.error.code, message: envelope.error.message)
+        }
+        throw PlatformPairingError.invalidResponse
+    }
+}

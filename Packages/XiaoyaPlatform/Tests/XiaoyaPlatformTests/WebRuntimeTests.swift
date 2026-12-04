@@ -572,7 +572,11 @@ struct WebRuntimeTests {
         let stagedV2 = try manager.inspectPackage(at: pkgURL, existingApp: loaded.registry.app(id: "math-lab"))
         #expect(stagedV2.changeKind == .upgrade(from: "1.0.0"))
         #expect(stagedV2.addedCapabilities == [.appSummaryPublish])
-        try manager.commitInstall(stagedV2)
+        let managedId = "appdep_b685c56112c34e94b4203660dc355af1"
+        try manager.commitInstall(stagedV2, managedInstallId: managedId)
+        let reopenedManager = InstalledAppManager(storageRoot: storageRoot)
+        #expect(reopenedManager.hasCommittedManagedInstallation(appId: "math-lab", version: "1.1.0", deploymentId: managedId))
+        #expect(!reopenedManager.hasCommittedManagedInstallation(appId: "math-lab", version: "1.0.0", deploymentId: managedId))
         #expect(manager.hasRollback(appId: "math-lab") == true)
 
         loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
@@ -581,6 +585,7 @@ struct WebRuntimeTests {
 
         // 4. Rollback restores v1.0.0 cleanly
         try manager.rollback(appId: "math-lab")
+        #expect(!manager.hasCommittedManagedInstallation(appId: "math-lab", version: "1.1.0", deploymentId: managedId))
         loaded = try BundledRegistryLoader.load(layout: layout, adminStore: admin, installedAppManager: manager)
         #expect(loaded.registry.app(id: "math-lab")?.manifest.version == "1.0.0")
         let olderManager = InstalledAppManager(storageRoot: storageRoot, hostVersion: "0.9")
