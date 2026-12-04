@@ -1970,6 +1970,8 @@ final class HostWindowController: NSWindowController {
         guard let hostWindow = window else { return }
         let sheetWindow = NSWindow(contentViewController: viewController)
         sheetWindow.styleMask = [.titled]
+        sheetWindow.isOpaque = false
+        sheetWindow.backgroundColor = .clear
         activeSheetWindow = sheetWindow
         hostWindow.beginSheet(sheetWindow, completionHandler: nil)
     }

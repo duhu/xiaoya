@@ -636,9 +636,15 @@ struct WebRuntimeTests {
     @Test("XiaoyaAgentPromptBuilder generates self-contained external Agent prompt respecting all spec tiers and options")
     func agentPromptBuilderGeneratesCompliantPrompt() {
         let fullPrompt = XiaoyaAgentPromptBuilder.build()
+        #expect(fullPrompt.contains("规范 v1.2"))
         #expect(fullPrompt.contains("\"schemaVersion\": 1"))
         #expect(fullPrompt.contains("additionalProperties: false"))
-        #expect(fullPrompt.contains("html[data-xiaoya-mode=\"widget\"]"))
+        #expect(fullPrompt.contains("16pt 自适应网格"))
+        #expect(fullPrompt.contains("html[data-xiaoya-mode=\"widget\"][data-xiaoya-glass=\"1\"]"))
+        #expect(fullPrompt.contains("native-card.json"))
+        #expect(fullPrompt.contains("\"root\": {"))
+        #expect(fullPrompt.contains("\"points\": ["))
+        #expect(fullPrompt.contains("\"actionId\": \"open-app\""))
         #expect(fullPrompt.contains("app.saveDocument"))
         #expect(fullPrompt.contains("app.publishSummary"))
         #expect(fullPrompt.contains(".xiaoyaapp"))
@@ -650,6 +656,7 @@ struct WebRuntimeTests {
                 appIdea: "小学古诗词背诵闯关助手",
                 tier: .full,
                 includeDesktopWidget: true,
+                includeNativeCard: true,
                 includeAudioOutput: true,
                 includeBridgeStorageAndSummary: true,
                 includeMediaCapture: true
@@ -664,6 +671,7 @@ struct WebRuntimeTests {
             options: XiaoyaAgentPromptOptions(
                 tier: .staticWeb,
                 includeDesktopWidget: false,
+                includeNativeCard: false,
                 includeAudioOutput: false,
                 includeBridgeStorageAndSummary: false,
                 includeMediaCapture: false
@@ -671,6 +679,7 @@ struct WebRuntimeTests {
         )
         #expect(staticPrompt.contains("Tier 1"))
         #expect(!staticPrompt.contains("app.saveDocument"))
+        #expect(!staticPrompt.contains("native-card.json"))
         #expect(staticPrompt.contains("零内联脚本"))
     }
 

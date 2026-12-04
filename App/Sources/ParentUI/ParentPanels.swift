@@ -4,9 +4,180 @@ import UniformTypeIdentifiers
 import XiaoyaCore
 import XiaoyaPlatform
 
-// MARK: - Parent PIN Sheet (Native AppKit)
+// MARK: - Parent PIN Sheet (Native SwiftUI + Liquid Glass)
 
-/// Native AppKit modal sheet for parent PIN authentication backed by `ParentPinVerifier` (PBKDF2 + SQLite lockout).
+@MainActor
+private struct ParentPinSheetView: View {
+    let verifier: ParentPinVerifier
+    let authRecord: ParentAuthRecord?
+    let allowDevFallback: Bool
+    let onAuthenticated: () -> Void
+    let onCancel: () -> Void
+
+    @State private var pinText = ""
+    @State private var errorMessage = ""
+    @State private var isVerifying = false
+    @FocusState private var isPinFocused: Bool
+
+    private var canSubmit: Bool {
+        ((authRecord != nil) || allowDevFallback) && !isVerifying && !pinText.isEmpty
+    }
+
+    private var hintText: String {
+        if authRecord != nil {
+            return "请输入管理员配置的家长 PIN（PBKDF2 离线校验 + 防爆破）"
+        } else if allowDevFallback {
+            return "未检测到管理员 parent-auth.json，当前 --dev 模式允许临时调试 PIN：2468"
+        } else {
+            return "尚未配置管理员家长 PIN，请先在管理员账户运行 Ops/set-parent-pin.sh"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(ParentTheme.accent.opacity(0.04))
+                .ignoresSafeArea()
+
+            VStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .fill(ParentTheme.accent.opacity(0.14))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(ParentTheme.accent)
+                }
+                .xiaoyaLiquidGlass(in: Circle())
+
+                VStack(spacing: 5) {
+                    Text("家长验证 · 小芽控制中心")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(ParentTheme.ink)
+                    Text(hintText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(ParentTheme.muted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ParentTheme.muted)
+                    SecureField("输入家长 PIN", text: $pinText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .focused($isPinFocused)
+                        .onSubmit { submitUnlock() }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.76), in: Capsule())
+                .overlay(Capsule().stroke(isPinFocused ? ParentTheme.accent.opacity(0.65) : ParentTheme.border, lineWidth: 1.2))
+
+                if !errorMessage.isEmpty {
+                    Text(errorMessage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isVerifying ? ParentTheme.muted : .red)
+                        .multilineTextAlignment(.center)
+                        .transition(.opacity)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        pinText = ""
+                        onCancel()
+                    } label: {
+                        Text("取消")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ParentTheme.ink)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
+
+                    Button {
+                        submitUnlock()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isVerifying {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(isVerifying ? "正在校验…" : "解锁")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(canSubmit ? ParentTheme.accent : ParentTheme.accent.opacity(0.45), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSubmit)
+                }
+            }
+            .padding(24)
+        }
+        .frame(width: 420, height: 276)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                isPinFocused = true
+            }
+        }
+    }
+
+    private func submitUnlock() {
+        let entered = pinText
+        pinText = ""
+        guard !entered.isEmpty else { return }
+
+        if authRecord == nil && allowDevFallback {
+            if entered == "2468" {
+                errorMessage = ""
+                onAuthenticated()
+            } else {
+                errorMessage = "调试 PIN 不正确（默认 2468）。"
+            }
+            return
+        }
+
+        isVerifying = true
+        errorMessage = "正在校验…"
+        let record = authRecord
+        let verifier = self.verifier
+
+        Task { @MainActor in
+            do {
+                let outcome = try await verifier.verify(pin: entered, against: record)
+                isVerifying = false
+                switch outcome {
+                case .authenticated:
+                    errorMessage = ""
+                    onAuthenticated()
+                case let .invalidPin(failedCount, lockoutSeconds):
+                    if let lockoutSeconds {
+                        errorMessage = "PIN 不正确（累计 \(failedCount) 次），请等待 \(lockoutSeconds) 秒后重试。"
+                    } else {
+                        errorMessage = "PIN 不正确（已失败 \(failedCount) 次）。"
+                    }
+                case let .lockedOut(remainingSeconds):
+                    errorMessage = "尝试过于频繁，请 \(remainingSeconds) 秒后再试。"
+                case .notConfigured:
+                    errorMessage = "未配置有效家长凭证，请在管理员账户初始化。"
+                }
+            } catch {
+                isVerifying = false
+                errorMessage = "校验过程异常，请重试。"
+            }
+        }
+    }
+}
+
+/// Native modal sheet for parent PIN authentication backed by `ParentPinVerifier` (PBKDF2 + SQLite lockout).
 @MainActor
 final class ParentPinSheetController: NSViewController {
     private let verifier: ParentPinVerifier
@@ -14,10 +185,6 @@ final class ParentPinSheetController: NSViewController {
     private let allowDevFallback: Bool
     private let onAuthenticated: () -> Void
     private let onCancel: () -> Void
-
-    private let pinField = NSSecureTextField()
-    private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let unlockButton = NSButton(title: "解锁", target: nil, action: nil)
 
     init(
         verifier: ParentPinVerifier,
@@ -40,124 +207,22 @@ final class ParentPinSheetController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 220))
-
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        let title = NSTextField(labelWithString: "家长验证 · 小芽控制中心")
-        title.font = .systemFont(ofSize: 17, weight: .bold)
-
-        let hintText: String
-        if authRecord != nil {
-            hintText = "请输入管理员配置的家长 PIN（PBKDF2 离线校验 + 递增防爆破）"
-        } else if allowDevFallback {
-            hintText = "未检测到管理员 parent-auth.json，当前 --dev 模式允许临时调试 PIN：2468"
-        } else {
-            hintText = "尚未配置管理员家长 PIN，请先在管理员账户运行 Ops/set-parent-pin.sh"
-        }
-        let hint = NSTextField(wrappingLabelWithString: hintText)
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
-
-        pinField.placeholderString = "输入家长 PIN"
-        pinField.translatesAutoresizingMaskIntoConstraints = false
-        pinField.widthAnchor.constraint(equalToConstant: 368).isActive = true
-
-        errorLabel.font = .systemFont(ofSize: 12)
-        errorLabel.textColor = .systemRed
-
-        let buttons = NSStackView()
-        buttons.orientation = .horizontal
-        buttons.spacing = 10
-
-        let cancelBtn = NSButton(title: "取消", target: self, action: #selector(handleCancel))
-        cancelBtn.keyEquivalent = "\u{1b}"
-
-        unlockButton.target = self
-        unlockButton.action = #selector(handleUnlock)
-        unlockButton.keyEquivalent = "\r"
-        unlockButton.bezelStyle = .rounded
-        unlockButton.isEnabled = (authRecord != nil) || allowDevFallback
-
-        buttons.addArrangedSubview(cancelBtn)
-        buttons.addArrangedSubview(unlockButton)
-
-        stack.addArrangedSubview(title)
-        stack.addArrangedSubview(hint)
-        stack.addArrangedSubview(pinField)
-        stack.addArrangedSubview(errorLabel)
-        stack.addArrangedSubview(buttons)
-
-        root.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 22)
-        ])
-        self.view = root
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        view.window?.makeFirstResponder(pinField)
-    }
-
-    @objc private func handleUnlock() {
-        let entered = pinField.stringValue
-        pinField.stringValue = ""
-
-        if authRecord == nil && allowDevFallback {
-            if entered == "2468" {
-                onAuthenticated()
-            } else {
-                errorLabel.stringValue = "调试 PIN 不正确（默认 2468）。"
-            }
-            return
-        }
-
-        unlockButton.isEnabled = false
-        errorLabel.stringValue = "正在校验…"
-        let record = authRecord
-        let verifier = self.verifier
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let outcome = try await verifier.verify(pin: entered, against: record)
-                self.unlockButton.isEnabled = true
-                switch outcome {
-                case .authenticated:
-                    self.errorLabel.stringValue = ""
-                    self.onAuthenticated()
-                case let .invalidPin(failedCount, lockoutSeconds):
-                    if let lockoutSeconds {
-                        self.errorLabel.stringValue = "PIN 不正确（累计 \(failedCount) 次），请等待 \(lockoutSeconds) 秒后重试。"
-                    } else {
-                        self.errorLabel.stringValue = "PIN 不正确（已失败 \(failedCount) 次）。"
-                    }
-                case let .lockedOut(remainingSeconds):
-                    self.errorLabel.stringValue = "尝试过于频繁，请 \(remainingSeconds) 秒后再试。"
-                case .notConfigured:
-                    self.errorLabel.stringValue = "未配置有效家长凭证，请在管理员账户初始化。"
-                }
-            } catch {
-                self.unlockButton.isEnabled = true
-                self.errorLabel.stringValue = "校验过程异常，请重试。"
-            }
-        }
-    }
-
-    @objc private func handleCancel() {
-        pinField.stringValue = ""
-        onCancel()
+        let hosting = NSHostingController(
+            rootView: ParentPinSheetView(
+                verifier: verifier,
+                authRecord: authRecord,
+                allowDevFallback: allowDevFallback,
+                onAuthenticated: onAuthenticated,
+                onCancel: onCancel
+            )
+        )
+        addChild(hosting)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 420, height: 276)
+        self.view = hosting.view
     }
 }
 
-// MARK: - Parent Settings Center & App Market Models
+// MARK: - Parent Settings Center Models
 
 struct ManagedAppRowModel: Identifiable, Equatable {
     let id: String
@@ -190,6 +255,12 @@ struct ParentSystemDiagnostics: Equatable {
     let desktopDiagnostic: String?
     let loopbackEndpoints: [(appId: String, port: UInt16)]
 
+    var issueCount: Int {
+        registrationDiagnostics.count
+            + (policyDiagnostic == nil ? 0 : 1)
+            + (desktopDiagnostic == nil ? 0 : 1)
+    }
+
     static func == (lhs: ParentSystemDiagnostics, rhs: ParentSystemDiagnostics) -> Bool {
         lhs.runModeText == rhs.runModeText &&
         lhs.policySourceText == rhs.policySourceText &&
@@ -206,28 +277,39 @@ struct ParentSystemDiagnostics: Equatable {
 }
 
 enum ParentCenterTab: String, CaseIterable, Identifiable {
-    case market = "应用市场"
-    case installed = "已装应用"
-    case aiPrompt = "AI 开发提示词"
-    case settings = "系统与安全"
-    case diagnostics = "运行诊断"
+    case apps = "应用管理"
+    case system = "系统管理"
 
     var id: String { rawValue }
 
     var symbol: String {
         switch self {
-        case .market: return "square.grid.2x2.fill"
-        case .installed: return "app.badge.checkmark.fill"
-        case .aiPrompt: return "sparkles"
-        case .settings: return "gearshape.2.fill"
+        case .apps: return "square.grid.2x2.fill"
+        case .system: return "gearshape.2.fill"
+        }
+    }
+}
+
+enum ParentSystemSubTab: String, CaseIterable, Identifiable {
+    case deviceSecurity = "设备与安全"
+    case diagnostics = "运行诊断"
+    case developer = "开发者工具"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .deviceSecurity: return "lock.shield.fill"
         case .diagnostics: return "waveform.path.ecg"
+        case .developer: return "wrench.and.screwdriver.fill"
         }
     }
 }
 
 @MainActor
 final class ParentCenterViewModel: ObservableObject {
-    @Published var selectedTab: ParentCenterTab = .market
+    @Published var selectedTab: ParentCenterTab = .apps
+    @Published var selectedSystemSubTab: ParentSystemSubTab = .deviceSecurity
     @Published var searchText: String = ""
     @Published var selectedCategory: String = "all"
     @Published var selectedAppDetailId: String?
@@ -310,6 +392,12 @@ final class ParentCenterViewModel: ObservableObject {
         self.onExitToDesktop = onExitToDesktop
     }
 
+    var visibleSystemSubTabs: [ParentSystemSubTab] {
+        showDevControls
+            ? [.deviceSecurity, .diagnostics, .developer]
+            : [.deviceSecurity, .diagnostics]
+    }
+
     func update(
         managedApps: [ManagedAppRowModel],
         diagnostics: ParentSystemDiagnostics,
@@ -343,7 +431,7 @@ final class ParentCenterViewModel: ObservableObject {
     func fetchRemoteFeed() {
         let trimmed = feedURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            noticeBanner = "请先填写应用源 JSON 地址（如 http://bam.home:8090/apps-feed.json）。"
+            noticeBanner = "请先填写应用源 JSON 地址（如 http://127.0.0.1:8788/market-feed.json）。"
             noticeIsError = true
             return
         }
@@ -408,7 +496,7 @@ final class ParentCenterViewModel: ObservableObject {
         XiaoyaAgentPromptBuilder.build(options: promptOptions)
     }
 
-    func copyAgentPromptToClipboard(fromMarketShortcut: Bool = false) {
+    func copyAgentPromptToClipboard() {
         let prompt = generatedAgentPrompt
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -416,9 +504,7 @@ final class ParentCenterViewModel: ObservableObject {
 
         justCopiedPrompt = true
         noticeIsError = false
-        noticeBanner = fromMarketShortcut
-            ? "已复制「小芽外部 Agent 应用开发提示词」（约 \(prompt.count) 字），可直接发给任意 AI Agent；也可切到左侧「AI 开发提示词」自定义需求。"
-            : "已复制「小芽外部 Agent 应用开发提示词」（约 \(prompt.count) 字）到剪贴板，发给其他 AI Agent 即可按规范开发并打包 .xiaoyaapp。"
+        noticeBanner = "已复制「小芽外部 Agent 应用开发提示词 v1.2」（约 \(prompt.count) 字）到剪贴板。"
 
         copiedResetTask?.cancel()
         copiedResetTask = Task { @MainActor [weak self] in
@@ -431,7 +517,7 @@ final class ParentCenterViewModel: ObservableObject {
     func saveAgentPromptToMarkdown() {
         let panel = NSSavePanel()
         panel.title = "导出小芽 Agent 应用开发提示词"
-        panel.nameFieldStringValue = "xiaoya-agent-app-prompt.md"
+        panel.nameFieldStringValue = "xiaoya-agent-app-prompt-v1.2.md"
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
@@ -452,17 +538,15 @@ final class ParentCenterViewModel: ObservableObject {
     }
 }
 
-// MARK: - SwiftUI Parent Settings Center & App Market View
+// MARK: - SwiftUI Parent Settings Center View (macOS Settings Inset-Grouped Style)
 
 private enum ParentTheme {
-    static let canvas = Color(red: 0.965, green: 0.972, blue: 0.958)
-    static let sidebar = Color(red: 0.933, green: 0.953, blue: 0.940)
-    static let card = Color.white
-    static let accent = Color(red: 0.043, green: 0.431, blue: 0.310)
-    static let accentSoft = Color(red: 0.882, green: 0.957, blue: 0.922)
-    static let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
-    static let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
-    static let border = Color(red: 0.078, green: 0.208, blue: 0.176).opacity(0.09)
+    static let groupSurface = Color.white.opacity(0.68)
+    static let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
+    static let accentSoft = Color(red: 0.865, green: 0.952, blue: 0.916)
+    static let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
+    static let muted = Color(red: 0.315, green: 0.435, blue: 0.395)
+    static let border = Color(red: 0.095, green: 0.224, blue: 0.192).opacity(0.09)
 }
 
 private func categoryDisplayName(_ raw: String) -> String {
@@ -500,7 +584,7 @@ private struct AppIconThumb: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
                 .fill(ParentTheme.accentSoft)
             if let iconURL, let nsImg = NSImage(contentsOf: iconURL) {
                 Image(nsImage: nsImg)
@@ -515,27 +599,34 @@ private struct AppIconThumb: View {
         }
         .frame(width: size, height: size)
         .overlay(
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .stroke(ParentTheme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .stroke(ParentTheme.border, lineWidth: 0.8)
         )
     }
 }
 
 private struct ParentCenterView: View {
     @ObservedObject var vm: ParentCenterViewModel
-    @State private var showFeedConfig: Bool = false
+    @State private var showPromptPreview: Bool = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            detailCanvas
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(ParentTheme.accent.opacity(0.03))
+                .ignoresSafeArea()
+
+            HStack(spacing: 0) {
+                sidebar
+                    .padding(.leading, 12)
+                    .padding(.vertical, 12)
+                detailCanvas
+            }
         }
-        .frame(width: 940, height: 640)
-        .background(ParentTheme.canvas)
+        .frame(width: 960, height: 660)
     }
 
-    // MARK: Left Sidebar
+    // MARK: Left Floating Liquid Glass Sidebar
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -550,7 +641,7 @@ private struct ParentCenterView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("小芽控制中心")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(ParentTheme.ink)
                     Text("授权至 \(vm.grant.expiresAt.formatted(date: .omitted, time: .shortened))")
                         .font(.system(size: 11))
@@ -558,10 +649,10 @@ private struct ParentCenterView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 18)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
 
-            VStack(spacing: 4) {
+            VStack(spacing: 5) {
                 ForEach(ParentCenterTab.allCases) { tab in
                     sidebarRow(tab)
                 }
@@ -580,9 +671,8 @@ private struct ParentCenterView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
-                    .background(ParentTheme.accent)
+                    .background(ParentTheme.accent, in: Capsule())
                     .foregroundStyle(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
 
@@ -598,20 +688,18 @@ private struct ParentCenterView: View {
             .padding(14)
         }
         .frame(width: 214)
-        .background(ParentTheme.sidebar)
+        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Color.white.opacity(0.14))
     }
 
     private func sidebarRow(_ tab: ParentCenterTab) -> some View {
         let isSelected = vm.selectedTab == tab
         let badgeCount: Int? = {
             switch tab {
-            case .installed: return vm.managedApps.count
-            case .diagnostics:
-                let issues = vm.diagnostics.registrationDiagnostics.count
-                    + (vm.diagnostics.policyDiagnostic == nil ? 0 : 1)
-                    + (vm.diagnostics.desktopDiagnostic == nil ? 0 : 1)
+            case .apps:
+                return vm.managedApps.count
+            case .system:
+                let issues = vm.diagnostics.issueCount
                 return issues > 0 ? issues : nil
-            default: return nil
             }
         }()
 
@@ -621,29 +709,29 @@ private struct ParentCenterView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: tab.symbol)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .frame(width: 20)
                     .foregroundStyle(isSelected ? ParentTheme.accent : ParentTheme.muted)
                 Text(tab.rawValue)
                     .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? ParentTheme.ink : ParentTheme.ink.opacity(0.85))
+                    .foregroundStyle(isSelected ? ParentTheme.ink : ParentTheme.ink.opacity(0.82))
                 Spacer()
                 if let count = badgeCount {
                     Text("\(count)")
                         .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(isSelected ? ParentTheme.accent.opacity(0.14) : Color.black.opacity(0.06))
-                        .foregroundStyle(tab == .diagnostics ? Color.orange : ParentTheme.accent)
+                        .background(isSelected ? ParentTheme.accent.opacity(0.16) : ParentTheme.ink.opacity(0.07))
+                        .foregroundStyle(tab == .system ? Color.orange : ParentTheme.accent)
                         .clipShape(Capsule())
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? Color.white : Color.clear)
-                    .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 4, y: 1)
+                Capsule()
+                    .fill(isSelected ? Color.white.opacity(0.84) : Color.clear)
+                    .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 5, y: 2)
             )
         }
         .buttonStyle(.plain)
@@ -655,944 +743,890 @@ private struct ParentCenterView: View {
             if let notice = vm.noticeBanner, !notice.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: vm.noticeIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 12.5))
                         .foregroundStyle(vm.noticeIsError ? Color.orange : ParentTheme.accent)
                     Text(notice)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(ParentTheme.ink)
+                        .lineLimit(2)
                     Spacer()
                     Button {
                         vm.noticeBanner = nil
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(ParentTheme.muted)
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(vm.noticeIsError ? Color.orange.opacity(0.12) : ParentTheme.accentSoft)
-                Divider()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(vm.noticeIsError ? Color.orange.opacity(0.12) : ParentTheme.accentSoft.opacity(0.9))
+                )
+                .padding(.horizontal, 26)
+                .padding(.top, 14)
             }
 
             if let detailApp = vm.selectedDetailApp {
                 appDetailView(detailApp)
             } else {
                 switch vm.selectedTab {
-                case .market: marketView
-                case .installed: installedAppsView
-                case .aiPrompt: aiPromptView
-                case .settings: settingsView
-                case .diagnostics: diagnosticsView
+                case .apps: appsManagementView
+                case .system: systemManagementView
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: Tab 1 - App Market
-    private var marketView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                // Hero Banner
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("APP MARKET")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(1.1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.18))
-                                .clipShape(Capsule())
-                            Text("零重启热加载 · 安全沙箱隔离")
-                                .font(.system(size: 11.5))
-                                .opacity(0.88)
-                        }
-                        Text("小芽学习应用市场")
-                            .font(.system(size: 22, weight: .bold))
-                        Text("导入外部 Agent 或开发者构建的应用目录 / .xiaoyaapp / .zip，自动完成 CSP、路径与权限体检，家长审批后立即可用。")
-                            .font(.system(size: 12.5))
-                            .opacity(0.92)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(.white)
+    // MARK: Tab 1 - Unified Apps Management
+    private var appsManagementView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Unified Page Header
+            HStack(alignment: .center, spacing: 14) {
+                Text("应用管理")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(ParentTheme.ink)
 
-                    Spacer(minLength: 10)
-
-                    VStack(spacing: 8) {
-                        Button(action: vm.onInstallOrUpdateLocal) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "plus.app.fill")
-                                Text("导入本地应用包…")
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color.white)
-                            .foregroundStyle(ParentTheme.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            vm.copyAgentPromptToClipboard(fromMarketShortcut: true)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: vm.justCopiedPrompt ? "checkmark.circle.fill" : "sparkles")
-                                    .font(.system(size: 11))
-                                Text(vm.justCopiedPrompt ? "已复制开发提示词" : "一键复制 Agent 提示词")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.18))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                showFeedConfig.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "globe")
-                                    .font(.system(size: 11))
-                                Text(showFeedConfig ? "收起在线应用源" : "配置在线 / 局域网源")
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                            .foregroundStyle(.white.opacity(0.92))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(20)
-                .background(
-                    LinearGradient(
-                        colors: [Color(red: 0.043, green: 0.431, blue: 0.310), Color(red: 0.067, green: 0.569, blue: 0.408)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                // Optional Remote/LAN App Source Config
-                if showFeedConfig {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("远程 / 局域网应用源（market-feed.json）")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(ParentTheme.ink)
-                            Spacer()
-                            Button {
-                                vm.applyLocalTestFeedPreset()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "bolt.horizontal.circle.fill")
-                                        .font(.system(size: 11))
-                                    Text("填入本机测试源并同步")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(ParentTheme.accentSoft)
-                                .foregroundStyle(ParentTheme.accent)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(vm.isFetchingFeed)
-                        }
-                        HStack(spacing: 10) {
-                            TextField("例如：http://127.0.0.1:8788/market-feed.json", text: $vm.feedURL)
-                                .textFieldStyle(.roundedBorder)
-                            Button {
-                                vm.fetchRemoteFeed()
-                            } label: {
-                                if vm.isFetchingFeed {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Text("同步清单")
-                                }
-                            }
-                            .disabled(vm.isFetchingFeed)
-                        }
-                        Text("下载安装包时自动校验 SHA-256，并在安装前仍经过家长权限审批与 CSP 门禁。本机调试可运行 node Ops/market-feed.mjs serve。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(ParentTheme.muted)
-                    }
-                    .padding(14)
-                    .background(ParentTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(ParentTheme.border))
-                }
-
-                // Remote Feed Shelf (when loaded)
-                if !vm.feedItems.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("在线应用源：\(vm.feedMarketName ?? "发现新应用")")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(ParentTheme.ink)
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                            ForEach(vm.feedItems) { item in
-                                feedItemCard(item)
-                            }
-                        }
-                    }
-                }
-
-                // Search & Category Filter Bar
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(ParentTheme.muted)
-                        TextField("搜索应用名称或 ID…", text: $vm.searchText)
-                            .textFieldStyle(.plain)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(ParentTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ParentTheme.border))
-                    .frame(width: 220)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(["all", "core", "training", "textbook", "creative", "reference"], id: \.self) { cat in
-                                let active = vm.selectedCategory == cat
-                                Button {
-                                    vm.selectedCategory = cat
-                                } label: {
-                                    Text(categoryDisplayName(cat))
-                                        .font(.system(size: 12, weight: active ? .semibold : .medium))
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(active ? ParentTheme.accent : ParentTheme.card)
-                                        .foregroundStyle(active ? .white : ParentTheme.ink)
-                                        .clipShape(Capsule())
-                                        .overlay(Capsule().stroke(active ? Color.clear : ParentTheme.border))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-
-                // App Cards Grid
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("本机收录应用（\(vm.filteredApps.count)）")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(ParentTheme.ink)
-                        Spacer()
-                        Text("点击卡片查看权限详情、更新或管理桌面形态")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(ParentTheme.muted)
-                    }
-
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                        ForEach(vm.filteredApps) { app in
-                            marketAppCard(app)
-                        }
-                    }
-                }
-            }
-            .padding(22)
-        }
-    }
-
-    private func marketAppCard(_ app: ManagedAppRowModel) -> some View {
-        Button {
-            vm.selectedAppDetailId = app.id
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    AppIconThumb(iconURL: app.iconFileURL, name: app.name, size: 48)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(app.name)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(ParentTheme.ink)
-                                .lineLimit(1)
-                            if !app.isEnabled {
-                                Text("已停用")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.gray.opacity(0.16))
-                                    .foregroundStyle(.secondary)
-                                    .clipShape(Capsule())
-                            }
-                        }
-                        Text("\(app.id) · v\(app.version)")
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(ParentTheme.muted)
-                        HStack(spacing: 6) {
-                            pillTag(categoryDisplayName(app.category.rawValue), tint: ParentTheme.accent)
-                            pillTag(app.sourceLabel, tint: app.isInstalled ? .blue : ParentTheme.muted)
-                            if app.allowDesktopWidget {
-                                pillTag("桌面实时", tint: Color(red: 0.06, green: 0.52, blue: 0.35))
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                Divider()
-
-                HStack {
-                    Text("权限 \(app.capabilities.count) 项 · 外联 \(app.connectOrigins.count) 源")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ParentTheme.muted)
-                    Spacer()
-                    Text("管理与详情 ›")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ParentTheme.accent)
-                }
-            }
-            .padding(14)
-            .background(ParentTheme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-            .shadow(color: Color.black.opacity(0.03), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func feedItemCard(_ item: AppMarketCatalogItem) -> some View {
-        let existing = vm.managedApps.first { $0.id == item.id }
-        let actionTitle: String = {
-            guard let existing else { return "获取安装" }
-            if existing.version == item.version { return "重装 v\(item.version)" }
-            return "升级到 v\(item.version)"
-        }()
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name)
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(ParentTheme.ink)
-                    Text("\(item.id) · v\(item.version)\(item.author.map { " · \($0)" } ?? "")")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(ParentTheme.muted)
-                }
                 Spacer()
-                Button {
-                    vm.downloadAndInspectFeedItem(item)
-                } label: {
-                    if vm.downloadingItemId == item.id {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(actionTitle)
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(ParentTheme.accent)
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(ParentTheme.muted)
+                    TextField("搜索应用…", text: $vm.searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(ParentTheme.groupSurface, in: Capsule())
+                .overlay(Capsule().stroke(ParentTheme.border))
+                .frame(width: 176)
+
+                Button(action: vm.onInstallOrUpdateLocal) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text("导入应用包…")
+                            .font(.system(size: 12.5, weight: .semibold))
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(ParentTheme.accent, in: Capsule())
+                    .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
-                .disabled(vm.downloadingItemId != nil)
             }
-            Text(item.summary)
-                .font(.system(size: 12))
-                .foregroundStyle(ParentTheme.muted)
-                .lineLimit(2)
+            .padding(.horizontal, 26)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
 
-            HStack(spacing: 6) {
-                pillTag(categoryDisplayName(item.category), tint: ParentTheme.accent)
-                if item.supportsDesktopWidget {
-                    pillTag("桌面实时", tint: Color(red: 0.06, green: 0.52, blue: 0.35))
+            // Subtle Category Filter Bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(["all", "core", "training", "textbook", "creative", "reference"], id: \.self) { cat in
+                        let active = vm.selectedCategory == cat
+                        Button {
+                            vm.selectedCategory = cat
+                        } label: {
+                            Text(categoryDisplayName(cat))
+                                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(active ? ParentTheme.accent.opacity(0.14) : Color.clear, in: Capsule())
+                                .foregroundStyle(active ? ParentTheme.accent : ParentTheme.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                if let sha = item.sha256, !sha.isEmpty {
-                    pillTag("SHA-256 校验", tint: .blue)
+                .padding(.horizontal, 26)
+            }
+            .padding(.bottom, 12)
+
+            Divider().opacity(0.45).padding(.horizontal, 26)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    groupedSection(
+                        title: "已收录应用（\(vm.filteredApps.count)）",
+                        footer: "点击应用行可管理桌面实时卡片、权限详情、版本更新或卸载。"
+                    ) {
+                        if vm.filteredApps.isEmpty {
+                            VStack(spacing: 8) {
+                                Image(systemName: "square.grid.2x2")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(ParentTheme.muted.opacity(0.55))
+                                Text(vm.managedApps.isEmpty ? "尚未安装学习应用，可点击右上角「导入应用包…」添加。" : "没有匹配当前筛选条件的应用。")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(ParentTheme.muted)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 34)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(vm.filteredApps.enumerated()), id: \.element.id) { idx, app in
+                                    if idx > 0 {
+                                        Divider().opacity(0.5).padding(.leading, 68)
+                                    }
+                                    cleanAppRow(app)
+                                }
+                            }
+                        }
+                    }
                 }
-                Spacer()
-                if let bytes = item.sizeBytes, bytes > 0 {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(ParentTheme.muted)
-                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 18)
             }
         }
-        .padding(14)
-        .background(ParentTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.accent.opacity(0.25)))
+    }
+
+    private func cleanAppRow(_ app: ManagedAppRowModel) -> some View {
+        let subtitleParts: [String] = {
+            var parts = [categoryDisplayName(app.category.rawValue), "v\(app.version)"]
+            if app.allowDesktopWidget && app.isEnabled {
+                parts.append("桌面实时")
+            }
+            if !app.isEnabled {
+                parts.append("已停用")
+            }
+            return parts
+        }()
+
+        return HStack(spacing: 12) {
+            Button {
+                vm.selectedAppDetailId = app.id
+            } label: {
+                HStack(spacing: 12) {
+                    AppIconThumb(iconURL: app.iconFileURL, name: app.name, size: 40)
+                        .opacity(app.isEnabled ? 1 : 0.55)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.name)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(app.isEnabled ? ParentTheme.ink : ParentTheme.muted)
+                            .lineLimit(1)
+                        Text(subtitleParts.joined(separator: " · "))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ParentTheme.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Toggle("", isOn: Binding(
+                get: { app.isEnabled },
+                set: { vm.onToggleAppEnabled(app.id, $0) }
+            ))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .controlSize(.small)
+
+            Button {
+                vm.selectedAppDetailId = app.id
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ParentTheme.muted.opacity(0.65))
+                    .frame(width: 22, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     // MARK: App Detail Inspector
     private func appDetailView(_ app: ManagedAppRowModel) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
+            // Back Navigation Header
+            HStack {
                 Button {
                     vm.selectedAppDetailId = nil
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.left")
-                        Text("返回列表")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("应用管理")
+                            .font(.system(size: 13.5, weight: .semibold))
                     }
-                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ParentTheme.accent)
                 }
                 .buttonStyle(.plain)
 
-                // Header Card
-                HStack(spacing: 16) {
-                    AppIconThumb(iconURL: app.iconFileURL, name: app.name, size: 64)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(app.name)
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(ParentTheme.ink)
-                        Text("\(app.id) · 版本 v\(app.version) · \(app.sourceLabel)")
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .foregroundStyle(ParentTheme.muted)
-                        HStack(spacing: 8) {
-                            pillTag(categoryDisplayName(app.category.rawValue), tint: ParentTheme.accent)
-                            if let sizeText = app.widgetSizeSummary {
-                                pillTag("桌面格位 \(sizeText)", tint: .blue)
-                            }
-                            if let port = app.loopbackPort {
-                                pillTag("安全端口 127.0.0.1:\(port)", tint: .green)
-                            }
-                        }
+                Spacer()
+
+                HStack(spacing: 8) {
+                    if app.hasRollback {
+                        secondaryCapsuleButton("回滚上一版") { vm.onRollbackApp(app.id) }
                     }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 8) {
-                        Button(action: vm.onInstallOrUpdateLocal) {
-                            Text("导入新版本更新…")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(ParentTheme.accent)
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    if app.isInstalled {
+                        Button {
+                            vm.onUninstallApp(app.id)
+                        } label: {
+                            Text("卸载")
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.red.opacity(0.09), in: Capsule())
+                                .foregroundStyle(Color.red.opacity(0.88))
                         }
                         .buttonStyle(.plain)
-
-                        HStack(spacing: 8) {
-                            if app.hasRollback {
-                                Button("回滚上一版") { vm.onRollbackApp(app.id) }
-                                    .controlSize(.small)
-                            }
-                            if app.isInstalled {
-                                Button("卸载应用", role: .destructive) { vm.onUninstallApp(app.id) }
-                                    .controlSize(.small)
-                            }
-                        }
                     }
-                }
-                .padding(18)
-                .background(ParentTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-
-                // Quick Policy Switches
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("儿童端权限与桌面策略")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(ParentTheme.ink)
-
-                    Toggle(isOn: Binding(
-                        get: { app.isEnabled },
-                        set: { vm.onToggleAppEnabled(app.id, $0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("在儿童学习桌面启用此应用")
-                                .font(.system(size: 13.5, weight: .medium))
-                            Text("停用后将从儿童端工具栏隐藏，已保存的学习数据不会被删除。")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(ParentTheme.muted)
-                        }
-                    }
-                    .toggleStyle(.switch)
-
-                    if app.supportsDesktopWidgetManifest {
-                        Divider()
-                        Toggle(isOn: Binding(
-                            get: { app.allowDesktopWidget },
-                            set: { vm.onToggleAppDesktopWidget(app.id, $0) }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("允许作为桌面实时运行卡片（Live Widget）")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                Text("开启后可直接嵌在学习桌面上完整交互，并支持 0ms 全屏展开。")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(ParentTheme.muted)
-                            }
-                        }
-                        .toggleStyle(.switch)
-                        .disabled(!app.isEnabled)
-                    }
-                }
-                .padding(16)
-                .background(ParentTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-
-                // Capabilities & Connect Origins
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("已授予能力（\(app.capabilities.count)）")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(ParentTheme.ink)
-                        if app.capabilities.isEmpty {
-                            Text("无额外敏感权限（纯本地隔离运行）")
-                                .font(.system(size: 12))
-                                .foregroundStyle(ParentTheme.muted)
-                        } else {
-                            ForEach(app.capabilities, id: \.self) { cap in
-                                let info = capabilityDisplayName(cap)
-                                HStack(spacing: 8) {
-                                    Image(systemName: info.symbol)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(ParentTheme.accent)
-                                        .frame(width: 18)
-                                    Text(info.title)
-                                        .font(.system(size: 12.5))
-                                    Spacer()
-                                    Text(cap.rawValue)
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(ParentTheme.muted)
-                                }
-                            }
-                        }
-                    }
-                    .padding(15)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ParentTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("网络外联白名单（\(app.connectOrigins.count)）")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(ParentTheme.ink)
-                        if app.connectOrigins.isEmpty {
-                            Text("纯离线运行（CSP 禁止一切外部网络请求）")
-                                .font(.system(size: 12))
-                                .foregroundStyle(ParentTheme.muted)
-                        } else {
-                            ForEach(app.connectOrigins, id: \.self) { origin in
-                                HStack(spacing: 6) {
-                                    Image(systemName: "network")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(ParentTheme.accent)
-                                    Text(origin)
-                                        .font(.system(size: 12, design: .monospaced))
-                                }
-                            }
-                        }
-                    }
-                    .padding(15)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ParentTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-                }
-            }
-            .padding(22)
-        }
-    }
-
-    // MARK: Tab 2 - Installed Apps Manager
-    private var installedAppsView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("已装应用与权限开关")
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundStyle(ParentTheme.ink)
-                        Text("实时控制应用启停、桌面实时运行权限、版本回滚与数据清理，改动即时生效。")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(ParentTheme.muted)
-                    }
-                    Spacer()
-                    Button("打开安装目录") { vm.revealInstalledFolderInFinder() }
-                        .controlSize(.regular)
                     Button(action: vm.onInstallOrUpdateLocal) {
-                        Label("安装 / 更新…", systemImage: "plus")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .padding(.horizontal, 12)
+                        Text("导入更新…")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 13)
                             .padding(.vertical, 6)
-                            .background(ParentTheme.accent)
+                            .background(ParentTheme.accent, in: Capsule())
                             .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
+            }
+            .padding(.horizontal, 26)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
 
-                VStack(spacing: 10) {
-                    ForEach(vm.managedApps) { app in
-                        HStack(spacing: 12) {
-                            AppIconThumb(iconURL: app.iconFileURL, name: app.name, size: 42)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(app.name)
-                                        .font(.system(size: 14, weight: .semibold))
+            Divider().opacity(0.45).padding(.horizontal, 26)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Identity Summary
+                    HStack(spacing: 14) {
+                        AppIconThumb(iconURL: app.iconFileURL, name: app.name, size: 54)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(app.name)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(ParentTheme.ink)
+                            Text("\(categoryDisplayName(app.category.rawValue)) · v\(app.version) · \(app.sourceLabel)")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(ParentTheme.muted)
+                            Text(app.id)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(ParentTheme.muted.opacity(0.8))
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 2)
+
+                    // Switches Section
+                    groupedSection(title: "儿童端策略") {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("在学习桌面启用")
+                                        .font(.system(size: 13.5, weight: .medium))
                                         .foregroundStyle(ParentTheme.ink)
-                                    Text("v\(app.version)")
-                                        .font(.system(size: 11, design: .monospaced))
+                                    Text("停用后从儿童端隐藏，已保存的学习进度不会丢失。")
+                                        .font(.system(size: 11.5))
                                         .foregroundStyle(ParentTheme.muted)
-                                    pillTag(app.sourceLabel, tint: app.isInstalled ? .blue : ParentTheme.muted)
                                 }
-                                Text(app.id)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(ParentTheme.muted)
-                            }
-                            Spacer()
-
-                            if app.supportsDesktopWidgetManifest {
-                                Toggle("桌面运行", isOn: Binding(
-                                    get: { app.allowDesktopWidget },
-                                    set: { vm.onToggleAppDesktopWidget(app.id, $0) }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { app.isEnabled },
+                                    set: { vm.onToggleAppEnabled(app.id, $0) }
                                 ))
                                 .toggleStyle(.switch)
+                                .labelsHidden()
                                 .controlSize(.small)
-                                .disabled(!app.isEnabled)
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
 
-                            Toggle("启用", isOn: Binding(
-                                get: { app.isEnabled },
-                                set: { vm.onToggleAppEnabled(app.id, $0) }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-
-                            Button("详情") { vm.selectedAppDetailId = app.id }
-                                .controlSize(.small)
-
-                            if app.hasRollback {
-                                Button("回滚") { vm.onRollbackApp(app.id) }
+                            if app.supportsDesktopWidgetManifest {
+                                Divider().opacity(0.5).padding(.leading, 16)
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("允许桌面实时卡片")
+                                            .font(.system(size: 13.5, weight: .medium))
+                                            .foregroundStyle(ParentTheme.ink)
+                                        Text("直接在学习桌面嵌卡交互，支持无重载全屏展开。")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(ParentTheme.muted)
+                                    }
+                                    Spacer()
+                                    Toggle("", isOn: Binding(
+                                        get: { app.allowDesktopWidget },
+                                        set: { vm.onToggleAppDesktopWidget(app.id, $0) }
+                                    ))
+                                    .toggleStyle(.switch)
+                                    .labelsHidden()
                                     .controlSize(.small)
-                            }
-                            if app.isInstalled {
-                                Button("卸载", role: .destructive) { vm.onUninstallApp(app.id) }
-                                    .controlSize(.small)
+                                    .disabled(!app.isEnabled)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
                             }
                         }
-                        .padding(14)
-                        .background(ParentTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(ParentTheme.border))
+                    }
+
+                    // Permissions Section
+                    groupedSection(title: "已授予权限（\(app.capabilities.count)）") {
+                        if app.capabilities.isEmpty {
+                            Text("无额外敏感权限，仅纯本地隔离运行。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(ParentTheme.muted)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 13)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(app.capabilities.enumerated()), id: \.element) { idx, cap in
+                                    if idx > 0 {
+                                        Divider().opacity(0.5).padding(.leading, 44)
+                                    }
+                                    let info = capabilityDisplayName(cap)
+                                    HStack(spacing: 10) {
+                                        Image(systemName: info.symbol)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(ParentTheme.accent)
+                                            .frame(width: 18)
+                                        Text(info.title)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(ParentTheme.ink)
+                                        Spacer()
+                                        Text(cap.rawValue)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(ParentTheme.muted.opacity(0.8))
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                }
+                            }
+                        }
+                    }
+
+                    // Network Origins Section
+                    groupedSection(title: "网络外联白名单（\(app.connectOrigins.count)）") {
+                        if app.connectOrigins.isEmpty {
+                            Text("纯离线运行，CSP 禁止外部网络请求。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(ParentTheme.muted)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 13)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(app.connectOrigins.enumerated()), id: \.element) { idx, origin in
+                                    if idx > 0 {
+                                        Divider().opacity(0.5).padding(.leading, 16)
+                                    }
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "network")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(ParentTheme.accent)
+                                        Text(origin)
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(ParentTheme.ink)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 18)
             }
-            .padding(22)
         }
     }
 
-    // MARK: Tab 3 - External AI Agent App Development Prompt Studio
-    private var aiPromptView: some View {
-        let promptText = vm.generatedAgentPrompt
+    // MARK: Tab 2 - System Management with Sub-Menu
+    private var systemManagementView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Unified Page Header + Capsule Sub-Menu
+            HStack(alignment: .center, spacing: 14) {
+                Text("系统管理")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(ParentTheme.ink)
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("AI 共创 · 外部 Agent 应用开发提示词")
-                                .font(.system(size: 19, weight: .bold))
-                                .foregroundStyle(ParentTheme.ink)
-                            pillTag("自包含规范 v1.1", tint: ParentTheme.accent)
-                        }
-                        Text("一键复制发给 Claude Code / Cursor / Codex / Gemini 等任意 AI Agent，无需小芽源码即可按规范独立开发并打包出可直接导入的 .xiaoyaapp 应用。")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(ParentTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+
+                HStack(spacing: 3) {
+                    ForEach(vm.visibleSystemSubTabs) { subTab in
+                        systemSubTabButton(subTab)
                     }
-                    Spacer(minLength: 8)
-                    Button {
-                        vm.copyAgentPromptToClipboard()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: vm.justCopiedPrompt ? "checkmark.circle.fill" : "doc.on.doc.fill")
-                                .font(.system(size: 13))
-                            Text(vm.justCopiedPrompt ? "已复制到剪贴板" : "一键复制提示词")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(vm.justCopiedPrompt ? Color(red: 0.06, green: 0.56, blue: 0.36) : ParentTheme.accent)
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
                 }
+                .padding(3)
+                .background(Color.white.opacity(0.42), in: Capsule())
+                .overlay(Capsule().stroke(ParentTheme.border))
+            }
+            .padding(.horizontal, 26)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
 
-                // Quick Customizer Card
-                VStack(alignment: .leading, spacing: 12) {
+            Divider().opacity(0.45).padding(.horizontal, 26)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    switch vm.selectedSystemSubTab {
+                    case .deviceSecurity:
+                        deviceSecurityContent
+                    case .diagnostics:
+                        diagnosticsContent
+                    case .developer:
+                        if vm.showDevControls {
+                            developerToolsContent
+                        } else {
+                            deviceSecurityContent
+                        }
+                    }
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 20)
+            }
+        }
+    }
+
+    private func systemSubTabButton(_ subTab: ParentSystemSubTab) -> some View {
+        let active = vm.selectedSystemSubTab == subTab
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                vm.selectedSystemSubTab = subTab
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(subTab.rawValue)
+                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                if subTab == .diagnostics && vm.diagnostics.issueCount > 0 {
+                    Text("\(vm.diagnostics.issueCount)")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                        .foregroundStyle(Color.orange)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(active ? Color.white.opacity(0.92) : Color.clear)
+                    .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 4, y: 1)
+            )
+            .foregroundStyle(active ? ParentTheme.accent : ParentTheme.muted)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: System Sub-Tab 1 - Device & Security
+    private var deviceSecurityContent: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            groupedSection(
+                title: "管理后台配对",
+                footer: "配对后可从家长端远程下发学习应用、同步桌面布局与查看设备状态。"
+            ) {
+                PlatformPairingView(client: vm.platformPairingClient)
+            }
+
+            groupedSection(
+                title: "开机与桌面守护",
+                footer: "由 macOS 登录项守护进程（SMAppService）保障学习端自启与防异常退出。"
+            ) {
+                VStack(spacing: 0) {
                     HStack {
-                        Text("定制本次开发要求（选填，留空则自动带通用需求占位符）")
-                            .font(.system(size: 13, weight: .semibold))
+                        Text("当前监督状态")
+                            .font(.system(size: 13))
+                            .foregroundStyle(ParentTheme.muted)
+                        Spacer()
+                        Text(vm.diagnostics.launchAgentStatusText)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(ParentTheme.ink)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+
+                    Divider().opacity(0.5).padding(.leading, 16)
+
+                    HStack(spacing: 10) {
+                        Text("守护操作")
+                            .font(.system(size: 13))
+                            .foregroundStyle(ParentTheme.muted)
+                        Spacer()
+                        secondaryCapsuleButton("系统登录项设置", action: vm.onOpenLoginSettings)
+                        Button(action: vm.onRegisterLaunchAgent) {
+                            Text("注册登录监督")
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6)
+                                .background(ParentTheme.accent, in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                }
+            }
+        }
+    }
+
+    // MARK: System Sub-Tab 2 - Runtime Diagnostics
+    private var diagnosticsContent: some View {
+        let allNotes = [vm.diagnostics.policyDiagnostic, vm.diagnostics.desktopDiagnostic].compactMap { $0 }
+            + vm.diagnostics.registrationDiagnostics
+
+        return VStack(alignment: .leading, spacing: 22) {
+            groupedSection(title: "健康检查") {
+                if allNotes.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(ParentTheme.accent)
+                        Text("应用注册、策略与桌面布局校验均正常，无异常告警。")
+                            .font(.system(size: 13))
                             .foregroundStyle(ParentTheme.ink)
                         Spacer()
-                        Button("恢复默认") {
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(allNotes, id: \.self) { note in
+                            Text("• \(note)")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                }
+            }
+
+            groupedSection(title: "宿主环境") {
+                VStack(spacing: 0) {
+                    groupedKeyValueRow("运行模式", vm.diagnostics.runModeText)
+                    Divider().opacity(0.5).padding(.leading, 16)
+                    groupedKeyValueRow("策略来源", vm.diagnostics.policySourceText)
+                    Divider().opacity(0.5).padding(.leading, 16)
+                    groupedKeyValueRow("家长 PIN 状态", vm.diagnostics.pinStatusText)
+                    Divider().opacity(0.5).padding(.leading, 16)
+                    groupedKeyValueRow("登录监督状态", vm.diagnostics.launchAgentStatusText)
+                    Divider().opacity(0.5).padding(.leading, 16)
+                    groupedKeyValueRow("显示器 / 会话", "\(vm.diagnostics.screenCount) 块屏幕 · \(vm.diagnostics.guiSessionId)")
+                }
+            }
+
+            groupedSection(
+                title: "本地安全上下文端口",
+                footer: "每个活跃受控应用独立绑定 127.0.0.1 端口与 HttpOnly Cookie 门禁。"
+            ) {
+                if vm.diagnostics.loopbackEndpoints.isEmpty {
+                    Text("当前暂无活跃受控应用端口。")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ParentTheme.muted)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(vm.diagnostics.loopbackEndpoints.enumerated()), id: \.element.appId) { idx, ep in
+                            if idx > 0 {
+                                Divider().opacity(0.5).padding(.leading, 16)
+                            }
+                            HStack {
+                                Text(ep.appId)
+                                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(ParentTheme.ink)
+                                Spacer()
+                                Text("http://127.0.0.1:\(ep.port)")
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(ParentTheme.accent)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: System Sub-Tab 3 - Developer Tools (Debug / --dev only)
+    private var developerToolsContent: some View {
+        let promptText = vm.generatedAgentPrompt
+
+        return VStack(alignment: .leading, spacing: 22) {
+            groupedSection(title: "联调快捷操作") {
+                HStack(spacing: 10) {
+                    secondaryCapsuleButton("切换在线 / 离线", action: vm.onToggleOffline)
+                    secondaryCapsuleButton("模拟故障恢复页", action: vm.onSimulateFailure)
+                    secondaryCapsuleButton("打开 InstalledApps 目录", action: vm.revealInstalledFolderInFinder)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+            }
+
+            groupedSection(
+                title: "本地 / 局域网测试应用源",
+                footer: "可运行 node Ops/market-feed.mjs serve 启动本地测试源，下载安装包仍经过 SHA-256 与权限审批。"
+            ) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 10) {
+                        TextField("http://127.0.0.1:8788/market-feed.json", text: $vm.feedURL)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundStyle(ParentTheme.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(ParentTheme.border))
+
+                        secondaryCapsuleButton("本机测试源", action: vm.applyLocalTestFeedPreset)
+                            .disabled(vm.isFetchingFeed)
+
+                        Button {
+                            vm.fetchRemoteFeed()
+                        } label: {
+                            HStack(spacing: 4) {
+                                if vm.isFetchingFeed {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text("同步")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6)
+                            .background(ParentTheme.accent, in: Capsule())
+                            .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(vm.isFetchingFeed)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+
+                    if !vm.feedItems.isEmpty {
+                        Divider().opacity(0.5).padding(.leading, 16)
+                        VStack(spacing: 0) {
+                            ForEach(Array(vm.feedItems.enumerated()), id: \.element.id) { idx, item in
+                                if idx > 0 {
+                                    Divider().opacity(0.5).padding(.leading, 16)
+                                }
+                                feedItemRow(item)
+                            }
+                        }
+                    }
+                }
+            }
+
+            groupedSection(
+                title: "外部 AI Agent 开发提示词（规范 v1.2）",
+                footer: "包含 16pt 网格、Liquid Glass 透明融合、native-card.json 原生卡片与 .xiaoyaapp 打包规范。"
+            ) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Action row
+                    HStack(spacing: 8) {
+                        Text("约 \(promptText.count) 字符")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ParentTheme.muted)
+                        Spacer()
+                        secondaryCapsuleButton("恢复默认") {
                             vm.promptOptions = XiaoyaAgentPromptOptions()
                         }
-                        .controlSize(.small)
-                        Button("导出为 .md…") {
-                            vm.saveAgentPromptToMarkdown()
+                        secondaryCapsuleButton("导出 .md…", action: vm.saveAgentPromptToMarkdown)
+                        Button {
+                            vm.copyAgentPromptToClipboard()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: vm.justCopiedPrompt ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(vm.justCopiedPrompt ? "已复制" : "复制提示词")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6)
+                            .background(vm.justCopiedPrompt ? Color(red: 0.06, green: 0.56, blue: 0.36) : ParentTheme.accent, in: Capsule())
+                            .foregroundStyle(.white)
                         }
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
 
-                    TextField(
-                        "例如：做一个小学三年级英语单词听写与闪卡小工具，支持语音朗读、拼写打卡和每日 10 词目标…",
-                        text: $vm.promptOptions.appIdea,
-                        axis: .vertical
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(2...4)
+                    Divider().opacity(0.5).padding(.leading, 16)
 
-                    HStack(spacing: 12) {
-                        Text("接入档位：")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(ParentTheme.muted)
-                        Picker("", selection: $vm.promptOptions.tier) {
+                    // Idea + Tier + Options
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField(
+                            "选填本次应用需求，例如：小学三年级英语单词听写与闪卡小工具…",
+                            text: $vm.promptOptions.appIdea,
+                            axis: .vertical
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ParentTheme.ink)
+                        .lineLimit(2...3)
+                        .padding(10)
+                        .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(ParentTheme.border))
+
+                        Picker("接入档位", selection: $vm.promptOptions.tier) {
                             ForEach(XiaoyaAgentPromptTier.allCases) { tier in
                                 Text(tier.displayName).tag(tier)
                             }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                    }
 
-                    HStack(spacing: 14) {
-                        Toggle("桌面实时卡片", isOn: $vm.promptOptions.includeDesktopWidget)
-                            .toggleStyle(.checkbox)
-                        Toggle("音频/语音播放", isOn: $vm.promptOptions.includeAudioOutput)
-                            .toggleStyle(.checkbox)
-                        if vm.promptOptions.tier == .full {
-                            Toggle("SQLite 存储与摘要卡 (Bridge v2)", isOn: $vm.promptOptions.includeBridgeStorageAndSummary)
-                                .toggleStyle(.checkbox)
+                        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 8) {
+                            Toggle("桌面实时卡片（Liquid Glass）", isOn: $vm.promptOptions.includeDesktopWidget)
+                            Toggle("原生声明式卡片（native-card.json）", isOn: $vm.promptOptions.includeNativeCard)
+                            Toggle("音频 / 语音播放", isOn: $vm.promptOptions.includeAudioOutput)
+                            if vm.promptOptions.tier == .full {
+                                Toggle("Bridge v2 存储与摘要", isOn: $vm.promptOptions.includeBridgeStorageAndSummary)
+                            }
+                            Toggle("麦克风 / 摄像头采集", isOn: $vm.promptOptions.includeMediaCapture)
                         }
-                        Toggle("麦克风 / 摄像头", isOn: $vm.promptOptions.includeMediaCapture)
-                            .toggleStyle(.checkbox)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                        .foregroundStyle(ParentTheme.ink)
                     }
-                    .font(.system(size: 12))
-                }
-                .padding(16)
-                .background(ParentTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
 
-                // Live Prompt Preview Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        HStack(spacing: 6) {
-                            Image(systemName: "text.document")
-                                .font(.system(size: 12.5))
+                    Divider().opacity(0.5).padding(.leading, 16)
+
+                    // Collapsible Raw Preview
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showPromptPreview.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text(showPromptPreview ? "收起完整提示词预览" : "展开完整提示词预览")
+                                .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(ParentTheme.accent)
-                            Text("完整提示词实时预览")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(ParentTheme.ink)
-                        }
-                        Spacer()
-                        Text("约 \(promptText.count) 字符 · 已涵盖 manifest / CSP / 排版 / Bridge v2 / .xiaoyaapp 打包")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(ParentTheme.muted)
-                    }
-
-                    ScrollView {
-                        Text(promptText)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(ParentTheme.ink.opacity(0.92))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .padding(12)
-                    }
-                    .frame(height: 290)
-                    .background(Color(red: 0.968, green: 0.976, blue: 0.964))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ParentTheme.border))
-                }
-                .padding(16)
-                .background(ParentTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-            }
-            .padding(22)
-        }
-    }
-
-    // MARK: Tab 4 - System & Security Settings
-    private var settingsView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("系统与家长安全设置")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(ParentTheme.ink)
-
-                settingsCard(title: "开机守护与登录监督（SMAppService）", symbol: "lock.shield.fill") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("当前监督状态：\(vm.diagnostics.launchAgentStatusText)")
-                                .font(.system(size: 13.5, weight: .medium))
-                            Text("开启后可防止学习端异常退出，并由守护进程保障 Kiosk 学习模式。")
-                                .font(.system(size: 12))
+                            Spacer()
+                            Image(systemName: showPromptPreview ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ParentTheme.muted)
                         }
-                        Spacer()
-                        Button("注册登录监督", action: vm.onRegisterLaunchAgent)
-                        Button("系统登录项设置", action: vm.onOpenLoginSettings)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
                     }
-                }
+                    .buttonStyle(.plain)
 
-                settingsCard(title: "桌面陪伴宠物 · 大饼", symbol: "pawprint.fill") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("大饼已入驻学习桌面角落，支持摸头互动、玩毛线球、喂零食、更换 7 款针织围巾，并在专注计时期间自动进入安静伴学打盹。")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(ParentTheme.muted)
-                        Text("提示：可在学习桌面直接悬停或右键大饼进行互动与显示/隐藏切换。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(ParentTheme.accent)
-                    }
-                }
-
-                if vm.showDevControls {
-                    settingsCard(title: "管理后台配对", symbol: "link") {
-                        PlatformPairingView(client: vm.platformPairingClient)
-                    }
-
-                    settingsCard(title: "开发者联调工具（仅 Debug / --dev 模式）", symbol: "wrench.and.screwdriver.fill") {
-                        HStack(spacing: 10) {
-                            Button("切换模拟在线 / 离线", action: vm.onToggleOffline)
-                            Button("模拟故障恢复页", action: vm.onSimulateFailure)
-                            Button("在 Finder 查看 InstalledApps", action: vm.revealInstalledFolderInFinder)
+                    if showPromptPreview {
+                        ScrollView {
+                            Text(promptText)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(ParentTheme.ink.opacity(0.9))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(12)
                         }
-                    }
-                }
-
-                settingsCard(title: "维护与退出", symbol: "power") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("退出学习模式将解除 Kiosk 锁定并进入维护状态。")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(ParentTheme.muted)
-                        }
-                        Spacer()
-                        Button("退出学习模式（进入维护）", role: .destructive, action: vm.onExitToDesktop)
+                        .frame(height: 210)
+                        .background(Color.white.opacity(0.55))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
                     }
                 }
             }
-            .padding(22)
         }
     }
 
-    // MARK: Tab 4 - Diagnostics
-    private var diagnosticsView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("运行状态与安全诊断")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(ParentTheme.ink)
+    private func feedItemRow(_ item: AppMarketCatalogItem) -> some View {
+        let existing = vm.managedApps.first { $0.id == item.id }
+        let actionTitle: String = {
+            guard let existing else { return "安装" }
+            if existing.version == item.version { return "重装" }
+            return "升级到 v\(item.version)"
+        }()
 
-                settingsCard(title: "宿主环境概览", symbol: "cpu") {
-                    VStack(spacing: 8) {
-                        diagRow("运行模式", vm.diagnostics.runModeText)
-                        Divider()
-                        diagRow("策略来源", vm.diagnostics.policySourceText)
-                        Divider()
-                        diagRow("家长 PIN 状态", vm.diagnostics.pinStatusText)
-                        Divider()
-                        diagRow("登录监督状态", vm.diagnostics.launchAgentStatusText)
-                        Divider()
-                        diagRow("显示器 / GUI 会话", "\(vm.diagnostics.screenCount) 块屏幕 · 会话 \(vm.diagnostics.guiSessionId)")
-                    }
-                }
-
-                settingsCard(title: "本地 Loopback 安全上下文端口（isSecureContext: true）", symbol: "lock.laptopcomputer") {
-                    if vm.diagnostics.loopbackEndpoints.isEmpty {
-                        Text("当前暂无活跃受控应用端口（打开或挂载桌面实时应用后自动按 appId 分配独立端口）。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(ParentTheme.muted)
-                    } else {
-                        VStack(spacing: 8) {
-                            ForEach(vm.diagnostics.loopbackEndpoints, id: \.appId) { ep in
-                                HStack {
-                                    Text(ep.appId)
-                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                    Spacer()
-                                    Text("http://127.0.0.1:\(ep.port)")
-                                        .font(.system(size: 12, design: .monospaced))
-                                        .foregroundStyle(ParentTheme.accent)
-                                    pillTag("HttpOnly Cookie 门禁", tint: .green)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                settingsCard(title: "诊断告警", symbol: "stethoscope") {
-                    let allNotes = [vm.diagnostics.policyDiagnostic, vm.diagnostics.desktopDiagnostic].compactMap { $0 }
-                        + vm.diagnostics.registrationDiagnostics
-                    if allNotes.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .foregroundStyle(ParentTheme.accent)
-                            Text("所有应用注册、策略与桌面布局校验健康，无异常告警。")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(ParentTheme.ink)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(allNotes, id: \.self) { note in
-                                Text("• \(note)")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(22)
-        }
-    }
-
-    private func settingsCard<Content: View>(title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(item.name) · v\(item.version)")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ParentTheme.accent)
-                Text(title)
-                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(ParentTheme.ink)
+                Text(item.summary)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParentTheme.muted)
+                    .lineLimit(1)
             }
-            content()
+            Spacer()
+            Button {
+                vm.downloadAndInspectFeedItem(item)
+            } label: {
+                if vm.downloadingItemId == item.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(actionTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(ParentTheme.accent, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(vm.downloadingItemId != nil)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ParentTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
     }
 
-    private func diagRow(_ key: String, _ value: String) -> some View {
+    // MARK: Shared macOS Inset-Grouped Components
+
+    private func groupedSection<Content: View>(
+        title: String,
+        footer: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(ParentTheme.muted)
+                .padding(.horizontal, 4)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ParentTheme.groupSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border, lineWidth: 0.8))
+
+            if let footer, !footer.isEmpty {
+                Text(footer)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParentTheme.muted.opacity(0.85))
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func groupedKeyValueRow(_ key: String, _ value: String) -> some View {
         HStack {
             Text(key)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
                 .foregroundStyle(ParentTheme.muted)
             Spacer()
             Text(value)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(ParentTheme.ink)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
     }
 
-    private func pillTag(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(tint.opacity(0.12))
-            .foregroundStyle(tint)
-            .clipShape(Capsule())
+    private func secondaryCapsuleButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.78), in: Capsule())
+                .overlay(Capsule().stroke(ParentTheme.border))
+                .foregroundStyle(ParentTheme.ink)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -1615,7 +1649,7 @@ final class ParentConsoleSheetController: NSViewController {
     override func loadView() {
         let hosting = NSHostingController(rootView: ParentCenterView(vm: viewModel))
         addChild(hosting)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 940, height: 640)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 960, height: 660)
         self.view = hosting.view
     }
 }
