@@ -4,22 +4,105 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
+private struct XiaoyaGlassTintKey: EnvironmentKey {
+    static let defaultValue: Color = Color.white.opacity(0.22)
+}
+
+extension EnvironmentValues {
+    var xiaoyaGlassTint: Color {
+        get { self[XiaoyaGlassTintKey.self] }
+        set { self[XiaoyaGlassTintKey.self] = newValue }
+    }
+}
+
+private struct XiaoyaLiquidGlassModifier<S: Shape>: ViewModifier {
+    @Environment(\.xiaoyaGlassTint) private var envTint
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            let resolvedTint = tint ?? envTint
+            let base = Glass.regular.tint(resolvedTint)
+            let style = interactive ? base.interactive() : base
+            content.glassEffect(style, in: shape)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(.white.opacity(0.45), lineWidth: 1))
+        }
+    }
+}
+
 /// SwiftUI 统一液态玻璃修饰器：macOS 26+ 使用原生 Liquid Glass，macOS 15 自动平滑降级。
 extension View {
-    @ViewBuilder
     func xiaoyaLiquidGlass<S: Shape>(
         in shape: S,
         tint: Color? = nil,
         interactive: Bool = false
     ) -> some View {
-        if #available(macOS 26.0, *) {
-            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-            let style = interactive ? base.interactive() : base
-            self.glassEffect(style, in: shape)
-        } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(.white.opacity(0.45), lineWidth: 1))
+        modifier(XiaoyaLiquidGlassModifier(shape: shape, tint: tint, interactive: interactive))
+    }
+}
+
+extension Color {
+    init?(xiaoyaHex: String) {
+        let cleaned = xiaoyaHex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard cleaned.count == 6, let rgb = UInt64(cleaned, radix: 16) else { return nil }
+        let r = Double((rgb >> 16) & 0xFF) / 255.0
+        let g = Double((rgb >> 8) & 0xFF) / 255.0
+        let b = Double(rgb & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b)
+    }
+
+    var xiaoyaHexString: String {
+        guard let srgb = NSColor(self).usingColorSpace(.sRGB) else { return "#193D33" }
+        let r = Int(round(max(0, min(1, srgb.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, srgb.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, srgb.blueComponent)) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+}
+
+struct NativeDesktopThemePreferences: Codable, Equatable, Sendable {
+    private static let storageKey = "xiaoya.nativeDesktop.themePreferences.v1"
+
+    var textToneMode: String = "auto"
+    var customTextHex: String = "#193D33"
+    var accentMode: String = "auto"
+    var customAccentHex: String = "#1F7A5C"
+    var glassTone: String = "light"
+    var localWallpaperPath: String? = nil
+    var localScrimOpacity: Double = 0.16
+    var localBlurRadius: Double = 0.0
+
+    struct AccentSwatch: Identifiable, Sendable {
+        let name: String
+        let hex: String
+        var id: String { hex }
+    }
+
+    static let accentSwatches: [AccentSwatch] = [
+        AccentSwatch(name: "森林绿", hex: "#1F7A5C"),
+        AccentSwatch(name: "晴空蓝", hex: "#2563EB"),
+        AccentSwatch(name: "暖琥珀", hex: "#C26D1F"),
+        AccentSwatch(name: "丁香紫", hex: "#7C3AED"),
+        AccentSwatch(name: "珊瑚红", hex: "#DC4C3E"),
+    ]
+
+    static func load() -> NativeDesktopThemePreferences {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(NativeDesktopThemePreferences.self, from: data) else {
+            return NativeDesktopThemePreferences()
+        }
+        return decoded
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
     }
 }
@@ -142,6 +225,9 @@ struct NativeDesktopWallpaperPalette {
     let title: String
     let colors: [Color]
     let accent: Color
+    let primaryInk: Color
+
+    var secondaryInk: Color { primaryInk.opacity(0.62) }
 
     static let all: [NativeDesktopWallpaperPalette] = [
         NativeDesktopWallpaperPalette(
@@ -158,7 +244,8 @@ struct NativeDesktopWallpaperPalette {
                 Color(red: 0.46, green: 0.54, blue: 0.49),
                 Color(red: 0.82, green: 0.78, blue: 0.68),
             ],
-            accent: Color(red: 0.14, green: 0.46, blue: 0.35)
+            accent: Color(red: 0.14, green: 0.46, blue: 0.35),
+            primaryInk: Color(red: 0.12, green: 0.23, blue: 0.20)
         ),
         NativeDesktopWallpaperPalette(
             id: "forest-mist",
@@ -174,7 +261,8 @@ struct NativeDesktopWallpaperPalette {
                 Color(red: 0.19, green: 0.36, blue: 0.31),
                 Color(red: 0.66, green: 0.62, blue: 0.48),
             ],
-            accent: Color(red: 0.16, green: 0.48, blue: 0.33)
+            accent: Color(red: 0.14, green: 0.48, blue: 0.35),
+            primaryInk: Color(red: 0.10, green: 0.24, blue: 0.20)
         ),
         NativeDesktopWallpaperPalette(
             id: "sky-breeze",
@@ -190,7 +278,8 @@ struct NativeDesktopWallpaperPalette {
                 Color(red: 0.22, green: 0.44, blue: 0.62),
                 Color(red: 0.70, green: 0.76, blue: 0.82),
             ],
-            accent: Color(red: 0.16, green: 0.44, blue: 0.76)
+            accent: Color(red: 0.16, green: 0.44, blue: 0.76),
+            primaryInk: Color(red: 0.10, green: 0.20, blue: 0.32)
         ),
         NativeDesktopWallpaperPalette(
             id: "warm-linen",
@@ -206,7 +295,8 @@ struct NativeDesktopWallpaperPalette {
                 Color(red: 0.44, green: 0.32, blue: 0.24),
                 Color(red: 0.76, green: 0.68, blue: 0.54),
             ],
-            accent: Color(red: 0.74, green: 0.42, blue: 0.15)
+            accent: Color(red: 0.74, green: 0.42, blue: 0.15),
+            primaryInk: Color(red: 0.26, green: 0.17, blue: 0.12)
         ),
     ]
 
@@ -233,6 +323,10 @@ final class NativeDesktopViewModel: ObservableObject {
     @Published var isOnline = true
     @Published var pendingSyncCount = 0
     @Published var tasks: [NativeTaskItem] = []
+    @Published var appSummaries: [String: JSONValue] = [:]
+    @Published var themePrefs = NativeDesktopThemePreferences.load() {
+        didSet { themePrefs.save() }
+    }
     @Published var statusNotice: String?
     @Published var isErrorNotice = false
     @Published var syncGeneration = 0
@@ -306,6 +400,9 @@ final class NativeDesktopViewModel: ObservableObject {
                 return NativeTaskItem(id: id, title: title, subject: subject, completed: completed, appId: appId)
             }
         }
+        if let summaryMap = obj["appSummaries"]?.objectValue {
+            self.appSummaries = summaryMap
+        }
     }
 
     func requestEmbeddedSync() {
@@ -348,6 +445,26 @@ final class NativeDesktopViewModel: ObservableObject {
 
     func hasLiveApp(appId: String) -> Bool {
         layout.widgets.contains { $0.type == "live-app" && $0.settings["appId"]?.stringValue == appId }
+    }
+
+    func hasSummaryCard(appId: String) -> Bool {
+        layout.widgets.contains { $0.type == "app-summary" && $0.settings["appId"]?.stringValue == appId }
+    }
+
+    func declarativeCard(forAppId appId: String) -> DeclarativeCardDocument {
+        let app = apps.first { $0.id == appId }
+        let appName = app?.manifest.name ?? appId
+        if let root = app?.assetRoot {
+            let cardURL = root.appendingPathComponent("native-card.json")
+            if let custom = DeclarativeCardDocument.decode(from: cardURL) {
+                return custom
+            }
+        }
+        if let summary = appSummaries[appId],
+           let adapted = DeclarativeCardDocument.fromSummary(appName: appName, summary: summary) {
+            return adapted
+        }
+        return DeclarativeCardDocument.sampleLearningShowcase(appName: appName)
     }
 
     func customWallpaperImage() -> NSImage? {
@@ -521,7 +638,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onOpenParent: () -> Void
     let onSaveLayout: (DesktopLayout) -> Void
     let onSetEditing: (Bool) -> Void
-    let onPickWallpaper: () async -> PickedWallpaperAsset?
+    let onPickWallpaper: () async -> URL?
     let onToggleTask: (String, Bool) -> Void
     let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
 
@@ -541,6 +658,43 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     private var palette: NativeDesktopWallpaperPalette {
         NativeDesktopWallpaperPalette.resolve(for: viewModel.layout.wallpaper)
+    }
+
+    private var effectiveAccent: Color {
+        if viewModel.themePrefs.accentMode == "custom",
+           let custom = Color(xiaoyaHex: viewModel.themePrefs.customAccentHex) {
+            return custom
+        }
+        return palette.accent
+    }
+
+    private var effectivePrimaryInk: Color {
+        switch viewModel.themePrefs.textToneMode {
+        case "light": return Color.white.opacity(0.92)
+        case "dark": return Color(red: 0.11, green: 0.22, blue: 0.19)
+        case "custom": return Color(xiaoyaHex: viewModel.themePrefs.customTextHex) ?? palette.primaryInk
+        default: return viewModel.themePrefs.glassTone == "dark" ? Color.white.opacity(0.92) : palette.primaryInk
+        }
+    }
+
+    private var effectiveSecondaryInk: Color {
+        effectivePrimaryInk.opacity(0.64)
+    }
+
+    private var effectiveGlassTint: Color {
+        switch viewModel.themePrefs.glassTone {
+        case "clear": return Color.white.opacity(0.08)
+        case "dark": return Color.black.opacity(0.28)
+        default: return Color.white.opacity(0.22)
+        }
+    }
+
+    private var activeCustomWallpaperImage: NSImage? {
+        if let path = viewModel.themePrefs.localWallpaperPath,
+           let img = NSImage(contentsOfFile: path) {
+            return img
+        }
+        return viewModel.customWallpaperImage()
     }
 
     var body: some View {
@@ -564,7 +718,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     Spacer()
                     Text(notice)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(viewModel.isErrorNotice ? .red : .primary)
+                        .foregroundStyle(viewModel.isErrorNotice ? .red : effectivePrimaryInk)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
                         .xiaoyaLiquidGlass(in: Capsule())
@@ -575,7 +729,9 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         .coordinateSpace(name: "desktopRoot")
-        .tint(palette.accent)
+        .environment(\.xiaoyaGlassTint, effectiveGlassTint)
+        .foregroundStyle(effectivePrimaryInk)
+        .tint(effectiveAccent)
         .onReceive(ticker) { date in
             now = date
         }
@@ -596,13 +752,16 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ViewBuilder
     private var wallpaperLayer: some View {
         ZStack {
-            if let customImage = viewModel.customWallpaperImage() {
+            if let customImage = activeCustomWallpaperImage {
+                let hasLocal = viewModel.themePrefs.localWallpaperPath != nil
+                let blur = hasLocal ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? 0)
+                let scrim = hasLocal ? viewModel.themePrefs.localScrimOpacity : (viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? 0.16)
                 Image(nsImage: customImage)
                     .resizable()
                     .scaledToFill()
-                    .blur(radius: CGFloat(viewModel.layout.wallpaperBackdrop?.blurRadius ?? 0))
+                    .blur(radius: CGFloat(blur))
                     .overlay(
-                        Color.black.opacity(viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? 0.16)
+                        Color.black.opacity(scrim)
                     )
                     .ignoresSafeArea()
             } else {
@@ -661,20 +820,6 @@ struct LiquidGlassDesktopPrototypeView: View {
 
             if viewModel.isEditing {
                 Button {
-                    showWallpaperPopover.toggle()
-                } label: {
-                    Label("壁纸", systemImage: "photo.on.rectangle.angled")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
-                .popover(isPresented: $showWallpaperPopover, arrowEdge: .bottom) {
-                    wallpaperPopoverContent
-                }
-
-                Button {
                     showAddWidgetPopover.toggle()
                 } label: {
                     Label("添加组件", systemImage: "plus")
@@ -687,6 +832,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .popover(isPresented: $showAddWidgetPopover, arrowEdge: .bottom) {
                     addWidgetPopoverContent
                 }
+            }
+
+            Button {
+                showWallpaperPopover.toggle()
+            } label: {
+                Label("主题与壁纸", systemImage: "paintpalette.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+            .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
+            .popover(isPresented: $showWallpaperPopover, arrowEdge: .bottom) {
+                wallpaperPopoverContent
             }
 
             if viewModel.canEdit {
@@ -728,125 +887,268 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private var wallpaperPopoverContent: some View {
-        let isCustom: Bool = {
-            if case .custom = viewModel.layout.wallpaper { return true }
-            return false
-        }()
-        let scrim = viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? WallpaperBackdrop.defaultScrimOpacity
-        let blur = viewModel.layout.wallpaperBackdrop?.blurRadius ?? WallpaperBackdrop.defaultBlurRadius
+        let hasLocalWallpaper = viewModel.themePrefs.localWallpaperPath != nil
+        let hasCustomWallpaper = activeCustomWallpaperImage != nil
+        let scrim = hasLocalWallpaper ? viewModel.themePrefs.localScrimOpacity : (viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? WallpaperBackdrop.defaultScrimOpacity)
+        let blur = hasLocalWallpaper ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? WallpaperBackdrop.defaultBlurRadius)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("桌面壁纸")
-                .font(.system(size: 13, weight: .bold))
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(NativeDesktopWallpaperPalette.all, id: \.id) { item in
-                    let isSelected: Bool = {
-                        if case let .preset(id) = viewModel.layout.wallpaper {
-                            return id == item.id
-                        }
-                        return false
-                    }()
-                    Button {
-                        updateWallpaperPreset(item.id)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [item.colors[0], item.colors[2]],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 20, height: 20)
-                                .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
-                            Text(item.title)
-                                .font(.system(size: 12, weight: .semibold))
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 7)
-                        .background(
-                            isSelected ? palette.accent.opacity(0.22) : Color.primary.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(isSelected ? palette.accent : Color.clear, lineWidth: 1.5)
-                        )
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("主题与壁纸")
+                        .font(.system(size: 13.5, weight: .bold))
+                    Spacer()
+                    Button("恢复默认") {
+                        viewModel.themePrefs = NativeDesktopThemePreferences()
+                        viewModel.showNotice("已恢复默认主题")
                     }
                     .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(effectiveAccent)
                 }
-            }
 
-            if !viewModel.isManaged {
-                Divider()
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(NativeDesktopWallpaperPalette.all, id: \.id) { item in
+                        let isSelected: Bool = {
+                            guard !hasLocalWallpaper else { return false }
+                            if case let .preset(id) = viewModel.layout.wallpaper {
+                                return id == item.id
+                            }
+                            return false
+                        }()
+                        Button {
+                            updateWallpaperPreset(item.id)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [item.colors[0], item.colors[2]],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .frame(width: 20, height: 20)
+                                    .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
+                                Text(item.title)
+                                    .font(.system(size: 12, weight: .semibold))
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(
+                                isSelected ? effectiveAccent.opacity(0.22) : Color.primary.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isSelected ? effectiveAccent : Color.clear, lineWidth: 1.5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
-                Button {
-                    showWallpaperPopover = false
-                    Task { @MainActor in
-                        guard let picked = await onPickWallpaper() else { return }
-                        let updated = viewModel.normalizedForSave(
-                            widgets: viewModel.layout.widgets,
-                            wallpaper: .custom(assetId: picked.id, ext: picked.ext, url: picked.url),
-                            gridCols: gridCols,
-                            gridRows: gridRows
+                HStack(spacing: 8) {
+                    Button {
+                        showWallpaperPopover = false
+                        Task { @MainActor in
+                            guard let savedURL = await onPickWallpaper() else { return }
+                            viewModel.themePrefs.localWallpaperPath = savedURL.path
+                            viewModel.showNotice("已应用自定义壁纸")
+                        }
+                    } label: {
+                        Label("上传本地壁纸…", systemImage: "photo.badge.plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(effectiveAccent.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    if hasLocalWallpaper {
+                        Button {
+                            viewModel.themePrefs.localWallpaperPath = nil
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 32, height: 30)
+                                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .foregroundStyle(.red)
+                        }
+                        .buttonStyle(.plain)
+                        .help("移除本地壁纸")
+                    }
+                }
+
+                if hasCustomWallpaper {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("背景暗度遮罩")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Spacer()
+                            Text("\(Int(round(scrim * 100)))%")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { scrim },
+                                set: { next in
+                                    if hasLocalWallpaper {
+                                        viewModel.themePrefs.localScrimOpacity = next
+                                    } else {
+                                        updateWallpaperBackdrop(scrimOpacity: next, blurRadius: blur)
+                                    }
+                                }
+                            ),
+                            in: 0...WallpaperBackdrop.maxScrimOpacity,
+                            step: 0.04
                         )
-                        persistLayout(updated)
-                    }
-                } label: {
-                    Label("选择本地图片…", systemImage: "folder.badge.plus")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(palette.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
 
-            if isCustom {
+                        HStack {
+                            Text("背景模糊")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Spacer()
+                            Text("\(Int(round(blur))) pt")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { blur },
+                                set: { next in
+                                    if hasLocalWallpaper {
+                                        viewModel.themePrefs.localBlurRadius = next
+                                    } else {
+                                        updateWallpaperBackdrop(scrimOpacity: scrim, blurRadius: next)
+                                    }
+                                }
+                            ),
+                            in: 0...WallpaperBackdrop.maxBlurRadius,
+                            step: 2
+                        )
+                    }
+                }
+
                 Divider()
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("背景暗度遮罩")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Spacer()
-                        Text("\(Int(round(scrim * 100)))%")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("文字颜色")
+                        .font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 6) {
+                        themeOptionChip("自动", selected: viewModel.themePrefs.textToneMode == "auto") {
+                            viewModel.themePrefs.textToneMode = "auto"
+                        }
+                        themeOptionChip("深墨", selected: viewModel.themePrefs.textToneMode == "dark") {
+                            viewModel.themePrefs.textToneMode = "dark"
+                        }
+                        themeOptionChip("浅白", selected: viewModel.themePrefs.textToneMode == "light") {
+                            viewModel.themePrefs.textToneMode = "light"
+                        }
+                        themeOptionChip("自定义", selected: viewModel.themePrefs.textToneMode == "custom") {
+                            viewModel.themePrefs.textToneMode = "custom"
+                        }
                     }
-                    Slider(
-                        value: Binding(
-                            get: { scrim },
-                            set: { updateWallpaperBackdrop(scrimOpacity: $0, blurRadius: blur) }
-                        ),
-                        in: 0...WallpaperBackdrop.maxScrimOpacity,
-                        step: 0.04
-                    )
+                    if viewModel.themePrefs.textToneMode == "custom" {
+                        ColorPicker(
+                            "自定义文字颜色",
+                            selection: Binding(
+                                get: { Color(xiaoyaHex: viewModel.themePrefs.customTextHex) ?? palette.primaryInk },
+                                set: { viewModel.themePrefs.customTextHex = $0.xiaoyaHexString }
+                            ),
+                            supportsOpacity: false
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
 
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("背景模糊")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("主题强调色")
+                            .font(.system(size: 12, weight: .semibold))
                         Spacer()
-                        Text("\(Int(round(blur))) pt")
-                            .font(.system(size: 11, design: .monospaced))
+                        if viewModel.themePrefs.accentMode == "custom" {
+                            Button("跟随壁纸") {
+                                viewModel.themePrefs.accentMode = "auto"
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
+                        }
                     }
-                    Slider(
-                        value: Binding(
-                            get: { blur },
-                            set: { updateWallpaperBackdrop(scrimOpacity: scrim, blurRadius: $0) }
-                        ),
-                        in: 0...WallpaperBackdrop.maxBlurRadius,
-                        step: 2
-                    )
+                    HStack(spacing: 8) {
+                        ForEach(NativeDesktopThemePreferences.accentSwatches) { swatch in
+                            let active = viewModel.themePrefs.accentMode == "custom" && viewModel.themePrefs.customAccentHex.caseInsensitiveCompare(swatch.hex) == .orderedSame
+                            Button {
+                                viewModel.themePrefs.accentMode = "custom"
+                                viewModel.themePrefs.customAccentHex = swatch.hex
+                            } label: {
+                                Circle()
+                                    .fill(Color(xiaoyaHex: swatch.hex) ?? .green)
+                                    .frame(width: 22, height: 22)
+                                    .overlay(
+                                        Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.2 : 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(swatch.name)
+                        }
+                        Spacer()
+                        ColorPicker(
+                            "",
+                            selection: Binding(
+                                get: { effectiveAccent },
+                                set: {
+                                    viewModel.themePrefs.accentMode = "custom"
+                                    viewModel.themePrefs.customAccentHex = $0.xiaoyaHexString
+                                }
+                            ),
+                            supportsOpacity: false
+                        )
+                        .labelsHidden()
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("玻璃质感")
+                        .font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 6) {
+                        themeOptionChip("浅色通透", selected: viewModel.themePrefs.glassTone == "light") {
+                            viewModel.themePrefs.glassTone = "light"
+                        }
+                        themeOptionChip("极致清透", selected: viewModel.themePrefs.glassTone == "clear") {
+                            viewModel.themePrefs.glassTone = "clear"
+                        }
+                        themeOptionChip("深色磨砂", selected: viewModel.themePrefs.glassTone == "dark") {
+                            viewModel.themePrefs.glassTone = "dark"
+                        }
+                    }
                 }
             }
+            .padding(14)
         }
-        .padding(14)
-        .frame(width: 268)
+        .frame(width: 288)
+        .frame(maxHeight: 460)
+    }
+
+    private func themeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .semibold))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                selected ? effectiveAccent.opacity(0.22) : Color.primary.opacity(0.07),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(selected ? effectiveAccent : Color.clear, lineWidth: 1.2)
+            )
     }
 
     private var gridStage: some View {
@@ -867,6 +1169,11 @@ struct LiquidGlassDesktopPrototypeView: View {
                 }
 
                 if let drag = activeDrag {
+                    alignmentGuidesOverlay(drag: drag, cols: cols, rows: rows)
+                        .frame(width: canvasWidth, height: canvasHeight)
+                        .allowsHitTesting(false)
+                        .zIndex(40)
+
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .fill((drag.isValid ? Color.green : Color.red).opacity(0.18))
                         .overlay(
@@ -911,6 +1218,78 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
             .onChange(of: frameInRoot) { _, newFrame in
                 updateStageGeometry(frameInRoot: newFrame, offsetX: offsetX, offsetY: offsetY, cols: cols, rows: rows)
+            }
+        }
+    }
+
+    private func alignmentGuidesOverlay(drag: ActiveWidgetDrag, cols: Int, rows: Int) -> some View {
+        let dragLeft = Double(drag.previewCol)
+        let dragRight = Double(drag.previewCol + drag.previewColSpan)
+        let dragCenterX = dragLeft + Double(drag.previewColSpan) / 2.0
+        let dragTop = Double(drag.previewRow)
+        let dragBottom = Double(drag.previewRow + drag.previewRowSpan)
+        let dragCenterY = dragTop + Double(drag.previewRowSpan) / 2.0
+
+        var verticalGuides: Set<Double> = []
+        var horizontalGuides: Set<Double> = []
+
+        // Canvas center guides
+        let canvasCenterX = Double(cols) / 2.0
+        let canvasCenterY = Double(rows) / 2.0
+        if abs(dragCenterX - canvasCenterX) <= 0.5 {
+            verticalGuides.insert(dragCenterX)
+        }
+        if abs(dragCenterY - canvasCenterY) <= 0.5 {
+            horizontalGuides.insert(dragCenterY)
+        }
+
+        // Other widgets edge & center alignment guides
+        for other in viewModel.layout.widgets where other.id != drag.widgetId {
+            let oLeft = Double(other.col)
+            let oRight = Double(other.col + other.colSpan)
+            let oCenterX = oLeft + Double(other.colSpan) / 2.0
+            let oTop = Double(other.row)
+            let oBottom = Double(other.row + other.rowSpan)
+            let oCenterY = oTop + Double(other.rowSpan) / 2.0
+
+            for x in [dragLeft, dragRight] where x == oLeft || x == oRight {
+                verticalGuides.insert(x)
+            }
+            if abs(dragCenterX - oCenterX) <= 0.25 {
+                verticalGuides.insert(oCenterX)
+            }
+            for y in [dragTop, dragBottom] where y == oTop || y == oBottom {
+                horizontalGuides.insert(y)
+            }
+            if abs(dragCenterY - oCenterY) <= 0.25 {
+                horizontalGuides.insert(oCenterY)
+            }
+        }
+
+        let lineColor = drag.isValid ? effectiveAccent : Color.red
+        let sortedV = verticalGuides.sorted()
+        let sortedH = horizontalGuides.sorted()
+
+        return Canvas { context, size in
+            let haloStyle = StrokeStyle(lineWidth: 3.0, lineCap: .round)
+            let guideStyle = StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [5, 4])
+
+            for col in sortedV {
+                let x = CGFloat(col) * cellSize
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(path, with: .color(Color.white.opacity(0.45)), style: haloStyle)
+                context.stroke(path, with: .color(lineColor.opacity(0.95)), style: guideStyle)
+            }
+
+            for row in sortedH {
+                let y = CGFloat(row) * cellSize
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(path, with: .color(Color.white.opacity(0.45)), style: haloStyle)
+                context.stroke(path, with: .color(lineColor.opacity(0.95)), style: guideStyle)
             }
         }
     }
@@ -1042,7 +1421,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             let surface = widget.settings["surface"]?.stringValue ?? "glass"
             NativeGlassClockWidget(
                 now: now,
-                accent: palette.accent,
+                accent: effectiveAccent,
                 clockStyle: clockStyle,
                 surface: surface,
                 width: width,
@@ -1052,7 +1431,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             let initialMode = widget.settings["mode"]?.stringValue ?? "countdown"
             let initialMinutes = widget.settings["defaultMinutes"]?.intValue ?? 25
             NativeGlassTimerWidget(
-                accent: palette.accent,
+                accent: effectiveAccent,
                 initialMode: initialMode,
                 initialMinutes: initialMinutes,
                 width: width,
@@ -1070,9 +1449,25 @@ struct LiquidGlassDesktopPrototypeView: View {
         case "today-tasks":
             NativeGlassTodayTasksWidget(
                 tasks: viewModel.tasks,
-                accent: palette.accent,
+                accent: effectiveAccent,
                 onToggleTask: onToggleTask,
                 onOpenApp: { appId, taskId in onOpenApp(appId, taskId) }
+            )
+        case "app-summary":
+            let appId = widget.settings["appId"]?.stringValue ?? ""
+            let cardDoc = viewModel.declarativeCard(forAppId: appId)
+            NativeDeclarativeCardView(
+                document: cardDoc,
+                accent: effectiveAccent,
+                primaryInk: effectivePrimaryInk,
+                secondaryInk: effectiveSecondaryInk,
+                onAction: { actionId in
+                    if actionId == "open-app" {
+                        onOpenApp(appId, nil)
+                    } else {
+                        viewModel.showNotice("已触发原生卡片动作：\(actionId)")
+                    }
+                }
             )
         case "live-app":
             let appId = widget.settings["appId"]?.stringValue ?? ""
@@ -1226,6 +1621,27 @@ struct LiquidGlassDesktopPrototypeView: View {
                 disabledBadge: "已添加"
             ) {
                 addBuiltInWidget(type: "today-tasks")
+            }
+
+            if !viewModel.enabledApps.isEmpty {
+                Divider()
+                Text("原生应用卡片（JSON 声明式）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                ForEach(viewModel.enabledApps.prefix(4)) { app in
+                    let alreadyAdded = viewModel.hasSummaryCard(appId: app.id)
+                    addWidgetRow(
+                        title: "\(app.manifest.name) · 原生卡",
+                        subtitle: "Liquid Glass + Swift Charts 声明式卡片",
+                        symbol: "rectangle.text.magnifyingglass",
+                        iconURL: app.iconFileURL,
+                        disabled: alreadyAdded,
+                        disabledBadge: "已添加"
+                    ) {
+                        addSummaryCardWidget(app: app)
+                    }
+                }
             }
 
             if !viewModel.liveAppCandidates.isEmpty {
@@ -1389,6 +1805,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private func updateWallpaperPreset(_ presetId: String) {
+        viewModel.themePrefs.localWallpaperPath = nil
         let updated = viewModel.normalizedForSave(
             widgets: viewModel.layout.widgets,
             wallpaper: .preset(id: presetId),
@@ -1492,6 +1909,43 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         viewModel.showNotice("桌面剩余空间不足，请先腾出空位", isError: true)
+    }
+
+    private func addSummaryCardWidget(app: DiscoveredAppEntry) {
+        guard !viewModel.hasSummaryCard(appId: app.id),
+              let entry = NativeDesktopViewModel.catalogEntry(for: "app-summary") else { return }
+        let sizesToTry = [
+            entry.defaultSize,
+            DesktopWidgetSize(colSpan: entry.minColSpan, rowSpan: entry.minRowSpan),
+        ]
+        for size in sizesToTry {
+            if let slot = NativeDesktopViewModel.findOpenSlot(
+                colSpan: size.colSpan,
+                rowSpan: size.rowSpan,
+                gridCols: gridCols,
+                gridRows: gridRows,
+                existing: viewModel.layout.widgets
+            ) {
+                let instance = DesktopWidgetInstance(
+                    id: "widget-card-\(UUID().uuidString.prefix(8).lowercased())",
+                    type: "app-summary",
+                    col: slot.col,
+                    row: slot.row,
+                    colSpan: size.colSpan,
+                    rowSpan: size.rowSpan,
+                    settings: ["appId": .string(app.id), "surface": .string("glass")]
+                )
+                let updated = viewModel.normalizedForSave(
+                    widgets: viewModel.layout.widgets + [instance],
+                    gridCols: gridCols,
+                    gridRows: gridRows
+                )
+                showAddWidgetPopover = false
+                persistLayout(updated)
+                return
+            }
+        }
+        viewModel.showNotice("桌面剩余空间不足以放入「\(app.manifest.name)」原生卡片", isError: true)
     }
 
     private func addLiveAppWidget(app: DiscoveredAppEntry) {

@@ -2059,9 +2059,20 @@ final class HostWindowController: NSWindowController {
                 }
             },
             onPickWallpaper: { [weak self] in
-                guard let self else { return nil }
+                guard let self, let fileStore = self.fileDesktopStore else { return nil }
                 do {
-                    return try await self.bridgeService.pickWallpaper()
+                    guard let picked = try await self.presentWallpaperPicker() else { return nil }
+                    let stagedURL = fileStore.stagedWallpapersDirectory.appendingPathComponent("\(picked.id).\(picked.ext)")
+                    let localDir = fileStore.rootDirectory.appendingPathComponent("local-theme-wallpaper", isDirectory: true)
+                    let fm = FileManager.default
+                    try fm.createDirectory(at: localDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                    if let existing = try? fm.contentsOfDirectory(at: localDir, includingPropertiesForKeys: nil) {
+                        for file in existing { try? fm.removeItem(at: file) }
+                    }
+                    let destURL = localDir.appendingPathComponent("custom-wallpaper-\(picked.id).\(picked.ext)")
+                    try fm.copyItem(at: stagedURL, to: destURL)
+                    _ = await fileStore.discardStagedWallpapers(assetIds: [picked.id])
+                    return destURL
                 } catch {
                     self.glassDesktopViewModel?.showNotice("壁纸选择失败：\(error.localizedDescription)", isError: true)
                     return nil

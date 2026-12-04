@@ -550,6 +550,17 @@ public enum DesktopCatalog {
             allowMultiple: false
         ),
         WidgetCatalogEntry(
+            type: "app-summary", name: "应用原生卡片", description: "由应用 JSON Schema 驱动的原生液态玻璃数据卡片",
+            defaultSize: DesktopWidgetSize(colSpan: 20, rowSpan: 14),
+            minColSpan: 14, maxColSpan: 40, minRowSpan: 10, maxRowSpan: 28,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 16, rowSpan: 12),
+                DesktopWidgetSize(colSpan: 20, rowSpan: 14),
+                DesktopWidgetSize(colSpan: 26, rowSpan: 18)
+            ],
+            allowMultiple: true
+        ),
+        WidgetCatalogEntry(
             type: "live-app", name: "桌面实时应用", description: "在桌面上直接运行应用",
             defaultSize: DesktopWidgetSize(colSpan: 30, rowSpan: 22),
             minColSpan: 18, maxColSpan: 96, minRowSpan: 14, maxRowSpan: 72,
