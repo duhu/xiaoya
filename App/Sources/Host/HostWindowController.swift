@@ -1917,6 +1917,16 @@ final class HostWindowController: NSWindowController {
 
             case let .petEvent(petEvent):
                 DabingPetEventBus.shared.emit(petEvent)
+
+            case let .growthEvent(growthEvent):
+                XiaoyaOSKernel.shared.handleExternalGrowthEvent(
+                    sourceAppId: growthEvent.sourceAppId,
+                    kind: growthEvent.kind,
+                    minutes: growthEvent.minutes,
+                    energy: growthEvent.energy,
+                    stars: growthEvent.stars,
+                    note: growthEvent.note
+                )
             }
         }
     }

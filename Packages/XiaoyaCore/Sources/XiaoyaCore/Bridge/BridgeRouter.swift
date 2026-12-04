@@ -240,7 +240,8 @@ public actor BridgeRouter {
         "app.saveDocument": .init(maxRequests: 4, windowSeconds: 1.0),
         "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0),
         "pet.emitEvent": .init(maxRequests: 5, windowSeconds: 1.0),
-        "pet.getState": .init(maxRequests: 5, windowSeconds: 1.0)
+        "pet.getState": .init(maxRequests: 5, windowSeconds: 1.0),
+        "growth.emit": .init(maxRequests: 4, windowSeconds: 1.0)
     ]
 
     public init(
@@ -564,7 +565,8 @@ public actor BridgeRouter {
             request.method == "learning.finishTask" ||
             request.method == "app.saveDocument" ||
             request.method == "app.publishSummary" ||
-            request.method == "pet.emitEvent"
+            request.method == "pet.emitEvent" ||
+            request.method == "growth.emit"
         )
         let resolvedSession: ActiveAppSession?
         if request.method == "app.setDesktopActivity" {
@@ -916,6 +918,45 @@ public actor BridgeRouter {
         case "pet.getState":
             let statePayload = await delegate.petStatePayload()
             return (.success(requestId: request.requestId, result: statePayload), [])
+
+        case "growth.emit":
+            guard session.grantedCapabilities.contains(.growthEmit) else {
+                return (.failure(requestId: request.requestId, code: .forbidden, message: "Missing capability growth.emit"), [])
+            }
+            let rawKind = request.params["kind"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind = (rawKind?.isEmpty == false) ? String(rawKind!.prefix(32)) : "app_growth"
+            let minutes = min(180, max(0, request.params["minutes"]?.intValue ?? 0))
+            let energy = min(60, max(0, request.params["energy"]?.intValue ?? 0))
+            let stars = min(10, max(0, request.params["stars"]?.intValue ?? 0))
+            let note: String?
+            if let rawNote = request.params["note"]?.stringValue {
+                let trimmed = rawNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                note = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.maxPetMessageLength))
+            } else {
+                note = nil
+            }
+            guard minutes > 0 || energy > 0 || stars > 0 else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "At least one of minutes, energy, or stars must be positive"), [])
+            }
+            let growthEv = GrowthBridgeEvent(
+                sourceAppId: session.appId,
+                kind: kind,
+                minutes: minutes,
+                energy: energy,
+                stars: stars,
+                note: note
+            )
+            return (
+                .success(
+                    requestId: request.requestId,
+                    result: .object([
+                        "accepted": .bool(true),
+                        "energy": .number(Double(energy)),
+                        "stars": .number(Double(stars))
+                    ])
+                ),
+                [.growthEvent(growthEv)]
+            )
 
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for app"), [])

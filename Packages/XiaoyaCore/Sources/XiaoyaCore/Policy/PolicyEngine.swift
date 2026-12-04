@@ -6,6 +6,7 @@ public enum Capability: String, Sendable, Codable, Hashable, CaseIterable {
     case learningTaskComplete = "learning.task.complete"
     case appStorageRW = "app.storage.rw"
     case appSummaryPublish = "app.summary.publish"
+    case growthEmit = "growth.emit"
     case mediaAudioOutput = "media.audio.output"
     case mediaMicCapture = "media.mic.capture"
     case mediaCameraCapture = "media.camera.capture"
@@ -114,6 +115,7 @@ public struct PolicyEngine: Sendable {
         .learningTaskComplete,
         .appStorageRW,
         .appSummaryPublish,
+        .growthEmit,
         .mediaAudioOutput,
         .mediaMicCapture,
         .mediaCameraCapture

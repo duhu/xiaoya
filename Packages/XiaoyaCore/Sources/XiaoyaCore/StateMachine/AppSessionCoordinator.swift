@@ -209,6 +209,31 @@ public struct PetCompanionEvent: Sendable, Codable, Equatable {
     }
 }
 
+public struct GrowthBridgeEvent: Sendable, Codable, Equatable {
+    public let sourceAppId: String
+    public let kind: String
+    public let minutes: Int
+    public let energy: Int
+    public let stars: Int
+    public let note: String?
+
+    public init(
+        sourceAppId: String,
+        kind: String,
+        minutes: Int = 0,
+        energy: Int = 0,
+        stars: Int = 0,
+        note: String? = nil
+    ) {
+        self.sourceAppId = sourceAppId
+        self.kind = kind
+        self.minutes = minutes
+        self.energy = energy
+        self.stars = stars
+        self.note = note
+    }
+}
+
 public enum CoordinatorEffect: Sendable, Equatable {
     case mountNativeBootScreen
     case loadHomeWebView(epoch: UInt64, url: URL)
@@ -232,6 +257,7 @@ public enum CoordinatorEffect: Sendable, Equatable {
     case showNativeRecoveryScreen(failure: RecoveryFailure)
     case reportDiagnostic(code: String, message: String)
     case petEvent(PetCompanionEvent)
+    case growthEvent(GrowthBridgeEvent)
 }
 
 public actor AppSessionCoordinator {
