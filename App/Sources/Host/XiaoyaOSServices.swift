@@ -81,9 +81,10 @@ final class XiaoyaVoicePlayer {
 
 struct PendingGrowthEvent: Identifiable, Codable, Equatable, Sendable {
     let eventId: String
-    let kind: String          // "focus_session" | "feed_star" | "pick_fruit" | "drop_fruit" | "feed_seed" | "feed_snack" | "app_growth"
+    let kind: String          // "focus_session" | "feed_star" | "pick_fruit" | "drop_fruit" | "feed_seed" | "feed_snack" | "dye_scarf" | "app_growth"
     let sourceAppId: String
     let createdAt: String
+    let deviceId: String?
     let payload: [String: String]
 
     var id: String { eventId }
@@ -93,12 +94,14 @@ struct PendingGrowthEvent: Identifiable, Codable, Equatable, Sendable {
         kind: String,
         sourceAppId: String = "os.core",
         createdAt: String = ISO8601DateFormatter().string(from: Date()),
+        deviceId: String? = nil,
         payload: [String: String] = [:]
     ) {
         self.eventId = eventId
         self.kind = kind
         self.sourceAppId = sourceAppId
         self.createdAt = createdAt
+        self.deviceId = deviceId
         self.payload = payload
     }
 }
@@ -550,6 +553,13 @@ final class XiaoyaOSKernel: ObservableObject {
         Task { await flushPendingGrowthEvents() }
     }
 
+    func handleBindingChanged(deviceId: String?) {
+        growth.handleBindingChanged(deviceId: deviceId)
+        if deviceId != nil {
+            Task { await flushPendingGrowthEvents() }
+        }
+    }
+
     func handleRemoteCommand(_ payload: PlatformRemoteCommandPayload) {
         let cmd = FocusRemoteCommand(
             commandId: payload.commandId,
@@ -563,14 +573,22 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func flushPendingGrowthEvents() async {
         guard !flushInFlight, let sync = platformSync else { return }
-        let pending = growth.pendingEvents
+        guard let currentDeviceId = await sync.currentBoundDeviceId() else { return }
+        growth.handleBindingChanged(deviceId: currentDeviceId)
+        let pending = growth.pendingEvents(forDeviceId: currentDeviceId)
         guard !pending.isEmpty else { return }
         flushInFlight = true
         defer { flushInFlight = false }
         let wireEvents = pending.map {
-            PlatformGrowthSyncEvent(eventId: $0.eventId, kind: $0.kind, sourceAppId: $0.sourceAppId, payload: $0.payload)
+            PlatformGrowthSyncEvent(
+                eventId: $0.eventId,
+                kind: $0.kind,
+                sourceAppId: $0.sourceAppId,
+                createdAt: $0.createdAt,
+                payload: $0.payload
+            )
         }
-        if let response = try? await sync.syncGrowthEvents(wireEvents) {
+        if let response = try? await sync.syncGrowthEvents(wireEvents, expectedDeviceId: currentDeviceId) {
             let confirmed = Set(response.appliedEventIds).union(response.skippedEventIds)
             growth.markEventsSynced(ids: confirmed)
         }

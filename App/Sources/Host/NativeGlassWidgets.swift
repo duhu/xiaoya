@@ -565,115 +565,7 @@ private enum FocusClockPalette {
     static let overtimeNoteText = Color(red: 0.706, green: 0.325, blue: 0.035) // #B45309
 }
 
-private enum FocusClockScreen: Equatable {
-    case setup
-    case active
-    case review
-}
-
-private struct FocusClockSegment: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let startMs: Double
-    let endMs: Double
-    let state: FocusClockState
-
-    init(id: UUID = UUID(), startMs: Double, endMs: Double, state: FocusClockState) {
-        self.id = id
-        self.startMs = startMs
-        self.endMs = endMs
-        self.state = state
-    }
-
-    var durationMs: Double { max(0, endMs - startMs) }
-}
-
-private struct FocusClockTotals: Equatable, Sendable {
-    let focusMs: Double
-    let distractedMs: Double
-    let interruptedMs: Double
-    let totalMs: Double
-    let longestFocusMs: Double
-    let distractionCount: Int
-
-    var focusPercent: Int {
-        guard totalMs > 1 else { return 100 }
-        return Int(round(min(1.0, max(0.0, focusMs / totalMs)) * 100.0))
-    }
-}
-
-private struct FocusClockSessionRecord: Equatable, Sendable {
-    let goal: String
-    let targetMinutes: Int
-    let segments: [FocusClockSegment]
-    let totals: FocusClockTotals
-    let energyCells: Int
-}
-
 private enum FocusClockEngine {
-    static let misTapMergeMs: Double = 3_000.0
-    static let maxEnergyBuckets = 60
-    static let bucketMs: Double = 60_000.0
-    static let minBucketMs: Double = 25_000.0
-
-    static func summarize(segments: [FocusClockSegment]) -> FocusClockTotals {
-        var focusMs = 0.0
-        var distractedMs = 0.0
-        var interruptedMs = 0.0
-        var longestFocusMs = 0.0
-        var distractionCount = 0
-
-        for seg in segments {
-            let dur = seg.durationMs
-            guard dur > 0 else { continue }
-            switch seg.state {
-            case .focus:
-                focusMs += dur
-                if dur > longestFocusMs { longestFocusMs = dur }
-            case .distracted:
-                distractedMs += dur
-                distractionCount += 1
-            case .interrupted:
-                interruptedMs += dur
-            }
-        }
-        let totalMs = focusMs + distractedMs + interruptedMs
-        return FocusClockTotals(
-            focusMs: focusMs,
-            distractedMs: distractedMs,
-            interruptedMs: interruptedMs,
-            totalMs: totalMs,
-            longestFocusMs: longestFocusMs,
-            distractionCount: distractionCount
-        )
-    }
-
-    static func computeEnergyCells(segments: [FocusClockSegment], totalMs: Double) -> Int {
-        guard totalMs > 0 else { return 0 }
-        let bucketCount = min(maxEnergyBuckets, Int(ceil(totalMs / bucketMs)))
-        var earned = 0
-        for idx in 0..<bucketCount {
-            let bStart = Double(idx) * bucketMs
-            let bEnd = min(totalMs, bStart + bucketMs)
-            guard (bEnd - bStart) >= minBucketMs else { continue }
-            var f = 0.0
-            var d = 0.0
-            var i = 0.0
-            for seg in segments {
-                let overlap = min(seg.endMs, bEnd) - max(seg.startMs, bStart)
-                guard overlap > 0 else { continue }
-                switch seg.state {
-                case .focus: f += overlap
-                case .distracted: d += overlap
-                case .interrupted: i += overlap
-                }
-            }
-            if f > 0 && f >= d && f >= i {
-                earned += 1
-            }
-        }
-        return earned
-    }
-
     static func formatCountdown(remainingMs: Double) -> String {
         let totalSec = max(0, Int(ceil(remainingMs / 1000.0)))
         let mins = totalSec / 60
@@ -708,7 +600,7 @@ private enum FocusClockEngine {
         return "\(mins) 分 \(secs) 秒"
     }
 
-    static func praiseMessage(for totals: FocusClockTotals, energyCells: Int) -> String {
+    static func praiseMessage(for totals: FocusSessionTotals, energyCells: Int) -> String {
         let pct = totals.focusPercent
         if totals.totalMs < 30_000 {
             return "热身完成！下一次试着多坚持几分钟，就能收获满满的能量格啦～"
@@ -720,39 +612,6 @@ private enum FocusClockEngine {
             return "很棒的自我觉察！走神时能及时发现并拉回专注，就是超厉害的成长！"
         }
         return "坚持完这一轮已经很不错啦！下次可以先设个短一点的时长，慢慢进入状态～"
-    }
-}
-
-private enum DailyFocusClockStats {
-    private static let dateKey = "xiaoya.nativeFocusClock.date"
-    private static let roundsKey = "xiaoya.nativeFocusClock.rounds"
-    private static let energyKey = "xiaoya.nativeFocusClock.energy"
-
-    static func loadToday() -> (rounds: Int, energy: Int) {
-        let today = currentKey()
-        guard UserDefaults.standard.string(forKey: dateKey) == today else { return (0, 0) }
-        return (
-            UserDefaults.standard.integer(forKey: roundsKey),
-            UserDefaults.standard.integer(forKey: energyKey)
-        )
-    }
-
-    @discardableResult
-    static func record(energyCells: Int) -> (rounds: Int, energy: Int) {
-        let today = currentKey()
-        let prev = loadToday()
-        let nextRounds = prev.rounds + 1
-        let nextEnergy = prev.energy + max(0, energyCells)
-        UserDefaults.standard.set(today, forKey: dateKey)
-        UserDefaults.standard.set(nextRounds, forKey: roundsKey)
-        UserDefaults.standard.set(nextEnergy, forKey: energyKey)
-        return (nextRounds, nextEnergy)
-    }
-
-    private static func currentKey() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
     }
 }
 
@@ -768,7 +627,9 @@ struct NativeTimerFocusRequest: Equatable, Sendable {
     }
 }
 
+@MainActor
 struct NativeGlassTimerWidget: View {
+    @ObservedObject var focusService: FocusSessionService
     let accent: Color
     let initialMode: String
     let initialMinutes: Int
@@ -779,38 +640,19 @@ struct NativeGlassTimerWidget: View {
     let width: CGFloat
     let height: CGFloat
     let onPersistPreferences: (String, Int, Int, Int, String) -> Void
-    let onFocusStateChanged: ((Bool, String) -> Void)?
-    let onFocusCompleted: ((String, Int) -> Void)?
-    let onBreakStarted: ((Int) -> Void)?
-    let onFocusPhaseChanged: ((Int, String) -> Void)?
     let onOpenLittleForest: (() -> Void)?
 
-    @State private var screen: FocusClockScreen = .setup
-    @State private var focusMinutes: Int
     @State private var customMinutesInput: String
-    @State private var focusTag: String
     @State private var customTagDraft: String = ""
-    @State private var soundEnabled: Bool = true
-
-    // Active monotonic session state
-    @State private var sessionStartUptime: TimeInterval = 0
-    @State private var currentState: FocusClockState = .focus
-    @State private var segmentStartMs: Double = 0
-    @State private var closedSegments: [FocusClockSegment] = []
-    @State private var overtimeNotified: Bool = false
-
-    // Review state
-    @State private var lastRecord: FocusClockSessionRecord? = nil
     @State private var selectedSegmentId: UUID? = nil
-
-    // Today counters & popovers
-    @State private var todayStats: (rounds: Int, energy: Int) = DailyFocusClockStats.loadToday()
     @State private var showGoalPopover = false
+    @State private var didSeedInitialPreferences = false
 
     private let durationPresets = [10, 20, 30, 40]
     private let goalPresets = ["专注学习", "语文", "数学", "英语", "阅读", "作业", "练琴", "科学"]
 
     init(
+        focusService: FocusSessionService = XiaoyaOSKernel.shared.focus,
         accent: Color,
         initialMode: String,
         initialMinutes: Int,
@@ -821,12 +663,9 @@ struct NativeGlassTimerWidget: View {
         width: CGFloat,
         height: CGFloat,
         onPersistPreferences: @escaping (String, Int, Int, Int, String) -> Void,
-        onFocusStateChanged: ((Bool, String) -> Void)? = nil,
-        onFocusCompleted: ((String, Int) -> Void)? = nil,
-        onBreakStarted: ((Int) -> Void)? = nil,
-        onFocusPhaseChanged: ((Int, String) -> Void)? = nil,
         onOpenLittleForest: (() -> Void)? = nil
     ) {
+        self.focusService = focusService
         self.accent = accent
         self.initialMode = initialMode
         let clamped = max(1, min(120, initialMinutes))
@@ -838,20 +677,18 @@ struct NativeGlassTimerWidget: View {
         self.width = width
         self.height = height
         self.onPersistPreferences = onPersistPreferences
-        self.onFocusStateChanged = onFocusStateChanged
-        self.onFocusCompleted = onFocusCompleted
-        self.onBreakStarted = onBreakStarted
-        self.onFocusPhaseChanged = onFocusPhaseChanged
         self.onOpenLittleForest = onOpenLittleForest
-
-        _focusMinutes = State(initialValue: clamped)
-        _customMinutesInput = State(initialValue: String(clamped))
-        _focusTag = State(initialValue: initialFocusTag.isEmpty ? "专注学习" : initialFocusTag)
+        _customMinutesInput = State(initialValue: String(focusService.screen == .setup ? clamped : focusService.focusMinutes))
     }
 
-    private var targetMs: Double {
-        Double(max(1, focusMinutes)) * 60_000.0
-    }
+    private var screen: FocusSessionScreen { focusService.screen }
+    private var focusMinutes: Int { focusService.focusMinutes }
+    private var focusTag: String { focusService.focusTag }
+    private var soundEnabled: Bool { focusService.soundEnabled }
+    private var currentState: FocusClockState { focusService.currentState }
+    private var lastRecord: FocusSessionRecord? { focusService.lastRecord }
+    private var todayStats: (rounds: Int, energy: Int) { (focusService.todayRounds, focusService.todayEnergy) }
+    private var targetMs: Double { focusService.targetMs }
 
     private var isCustomMinutesInvalid: Bool {
         let trimmed = customMinutesInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -861,7 +698,7 @@ struct NativeGlassTimerWidget: View {
 
     var body: some View {
         Group {
-            switch screen {
+            switch focusService.screen {
             case .setup:
                 setupScreen
             case .active:
@@ -872,32 +709,33 @@ struct NativeGlassTimerWidget: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onAppear {
+            if !didSeedInitialPreferences {
+                didSeedInitialPreferences = true
+                if focusService.screen == .setup {
+                    focusService.focusMinutes = initialMinutes
+                    focusService.focusTag = initialFocusTag.isEmpty ? "专注学习" : initialFocusTag
+                }
+                customMinutesInput = String(focusService.focusMinutes)
+            }
+        }
+        .onChange(of: focusService.focusMinutes) { _, newMins in
+            let nextText = String(newMins)
+            if customMinutesInput != nextText {
+                customMinutesInput = nextText
+            }
+        }
         .onChange(of: externalFocusRequest) { _, req in
             guard let req else { return }
             let trimmed = req.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanTitle = trimmed.isEmpty ? "专注学习" : String(trimmed.prefix(16))
-            focusTag = cleanTitle
+            focusService.focusTag = cleanTitle
             if let mins = req.minutes, mins >= 1, mins <= 120 {
-                focusMinutes = mins
+                focusService.focusMinutes = mins
                 customMinutesInput = String(mins)
             }
             persistPrefs()
             startSession()
-        }
-        .task(id: screen == .active) {
-            guard screen == .active else { return }
-            while screen == .active && !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .milliseconds(450))
-                } catch {
-                    break
-                }
-                guard screen == .active && !Task.isCancelled else { break }
-                if !overtimeNotified && currentElapsedMs() >= targetMs {
-                    overtimeNotified = true
-                    playGentleChime()
-                }
-            }
         }
     }
 
@@ -930,7 +768,7 @@ struct NativeGlassTimerWidget: View {
                 }
 
                 Button {
-                    soundEnabled.toggle()
+                    focusService.soundEnabled.toggle()
                 } label: {
                     Image(systemName: soundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
                         .font(.system(size: 11, weight: .semibold))
@@ -994,7 +832,7 @@ struct NativeGlassTimerWidget: View {
                     ForEach(durationPresets, id: \.self) { mins in
                         let selected = (focusMinutes == mins && !isCustomMinutesInvalid)
                         Button {
-                            focusMinutes = mins
+                            focusService.focusMinutes = mins
                             customMinutesInput = String(mins)
                             persistPrefs()
                         } label: {
@@ -1048,7 +886,7 @@ struct NativeGlassTimerWidget: View {
                                 return
                             }
                             if let parsed = Int(filtered), parsed >= 1, parsed <= 120 {
-                                focusMinutes = parsed
+                                focusService.focusMinutes = parsed
                                 persistPrefs()
                             }
                         }
@@ -1114,7 +952,7 @@ struct NativeGlassTimerWidget: View {
             let elapsedMs = currentElapsedMs()
             let isOvertime = elapsedMs >= targetMs
             let liveSegments = buildLiveSegments(elapsedMs: elapsedMs)
-            let totals = FocusClockEngine.summarize(segments: liveSegments)
+            let totals = FocusSessionService.summarize(segments: liveSegments)
             let clockText = isOvertime
                 ? FocusClockEngine.formatOvertime(overtimeMs: elapsedMs - targetMs)
                 : FocusClockEngine.formatCountdown(remainingMs: targetMs - elapsedMs)
@@ -1250,7 +1088,7 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func focusRingInteractive(
-        segments: [FocusClockSegment],
+        segments: [FocusSessionSegment],
         elapsedMs: Double,
         isOvertime: Bool,
         clockText: String,
@@ -1319,7 +1157,7 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func focusRingCanvas(
-        segments: [FocusClockSegment],
+        segments: [FocusSessionSegment],
         elapsedMs: Double,
         isOvertime: Bool,
         compact: Bool
@@ -1411,7 +1249,7 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
-    private func liveStatsCard(totals: FocusClockTotals, isOvertime: Bool) -> some View {
+    private func liveStatsCard(totals: FocusSessionTotals, isOvertime: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("本轮实时状态")
@@ -1473,7 +1311,7 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
-    private func compactLiveStatsStrip(totals: FocusClockTotals) -> some View {
+    private func compactLiveStatsStrip(totals: FocusSessionTotals) -> some View {
         HStack(spacing: 8) {
             compactStatPill(state: .focus, text: FocusClockEngine.formatDurationMMSS(totals.focusMs))
             compactStatPill(state: .distracted, text: FocusClockEngine.formatDurationMMSS(totals.distractedMs))
@@ -1495,7 +1333,7 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func liveThreeColorBar(
-        segments: [FocusClockSegment],
+        segments: [FocusSessionSegment],
         elapsedMs: Double,
         isOvertime: Bool,
         showHintText: Bool
@@ -1765,7 +1603,7 @@ struct NativeGlassTimerWidget: View {
                         }
 
                         Button {
-                            screen = .setup
+                            focusService.screen = .setup
                         } label: {
                             Text("返回")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -1828,7 +1666,7 @@ struct NativeGlassTimerWidget: View {
                 ForEach(goalPresets, id: \.self) { tag in
                     let selected = (focusTag == tag)
                     Button(tag) {
-                        focusTag = tag
+                        focusService.focusTag = tag
                         showGoalPopover = false
                         persistPrefs()
                     }
@@ -1876,117 +1714,47 @@ struct NativeGlassTimerWidget: View {
     private func applyCustomTag() {
         let clean = customTagDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        focusTag = String(clean.prefix(16))
+        focusService.focusTag = String(clean.prefix(16))
         customTagDraft = ""
         showGoalPopover = false
         persistPrefs()
     }
 
-    // MARK: - Session State Machine (1:1 engine.js semantics)
+    // MARK: - Session State Machine (Unified with XiaoyaOSKernel.shared.focus)
 
     private func currentElapsedMs() -> Double {
-        guard screen == .active else { return 0 }
-        return max(0, (ProcessInfo.processInfo.systemUptime - sessionStartUptime) * 1000.0)
+        focusService.currentElapsedMs()
     }
 
-    private func buildLiveSegments(elapsedMs: Double) -> [FocusClockSegment] {
-        var result = closedSegments
-        if elapsedMs > segmentStartMs {
-            result.append(FocusClockSegment(startMs: segmentStartMs, endMs: elapsedMs, state: currentState))
-        }
-        return result
+    private func buildLiveSegments(elapsedMs: Double) -> [FocusSessionSegment] {
+        focusService.buildLiveSegments(elapsedMs: elapsedMs)
     }
 
     private func startSession() {
         guard !isCustomMinutesInvalid else { return }
-        sessionStartUptime = ProcessInfo.processInfo.systemUptime
-        currentState = .focus
-        segmentStartMs = 0
-        closedSegments = []
-        overtimeNotified = false
         selectedSegmentId = nil
-        screen = .active
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        onFocusStateChanged?(true, focusTag)
-        onFocusPhaseChanged?(FocusClockState.focus.rawValue, focusTag)
+        focusService.start()
     }
 
     private func toggleFocusDistractedQuickly() {
-        let next: FocusClockState = (currentState == .focus) ? .distracted : .focus
-        switchFocusState(to: next)
+        focusService.toggleFocusDistractedQuickly()
     }
 
     private func switchFocusState(to nextState: FocusClockState) {
-        guard screen == .active, nextState != currentState else { return }
-        let endMs = currentElapsedMs()
-
-        // < 3s mis-tap merge rule (identical to Web/apps/focus-timer/engine.js)
-        if (endMs - segmentStartMs) < FocusClockEngine.misTapMergeMs && !closedSegments.isEmpty {
-            if let prev = closedSegments.last, prev.state == nextState {
-                closedSegments.removeLast()
-                segmentStartMs = prev.startMs
-            }
-            // Otherwise absorb the < 3s flicker by keeping segmentStartMs unchanged
-        } else if endMs > segmentStartMs {
-            closedSegments.append(FocusClockSegment(startMs: segmentStartMs, endMs: endMs, state: currentState))
-            segmentStartMs = endMs
-        }
-
-        currentState = nextState
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        onFocusPhaseChanged?(nextState.rawValue, focusTag)
+        focusService.switchState(to: nextState)
     }
 
     private func finishSessionAndReview() {
-        let endMs = currentElapsedMs()
-        let finalSegments = buildLiveSegments(elapsedMs: endMs)
-        let totals = FocusClockEngine.summarize(segments: finalSegments)
-        let energyCells = FocusClockEngine.computeEnergyCells(segments: finalSegments, totalMs: totals.totalMs)
-
-        let record = FocusClockSessionRecord(
-            goal: focusTag,
-            targetMinutes: focusMinutes,
-            segments: finalSegments,
-            totals: totals,
-            energyCells: energyCells
-        )
-        lastRecord = record
         selectedSegmentId = nil
-        screen = .review
-
-        if totals.totalMs >= 10_000 {
-            todayStats = DailyFocusClockStats.record(energyCells: energyCells)
-        }
-        playGentleChime()
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
-
-        let effectiveMins = max(1, Int(round(totals.focusMs / 60_000.0)))
-        onFocusStateChanged?(false, focusTag)
-        if totals.focusMs >= 30_000 {
-            onFocusCompleted?(focusTag, effectiveMins)
-        }
+        _ = focusService.finishAndReview()
     }
 
     private func abortAndResetToSetup() {
-        screen = .setup
-        closedSegments = []
-        segmentStartMs = 0
-        currentState = .focus
-        overtimeNotified = false
-        onFocusStateChanged?(false, focusTag)
-    }
-
-    private func playGentleChime() {
-        guard soundEnabled else { return }
-        if let sound = NSSound(named: NSSound.Name("Glass")) {
-            sound.play()
-        } else {
-            NSSound.beep()
-        }
+        focusService.abort()
     }
 
     private func persistPrefs() {
-        onPersistPreferences("focus-clock", focusMinutes, initialShortBreakMinutes, initialLongBreakMinutes, focusTag)
+        onPersistPreferences("focus-clock", focusService.focusMinutes, initialShortBreakMinutes, initialLongBreakMinutes, focusService.focusTag)
     }
 }
 

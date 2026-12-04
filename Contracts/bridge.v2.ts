@@ -25,6 +25,7 @@ export type Capability =
   | "learning.task.complete"
   | "app.storage.rw"
   | "app.summary.publish"
+  | "growth.emit"
   | "media.audio.output"
   | "media.mic.capture"
   | "media.camera.capture"
@@ -348,6 +349,20 @@ export interface BridgeMethodMap {
   "pet.getState": {
     params: Record<string, never>;
     result: PetStateDTO;
+  };
+  "growth.emit": {
+    params: {
+      kind?: string;
+      minutes?: number;
+      energy?: number;
+      stars?: number;
+      note?: string;
+    };
+    result: {
+      accepted: boolean;
+      energy: number;
+      stars: number;
+    };
   };
 }
 

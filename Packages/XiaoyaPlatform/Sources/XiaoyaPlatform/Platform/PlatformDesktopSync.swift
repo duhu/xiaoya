@@ -97,6 +97,7 @@ public actor PlatformDesktopSync {
     private let stateURL: URL
     private let onChange: @Sendable () async -> Void
     private let onRemoteCommand: @Sendable (PlatformRemoteCommandPayload) async -> Void
+    private let onBindingChanged: @Sendable (String?) async -> Void
     private var desktopState: PlatformDesktopState?
     private var activeBinding: PlatformDeviceBinding?
     private var configuration: ManagedDesktopConfiguration?
@@ -117,19 +118,21 @@ public actor PlatformDesktopSync {
         pairing: PlatformPairingClient,
         rootDirectory: URL,
         onChange: @escaping @Sendable () async -> Void = {},
-        onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in }
+        onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in },
+        onBindingChanged: @escaping @Sendable (String?) async -> Void = { _ in }
     ) {
         self.init(
             pairing: pairing, rootDirectory: rootDirectory,
             heartbeatInterval: .seconds(30), retryInterval: .seconds(2),
-            onChange: onChange, onRemoteCommand: onRemoteCommand
+            onChange: onChange, onRemoteCommand: onRemoteCommand, onBindingChanged: onBindingChanged
         )
     }
 
     init(
         pairing: PlatformPairingClient, rootDirectory: URL, heartbeatInterval: Duration,
         retryInterval: Duration, onChange: @escaping @Sendable () async -> Void = {},
-        onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in }
+        onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in },
+        onBindingChanged: @escaping @Sendable (String?) async -> Void = { _ in }
     ) {
         self.pairing = pairing
         queueURL = rootDirectory.appendingPathComponent("platform-desktop-pending.json")
@@ -137,6 +140,7 @@ public actor PlatformDesktopSync {
         stateURL = file
         self.onChange = onChange
         self.onRemoteCommand = onRemoteCommand
+        self.onBindingChanged = onBindingChanged
         if let data = try? Data(contentsOf: file),
            var saved = try? JSONDecoder().decode(PlatformDesktopState.self, from: data) {
             if let snapshot = saved.effective, (try? snapshot.validate(for: saved.deviceId)) != nil {
@@ -194,6 +198,7 @@ public actor PlatformDesktopSync {
             if previousDeviceId != binding?.identity.deviceId {
                 editingBase = nil
             }
+            await onBindingChanged(binding?.identity.deviceId)
             guard let binding else {
                 connection = nil
                 await onChange()
@@ -555,8 +560,18 @@ public actor PlatformDesktopSync {
         _ = try await fetchAndQueue(binding)
     }
 
-    public func syncGrowthEvents(_ events: [PlatformGrowthSyncEvent]) async throws -> PlatformGrowthSyncResponse? {
+    public func currentBoundDeviceId() -> String? {
+        activeBinding?.identity.deviceId
+    }
+
+    public func syncGrowthEvents(
+        _ events: [PlatformGrowthSyncEvent],
+        expectedDeviceId: String? = nil
+    ) async throws -> PlatformGrowthSyncResponse? {
         guard !events.isEmpty, let binding = activeBinding else { return nil }
+        if let expectedDeviceId, binding.identity.deviceId != expectedDeviceId {
+            return nil
+        }
         var request = binding.request(path: "growth/events")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

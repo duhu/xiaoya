@@ -29,12 +29,20 @@ public struct PlatformGrowthSyncEvent: Codable, Equatable, Sendable {
     public let eventId: String
     public let kind: String
     public let sourceAppId: String
+    public let createdAt: String?
     public let payload: [String: String]
 
-    public init(eventId: String, kind: String, sourceAppId: String, payload: [String: String]) {
+    public init(
+        eventId: String,
+        kind: String,
+        sourceAppId: String,
+        createdAt: String? = nil,
+        payload: [String: String]
+    ) {
         self.eventId = eventId
         self.kind = kind
         self.sourceAppId = sourceAppId
+        self.createdAt = createdAt
         self.payload = payload
     }
 }

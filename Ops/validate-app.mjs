@@ -50,6 +50,7 @@ const ALLOWED_CAPABILITIES = new Set([
   "learning.task.complete",
   "app.storage.rw",
   "app.summary.publish",
+  "growth.emit",
   "media.audio.output",
   "media.mic.capture",
   "media.camera.capture",

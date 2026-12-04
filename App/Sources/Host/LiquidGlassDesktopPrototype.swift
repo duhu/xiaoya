@@ -1237,6 +1237,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             let initialLongBreak = widget.settings["longBreakMinutes"]?.intValue ?? 15
             let initialTag = widget.settings["focusTag"]?.stringValue ?? "专注学习"
             NativeGlassTimerWidget(
+                focusService: osKernel.focus,
                 accent: effectiveAccent,
                 initialMode: initialMode,
                 initialMinutes: initialMinutes,
@@ -1257,39 +1258,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                             "focusTag": .string(tag),
                         ]
                     )
-                },
-                onFocusStateChanged: { running, tag in
-                    DabingPetEventBus.shared.emit(PetCompanionEvent(
-                        sourceAppId: "native.timer",
-                        event: running ? .focusStarted : .focusInterrupted,
-                        message: running ? "嘘～大饼乖乖陪你专注「\(tag)」" : nil,
-                        priority: .high
-                    ))
-                },
-                onFocusCompleted: { tag, mins in
-                    littleForestStore.recordFocusSession(minutes: mins, energyCells: max(1, mins))
-                    DabingPetEventBus.shared.emit(PetCompanionEvent(
-                        sourceAppId: "native.timer",
-                        event: .focusCompleted,
-                        message: "太棒啦！！完成 \(mins) 分钟「\(tag)」，大饼为你欢呼！",
-                        rewardXp: 10,
-                        priority: .high
-                    ))
-                },
-                onBreakStarted: { breakMins in
-                    DabingPetEventBus.shared.emit(PetCompanionEvent(
-                        sourceAppId: "native.timer",
-                        event: .breakSuggested,
-                        message: "进入 \(breakMins) 分钟休息啦，和大饼一起喝口水、眺望一下远处吧！",
-                        priority: .normal
-                    ))
-                },
-                onFocusPhaseChanged: { stateRaw, tag in
-                    if stateRaw == FocusClockState.distracted.rawValue {
-                        dabingPet.say("发现走神啦～轻轻把注意力拉回「\(tag)」吧！", duration: 2.6, interactive: false)
-                    } else if stateRaw == FocusClockState.interrupted.rawValue {
-                        dabingPet.say("先处理手头小事，大饼在这儿等你回来～", duration: 2.4, interactive: false)
-                    }
                 },
                 onOpenLittleForest: {
                     withAnimation(.snappy(duration: 0.22)) {

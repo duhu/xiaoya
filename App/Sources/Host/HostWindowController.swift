@@ -517,6 +517,11 @@ final class HostWindowController: NSWindowController {
                     await MainActor.run {
                         XiaoyaOSKernel.shared.handleRemoteCommand(command)
                     }
+                },
+                onBindingChanged: { deviceId in
+                    await MainActor.run {
+                        XiaoyaOSKernel.shared.handleBindingChanged(deviceId: deviceId)
+                    }
                 }
             )
         }

@@ -170,7 +170,35 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var nextFruitId: Int
     var hasStudyActivity: Bool
 
-    static func starter() -> LittleForestSnapshot {
+    /// Clean blank ledger for a new child account (0 sessions, 0 minutes, 1 Lv.1 starter sprout).
+    static func fresh() -> LittleForestSnapshot {
+        let labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        let days = labels.enumerated().map { idx, lbl in
+            ForestWeekDayRecord(id: idx, label: lbl, rounds: 0, focusMinutes: 0)
+        }
+        return LittleForestSnapshot(
+            trees: [
+                ForestTreeInstance(id: 1, speciesId: "apple", seed: 104729, energy: 0, slot: 0, isPrimary: true, fruitCycleEnergy: 0),
+            ],
+            fruits: [],
+            basket: [:],
+            starBalance: 0,
+            totalEnergy: 0,
+            totalSessions: 0,
+            totalFocusMinutes: 0,
+            streakDays: 0,
+            affection: 0,
+            equippedScarf: "classic",
+            unlockedScarves: ["classic"],
+            weekDays: days,
+            nextTreeId: 2,
+            nextFruitId: 1,
+            hasStudyActivity: false
+        )
+    }
+
+    /// Pre-populated demo data strictly for explicit SwiftUI previews or manual demo inspection.
+    static func demoPreview() -> LittleForestSnapshot {
         let todayIdx = Self.currentWeekdayIndex()
         let labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
         let days = labels.enumerated().map { idx, lbl -> ForestWeekDayRecord in
@@ -227,11 +255,13 @@ final class LittleForestStore: ObservableObject {
 
     private static let storageKey = "xiaoya.nativeLittleForest.snapshot.v1"
     private static let pendingEventsKey = "xiaoya.nativeLittleForest.pendingEvents.v1"
+    private static let boundDeviceKey = "xiaoya.nativeLittleForest.boundDeviceId.v1"
 
     @Published var snapshot: LittleForestSnapshot
     @Published var pendingEvents: [PendingGrowthEvent] = []
     @Published var toastMessage: String? = nil
 
+    private var boundDeviceId: String?
     private var toastTask: Task<Void, Never>?
 
     private static var ledgerFileURL: URL? {
@@ -244,6 +274,7 @@ final class LittleForestStore: ObservableObject {
     }
 
     init() {
+        self.boundDeviceId = UserDefaults.standard.string(forKey: Self.boundDeviceKey)
         if let fileURL = Self.ledgerFileURL,
            let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode(LittleForestSnapshot.self, from: data) {
@@ -252,7 +283,7 @@ final class LittleForestStore: ObservableObject {
                   let decoded = try? JSONDecoder().decode(LittleForestSnapshot.self, from: data) {
             self.snapshot = decoded
         } else {
-            self.snapshot = LittleForestSnapshot.starter()
+            self.snapshot = LittleForestSnapshot.fresh()
         }
         if let evData = UserDefaults.standard.data(forKey: Self.pendingEventsKey),
            let evList = try? JSONDecoder().decode([PendingGrowthEvent].self, from: evData) {
@@ -270,10 +301,39 @@ final class LittleForestStore: ObservableObject {
         if let evData = try? JSONEncoder().encode(pendingEvents) {
             UserDefaults.standard.set(evData, forKey: Self.pendingEventsKey)
         }
+        if let boundDeviceId {
+            UserDefaults.standard.set(boundDeviceId, forKey: Self.boundDeviceKey)
+        }
+    }
+
+    func handleBindingChanged(deviceId: String?) {
+        guard let newDeviceId = deviceId, !newDeviceId.isEmpty else {
+            return
+        }
+        if let oldDeviceId = boundDeviceId, oldDeviceId != newDeviceId {
+            pendingEvents.removeAll { $0.deviceId != newDeviceId }
+        } else if boundDeviceId == nil {
+            pendingEvents = pendingEvents.map {
+                PendingGrowthEvent(
+                    eventId: $0.eventId,
+                    kind: $0.kind,
+                    sourceAppId: $0.sourceAppId,
+                    createdAt: $0.createdAt,
+                    deviceId: $0.deviceId ?? newDeviceId,
+                    payload: $0.payload
+                )
+            }
+        }
+        boundDeviceId = newDeviceId
+        save()
+    }
+
+    func pendingEvents(forDeviceId deviceId: String) -> [PendingGrowthEvent] {
+        pendingEvents.filter { $0.deviceId == deviceId }
     }
 
     func enqueueEvent(kind: String, sourceAppId: String = "os.core", payload: [String: String] = [:]) {
-        let ev = PendingGrowthEvent(kind: kind, sourceAppId: sourceAppId, payload: payload)
+        let ev = PendingGrowthEvent(kind: kind, sourceAppId: sourceAppId, deviceId: boundDeviceId, payload: payload)
         pendingEvents.append(ev)
         if pendingEvents.count > 200 {
             pendingEvents.removeFirst(pendingEvents.count - 200)
@@ -399,7 +459,10 @@ final class LittleForestStore: ObservableObject {
         } else {
             showToast("给「\(updated.species.name)」喂了 1 颗小星星，+\(Self.energyPerStar) 能量！")
         }
-        save()
+        enqueueEvent(kind: "feed_star", sourceAppId: "os.forest", payload: [
+            "treeSlot": String(updated.slot),
+            "speciesId": updated.speciesId,
+        ])
         return true
     }
 
@@ -478,7 +541,7 @@ final class LittleForestStore: ObservableObject {
         entry.availableCount += 1
         snapshot.basket[fruit.speciesId] = entry
         snapshot.affection += 1
-        save()
+        enqueueEvent(kind: "pick_fruit", sourceAppId: "os.forest", payload: ["speciesId": fruit.speciesId])
         showToast("摘下一颗\(fruit.species.fruitName)，放进果篮啦！")
         return fruit.species
     }
@@ -493,11 +556,12 @@ final class LittleForestStore: ObservableObject {
         let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
         let side: Double = (id % 2 == 0) ? 1 : -1
         let offset = 64.0 + Double((id * 17) % 32)
+        let spId = snapshot.fruits[idx].speciesId
         snapshot.fruits[idx].state = .fallen
         snapshot.fruits[idx].sproutEnergy = 0
         snapshot.fruits[idx].groundX = min(2040, max(160, pos.x + side * offset))
         snapshot.fruits[idx].groundY = min(850, max(480, pos.y + 34 + Double((id * 7) % 18)))
-        save()
+        enqueueEvent(kind: "drop_fruit", sourceAppId: "os.forest", payload: ["speciesId": spId])
         showToast("果子落地啦！轻点地面果种喂小星星就能破土育苗")
         return true
     }
@@ -515,7 +579,6 @@ final class LittleForestStore: ObservableObject {
             let fruit = snapshot.fruits.remove(at: idx)
             let usedSlots = Set(snapshot.trees.map(\.slot))
             let openSlot = (0..<Self.maxTrees).first { !usedSlots.contains($0) } ?? snapshot.trees.count
-            // Pick a new species if possible so the forest grows diverse!
             let ownedSpecies = Set(snapshot.trees.map(\.speciesId))
             let nextSpeciesId: String = {
                 if !ownedSpecies.contains(fruit.speciesId) { return fruit.speciesId }
@@ -539,12 +602,16 @@ final class LittleForestStore: ObservableObject {
             snapshot.nextTreeId += 1
             snapshot.trees.append(newTree)
             snapshot.affection += 3
-            save()
+            enqueueEvent(kind: "feed_seed", sourceAppId: "os.forest", payload: [
+                "speciesId": fruit.speciesId,
+                "sproutedSpeciesId": nextSpeciesId,
+            ])
             showToast("新树苗破土啦！欢迎「\(newTree.species.name)」加入小森林！")
             return newTree.species
         } else {
             let remain = max(1, Self.sproutEnergyCost - snapshot.fruits[idx].sproutEnergy)
-            save()
+            let spId = snapshot.fruits[idx].speciesId
+            enqueueEvent(kind: "feed_seed", sourceAppId: "os.forest", payload: ["speciesId": spId])
             showToast("给休眠果种喂了 1 颗小星星，再攒 \(remain) 点能量就能破土发芽！")
             return nil
         }
@@ -559,7 +626,7 @@ final class LittleForestStore: ObservableObject {
         snapshot.basket[speciesId] = item
         snapshot.affection += 2
         let sp = ForestTreeSpecies.resolve(speciesId)
-        save()
+        enqueueEvent(kind: "feed_snack", sourceAppId: "os.forest", payload: ["speciesId": speciesId])
         showToast("喂大饼吃了 1 颗\(sp.fruitName)（\(sp.snackName)），大饼超开心！亲密 +2")
         return sp
     }
@@ -567,7 +634,7 @@ final class LittleForestStore: ObservableObject {
     func selectOrDyeScarf(_ scarf: ForestScarfOption) -> (equipped: Bool, unlockedNow: Bool) {
         if snapshot.unlockedScarves.contains(scarf.id) {
             snapshot.equippedScarf = scarf.id
-            save()
+            enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id])
             showToast("大饼换上「\(scarf.name)」围巾啦！")
             return (true, false)
         }
@@ -582,7 +649,7 @@ final class LittleForestStore: ObservableObject {
         snapshot.unlockedScarves.append(scarf.id)
         snapshot.equippedScarf = scarf.id
         snapshot.affection += 3
-        save()
+        enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id, "speciesId": spId])
         showToast("用 1 颗果子给大饼染好「\(scarf.name)」围巾啦！亲密 +3")
         return (true, true)
     }

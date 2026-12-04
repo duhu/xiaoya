@@ -30,6 +30,9 @@ targets:
       - path: App/Resources/BundledWeb
         type: folder
         buildPhase: resources
+      - path: App/Resources/PetVoices
+        type: folder
+        buildPhase: resources
     info:
       path: App/Resources/Info.plist
       properties:
