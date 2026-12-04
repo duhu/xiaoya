@@ -539,6 +539,17 @@ public enum DesktopCatalog {
             allowMultiple: false
         ),
         WidgetCatalogEntry(
+            type: "today-tasks", name: "今日任务", description: "勾选完成学习任务或一键进入学习应用",
+            defaultSize: DesktopWidgetSize(colSpan: 20, rowSpan: 16),
+            minColSpan: 14, maxColSpan: 40, minRowSpan: 10, maxRowSpan: 32,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 16, rowSpan: 12),
+                DesktopWidgetSize(colSpan: 20, rowSpan: 16),
+                DesktopWidgetSize(colSpan: 28, rowSpan: 20)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
             type: "live-app", name: "桌面实时应用", description: "在桌面上直接运行应用",
             defaultSize: DesktopWidgetSize(colSpan: 30, rowSpan: 22),
             minColSpan: 18, maxColSpan: 96, minRowSpan: 14, maxRowSpan: 72,

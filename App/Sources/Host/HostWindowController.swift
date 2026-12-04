@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 import XiaoyaCore
@@ -131,6 +132,7 @@ final class HostWindowController: NSWindowController {
     struct LaunchConfiguration {
         let isKioskMode: Bool
         let isDevFeaturesEnabled: Bool
+        let isGlassPreview: Bool
         let isSupervised: Bool
         let startInRecoveryMode: Bool
         let adminStore: AdminPolicyStore
@@ -140,6 +142,7 @@ final class HostWindowController: NSWindowController {
 
     private let isKioskMode: Bool
     private let isDevFeaturesEnabled: Bool
+    private let isGlassPreview: Bool
     private let isSupervised: Bool
     private let startInRecoveryMode: Bool
     private let onAuthorizeTermination: () -> Void
@@ -178,13 +181,16 @@ final class HostWindowController: NSWindowController {
 
     private let contentHost = NSView()
     private let appToolbar = NSView()
-    private let appTitleLabel = NSTextField(labelWithString: "")
+    private let appToolbarModel = NativeAppToolbarModel()
+    private var appToolbarHostingView: NSHostingView<NativeAppToolbarView>?
     private let webContainerArea = NSView()
     private let desktopFocusOverlay = DesktopFocusOverlayView(frame: .zero)
     private let bootOverlay = NSTextField(labelWithString: "正在启动小芽学习桌面…")
 
     private var toolbarHeightConstraint: NSLayoutConstraint!
     private var homeContainer: MountedWebContainer?
+    private var glassDesktopViewModel: NativeDesktopViewModel?
+    private var glassPreviewHostingView: NSHostingView<LiquidGlassDesktopPrototypeView>?
     private var appContainer: MountedWebContainer?
     private var appContainerEpoch: UInt64?
     private var embeddedContainers: [String: MountedWebContainer] = [:]
@@ -219,17 +225,25 @@ final class HostWindowController: NSWindowController {
             installedAppManager: appManager
         )
 
+        let forceWebHome = arguments.contains("--web-home")
+        let defaultNativeGlass: Bool = {
+            if #available(macOS 26.0, *) { return true }
+            return false
+        }()
         #if DEBUG
         let isKioskMode = arguments.contains("--kiosk")
         let isDevFeaturesEnabled = !isKioskMode
+        let isGlassPreview = !forceWebHome && (arguments.contains("--glass-preview") || defaultNativeGlass)
         #else
         let isKioskMode = arguments.contains("--kiosk") || (loaded?.policy.kioskEnabledByDefault ?? true)
         let isDevFeaturesEnabled = false
+        let isGlassPreview = !forceWebHome && defaultNativeGlass
         #endif
 
         return LaunchConfiguration(
             isKioskMode: isKioskMode,
             isDevFeaturesEnabled: isDevFeaturesEnabled,
+            isGlassPreview: isGlassPreview,
             isSupervised: arguments.contains("--supervised"),
             startInRecoveryMode: arguments.contains("--recovery"),
             adminStore: adminStore,
@@ -244,6 +258,7 @@ final class HostWindowController: NSWindowController {
     ) {
         self.isKioskMode = launchConfig.isKioskMode
         self.isDevFeaturesEnabled = launchConfig.isDevFeaturesEnabled
+        self.isGlassPreview = launchConfig.isGlassPreview
         self.isSupervised = launchConfig.isSupervised
         self.startInRecoveryMode = launchConfig.startInRecoveryMode
         self.onAuthorizeTermination = onAuthorizeTermination
@@ -387,41 +402,16 @@ final class HostWindowController: NSWindowController {
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         window.contentView = contentHost
 
-        appToolbar.wantsLayer = true
-        appToolbar.layer?.backgroundColor = NSColor(calibratedRed: 0.962, green: 0.970, blue: 0.957, alpha: 1.0).cgColor
         appToolbar.translatesAutoresizingMaskIntoConstraints = false
-
-        let toolbarDivider = NSView()
-        toolbarDivider.wantsLayer = true
-        toolbarDivider.layer?.backgroundColor = NSColor(calibratedRed: 0.08, green: 0.21, blue: 0.17, alpha: 0.10).cgColor
-        toolbarDivider.translatesAutoresizingMaskIntoConstraints = false
-
-        let backBtn = makeToolbarPillButton(
-            title: "返回首页",
-            symbolName: "chevron.left",
-            backgroundColor: NSColor(calibratedRed: 0.890, green: 0.955, blue: 0.922, alpha: 1.0),
-            borderColor: NSColor(calibratedRed: 0.043, green: 0.431, blue: 0.310, alpha: 0.20),
-            foregroundColor: NSColor(calibratedRed: 0.043, green: 0.365, blue: 0.265, alpha: 1.0),
-            action: #selector(handleBackHome)
+        let toolbarHosting = NSHostingView(
+            rootView: NativeAppToolbarView(
+                model: appToolbarModel,
+                onBackHome: { [weak self] in self?.handleBackHome() },
+                onOpenParent: { [weak self] in self?.handleParentButton() }
+            )
         )
-
-        appTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        appTitleLabel.textColor = NSColor(calibratedRed: 0.078, green: 0.208, blue: 0.176, alpha: 1.0)
-        appTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let parentBtn = makeToolbarPillButton(
-            title: "家长入口",
-            symbolName: "lock.fill",
-            backgroundColor: NSColor.white.withAlphaComponent(0.92),
-            borderColor: NSColor(calibratedRed: 0.078, green: 0.208, blue: 0.176, alpha: 0.14),
-            foregroundColor: NSColor(calibratedRed: 0.078, green: 0.208, blue: 0.176, alpha: 1.0),
-            action: #selector(handleParentButton)
-        )
-
-        appToolbar.addSubview(toolbarDivider)
-        appToolbar.addSubview(backBtn)
-        appToolbar.addSubview(appTitleLabel)
-        appToolbar.addSubview(parentBtn)
+        appToolbarHostingView = toolbarHosting
+        mountFill(toolbarHosting, inside: appToolbar)
 
         webContainerArea.translatesAutoresizingMaskIntoConstraints = false
         bootOverlay.font = .systemFont(ofSize: 18, weight: .medium)
@@ -439,22 +429,6 @@ final class HostWindowController: NSWindowController {
             appToolbar.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
             appToolbar.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
             toolbarHeightConstraint,
-
-            toolbarDivider.leadingAnchor.constraint(equalTo: appToolbar.leadingAnchor),
-            toolbarDivider.trailingAnchor.constraint(equalTo: appToolbar.trailingAnchor),
-            toolbarDivider.bottomAnchor.constraint(equalTo: appToolbar.bottomAnchor),
-            toolbarDivider.heightAnchor.constraint(equalToConstant: 1),
-
-            backBtn.leadingAnchor.constraint(equalTo: appToolbar.leadingAnchor, constant: 14),
-            backBtn.centerYAnchor.constraint(equalTo: appToolbar.centerYAnchor),
-            backBtn.heightAnchor.constraint(equalToConstant: 30),
-
-            appTitleLabel.centerXAnchor.constraint(equalTo: appToolbar.centerXAnchor),
-            appTitleLabel.centerYAnchor.constraint(equalTo: appToolbar.centerYAnchor),
-
-            parentBtn.trailingAnchor.constraint(equalTo: appToolbar.trailingAnchor, constant: -14),
-            parentBtn.centerYAnchor.constraint(equalTo: appToolbar.centerYAnchor),
-            parentBtn.heightAnchor.constraint(equalToConstant: 30),
 
             webContainerArea.topAnchor.constraint(equalTo: appToolbar.bottomAnchor),
             webContainerArea.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
@@ -553,7 +527,7 @@ final class HostWindowController: NSWindowController {
             if expandedWidgetId == widgetId {
                 expandedWidgetId = nil
                 toolbarHeightConstraint.constant = 0
-                homeContainer?.webView.isHidden = false
+                setHomeSurfaceHidden(false)
             }
         }
         activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
@@ -615,6 +589,7 @@ final class HostWindowController: NSWindowController {
             loopbackServer.updateAssetServer(updatedServer)
             await bridgeService.updateRegistry(loaded.registry)
             await router.updateRegistry(loaded.registry)
+            glassDesktopViewModel?.apps = discoveredApps
 
             dispatchStatusChangedToHome()
             if let grant {
@@ -1051,6 +1026,12 @@ final class HostWindowController: NSWindowController {
     }
 
     private func dispatchPlatformDesktopChanged() {
+        if isGlassPreview {
+            Task { @MainActor [weak self] in
+                await self?.loadGlassDesktopLayout()
+            }
+            return
+        }
         guard let webView = homeContainer?.webView, !webView.isHidden else { return }
         BridgeGateway.dispatchHostEvent(to: webView, payload: ["type": "desktop.changed"])
     }
@@ -1070,6 +1051,14 @@ final class HostWindowController: NSWindowController {
     }
 
     private func dispatchStatusChangedToHome(epoch: UInt64? = nil) {
+        if isGlassPreview {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let payload = await self.bridgeService.launcherStatusPayload()
+                self.glassDesktopViewModel?.applyStatusPayload(payload)
+            }
+            return
+        }
         guard let homeWebView = homeContainer?.webView else { return }
         Task { @MainActor [weak self, weak homeWebView] in
             guard let self, let homeWebView else { return }
@@ -1181,7 +1170,7 @@ final class HostWindowController: NSWindowController {
     }
 
     private func recordDesktopInteraction(_ event: NSEvent) {
-        guard homeContainer?.webView.isHidden == false, let window else { return }
+        guard isHomeSurfaceVisible, let window else { return }
         let widget = embeddedHostViews.first { _, hostView in
             guard !hostView.isHidden else { return false }
             if event.type == .keyDown {
@@ -1201,7 +1190,7 @@ final class HostWindowController: NSWindowController {
     private func applyDesktopFocus(target: DesktopFocusTarget?, revision: UInt64) {
         guard revision > latestDesktopFocusRevision else { return }
         latestDesktopFocusRevision = revision
-        let onDesktop = homeContainer?.webView.isHidden == false && expandedWidgetId == nil && appContainer == nil
+        let onDesktop = isHomeSurfaceVisible && expandedWidgetId == nil && appContainer == nil
         guard onDesktop, let target, embeddedHostViews[target.widgetId]?.isHidden == false else {
             desktopFocusOverlay.show(aperture: nil, cornerRadius: 0, animated: onDesktop)
             return
@@ -1269,7 +1258,31 @@ final class HostWindowController: NSWindowController {
             case let .loadHomeWebView(epoch, url):
                 if homeContainer != nil { Task { await platformDesktopSync?.homeClosed() } }
                 homeContainer?.teardown()
+                homeContainer = nil
+                glassPreviewHostingView?.removeFromSuperview()
+                glassPreviewHostingView = nil
                 toolbarHeightConstraint.constant = 0
+                if isGlassPreview {
+                    let vm = glassDesktopViewModel ?? NativeDesktopViewModel(
+                        apps: discoveredApps,
+                        wallpapersDirectory: fileDesktopStore?.wallpapersDirectory,
+                        stagedWallpapersDirectory: fileDesktopStore?.stagedWallpapersDirectory
+                    )
+                    vm.apps = discoveredApps
+                    glassDesktopViewModel = vm
+                    let hosting = NSHostingView(rootView: makeGlassPreviewRootView(viewModel: vm))
+                    glassPreviewHostingView = hosting
+                    mountFill(hosting, inside: webContainerArea, positioned: .below)
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        await self.loadGlassDesktopLayout()
+                        self.dispatchStatusChangedToHome()
+                        let res = await self.coordinator.handle(.homeReady(epoch: epoch))
+                        self.apply(effects: res)
+                        self.glassDesktopViewModel?.requestEmbeddedSync()
+                    }
+                    break
+                }
                 let container = WebContainerFactory.makeContainer(
                     policy: .launcherHome(),
                     epoch: epoch,
@@ -1309,7 +1322,7 @@ final class HostWindowController: NSWindowController {
                 bootTimeoutTask?.cancel()
                 bootOverlay.isHidden = true
                 removeRecoveryScreen()
-                homeContainer?.webView.isHidden = false
+                setHomeSurfaceHidden(false)
                 let launchToken = ProcessInfo.processInfo.environment[XiaoyaSupervisorConstants.launchTokenEnvKey] ?? ""
                 if isSupervised || launchAgentManager.status() == .enabled {
                     let client = self.supervisorClient
@@ -1381,8 +1394,8 @@ final class HostWindowController: NSWindowController {
                     }
                 )
                 appContainer = container
-                homeContainer?.webView.isHidden = true
-                appTitleLabel.stringValue = registry.app(id: session.appId)?.manifest.name ?? session.appId
+                setHomeSurfaceHidden(true)
+                appToolbarModel.title = registry.app(id: session.appId)?.manifest.name ?? session.appId
                 toolbarHeightConstraint.constant = 48
                 mountFill(container.webView, inside: webContainerArea)
                 loadWebView(container.webView, url: resolvedTarget.loadURL, authCookie: resolvedTarget.authCookie)
@@ -1450,12 +1463,12 @@ final class HostWindowController: NSWindowController {
                 guard let container = embeddedContainers[widgetId],
                       let hostView = embeddedHostViews[widgetId] else { break }
                 expandedWidgetId = widgetId
-                homeContainer?.webView.isHidden = true
+                setHomeSurfaceHidden(true)
                 for (otherId, otherHost) in embeddedHostViews where otherId != widgetId {
                     otherHost.isHidden = true
                     otherHost.setHoverRevealEnabled(false)
                 }
-                appTitleLabel.stringValue = registry.app(id: session.appId)?.manifest.name ?? session.appId
+                appToolbarModel.title = registry.app(id: session.appId)?.manifest.name ?? session.appId
                 toolbarHeightConstraint.constant = 48
                 contentHost.layoutSubtreeIfNeeded()
                 hostView.setHoverRevealEnabled(false)
@@ -1472,7 +1485,7 @@ final class HostWindowController: NSWindowController {
                 expandedWidgetId = nil
                 toolbarHeightConstraint.constant = 0
                 contentHost.layoutSubtreeIfNeeded()
-                homeContainer?.webView.isHidden = false
+                setHomeSurfaceHidden(false)
                 applyEmbeddedFrame(widgetId: widgetId, visible: lastEmbeddedVisible)
                 setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                 if let container = embeddedContainers[widgetId] {
@@ -1526,7 +1539,7 @@ final class HostWindowController: NSWindowController {
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
                     toolbarHeightConstraint.constant = 0
-                    homeContainer?.webView.isHidden = false
+                    setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                 } else if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }),
                           let retiring = embeddedContainers.removeValue(forKey: widgetId) {
@@ -1556,7 +1569,7 @@ final class HostWindowController: NSWindowController {
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
                     toolbarHeightConstraint.constant = 0
-                    homeContainer?.webView.isHidden = false
+                    setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                 }
                 if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }) {
@@ -1573,7 +1586,7 @@ final class HostWindowController: NSWindowController {
                     if expandedWidgetId == widgetId {
                         expandedWidgetId = nil
                         toolbarHeightConstraint.constant = 0
-                        homeContainer?.webView.isHidden = false
+                        setHomeSurfaceHidden(false)
                         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                     }
                 }
@@ -1801,6 +1814,8 @@ final class HostWindowController: NSWindowController {
                 bootOverlay.isHidden = true
                 homeContainer?.teardown()
                 homeContainer = nil
+                glassPreviewHostingView?.removeFromSuperview()
+                glassPreviewHostingView = nil
                 Task { await platformDesktopSync?.homeClosed() }
                 appContainer?.teardown()
                 appContainer = nil
@@ -1823,41 +1838,6 @@ final class HostWindowController: NSWindowController {
                 }
             }
         }
-    }
-
-    private func makeToolbarPillButton(
-        title: String,
-        symbolName: String,
-        backgroundColor: NSColor,
-        borderColor: NSColor,
-        foregroundColor: NSColor,
-        action: Selector
-    ) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.backgroundColor = backgroundColor.cgColor
-        button.layer?.cornerRadius = 15
-        button.layer?.borderWidth = 1
-        button.layer?.borderColor = borderColor.cgColor
-        button.target = self
-        button.action = action
-        button.translatesAutoresizingMaskIntoConstraints = false
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-            .foregroundColor: foregroundColor
-        ]
-        button.attributedTitle = NSAttributedString(string: "  \(title)  ", attributes: attrs)
-        if let sym = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold)) {
-            button.image = sym
-            button.contentTintColor = foregroundColor
-            button.imagePosition = .imageLeading
-            button.attributedTitle = NSAttributedString(string: " \(title)  ", attributes: attrs)
-        }
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
-        return button
     }
 
     private func mountFill(_ child: NSView, inside parent: NSView, positioned: NSWindow.OrderingMode = .above) {
@@ -1944,6 +1924,105 @@ final class HostWindowController: NSWindowController {
             let res = await coordinator.handle(.returnHomeRequested)
             apply(effects: res)
         }
+    }
+
+    private var isHomeSurfaceVisible: Bool {
+        (homeContainer?.webView.isHidden == false) || (glassPreviewHostingView?.isHidden == false)
+    }
+
+    private func setHomeSurfaceHidden(_ hidden: Bool) {
+        homeContainer?.webView.isHidden = hidden
+        glassPreviewHostingView?.isHidden = hidden
+    }
+
+    private func loadGlassDesktopLayout() async {
+        guard let vm = glassDesktopViewModel else { return }
+        let payload = await bridgeService.desktopPayload()
+        vm.applyLoadedPayload(payload)
+    }
+
+    private func makeGlassPreviewRootView(viewModel: NativeDesktopViewModel) -> LiquidGlassDesktopPrototypeView {
+        LiquidGlassDesktopPrototypeView(
+            viewModel: viewModel,
+            onOpenApp: { [weak self] appId, taskId in
+                guard let self, let app = self.registry.app(id: appId) else { return }
+                Task { @MainActor in
+                    let res = await self.coordinator.handle(.openAppRequested(app: app, taskId: taskId))
+                    self.apply(effects: res)
+                }
+            },
+            onOpenParent: { [weak self] in
+                self?.handleParentButton()
+            },
+            onSaveLayout: { [weak self] layout in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, let vm = self.glassDesktopViewModel else { return }
+                    do {
+                        let dock: DesktopDockConfig? = vm.isManaged ? vm.dockConfig : nil
+                        let etag: String? = vm.isManaged ? vm.baseETag : nil
+                        let result = try await self.bridgeService.saveDesktop(layout: layout, dock: dock, baseETag: etag)
+                        if let savedJSON = result.objectValue?["layout"],
+                           let savedLayout = DesktopLayout.from(json: savedJSON) {
+                            vm.layout = NativeDesktopViewModel.ensureGridLayout(savedLayout)
+                        }
+                        if case let .bool(queued)? = result.objectValue?["queued"], queued {
+                            vm.showNotice("桌面布局已排队同步")
+                        } else {
+                            vm.showNotice("桌面布局已保存")
+                        }
+                    } catch {
+                        vm.showNotice("保存失败：\(error.localizedDescription)", isError: true)
+                        await self.loadGlassDesktopLayout()
+                    }
+                }
+            },
+            onSetEditing: { [weak self] editing in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, let vm = self.glassDesktopViewModel, vm.isManaged else { return }
+                    do {
+                        try await self.bridgeService.setDesktopEditing(editing, baseETag: vm.baseETag)
+                    } catch {
+                        vm.isEditing = false
+                        vm.showNotice(error.localizedDescription, isError: true)
+                    }
+                }
+            },
+            onPickWallpaper: { [weak self] in
+                guard let self else { return nil }
+                do {
+                    return try await self.bridgeService.pickWallpaper()
+                } catch {
+                    self.glassDesktopViewModel?.showNotice("壁纸选择失败：\(error.localizedDescription)", isError: true)
+                    return nil
+                }
+            },
+            onToggleTask: { [weak self] taskId, completed in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        _ = try await self.bridgeService.toggleTask(taskId: taskId, completed: completed)
+                        self.dispatchStatusChangedToHome()
+                    } catch {
+                        self.glassDesktopViewModel?.showNotice("更新任务失败：\(error.localizedDescription)", isError: true)
+                    }
+                }
+            },
+            onSyncEmbeddedWidgets: { [weak self] visible, requests in
+                guard let self else { return }
+                let slots: [EmbeddedWidgetSlotSpec] = requests.compactMap { req in
+                    guard let app = self.registry.app(id: req.appId) else { return nil }
+                    return EmbeddedWidgetSlotSpec(widgetId: req.widgetId, app: app, frame: req.frame)
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let res = await self.coordinator.handle(.syncEmbeddedWidgets(visible: visible, slots: slots))
+                    self.apply(effects: res)
+                }
+            }
+        )
     }
 
     @objc private func handleParentButton() {
