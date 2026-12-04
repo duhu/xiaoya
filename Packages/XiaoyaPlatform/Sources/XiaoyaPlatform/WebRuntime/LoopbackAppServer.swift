@@ -178,11 +178,7 @@ public enum LoopbackHTTPCodec {
                 body: Data()
             )
         }
-        let resp = assetServer.serve(url: mappedURL, rangeHeader: request.headers["range"])
-        if request.method == "HEAD" {
-            return SchemeHTTPResponse(statusCode: resp.statusCode, headers: resp.headers, body: Data())
-        }
-        return resp
+        return assetServer.serve(url: mappedURL, method: request.method, rangeHeader: request.headers["range"])
     }
 
     public static func serializeResponse(_ response: SchemeHTTPResponse) -> Data {
@@ -221,12 +217,15 @@ public enum LoopbackHTTPCodec {
 public final class LoopbackAppServer: @unchecked Sendable {
     private var assetServer: SchemeAssetServer
     private let queue = DispatchQueue(label: "com.xiaoya.loopback-app-server", qos: .userInitiated)
+    private let ioQueue = DispatchQueue(label: "com.xiaoya.loopback-app-server.io", qos: .userInitiated, attributes: .concurrent)
+    private let requestReadTimeout: TimeInterval
     private let lock = NSLock()
     private var endpointsByAppId: [String: LoopbackAppEndpoint] = [:]
     private var listenersByAppId: [String: NWListener] = [:]
 
-    public init(assetServer: SchemeAssetServer) {
+    public init(assetServer: SchemeAssetServer, requestReadTimeout: TimeInterval = 5.0) {
         self.assetServer = assetServer
+        self.requestReadTimeout = max(0.5, requestReadTimeout)
     }
 
     deinit {
@@ -292,14 +291,21 @@ public final class LoopbackAppServer: @unchecked Sendable {
 
         let cookieName = LoopbackHTTPCodec.cookieName(forAppId: key)
         let authToken = LoopbackHTTPCodec.generateRandomToken()
+        let totalDeadline = DispatchTime.now() + .seconds(2)
         var lastError = "Failed to bind loopback port"
-        for port in candidatePorts {
+        for (index, port) in candidatePorts.enumerated() {
+            let isFallbackAny = index == candidatePorts.count - 1
+            if !isFallbackAny && DispatchTime.now() >= totalDeadline {
+                continue
+            }
+            let attemptTimeout: TimeInterval = isFallbackAny ? 0.5 : 0.35
             do {
                 let (listener, endpoint) = try startListener(
                     appId: key,
                     port: port,
                     cookieName: cookieName,
-                    authToken: authToken
+                    authToken: authToken,
+                    timeout: attemptTimeout
                 )
 
                 lock.lock()
@@ -375,7 +381,8 @@ public final class LoopbackAppServer: @unchecked Sendable {
         appId: String,
         port: NWEndpoint.Port,
         cookieName: String,
-        authToken: String
+        authToken: String,
+        timeout: TimeInterval
     ) throws -> (NWListener, LoopbackAppEndpoint) {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
@@ -421,7 +428,7 @@ public final class LoopbackAppServer: @unchecked Sendable {
         }
 
         listener.start(queue: queue)
-        let waited = semaphore.wait(timeout: .now() + .seconds(2))
+        let waited = semaphore.wait(timeout: .now() + timeout)
         if waited == .timedOut {
             listener.cancel()
             throw LoopbackAppServerError.listenerStartFailed("Timed out binding loopback listener for \(appId)")
@@ -436,18 +443,42 @@ public final class LoopbackAppServer: @unchecked Sendable {
         }
     }
 
+    private final class ConnectionReadTimer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var workItem: DispatchWorkItem?
+
+        init(queue: DispatchQueue, timeout: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
+            let item = DispatchWorkItem(block: onTimeout)
+            self.workItem = item
+            queue.asyncAfter(deadline: .now() + timeout, execute: item)
+        }
+
+        func cancel() {
+            lock.lock()
+            let item = workItem
+            workItem = nil
+            lock.unlock()
+            item?.cancel()
+        }
+    }
+
     private func handleConnection(_ connection: NWConnection, endpoint: LoopbackAppEndpoint) {
         connection.start(queue: queue)
-        receiveRequestHead(connection: connection, buffer: Data(), endpoint: endpoint)
+        let readTimer = ConnectionReadTimer(queue: queue, timeout: requestReadTimeout) { [weak connection] in
+            connection?.cancel()
+        }
+        receiveRequestHead(connection: connection, buffer: Data(), endpoint: endpoint, readTimer: readTimer)
     }
 
     private func receiveRequestHead(
         connection: NWConnection,
         buffer: Data,
-        endpoint: LoopbackAppEndpoint
+        endpoint: LoopbackAppEndpoint,
+        readTimer: ConnectionReadTimer
     ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: LoopbackHTTPCodec.maxHeaderBytes) { [weak self] data, _, isComplete, error in
             guard let self else {
+                readTimer.cancel()
                 connection.cancel()
                 return
             }
@@ -458,34 +489,39 @@ public final class LoopbackAppServer: @unchecked Sendable {
 
             let delimiter = Data("\r\n\r\n".utf8)
             if let range = accumulated.range(of: delimiter) {
+                readTimer.cancel()
                 let headData = accumulated.subdata(in: 0..<range.lowerBound)
-                let response: SchemeHTTPResponse
-                if let parsed = LoopbackHTTPCodec.parseRequestHead(headData) {
-                    response = LoopbackHTTPCodec.handleRequest(
-                        parsed,
-                        endpoint: endpoint,
-                        assetServer: self.currentAssetServer()
-                    )
-                } else {
-                    response = SchemeHTTPResponse(
-                        statusCode: 400,
-                        headers: ["Content-Type": "text/plain; charset=utf-8"],
-                        body: Data()
-                    )
+                let serverSnapshot = self.currentAssetServer()
+                self.ioQueue.async {
+                    let response: SchemeHTTPResponse
+                    if let parsed = LoopbackHTTPCodec.parseRequestHead(headData) {
+                        response = LoopbackHTTPCodec.handleRequest(
+                            parsed,
+                            endpoint: endpoint,
+                            assetServer: serverSnapshot
+                        )
+                    } else {
+                        response = SchemeHTTPResponse(
+                            statusCode: 400,
+                            headers: ["Content-Type": "text/plain; charset=utf-8"],
+                            body: Data()
+                        )
+                    }
+                    let rawBytes = LoopbackHTTPCodec.serializeResponse(response)
+                    connection.send(content: rawBytes, isComplete: true, completion: .contentProcessed { _ in
+                        connection.cancel()
+                    })
                 }
-                let rawBytes = LoopbackHTTPCodec.serializeResponse(response)
-                connection.send(content: rawBytes, isComplete: true, completion: .contentProcessed { _ in
-                    connection.cancel()
-                })
                 return
             }
 
             if accumulated.count >= LoopbackHTTPCodec.maxHeaderBytes || isComplete || error != nil {
+                readTimer.cancel()
                 connection.cancel()
                 return
             }
 
-            self.receiveRequestHead(connection: connection, buffer: accumulated, endpoint: endpoint)
+            self.receiveRequestHead(connection: connection, buffer: accumulated, endpoint: endpoint, readTimer: readTimer)
         }
     }
 }

@@ -721,19 +721,27 @@ public struct InstalledAppManager: Sendable {
         }
     }
 
+    private static let maxPackageBytes = 32 * 1024 * 1024
+    private static let maxExpandedBytes = 96 * 1024 * 1024
+    private static let maxArchiveEntries = 1024
+
     private func extractZipArchive(_ zipURL: URL, into destination: URL) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        proc.arguments = ["-xk", zipURL.path, destination.path]
-        let stderrPipe = Pipe()
-        proc.standardError = stderrPipe
-        proc.standardOutput = Pipe()
-        try proc.run()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else {
-            let errText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw AppInstallError.archiveExtractionFailed(errText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let fm = FileManager.default
+        let attributes = try fm.attributesOfItem(atPath: zipURL.path)
+        let archiveSize = (attributes[.size] as? NSNumber)?.intValue ?? -1
+        guard archiveSize > 0, archiveSize <= Self.maxPackageBytes else {
+            throw AppInstallError.archiveExtractionFailed("应用包大小须在 32 MiB 以内。")
         }
+        let archiveData = try Data(contentsOf: zipURL)
+        guard archiveData.count == archiveSize else {
+            throw AppInstallError.archiveExtractionFailed("读取应用包失败。")
+        }
+        try SafeZipExtractor.extract(
+            archiveData: archiveData,
+            into: destination,
+            maxEntries: Self.maxArchiveEntries,
+            maxExpandedBytes: Self.maxExpandedBytes
+        )
     }
 
     private func resolveExtractedAppRoot(in unpackedDir: URL) -> URL {
@@ -800,7 +808,7 @@ public struct InstalledAppManager: Sendable {
 
             if ext == "html" || ext == "htm" {
                 if let html = try? String(contentsOf: fileURL, encoding: .utf8) {
-                    checkHtmlCSP(html: html, relPath: relPath, violations: &violations)
+                    checkHtmlCSP(html: html, relPath: relPath, root: rootReal, violations: &violations)
                 }
             } else if ext == "css" {
                 if let css = try? String(contentsOf: fileURL, encoding: .utf8) {
@@ -812,22 +820,28 @@ public struct InstalledAppManager: Sendable {
         return fileCount
     }
 
-    private func checkHtmlCSP(html: String, relPath: String, violations: inout [String]) {
+    private func checkHtmlCSP(html: String, relPath: String, root: URL, violations: inout [String]) {
         let stripped = Self.replacingMatches(in: html, pattern: "<!--[\\s\\S]*?-->", with: "")
 
-        // 1. Disallow non-empty inline executable <script>
+        // 1. Disallow non-empty inline executable <script> and validate bundled <script src>
         if let scriptRegex = try? NSRegularExpression(pattern: "<script\\b([^>]*)>([\\s\\S]*?)</script>", options: [.caseInsensitive]) {
             let ns = stripped as NSString
             for match in scriptRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
                 let attrs = ns.substring(with: match.range(at: 1))
                 let body = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
-                let hasSrc = attrs.range(of: "\\bsrc\\s*=", options: [.regularExpression, .caseInsensitive]) != nil
+                let srcValue = Self.extractAttributeValue(named: "src", from: attrs)
                 let isJson = attrs.range(of: "\\btype\\s*=\\s*[\"']application/(ld\\+)?json[\"']", options: [.regularExpression, .caseInsensitive]) != nil
-                if !hasSrc && !isJson && !body.isEmpty {
+                if srcValue == nil && !isJson && !body.isEmpty {
                     violations.append("\(relPath) 包含内联 <script> 代码块（会被严格 CSP 拦截）")
                 }
-                if attrs.range(of: "\\bsrc\\s*=\\s*[\"']\\s*https?://", options: [.regularExpression, .caseInsensitive]) != nil {
-                    violations.append("\(relPath) 禁止引用外网 <script src=\"http(s)://...\">")
+                if let srcValue {
+                    validateBundledAssetReference(
+                        rawValue: srcValue,
+                        tagLabel: "<script src>",
+                        htmlRelPath: relPath,
+                        root: root,
+                        violations: &violations
+                    )
                 }
             }
         }
@@ -835,31 +849,105 @@ public struct InstalledAppManager: Sendable {
         // 2. Disallow inline on*= handlers and javascript: links
         if let tagRegex = try? NSRegularExpression(pattern: "<[a-zA-Z][a-zA-Z0-9-]*\\b([^>]*?)>", options: []) {
             let ns = stripped as NSString
+            var reportedInlineEvent = false
+            var reportedJavaScriptURL = false
             for match in tagRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
                 let attrs = ns.substring(with: match.range(at: 1))
-                if attrs.range(of: "\\son[a-z]{2,}\\s*=", options: [.regularExpression, .caseInsensitive]) != nil {
+                if !reportedInlineEvent,
+                   attrs.range(of: "(?:^|[\\s\"'/])on[a-z]{2,}\\s*=", options: [.regularExpression, .caseInsensitive]) != nil {
                     violations.append("\(relPath) 包含内联事件属性（on*=），请改用 addEventListener")
-                    break
+                    reportedInlineEvent = true
                 }
-                if attrs.range(of: "\\b(href|src)\\s*=\\s*[\"']\\s*javascript:", options: [.regularExpression, .caseInsensitive]) != nil {
+                if !reportedJavaScriptURL,
+                   attrs.range(of: "\\b(href|src)\\s*=\\s*(?:[\"']\\s*javascript:|javascript:)", options: [.regularExpression, .caseInsensitive]) != nil {
                     violations.append("\(relPath) 禁止使用 javascript: 伪协议链接")
-                    break
+                    reportedJavaScriptURL = true
                 }
             }
         }
 
-        // 3. Disallow external <link href="http(s)://...">
-        if stripped.range(of: "<link\\b[^>]*\\bhref\\s*=\\s*[\"']\\s*https?://", options: [.regularExpression, .caseInsensitive]) != nil {
-            violations.append("\(relPath) 禁止引用外网 <link> 资源，请随包内置")
+        // 3. Validate bundled <link href> (reject external/protocol-relative URLs and missing files)
+        if let linkRegex = try? NSRegularExpression(pattern: "<link\\b([^>]*)>", options: [.caseInsensitive]) {
+            let ns = stripped as NSString
+            for match in linkRegex.matches(in: stripped, range: NSRange(location: 0, length: ns.length)) {
+                let attrs = ns.substring(with: match.range(at: 1))
+                if let hrefValue = Self.extractAttributeValue(named: "href", from: attrs) {
+                    validateBundledAssetReference(
+                        rawValue: hrefValue,
+                        tagLabel: "<link href>",
+                        htmlRelPath: relPath,
+                        root: root,
+                        violations: &violations
+                    )
+                }
+            }
         }
+    }
+
+    private func validateBundledAssetReference(
+        rawValue: String,
+        tagLabel: String,
+        htmlRelPath: String,
+        root: URL,
+        violations: inout [String]
+    ) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            violations.append("\(htmlRelPath) 中的 \(tagLabel) 不能为空")
+            return
+        }
+        if trimmed.range(of: "^(?:https?:)?//", options: [.regularExpression, .caseInsensitive]) != nil {
+            violations.append("\(htmlRelPath) 禁止通过 \(tagLabel) 引用外网资源，请随包内置")
+            return
+        }
+        if trimmed.range(of: "^[a-zA-Z][a-zA-Z0-9+.-]*:", options: .regularExpression) != nil {
+            violations.append("\(htmlRelPath) 中的 \(tagLabel) 须使用包内相对路径：\(trimmed)")
+            return
+        }
+        let pathOnly = trimmed.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init) ?? trimmed
+        let decoded = pathOnly.removingPercentEncoding ?? pathOnly
+        guard !decoded.isEmpty, !decoded.hasPrefix("/") else {
+            violations.append("\(htmlRelPath) 中的 \(tagLabel) 须使用包内相对路径：\(trimmed)")
+            return
+        }
+
+        let parentDir = (htmlRelPath as NSString).deletingLastPathComponent
+        let combined = parentDir.isEmpty ? decoded : (parentDir as NSString).appendingPathComponent(decoded)
+        guard let resolved = try? PathSanitizer.resolveStrict(relativePath: combined, within: root) else {
+            violations.append("\(htmlRelPath) 中的 \(tagLabel) 路径无效或越界：\(trimmed)")
+            return
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue else {
+            violations.append("\(htmlRelPath) 缺少随包资源：\(decoded)")
+            return
+        }
+    }
+
+    private static func extractAttributeValue(named attribute: String, from attrs: String) -> String? {
+        let pattern = "(?:^|[\\s\"'/])\(attribute)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let ns = attrs as NSString
+        guard let match = regex.firstMatch(in: attrs, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        for group in 1...3 {
+            let range = match.range(at: group)
+            if range.location != NSNotFound {
+                return ns.substring(with: range)
+            }
+        }
+        return nil
     }
 
     private func checkCssExternalRefs(css: String, relPath: String, violations: inout [String]) {
         let stripped = Self.replacingMatches(in: css, pattern: "/\\*[\\s\\S]*?\\*/", with: "")
-        if stripped.range(of: "@import\\s+(?:url\\(\\s*)?[\"']?https?://", options: [.regularExpression, .caseInsensitive]) != nil {
+        if stripped.range(of: "@import\\s+(?:url\\(\\s*)?[\"']?(?:https?:)?//", options: [.regularExpression, .caseInsensitive]) != nil {
             violations.append("\(relPath) 禁止通过 @import 引用外网样式")
         }
-        if stripped.range(of: "url\\(\\s*[\"']?https?://", options: [.regularExpression, .caseInsensitive]) != nil {
+        if stripped.range(of: "url\\(\\s*[\"']?(?:https?:)?//", options: [.regularExpression, .caseInsensitive]) != nil {
             violations.append("\(relPath) 禁止在 url() 中引用外网资源")
         }
     }

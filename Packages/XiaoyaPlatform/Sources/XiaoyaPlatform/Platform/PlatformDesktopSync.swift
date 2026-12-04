@@ -93,6 +93,7 @@ public actor PlatformDesktopSync {
     private var launcherVersion = "1.0"
     private var feedbackInFlight = false
     private let session: URLSession
+    private let streamSession: URLSession
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "DesktopSync")
     private let heartbeatInterval: Duration
     private let retryInterval: Duration
@@ -131,10 +132,17 @@ public actor PlatformDesktopSync {
         self.retryInterval = retryInterval
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
-        configuration.timeoutIntervalForResource = 5 * 60
+        configuration.timeoutIntervalForResource = 60
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         session = URLSession(configuration: configuration, delegate: NoPlatformRedirects(), delegateQueue: nil)
+
+        let streamConfiguration = URLSessionConfiguration.ephemeral
+        streamConfiguration.timeoutIntervalForRequest = 35
+        streamConfiguration.timeoutIntervalForResource = 7 * 24 * 60 * 60
+        streamConfiguration.httpShouldSetCookies = false
+        streamConfiguration.urlCache = nil
+        streamSession = URLSession(configuration: streamConfiguration, delegate: NoPlatformRedirects(), delegateQueue: nil)
     }
 
     public func run(launcherVersion: String) async {
@@ -204,7 +212,7 @@ public actor PlatformDesktopSync {
                 var request = binding.request(path: "events")
                 request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                 request.setValue(cursor, forHTTPHeaderField: "Last-Event-ID")
-                let (bytes, response) = try await session.bytes(for: request)
+                let (bytes, response) = try await streamSession.bytes(for: request)
                 guard let response = response as? HTTPURLResponse else {
                     throw PlatformPairingError.invalidResponse
                 }

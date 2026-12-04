@@ -136,7 +136,14 @@ public struct PlatformAppSync: Sendable {
 
         var request = binding.request(path: "app-deployments/\(deployment.deploymentId)/package")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        let (bytes, rawResponse) = try await session.bytes(for: request)
+        let (downloadedURL, rawResponse) = try await session.download(for: request)
+        let fm = FileManager.default
+        var movedDownloadedFile = false
+        defer {
+            if !movedDownloadedFile {
+                try? fm.removeItem(at: downloadedURL)
+            }
+        }
         guard let response = rawResponse as? HTTPURLResponse, response.statusCode == 200 else {
             throw PlatformPairingError.invalidResponse
         }
@@ -144,19 +151,30 @@ public struct PlatformAppSync: Sendable {
               response.expectedContentLength == Int64(deployment.sizeBytes) else {
             return .failure(.packageMismatch)
         }
-        var package = Data(capacity: deployment.sizeBytes)
-        for try await byte in bytes {
-            guard package.count < deployment.sizeBytes else { return .failure(.packageMismatch) }
-            package.append(byte)
+        let attributes = try fm.attributesOfItem(atPath: downloadedURL.path)
+        let fileSize = (attributes[.size] as? NSNumber)?.intValue ?? -1
+        guard fileSize == deployment.sizeBytes, fileSize <= maxPackageSize else {
+            return .failure(.packageMismatch)
         }
-        let digest = SHA256.hash(data: package).map { String(format: "%02x", $0) }.joined()
-        guard package.count == deployment.sizeBytes, digest == deployment.sha256 else {
+        let handle = try FileHandle(forReadingFrom: downloadedURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        var totalBytes = 0
+        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty {
+            try Task.checkCancellation()
+            totalBytes += chunk.count
+            guard totalBytes <= deployment.sizeBytes else { return .failure(.packageMismatch) }
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard totalBytes == deployment.sizeBytes, digest == deployment.sha256 else {
             return .failure(.packageMismatch)
         }
         try Task.checkCancellation()
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".xiaoyaapp")
-        defer { try? FileManager.default.removeItem(at: temp) }
-        try package.write(to: temp, options: .atomic)
+        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".xiaoyaapp")
+        defer { try? fm.removeItem(at: temp) }
+        try fm.moveItem(at: downloadedURL, to: temp)
+        movedDownloadedFile = true
         return await install(deployment, temp)
     }
 
