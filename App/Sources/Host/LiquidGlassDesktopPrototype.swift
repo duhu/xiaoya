@@ -353,6 +353,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onToggleTask: (String, Bool) -> Void
     let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
 
+    @StateObject private var dabingPet = NativeDabingPetController()
     @State private var now = Date()
     @State private var showAddWidgetPopover = false
     @State private var showWallpaperPopover = false
@@ -423,6 +424,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                 bottomDock
                     .padding(.bottom, 14)
             }
+
+            NativeDabingPetOverlay(
+                controller: dabingPet,
+                isEditingDesktop: viewModel.isEditing,
+                accent: effectiveAccent,
+                primaryInk: effectivePrimaryInk
+            )
+            .zIndex(60)
 
             if let notice = viewModel.statusNotice {
                 VStack {
@@ -544,6 +553,22 @@ struct LiquidGlassDesktopPrototypeView: View {
                     addWidgetPopoverContent
                 }
             }
+
+            Button {
+                dabingPet.toggleVisible()
+            } label: {
+                Label("大饼", systemImage: "pawprint.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+            .xiaoyaLiquidGlass(
+                in: Capsule(),
+                tint: dabingPet.profile.visible ? effectiveAccent.opacity(0.24) : nil,
+                interactive: true
+            )
+            .help(dabingPet.profile.visible ? "收起陪伴宠物大饼" : "叫出陪伴宠物大饼")
 
             Button {
                 showWallpaperPopover.toggle()
@@ -1155,13 +1180,24 @@ struct LiquidGlassDesktopPrototypeView: View {
                             "defaultMinutes": .number(Double(minutes)),
                         ]
                     )
+                },
+                onFocusStateChanged: { running in
+                    dabingPet.setFocusActive(running)
+                },
+                onFocusCompleted: {
+                    dabingPet.celebrateFocusComplete()
                 }
             )
         case "today-tasks":
             NativeGlassTodayTasksWidget(
                 tasks: viewModel.tasks,
                 accent: effectiveAccent,
-                onToggleTask: onToggleTask,
+                onToggleTask: { taskId, completed in
+                    onToggleTask(taskId, completed)
+                    if completed, let task = viewModel.tasks.first(where: { $0.id == taskId }) {
+                        dabingPet.celebrateTaskComplete(title: task.title)
+                    }
+                },
                 onOpenApp: { appId, taskId in onOpenApp(appId, taskId) }
             )
         case "app-summary":

@@ -147,6 +147,8 @@ struct NativeGlassTimerWidget: View {
     let width: CGFloat
     let height: CGFloat
     let onPersistPreferences: (String, Int) -> Void
+    let onFocusStateChanged: ((Bool) -> Void)?
+    let onFocusCompleted: (() -> Void)?
 
     @State private var mode: String
     @State private var timerMinutes: Int
@@ -163,7 +165,9 @@ struct NativeGlassTimerWidget: View {
         initialMinutes: Int,
         width: CGFloat,
         height: CGFloat,
-        onPersistPreferences: @escaping (String, Int) -> Void
+        onPersistPreferences: @escaping (String, Int) -> Void,
+        onFocusStateChanged: ((Bool) -> Void)? = nil,
+        onFocusCompleted: (() -> Void)? = nil
     ) {
         self.accent = accent
         self.initialMode = initialMode
@@ -172,6 +176,8 @@ struct NativeGlassTimerWidget: View {
         self.width = width
         self.height = height
         self.onPersistPreferences = onPersistPreferences
+        self.onFocusStateChanged = onFocusStateChanged
+        self.onFocusCompleted = onFocusCompleted
         _mode = State(initialValue: initialMode == "stopwatch" ? "stopwatch" : "countdown")
         _timerMinutes = State(initialValue: clampedMinutes)
         _remainingSec = State(initialValue: clampedMinutes * 60)
@@ -294,6 +300,9 @@ struct NativeGlassTimerWidget: View {
         .padding(isCompact ? 12 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onChange(of: isRunning) { _, running in
+            onFocusStateChanged?(running)
+        }
         .onReceive(ticker) { _ in
             guard isRunning else { return }
             if isStopwatch {
@@ -303,6 +312,7 @@ struct NativeGlassTimerWidget: View {
                 if remainingSec == 0 {
                     isRunning = false
                     NSSound.beep()
+                    onFocusCompleted?()
                 }
             }
         }
