@@ -422,7 +422,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         var obj: [String: JSONValue] = [
             "layout": loaded.layout.jsonValue,
             "presets": .array(DesktopCatalog.presets.map(\.jsonValue)),
-            "widgetCatalog": .array(DesktopCatalog.widgets.map(\.jsonValue)),
+            "widgetCatalog": .array(DesktopCatalog.availableWidgets.map(\.jsonValue)),
             "recoveredFromCorruption": .bool(loaded.recoveredFromCorruption)
         ]
         if let diagnostic = loaded.recoveryDiagnostic {

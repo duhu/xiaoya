@@ -9,7 +9,7 @@ export function createDefaultDockConfig() {
   return {
     pinnedAppIds: null, // null => auto-show all enabled apps in registry order
     size: "normal",
-    showQuickActions: true,
+    showQuickActions: false,
   };
 }
 

@@ -484,7 +484,9 @@ public actor BridgeRouter {
                 return (.failure(requestId: request.requestId, code: .badRequest, message: "visible and slots are required"), [])
             }
             var parsedSlots: [EmbeddedWidgetSlotSpec] = []
-            for item in rawSlots.prefix(DesktopLayout.maxLiveAppWidgets) {
+            var appIds: Set<String> = []
+            for item in rawSlots.prefix(DesktopLayout.maxWidgets) {
+                if parsedSlots.count == DesktopLayout.maxLiveAppWidgets { break }
                 guard let obj = item.objectValue,
                       let widgetId = obj["widgetId"]?.stringValue,
                       DesktopLayoutValidator.isValidWidgetIdentifier(widgetId),
@@ -498,6 +500,7 @@ public actor BridgeRouter {
                 else {
                     continue
                 }
+                guard appIds.insert(appId).inserted else { continue }
                 let radius: Double
                 if case let .number(r)? = obj["cornerRadius"], r.isFinite, r >= 0 {
                     radius = r

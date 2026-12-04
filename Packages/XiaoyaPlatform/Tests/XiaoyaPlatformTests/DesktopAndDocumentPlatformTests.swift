@@ -139,6 +139,7 @@ struct DesktopAndDocumentPlatformTests {
         let stagedCommit1 = try await store.stageWallpaper(from: png1)
         var layout = DesktopCatalog.defaultLayout(enabledAppIds: ["demo-hello"])
         layout = DesktopLayout(
+            columns: layout.columns, rows: layout.rows,
             wallpaper: .custom(assetId: stagedCommit1.id, ext: stagedCommit1.ext),
             widgets: layout.widgets
         )
@@ -152,6 +153,7 @@ struct DesktopAndDocumentPlatformTests {
 
         let stagedCommit2 = try await store.stageWallpaper(from: png2)
         let layout2 = DesktopLayout(
+            columns: layout.columns, rows: layout.rows,
             wallpaper: .custom(assetId: stagedCommit2.id, ext: stagedCommit2.ext),
             widgets: layout.widgets
         )

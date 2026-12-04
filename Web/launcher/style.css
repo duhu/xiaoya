@@ -417,8 +417,8 @@ body.wp-custom-active .wallpaper-ambient {
   transition: bottom 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.25s ease;
 }
 
-body.gallery-open .desktop-stage {
-  bottom: 244px;
+body.no-dock .desktop-stage {
+  bottom: 14px;
 }
 
 .desktop-canvas-wrap {
@@ -431,18 +431,19 @@ body.gallery-open .desktop-stage {
 }
 
 body.is-editing .desktop-canvas-wrap {
-  transform: scale(0.992);
+  overflow: auto;
 }
 
 .grid-stack {
-  height: 100%;
+  width: var(--desktop-grid-width, 100%);
+  min-height: var(--desktop-grid-height, 100%);
   border-radius: 18px;
   transition: background 0.2s ease, outline-color 0.2s ease;
 }
 
 body.is-editing .grid-stack {
-  background-image: radial-gradient(circle, rgba(11, 110, 79, 0.16) 1.25px, transparent 1.25px);
-  background-size: calc(100% / 12) var(--grid-cell-h, 86px);
+  background-image: radial-gradient(circle, rgba(11, 110, 79, 0.19) 1px, transparent 1px);
+  background-size: var(--desktop-grid-step, 16px) var(--desktop-grid-step, 16px);
   background-position: 8px 8px;
   outline: 1px dashed rgba(11, 110, 79, 0.18);
   outline-offset: -2px;
@@ -510,6 +511,7 @@ body.is-editing .grid-stack > .grid-stack-item > .ui-resizable-se {
   position: relative;
   width: 100%;
   height: 100%;
+  container-type: size;
   border-radius: var(--widget-radius);
   padding: 16px 18px;
   display: flex;
@@ -638,11 +640,12 @@ body.is-editing .widget-badge-more {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
 }
 
 .clock-greeting {
-  font-size: 13px;
+  font-size: clamp(10px, 14cqh, 13px);
+  line-height: 1.2;
   font-weight: 680;
   color: var(--green);
   letter-spacing: 0.01em;
@@ -653,7 +656,7 @@ body.is-editing .widget-badge-more {
 }
 
 .clock-time-big {
-  font-size: clamp(42px, 4.4vw, 68px);
+  font-size: min(clamp(25px, 23cqw, 68px), 52cqh);
   line-height: 1;
   font-weight: 760;
   font-variant-numeric: tabular-nums;
@@ -666,7 +669,8 @@ body.is-editing .widget-badge-more {
 }
 
 .clock-date-sub {
-  font-size: 13px;
+  font-size: clamp(10px, 14cqh, 13px);
+  line-height: 1.2;
   font-weight: 550;
   color: var(--muted);
 }
@@ -1084,6 +1088,14 @@ body.is-editing .widget-badge-more {
   font-size: 13px;
 }
 
+.gallery-app-icon {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+}
+
 /* =========================================================================
    Floating macOS Glass Dock (Bottom Center)
    ========================================================================= */
@@ -1174,22 +1186,6 @@ body.gallery-open .dock-wrap {
   height: 40px;
 }
 
-.dock-item.action {
-  background: rgba(232, 239, 227, 0.86);
-  color: var(--deep);
-}
-
-.dock-item.action.active {
-  background: var(--green);
-  color: #fff;
-  border-color: var(--green);
-}
-
-.dock-item.action svg {
-  width: 21px;
-  height: 21px;
-}
-
 .dock-tooltip {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -1210,13 +1206,6 @@ body.gallery-open .dock-wrap {
 .dock-item:hover .dock-tooltip {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
-}
-
-.dock-sep {
-  width: 1px;
-  height: 32px;
-  background: rgba(32, 45, 37, 0.14);
-  margin: 0 2px;
 }
 
 /* =========================================================================
@@ -2089,4 +2078,198 @@ body.gallery-open .dock-wrap {
 .dabing-swatch.active {
   box-shadow: 0 0 0 2px #0b6e4f;
   transform: scale(1.15);
+}
+
+.widget-shell[data-type="timer"] { padding: 10px 13px; }
+
+.timer-widget {
+  --timer-ink: #173e30;
+  --timer-jade: #347b58;
+  --timer-track: #dce7d9;
+  --timer-progress: 0%;
+  --timer-dial-size: min(62cqw, max(52px, calc(100cqh - 54px)));
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: clamp(2px, 1.8cqh, 12px);
+  color: var(--timer-ink);
+  font-size: clamp(11px, 5cqw, 16px);
+}
+
+.timer-widget[data-mode="stopwatch"] { --timer-jade: #60886e; }
+.timer-widget[data-finished="true"] { --timer-jade: #a36532; }
+.timer-widget [hidden] { display: none; }
+
+.timer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-header strong { font-weight: 720; white-space: nowrap; }
+
+.timer-mode {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #38664d2b;
+  border-radius: 999px;
+  background: #edf4ebaa;
+}
+
+.timer-mode-button, .timer-action, .timer-set-time, .timer-duration input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+}
+
+.timer-mode-button, .timer-action, .timer-set-time {
+  cursor: pointer;
+}
+
+.timer-mode-button {
+  border-radius: inherit;
+  background: transparent;
+  padding: 2px clamp(5px, 3.6cqw, 13px);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.timer-mode-button[aria-pressed="true"] {
+  background: var(--timer-jade);
+  color: #fff;
+}
+
+.timer-dial {
+  width: var(--timer-dial-size);
+  align-self: center;
+  justify-self: center;
+  aspect-ratio: 1;
+  position: relative;
+  display: grid;
+  isolation: isolate;
+  place-items: center;
+}
+
+.timer-dial::before {
+  content: "";
+  z-index: -1;
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--timer-jade) var(--timer-progress), var(--timer-track) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+}
+
+.timer-reading {
+  font-size: clamp(19px, calc(var(--timer-dial-size) * 0.32), 64px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 720;
+  line-height: 1;
+  letter-spacing: -0.065em;
+  padding-right: 0.065em;
+}
+
+.timer-widget[data-long-time="true"] .timer-reading {
+  font-size: clamp(14px, calc(var(--timer-dial-size) * 0.24), 52px);
+}
+
+.timer-set-time, .timer-status {
+  position: absolute;
+  top: 69%;
+  white-space: nowrap;
+  font-size: clamp(9px, 4.5cqw, 13px);
+  line-height: 1.25;
+}
+
+.timer-set-time {
+  background: transparent;
+  padding: 1px 4px;
+  color: var(--timer-ink);
+  border-radius: 6px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.timer-status { top: 13%; color: #7d4328; }
+
+.timer-duration {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  border: 1px solid #c0d6c7;
+  border-radius: 12px;
+  box-shadow: 0 3px 14px #173e301c;
+  background: #f7faf4;
+  gap: 4px;
+  padding: 4px;
+  white-space: nowrap;
+}
+
+.timer-duration input {
+  width: 3.5em;
+  padding: 2px;
+  text-align: center;
+  background: #e7f0e6;
+  border-radius: 6px;
+}
+
+.timer-actions {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: clamp(4px, 3cqw, 14px);
+}
+
+.timer-action {
+  min-height: clamp(22px, 18cqh, 38px);
+  padding: 1px 8px;
+  border-radius: 11px;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.timer-action-primary {
+  color: white;
+  background: var(--timer-jade);
+}
+
+.timer-action-secondary {
+  background: #f9fbf78a;
+  border: 1px solid #38664d30;
+}
+
+.timer-widget button:hover:not(:disabled) { filter: brightness(0.94); }
+.timer-widget button:focus-visible, .timer-widget input:focus-visible {
+  outline: 2px solid #33654c;
+  outline-offset: 2px;
+}
+.timer-widget button:disabled { cursor: default; }
+.timer-widget .timer-action:disabled { opacity: 0.65; }
+
+@container (min-height: 175px) {
+  .timer-widget { --timer-dial-size: min(65cqw, max(88px, calc(100cqh - 100px))); }
+  .timer-header { flex-direction: column; }
+  .timer-dial::before {
+    mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4.5px));
+  }
+}
+
+@container (max-height: 112px) {
+  .timer-widget { --timer-dial-size: 100%; }
+  .timer-dial { aspect-ratio: auto; min-height: 29px; }
+  .timer-dial::before {
+    inset: auto 2px 0;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--timer-jade) var(--timer-progress), var(--timer-track) 0);
+    mask: none;
+  }
+  .timer-reading, .timer-widget[data-long-time="true"] .timer-reading { font-size: clamp(20px, 13cqw, 29px); }
+  .timer-set-time, .timer-status { inset: auto 0 auto auto; }
+  .timer-widget[data-finished="true"] .timer-set-time { inset: auto auto auto 0; }
 }

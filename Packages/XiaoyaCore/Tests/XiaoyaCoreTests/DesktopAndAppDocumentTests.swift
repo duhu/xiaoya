@@ -164,7 +164,7 @@ struct DesktopAndAppDocumentTests {
 
         let focusDefault = DesktopCatalog.defaultLayout(enabledAppIds: ["focus-timer", "demo-reader"])
         try DesktopLayoutValidator.validate(focusDefault)
-        #expect(focusDefault.widgets.contains { $0.type == "live-app" && $0.settings["appId"] == .string("focus-timer") })
+        #expect(focusDefault.widgets.map(\.type) == ["clock", "timer"])
 
         // Overlapping widgets rejected
         let overlapping = DesktopLayout(widgets: [
@@ -550,6 +550,13 @@ struct DesktopAndAppDocumentTests {
         #expect(throws: DesktopLayoutValidationError.tooManyLiveApps(4)) {
             try DesktopLayoutValidator.validate(fourLiveApps)
         }
+        let repeated = DesktopLayout(widgets: Array(fourLiveApps.widgets.prefix(3)))
+        #expect(throws: DesktopLayoutValidationError.duplicateLiveApp("live-focus")) {
+            try DesktopLayoutValidator.validate(repeated)
+        }
+        let recovered = repeated.removingDuplicateLiveApps()
+        #expect(recovered.widgets.map(\.id) == ["l1", "l2"])
+        try DesktopLayoutValidator.validate(recovered)
 
         // Mount 2 concurrent embedded live widgets on desktop via launcher.syncLiveWidgets
         let delegate = StubBridgeDelegate(store: progressStore, desktopStore: desktopStore, documentStore: documentStore)
@@ -571,6 +578,7 @@ struct DesktopAndAppDocumentTests {
                     "visible": .bool(true),
                     "slots": .array([
                         .object(["widgetId": .string("w-focus"), "appId": .string("live-focus"), "x": .number(10), "y": .number(50), "width": .number(400), "height": .number(360), "cornerRadius": .number(22)]),
+                        .object(["widgetId": .string("w-copy"), "appId": .string("live-focus"), "x": .number(10), "y": .number(450), "width": .number(400), "height": .number(360)]),
                         .object(["widgetId": .string("w-reader"), "appId": .string("live-reader"), "x": .number(430), "y": .number(50), "width": .number(400), "height": .number(360), "cornerRadius": .number(22)]),
                         .object(["widgetId": .string("w-denied"), "appId": .string("no-widget-app"), "x": .number(850), "y": .number(50), "width": .number(300), "height": .number(300)])
                     ])

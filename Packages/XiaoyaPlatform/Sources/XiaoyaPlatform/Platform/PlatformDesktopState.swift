@@ -4,7 +4,7 @@ import XiaoyaCore
 struct ManagedDesktopConfiguration: Codable, Sendable {
     let schemaVersion: Int
     let allowDesktopEditing: Bool
-    let layout: DesktopLayout
+    var layout: DesktopLayout
     let dock: DesktopDockConfig
 
     enum Rejection: String, Error {
@@ -20,11 +20,12 @@ struct ManagedDesktopConfiguration: Codable, Sendable {
               envelope["schemaVersion"]?.intValue == 1 else {
             throw Rejection.unsupportedSchema
         }
-        guard let configuration = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
+        guard var configuration = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
               configuration.dock.isValid else {
             throw Rejection.invalidLayout
         }
         guard case .preset = configuration.layout.wallpaper else { throw Rejection.assetMissing }
+        configuration.layout = configuration.layout.removingDuplicateLiveApps()
         do {
             try DesktopLayoutValidator.validate(configuration.layout)
         } catch {

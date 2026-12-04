@@ -1,9 +1,13 @@
-export const GRID_COLUMNS = 12;
-export const GRID_ROWS = 6;
+export const GRID_COLUMNS = 64;
+export const GRID_ROWS = 40;
+export const GRID_CELL_SIZE = 16;
+export const MAX_GRID_CELLS = 512;
 export const MAX_WIDGETS = 24;
+export const MAX_LIVE_WIDGETS = 3;
 
-export function computeResponsiveCellHeight(canvasHeight) {
-  return Math.max(1, Math.floor(canvasHeight / GRID_ROWS));
+export function computeDesktopGrid(width, height) {
+  const cells = (span) => Math.min(MAX_GRID_CELLS, Math.max(1, Math.floor(span / GRID_CELL_SIZE)));
+  return { columns: cells(width), rows: cells(height) };
 }
 
 export function cloneLayout(layout) {
@@ -24,7 +28,7 @@ export function hasCollision(widgets, candidate, ignoreId = null) {
   return false;
 }
 
-export function isWithinGridBounds(rect, columns = GRID_COLUMNS) {
+export function isWithinGridBounds(rect, columns = GRID_COLUMNS, rows = GRID_ROWS) {
   return (
     Number.isInteger(rect.col) &&
     Number.isInteger(rect.row) &&
@@ -35,7 +39,7 @@ export function isWithinGridBounds(rect, columns = GRID_COLUMNS) {
     rect.colSpan >= 1 &&
     rect.rowSpan >= 1 &&
     rect.col + rect.colSpan <= columns &&
-    rect.row + rect.rowSpan <= GRID_ROWS
+    rect.row + rect.rowSpan <= rows
   );
 }
 
@@ -60,15 +64,26 @@ export function isAllowedSize(type, colSpan, rowSpan, catalogByType) {
   return entry.allowedSizes.some((s) => s.colSpan === colSpan && s.rowSpan === rowSpan);
 }
 
+export function widgetPlacementConflict(layout, candidate, catalogByType, ignoreId = candidate.id) {
+  const peers = layout.widgets.filter((widget) => widget.id !== ignoreId && widget.type === candidate.type);
+  if (candidate.type === "live-app") {
+    if (peers.some((widget) => widget.settings?.appId === candidate.settings?.appId)) return "APP_WIDGET_EXISTS";
+    if (peers.length >= MAX_LIVE_WIDGETS) return "LIVE_WIDGET_LIMIT";
+  }
+  if (catalogByType.get(candidate.type)?.allowMultiple === false && peers.length) return "SINGLETON_EXISTS";
+  return null;
+}
+
 export function canPlaceWidget(layout, candidate, catalogByType, ignoreId = candidate.id) {
-  if (!isWithinGridBounds(candidate, layout.columns || GRID_COLUMNS)) return false;
+  if (!isWithinGridBounds(candidate, layout.columns, layout.rows)) return false;
   if (!isAllowedSize(candidate.type, candidate.colSpan, candidate.rowSpan, catalogByType)) return false;
+  if (widgetPlacementConflict(layout, candidate, catalogByType, ignoreId)) return false;
   return !hasCollision(layout.widgets, candidate, ignoreId);
 }
 
 export function findFirstFreeSlot(layout, colSpan, rowSpan) {
   const columns = layout.columns || GRID_COLUMNS;
-  for (let row = 0; row <= GRID_ROWS - rowSpan; row++) {
+  for (let row = 0; row <= (layout.rows ?? GRID_ROWS) - rowSpan; row++) {
     for (let col = 0; col <= columns - colSpan; col++) {
       const candidate = { col, row, colSpan, rowSpan };
       if (!hasCollision(layout.widgets, candidate, null)) {
@@ -82,21 +97,30 @@ export function findFirstFreeSlot(layout, colSpan, rowSpan) {
 export function fitLayoutToGrid(layout, catalogByType) {
   const fitted = { ...layout, widgets: [] };
   const displaced = [];
-  for (const widget of orderedForNarrowViewport(layout.widgets)) {
+  const liveAppIds = new Set();
+  const uniqueWidgets = layout.widgets.filter((widget) => {
+    if (widget.type !== "live-app") return true;
+    const appId = widget.settings?.appId;
+    if (liveAppIds.has(appId)) return false;
+    liveAppIds.add(appId);
+    return true;
+  });
+  for (const widget of orderedForNarrowViewport(uniqueWidgets)) {
     if (canPlaceWidget(fitted, widget, catalogByType, null)) {
-      fitted.widgets.push(widget);
+      fitted.widgets.push({ ...widget });
     } else {
       displaced.push(widget);
     }
   }
 
   for (const widget of displaced) {
+    if (widgetPlacementConflict(fitted, widget, catalogByType, null)) continue;
     const { colSpan, rowSpan } = widget;
     const entry = catalogByType.get(widget.type);
     const sizes = [
-      { colSpan, rowSpan: Math.min(rowSpan, GRID_ROWS) },
+      { colSpan, rowSpan: Math.min(rowSpan, fitted.rows ?? GRID_ROWS) },
       ...(entry?.allowedSizes ?? []),
-      { colSpan: entry?.minColSpan ?? colSpan, rowSpan: entry?.minRowSpan ?? Math.min(rowSpan, GRID_ROWS) },
+      { colSpan: entry?.minColSpan ?? colSpan, rowSpan: entry?.minRowSpan ?? Math.min(rowSpan, fitted.rows ?? GRID_ROWS) },
     ];
     for (const size of sizes) {
       if (size.colSpan > colSpan || size.rowSpan > rowSpan) continue;
@@ -177,9 +201,8 @@ export function addWidget(layout, type, catalogByType, settings = {}, idFactory 
   const entry = catalogByType.get(type);
   if (!entry) return { ok: false, reason: "UNKNOWN_TYPE", layout };
   if (layout.widgets.length >= MAX_WIDGETS) return { ok: false, reason: "MAX_WIDGETS", layout };
-  if (!entry.allowMultiple && layout.widgets.some((w) => w.type === type)) {
-    return { ok: false, reason: "SINGLETON_EXISTS", layout };
-  }
+  const conflict = widgetPlacementConflict(layout, { type, settings }, catalogByType, null);
+  if (conflict) return { ok: false, reason: conflict, layout };
   const size = entry.defaultSize;
   const slot = findFirstFreeSlot(layout, size.colSpan, size.rowSpan);
   if (!slot) return { ok: false, reason: "NO_SPACE", layout };

@@ -71,7 +71,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
         let rawData: Data
         do {
             rawData = try Data(contentsOf: layoutFileURL)
-            let decoded = try JSONDecoder().decode(DesktopLayout.self, from: rawData)
+            let decoded = try JSONDecoder().decode(DesktopLayout.self, from: rawData).removingDuplicateLiveApps()
             // The launcher reflows older layouts before submitting a new save.
             try DesktopLayoutValidator.validate(decoded, allowLegacyRows: true)
             return normalizeLoadedWallpaper(decoded)
@@ -119,6 +119,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
             normalizedLayout = DesktopLayout(
                 schemaVersion: layout.schemaVersion,
                 columns: layout.columns,
+                rows: layout.rows,
                 wallpaper: .custom(assetId: assetId, ext: ext, url: url),
                 wallpaperBackdrop: layout.wallpaperBackdrop,
                 widgets: layout.widgets
@@ -219,6 +220,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
                 let hydrated = DesktopLayout(
                     schemaVersion: layout.schemaVersion,
                     columns: layout.columns,
+                    rows: layout.rows,
                     wallpaper: .custom(assetId: assetId, ext: ext, url: url),
                     wallpaperBackdrop: layout.wallpaperBackdrop,
                     widgets: layout.widgets
@@ -230,6 +232,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
                 let fallback = DesktopLayout(
                     schemaVersion: layout.schemaVersion,
                     columns: layout.columns,
+                    rows: layout.rows,
                     wallpaper: .preset(id: DesktopCatalog.defaultPresetId),
                     wallpaperBackdrop: layout.wallpaperBackdrop,
                     widgets: layout.widgets

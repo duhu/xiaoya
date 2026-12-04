@@ -129,7 +129,7 @@ struct WebRuntimeTests {
         }
     }
 
-    @Test("BundledRegistryLoader loads real BundledWeb demo-hello manifest and policy")
+    @Test("BundledRegistryLoader loads explicitly supplied sample apps and policy")
     func bundledDemoAppLoadsEndToEnd() throws {
         // Locate repo root from this test file path.
         let repoRoot = URL(fileURLWithPath: #filePath)
@@ -141,12 +141,20 @@ struct WebRuntimeTests {
 
         let layout = BundledAssetsLayout(
             launcherRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Launcher", isDirectory: true),
-            appsRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Apps", isDirectory: true),
+            appsRoot: repoRoot.appendingPathComponent("Web/apps", isDirectory: true),
             defaultPolicyURL: repoRoot.appendingPathComponent("App/Resources/DefaultPolicy.json")
         )
         let unusedAdminDir = FileManager.default.temporaryDirectory.appendingPathComponent("xiaoya-test-admin-\(UUID().uuidString)")
         let loaded = try BundledRegistryLoader.load(layout: layout, adminStore: AdminPolicyStore(adminDirectory: unusedAdminDir))
         #expect(loaded.registry.diagnostics.isEmpty)
+        let packagedLayout = BundledAssetsLayout(
+            launcherRoot: layout.launcherRoot,
+            appsRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Apps", isDirectory: true),
+            defaultPolicyURL: layout.defaultPolicyURL
+        )
+        let packaged = try BundledRegistryLoader.load(layout: packagedLayout, adminStore: AdminPolicyStore(adminDirectory: unusedAdminDir))
+        #expect(packaged.registry.enabledApps.isEmpty)
+
         let demo = loaded.registry.app(id: "demo-hello")
         #expect(demo != nil)
         #expect(demo?.entryURL.absoluteString == "xiaoya-app://demo-hello/index.html")

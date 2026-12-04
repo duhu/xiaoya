@@ -302,12 +302,14 @@ public struct DesktopWidgetInstance: Sendable, Codable, Equatable {
 
 public struct DesktopLayout: Sendable, Codable, Equatable {
     public static let defaultColumns = 12
+    public static let maxGridCells = 512
     public static let maxWidgets = 24
     public static let maxLiveAppWidgets = 3
     public static let maxRowIndex = 6
 
     public let schemaVersion: Int
     public let columns: Int
+    public let rows: Int?
     public let wallpaper: DesktopWallpaper
     public let wallpaperBackdrop: WallpaperBackdrop?
     public let widgets: [DesktopWidgetInstance]
@@ -315,12 +317,14 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
     public init(
         schemaVersion: Int = XiaoyaCoreInfo.desktopLayoutSchemaVersion,
         columns: Int = DesktopLayout.defaultColumns,
+        rows: Int? = nil,
         wallpaper: DesktopWallpaper = .preset(id: DesktopCatalog.defaultPresetId),
         wallpaperBackdrop: WallpaperBackdrop? = nil,
         widgets: [DesktopWidgetInstance]
     ) {
         self.schemaVersion = schemaVersion
         self.columns = columns
+        self.rows = rows
         self.wallpaper = wallpaper
         self.wallpaperBackdrop = wallpaperBackdrop
         self.widgets = widgets
@@ -333,10 +337,27 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
             "wallpaper": wallpaper.jsonValue,
             "widgets": .array(widgets.map(\.jsonValue))
         ]
+        if let rows {
+            obj["rows"] = .number(Double(rows))
+        }
         if let wallpaperBackdrop {
             obj["wallpaperBackdrop"] = wallpaperBackdrop.jsonValue
         }
         return .object(obj)
+    }
+
+    public func removingDuplicateLiveApps() -> DesktopLayout {
+        var seen: Set<String> = []
+        let unique = widgets.filter { widget in
+            guard widget.type == "live-app", let appId = widget.settings["appId"]?.stringValue,
+                  AppRegistry.isValidAppId(appId) else { return true }
+            return seen.insert(appId).inserted
+        }
+        guard unique.count != widgets.count else { return self }
+        return DesktopLayout(
+            schemaVersion: schemaVersion, columns: columns, rows: rows, wallpaper: wallpaper,
+            wallpaperBackdrop: wallpaperBackdrop, widgets: unique
+        )
     }
 
     public static func from(json: JSONValue) -> DesktopLayout? {
@@ -350,6 +371,8 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
         else {
             return nil
         }
+        let rows = obj["rows"]?.intValue
+        if obj["rows"] != nil && rows == nil { return nil }
         let backdrop: WallpaperBackdrop?
         if let rawBackdrop = obj["wallpaperBackdrop"], rawBackdrop != .null {
             guard let parsed = WallpaperBackdrop.from(json: rawBackdrop) else { return nil }
@@ -366,6 +389,7 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
         return DesktopLayout(
             schemaVersion: schemaVersion,
             columns: columns,
+            rows: rows,
             wallpaper: wallpaper,
             wallpaperBackdrop: backdrop,
             widgets: widgets
@@ -399,6 +423,22 @@ public enum DesktopCatalog {
                 DesktopWidgetSize(colSpan: 3, rowSpan: 2),
                 DesktopWidgetSize(colSpan: 4, rowSpan: 2),
                 DesktopWidgetSize(colSpan: 6, rowSpan: 2)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
+            type: "timer",
+            name: "计时器",
+            description: "正计时或倒计时",
+            defaultSize: DesktopWidgetSize(colSpan: 4, rowSpan: 3),
+            minColSpan: 3,
+            maxColSpan: 8,
+            minRowSpan: 3,
+            maxRowSpan: 6,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 3, rowSpan: 3),
+                DesktopWidgetSize(colSpan: 4, rowSpan: 3),
+                DesktopWidgetSize(colSpan: 6, rowSpan: 4)
             ],
             allowMultiple: false
         ),
@@ -475,103 +515,58 @@ public enum DesktopCatalog {
     public static let allowedCustomWallpaperExtensions: Set<String> = ["jpg", "jpeg", "png", "webp"]
     public static let allowedWidgetSurfaces: Set<String> = ["glass", "paper", "clear"]
 
-    public static func defaultLayout(enabledAppIds: [String]) -> DesktopLayout {
-        var widgets: [DesktopWidgetInstance] = [
-            DesktopWidgetInstance(
-                id: "widget-clock-default",
-                type: "clock",
-                col: 0,
-                row: 0,
-                colSpan: 4,
-                rowSpan: 2,
-                settings: [
-                    "showGreeting": .bool(true),
-                    "clockStyle": .string("digital"),
-                    "surface": .string("clear")
-                ]
-            )
-        ]
+    public static let availableWidgets: [WidgetCatalogEntry] = [
+        WidgetCatalogEntry(
+            type: "clock", name: "时钟", description: "数字或指针表盘",
+            defaultSize: DesktopWidgetSize(colSpan: 16, rowSpan: 8),
+            minColSpan: 10, maxColSpan: 32, minRowSpan: 6, maxRowSpan: 20,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 12, rowSpan: 6),
+                DesktopWidgetSize(colSpan: 16, rowSpan: 8),
+                DesktopWidgetSize(colSpan: 24, rowSpan: 12)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
+            type: "timer", name: "计时器", description: "倒计时或正计时",
+            defaultSize: DesktopWidgetSize(colSpan: 16, rowSpan: 10),
+            minColSpan: 12, maxColSpan: 32, minRowSpan: 8, maxRowSpan: 24,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 12, rowSpan: 8),
+                DesktopWidgetSize(colSpan: 16, rowSpan: 10),
+                DesktopWidgetSize(colSpan: 24, rowSpan: 14)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
+            type: "live-app", name: "桌面实时应用", description: "在桌面上直接运行应用",
+            defaultSize: DesktopWidgetSize(colSpan: 30, rowSpan: 22),
+            minColSpan: 18, maxColSpan: 96, minRowSpan: 14, maxRowSpan: 72,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 22, rowSpan: 16),
+                DesktopWidgetSize(colSpan: 30, rowSpan: 22),
+                DesktopWidgetSize(colSpan: 42, rowSpan: 29)
+            ],
+            allowMultiple: true
+        )
+    ]
 
-        if enabledAppIds.contains("focus-timer") {
-            widgets.append(
-                DesktopWidgetInstance(
-                    id: "widget-tasks-default",
-                    type: "today-tasks",
-                    col: 0,
-                    row: 2,
-                    colSpan: 6,
-                    rowSpan: 4,
-                    settings: ["surface": .string("glass")]
-                )
-            )
-            widgets.append(
-                DesktopWidgetInstance(
-                    id: "widget-live-focus-timer",
-                    type: "live-app",
-                    col: 7,
-                    row: 0,
-                    colSpan: 5,
-                    rowSpan: 4,
-                    settings: [
-                        "appId": .string("focus-timer"),
-                        "surface": .string("glass")
-                    ]
-                )
-            )
-            if let secondaryAppId = enabledAppIds.first(where: { $0 != "focus-timer" }) {
-                widgets.append(
-                    DesktopWidgetInstance(
-                        id: "widget-summary-\(secondaryAppId)",
-                        type: "app-summary",
-                        col: 7,
-                        row: 4,
-                        colSpan: 5,
-                        rowSpan: 2,
-                        settings: [
-                            "appId": .string(secondaryAppId),
-                            "surface": .string("glass")
-                        ]
-                    )
-                )
-            }
-        } else {
-            let summaryApps = Array(enabledAppIds.prefix(2))
-            for (index, appId) in summaryApps.enumerated() {
-                widgets.append(
-                    DesktopWidgetInstance(
-                        id: "widget-summary-\(appId)",
-                        type: "app-summary",
-                        col: 8,
-                        row: index * 2,
-                        colSpan: 4,
-                        rowSpan: 2,
-                        settings: [
-                            "appId": .string(appId),
-                            "surface": .string("glass")
-                        ]
-                    )
-                )
-            }
+    fileprivate static let availableWidgetsByType = Dictionary(uniqueKeysWithValues: availableWidgets.map { ($0.type, $0) })
 
-            widgets.append(
-                DesktopWidgetInstance(
-                    id: "widget-tasks-default",
-                    type: "today-tasks",
-                    col: 0,
-                    row: 2,
-                    colSpan: 5,
-                    rowSpan: 4,
-                    settings: ["surface": .string("glass")]
-                )
-            )
-        }
-
-        return DesktopLayout(
-            schemaVersion: XiaoyaCoreInfo.desktopLayoutSchemaVersion,
-            columns: DesktopLayout.defaultColumns,
-            wallpaper: .preset(id: defaultPresetId),
+    public static func defaultLayout(enabledAppIds _: [String]) -> DesktopLayout {
+        DesktopLayout(
+            columns: 64, rows: 40, wallpaper: .preset(id: defaultPresetId),
             wallpaperBackdrop: WallpaperBackdrop(),
-            widgets: widgets
+            widgets: [
+                DesktopWidgetInstance(
+                    id: "widget-clock-default", type: "clock", col: 0, row: 0, colSpan: 16, rowSpan: 8,
+                    settings: ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("clear")]
+                ),
+                DesktopWidgetInstance(
+                    id: "widget-timer-default", type: "timer", col: 17, row: 0, colSpan: 16, rowSpan: 10,
+                    settings: ["surface": .string("glass")]
+                )
+            ]
         )
     }
 }
@@ -586,6 +581,7 @@ public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedE
     case duplicateWidgetId(String)
     case invalidWidgetType(String)
     case duplicateSingletonWidget(String)
+    case duplicateLiveApp(String)
     case invalidWidgetBounds(String)
     case unsupportedWidgetSize(type: String, colSpan: Int, rowSpan: Int)
     case overlappingWidgets(String, String)
@@ -602,6 +598,7 @@ public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedE
         case let .duplicateWidgetId(id): return "Duplicate widget id '\(id)'"
         case let .invalidWidgetType(type): return "Invalid widget type '\(type)'"
         case let .duplicateSingletonWidget(type): return "Widget type '\(type)' only allows a single instance"
+        case let .duplicateLiveApp(appId): return "实时应用「\(appId)」只能放置一次"
         case let .invalidWidgetBounds(id): return "Widget '\(id)' is out of grid bounds"
         case let .unsupportedWidgetSize(type, w, h): return "Widget '\(type)' does not support size \(w)x\(h)"
         case let .overlappingWidgets(a, b): return "Widgets '\(a)' and '\(b)' overlap"
@@ -626,12 +623,17 @@ public enum DesktopLayoutValidator {
     }
 
     public static func validate(_ layout: DesktopLayout, allowLegacyRows: Bool = false) throws {
-        let maxRowIndex = allowLegacyRows ? 40 : DesktopLayout.maxRowIndex
+        let maxRowIndex = layout.rows ?? (allowLegacyRows ? 40 : DesktopLayout.maxRowIndex)
         guard layout.schemaVersion == XiaoyaCoreInfo.desktopLayoutSchemaVersion else {
             throw DesktopLayoutValidationError.unsupportedSchemaVersion(layout.schemaVersion)
         }
-        guard layout.columns == DesktopLayout.defaultColumns else {
+        let allowedColumns = layout.rows == nil
+            ? DesktopLayout.defaultColumns...DesktopLayout.defaultColumns : 1...DesktopLayout.maxGridCells
+        guard allowedColumns.contains(layout.columns) else {
             throw DesktopLayoutValidationError.invalidColumnCount(layout.columns)
+        }
+        guard (1...DesktopLayout.maxGridCells).contains(maxRowIndex) else {
+            throw DesktopLayoutValidationError.invalidWidgetBounds("grid")
         }
         guard layout.widgets.count <= DesktopLayout.maxWidgets else {
             throw DesktopLayoutValidationError.tooManyWidgets(layout.widgets.count)
@@ -662,15 +664,13 @@ public enum DesktopLayoutValidator {
 
         var seenIds: Set<String> = []
         var singletonTypesSeen: Set<String> = []
-        var liveAppCount = 0
+        var liveAppIds: Set<String> = []
+        let liveAppCount = layout.widgets.filter { $0.type == "live-app" }.count
+        guard liveAppCount <= DesktopLayout.maxLiveAppWidgets else {
+            throw DesktopLayoutValidationError.tooManyLiveApps(liveAppCount)
+        }
 
         for widget in layout.widgets {
-            if widget.type == "live-app" {
-                liveAppCount += 1
-                if liveAppCount > DesktopLayout.maxLiveAppWidgets {
-                    throw DesktopLayoutValidationError.tooManyLiveApps(liveAppCount)
-                }
-            }
             guard isValidWidgetIdentifier(widget.id) else {
                 throw DesktopLayoutValidationError.invalidWidgetId(widget.id)
             }
@@ -692,7 +692,8 @@ public enum DesktopLayoutValidator {
                 throw DesktopLayoutValidationError.invalidWidgetBounds(widget.id)
             }
 
-            if let entry = DesktopCatalog.widgetsByType[widget.type] {
+            let catalog = layout.rows == nil ? DesktopCatalog.widgetsByType : DesktopCatalog.availableWidgetsByType
+            if let entry = catalog[widget.type] {
                 if !entry.allowMultiple && !singletonTypesSeen.insert(widget.type).inserted {
                     throw DesktopLayoutValidationError.duplicateSingletonWidget(widget.type)
                 }
@@ -704,9 +705,13 @@ public enum DesktopLayoutValidator {
                     )
                 }
                 try validateSettings(for: widget)
+                if widget.type == "live-app", let appId = widget.settings["appId"]?.stringValue,
+                   !liveAppIds.insert(appId).inserted {
+                    throw DesktopLayoutValidationError.duplicateLiveApp(appId)
+                }
             } else {
                 // Preserve unknown widget types for forward compatibility with basic size bounds.
-                guard widget.colSpan <= layout.columns, widget.rowSpan <= 8 else {
+                guard layout.rows == nil, widget.colSpan <= layout.columns, widget.rowSpan <= 8 else {
                     throw DesktopLayoutValidationError.invalidWidgetBounds(widget.id)
                 }
             }
@@ -819,6 +824,7 @@ public actor InMemoryDesktopStore: DesktopStoreProtocol {
             normalized = DesktopLayout(
                 schemaVersion: layout.schemaVersion,
                 columns: layout.columns,
+                rows: layout.rows,
                 wallpaper: .custom(assetId: assetId, ext: cleanExt, url: url),
                 wallpaperBackdrop: layout.wallpaperBackdrop,
                 widgets: layout.widgets

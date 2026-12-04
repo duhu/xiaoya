@@ -9,11 +9,9 @@ case "${1:-}" in
       npm --prefix "$ROOT/Web" run build
     fi
     LAUNCHER="$ROOT/Web/dist/Launcher"
-    APPS="$ROOT/Web/dist/Apps"
     ;;
   --from-source)
     LAUNCHER="$ROOT/Web/launcher"
-    APPS="$ROOT/Web/apps"
     ;;
   *)
     echo "用法：$0 [--from-web-build | --from-source]" >&2
@@ -21,7 +19,7 @@ case "${1:-}" in
     ;;
 esac
 
-if [ ! -f "$LAUNCHER/index.html" ] || [ ! -d "$APPS" ]; then
+if [ ! -f "$LAUNCHER/index.html" ]; then
   echo "错误：Web 资源不存在，请先检查源码或执行 npm run build --prefix Web。" >&2
   exit 1
 fi
@@ -33,9 +31,8 @@ cleanup() {
   rm -rf "$STAGING"
 }
 trap cleanup EXIT
-mkdir -p "$STAGING/next/Launcher" "$STAGING/next/Apps"
+mkdir -p "$STAGING/next/Launcher"
 cp -R "$LAUNCHER/." "$STAGING/next/Launcher/"
-cp -R "$APPS/." "$STAGING/next/Apps/"
 
 if [ -d "$TARGET" ]; then
   mv "$TARGET" "$STAGING/previous"

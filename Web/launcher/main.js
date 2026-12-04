@@ -2,7 +2,6 @@ import { GridStack } from "gridstack";
 import "gridstack/dist/gridstack.min.css";
 import { animate } from "motion";
 import {
-  Check,
   Image as ImageIcon,
   LayoutGrid,
   Lock,
@@ -38,23 +37,24 @@ import {
   loadCustomLayoutSlots,
   saveCustomLayoutSlot,
 } from "./layout-presets.js";
+import { buildTimerWidget } from "./timer-widget.js";
 import { describeConnection } from "./status.js";
 import {
-  GRID_COLUMNS,
-  GRID_ROWS,
+  GRID_CELL_SIZE,
   MAX_WIDGETS,
+  MAX_LIVE_WIDGETS,
   addWidget,
   canPlaceWidget,
   cloneLayout,
-  computeResponsiveCellHeight,
+  computeDesktopGrid,
   cycleWidgetSize,
   findFirstFreeSlot,
   fitLayoutToGrid,
   formatAnalogAngles,
-  formatClockAnchor,
   formatClockSnapshot,
   moveWidget,
   removeWidget,
+  widgetPlacementConflict,
   resizeWidget,
 } from "./desktop-engine.js";
 
@@ -91,7 +91,6 @@ const btnSaveCustomLayoutEl = document.getElementById("btn-save-custom-layout");
 const customLayoutListEl = document.getElementById("custom-layout-list");
 const dockPopoverEl = document.getElementById("dock-popover");
 const dockSizeSegEl = document.getElementById("dock-size-seg");
-const chkDockQuickActionsEl = document.getElementById("chk-dock-quick-actions");
 const dockAppConfigListEl = document.getElementById("dock-app-config-list");
 const btnResetDockConfigEl = document.getElementById("btn-reset-dock-config");
 const sliderScrimEl = document.getElementById("slider-scrim");
@@ -107,9 +106,6 @@ const PRESET_CLASSES = ["wp-morning-paper", "wp-forest-mist", "wp-sky-breeze", "
 const state = {
   apps: [],
   appsById: new Map(),
-  tasks: [],
-  appSummaries: {},
-  diagnostics: [],
   presets: [],
   widgetCatalog: [],
   catalogByType: new Map(),
@@ -129,9 +125,11 @@ const state = {
   toastTimer: null,
   grid: null,
   syncingGrid: false,
-  liveSyncRaf: null,
+  liveSyncFrame: null,
+  liveSyncInFlight: false,
+  liveSyncPending: false,
   dockConfig: loadDockConfig(),
-  currentCellHeight: null,
+  gridBounds: null,
 };
 
 function makeIcon(iconDef, size = 16) {
@@ -165,8 +163,9 @@ function showToast(msg) {
   }, 2400);
 }
 
-function showRecoveryNotice(message) {
+function showRecoveryNotice(message, kind = "other") {
   if (!message) return;
+  recoveryBannerEl.dataset.kind = kind;
   recoveryBannerTextEl.textContent = message;
   recoveryBannerEl.classList.remove("hidden");
 }
@@ -215,6 +214,8 @@ function updateLiveClocks() {
   const snap = formatClockSnapshot(now);
   const angles = formatAnalogAngles(now);
 
+  for (const timer of desktopGridEl.querySelectorAll(".timer-widget")) timer.updateTimer(nowMs);
+
   menubarDateEl.textContent = snap.shortDateText;
   menubarTimeEl.textContent = snap.timeText;
 
@@ -231,60 +232,21 @@ function updateLiveClocks() {
   for (const s of desktopGridEl.querySelectorAll("[data-analog-second]")) {
     s.setAttribute("transform", `rotate(${angles.secondDeg} 50 50)`);
   }
-
-  for (const anchorEl of desktopGridEl.querySelectorAll("[data-anchor-mode]")) {
-    const formatted = formatClockAnchor(
-      {
-        mode: anchorEl.dataset.anchorMode,
-        targetEpochMs: Number(anchorEl.dataset.anchorTarget),
-        label: anchorEl.dataset.anchorLabel || undefined,
-      },
-      nowMs
-    );
-    if (!formatted) continue;
-    anchorEl.classList.toggle("overtime", formatted.overtime);
-    const labelNode = anchorEl.querySelector("[data-anchor-label-text]");
-    const timeNode = anchorEl.querySelector("[data-anchor-time-text]");
-    if (labelNode) labelNode.textContent = formatted.label;
-    if (timeNode) timeNode.textContent = formatted.text;
-  }
 }
 
-async function openApp(appId, taskId) {
+async function openApp(appId) {
   if (state.isEditing) {
     showToast("请先点顶部「完成」或「取消」退出编辑后再打开应用");
     return;
   }
   try {
     showToast(`正在打开 ${state.appsById.get(appId)?.name || appId}…`);
-    const params = taskId ? { appId, taskId } : { appId };
-    await callBridge("launcher.openApp", params);
+    await callBridge("launcher.openApp", { appId });
   } catch (err) {
     showToast(`打开失败：${err.code ?? "ERROR"}`);
   }
 }
 
-async function toggleTaskCompleted(task, checkboxBtn) {
-  if (state.isEditing) return;
-  const nextCompleted = task.status !== "completed";
-  task.status = nextCompleted ? "completed" : "pending";
-  renderWidgetContentsInPlace();
-  if (checkboxBtn) {
-    animate(checkboxBtn, { scale: [0.82, 1.18, 1] }, { type: "spring", stiffness: 500, damping: 24 });
-  }
-  try {
-    await callBridge("launcher.toggleTask", { taskId: task.taskId, completed: nextCompleted });
-    showToast(nextCompleted ? `已完成「${task.title}」` : `已恢复「${task.title}」为待完成`);
-  } catch (err) {
-    task.status = nextCompleted ? "pending" : "completed";
-    renderWidgetContentsInPlace();
-    showToast(`更新任务状态失败 (${err.code ?? "ERR"})`);
-  }
-}
-
-/* ===========================================================================
-   Widget Renderers
-   =========================================================================== */
 function buildAnalogClockSVG() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -411,264 +373,34 @@ function buildClockInner(widget) {
   return wrap;
 }
 
-function buildTasksInner(widget) {
-  const frag = document.createDocumentFragment();
-  const head = document.createElement("div");
-  head.className = "w-head";
-  const h2 = document.createElement("h2");
-  h2.textContent = "今日学习任务";
-  const doneCount = state.tasks.filter((t) => t.status === "completed").length;
-  const hint = document.createElement("span");
-  hint.className = "w-head-hint";
-  hint.textContent = state.tasks.length ? `已完成 ${doneCount} / ${state.tasks.length}` : "0 项";
-  head.append(h2, hint);
-  frag.appendChild(head);
-
-  const list = document.createElement("div");
-  list.className = "task-list";
-  const maxItems = typeof widget.settings?.maxItems === "number" ? widget.settings.maxItems : state.tasks.length;
-  const items = state.tasks.slice(0, maxItems);
-
-  if (!items.length) {
-    const empty = document.createElement("div");
-    empty.className = "placeholder-box";
-    empty.textContent = "今日暂无任务，可以从下方程序坞打开学习工具。";
-    list.appendChild(empty);
-  } else {
-    for (const task of items) {
-      const isDone = task.status === "completed";
-      const row = document.createElement("div");
-      row.className = `task-row${isDone ? " is-done" : ""}`;
-
-      const checkBtn = document.createElement("button");
-      checkBtn.type = "button";
-      checkBtn.className = `task-check-btn${isDone ? " checked" : ""}`;
-      checkBtn.setAttribute("aria-label", isDone ? `取消完成 ${task.title}` : `标记完成 ${task.title}`);
-      checkBtn.appendChild(makeIcon(Check, 13));
-      checkBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        toggleTaskCompleted(task, checkBtn);
-      });
-
-      const info = document.createElement("div");
-      info.className = "task-info";
-      const title = document.createElement("div");
-      title.className = "task-title";
-      title.textContent = task.title;
-      const sub = document.createElement("div");
-      sub.className = "task-sub";
-      sub.textContent = `${task.subject} · ${isDone ? "已完成" : "待完成"}`;
-      info.append(title, sub);
-
-      row.append(checkBtn, info);
-
-      if (task.appId && state.appsById.has(task.appId)) {
-        const go = document.createElement("button");
-        go.type = "button";
-        go.className = "task-go-btn";
-        go.textContent = "开始";
-        go.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openApp(task.appId, task.taskId);
-        });
-        row.appendChild(go);
-      }
-      list.appendChild(row);
-    }
-  }
-  frag.appendChild(list);
-  return frag;
-}
-
-function buildSummaryInner(widget) {
-  const appId = widget.settings?.appId;
-  const app = appId ? state.appsById.get(appId) : null;
-  if (!app) {
-    const box = document.createElement("div");
-    box.className = "placeholder-box";
-    const strong = document.createElement("strong");
-    strong.textContent = appId ? `${appId}（策略已停用）` : "未绑定应用";
-    const desc = document.createElement("span");
-    desc.textContent = "重新启用后自动恢复，或点右上角 ··· 更换应用。";
-    box.append(strong, desc);
-    return box;
-  }
-
-  const summary = state.appSummaries[app.id] || null;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "summary-btn";
-  btn.addEventListener("click", () => openApp(app.id));
-
-  const top = document.createElement("div");
-  top.className = "summary-top";
-  const chip = document.createElement("span");
-  chip.className = "summary-app-chip";
-  const icon = document.createElement("img");
-  icon.className = "summary-app-icon";
-  icon.src = app.iconUrl;
-  icon.alt = app.name;
-  const nameSpan = document.createElement("span");
-  nameSpan.textContent = app.name;
-  chip.append(icon, nameSpan);
-
-  const badge = document.createElement("span");
-  badge.className = `summary-badge tone-${summary?.tone || "neutral"}`;
-  badge.textContent = summary?.badge || "点此进入";
-  top.append(chip, badge);
-  btn.appendChild(top);
-
-  const title = document.createElement("div");
-  title.className = "summary-title";
-  title.textContent = summary?.title || app.name;
-  const subtitle = document.createElement("div");
-  subtitle.className = "summary-subtitle";
-  subtitle.textContent = summary?.subtitle || "进入应用后自动同步学习进度与摘要";
-  btn.append(title, subtitle);
-
-  if (summary?.clockAnchor) {
-    const anchor = document.createElement("div");
-    anchor.className = "summary-anchor";
-    anchor.dataset.anchorMode = summary.clockAnchor.mode;
-    anchor.dataset.anchorTarget = String(summary.clockAnchor.targetEpochMs);
-    if (summary.clockAnchor.label) anchor.dataset.anchorLabel = summary.clockAnchor.label;
-    const formatted = formatClockAnchor(summary.clockAnchor, Date.now());
-    const l = document.createElement("span");
-    l.dataset.anchorLabelText = "1";
-    l.textContent = formatted?.label || "";
-    const t = document.createElement("span");
-    t.className = "summary-anchor-time";
-    t.dataset.anchorTimeText = "1";
-    t.textContent = formatted?.text || "--:--";
-    if (formatted?.overtime) anchor.classList.add("overtime");
-    anchor.append(l, t);
-    btn.appendChild(anchor);
-  } else if (summary?.progress && summary.progress.total > 0) {
-    const row = document.createElement("div");
-    row.className = "summary-prog-row";
-    const prog = document.createElement("progress");
-    prog.className = "summary-prog";
-    prog.max = summary.progress.total;
-    prog.value = summary.progress.current;
-    const txt = document.createElement("span");
-    txt.className = "summary-prog-label";
-    txt.textContent = `${summary.progress.current} / ${summary.progress.total}`;
-    row.append(prog, txt);
-    btn.appendChild(row);
-  }
-  return btn;
-}
-
-function buildShortcutsInner(widget) {
-  const mode = widget.settings?.mode === "single" ? "single" : "all";
-  if (mode === "single") {
-    const appId = widget.settings?.appId;
-    const app = appId ? state.appsById.get(appId) : null;
-    if (!app) {
-      const box = document.createElement("div");
-      box.className = "placeholder-box";
-      box.textContent = appId ? `${appId} 已停用` : "未指定应用";
-      return box;
-    }
-    const tile = document.createElement("button");
-    tile.type = "button";
-    tile.className = "shortcut-tile single-fill";
-    tile.addEventListener("click", () => openApp(app.id));
-    const img = document.createElement("img");
-    img.className = "shortcut-icon";
-    img.src = app.iconUrl;
-    img.alt = app.name;
-    const info = document.createElement("div");
-    const name = document.createElement("div");
-    name.className = "shortcut-name";
-    name.textContent = app.name;
-    const meta = document.createElement("div");
-    meta.className = "shortcut-meta";
-    meta.textContent = app.offline === "bundled" ? "离线可用" : app.offline;
-    info.append(name, meta);
-    tile.append(img, info);
-    return tile;
-  }
-
-  const frag = document.createDocumentFragment();
-  const head = document.createElement("div");
-  head.className = "w-head";
-  const h2 = document.createElement("h2");
-  h2.textContent = "学习工具";
-  const hint = document.createElement("span");
-  hint.className = "w-head-hint";
-  hint.textContent = `${state.apps.length} 个`;
-  head.append(h2, hint);
-  frag.appendChild(head);
-
-  const grid = document.createElement("div");
-  grid.className = "shortcuts-grid";
-  for (const app of state.apps) {
-    const tile = document.createElement("button");
-    tile.type = "button";
-    tile.className = "shortcut-tile";
-    tile.addEventListener("click", () => openApp(app.id));
-    const img = document.createElement("img");
-    img.className = "shortcut-icon";
-    img.src = app.iconUrl;
-    img.alt = app.name;
-    const info = document.createElement("div");
-    const name = document.createElement("div");
-    name.className = "shortcut-name";
-    name.textContent = app.name;
-    const meta = document.createElement("div");
-    meta.className = "shortcut-meta";
-    meta.textContent = `v${app.version}`;
-    info.append(name, meta);
-    tile.append(img, info);
-    grid.appendChild(tile);
-  }
-  frag.appendChild(grid);
-  return frag;
-}
-
 function buildLiveAppInner(widget) {
-  const appId = widget.settings?.appId;
-  const app = appId ? state.appsById.get(appId) : null;
-  if (!app || !app.supportsDesktopWidget) {
-    const box = document.createElement("div");
-    box.className = "placeholder-box";
-    const strong = document.createElement("strong");
-    strong.textContent = app ? `${app.name}（未开放桌面嵌入）` : `${appId || "未指定应用"}（已停用）`;
-    const desc = document.createElement("span");
-    desc.textContent = "请在策略中启用 allowDesktopWidget，或点右上角 ··· 更换应用。";
-    box.append(strong, desc);
-    return box;
-  }
-
-  const frag = document.createDocumentFragment();
+  const appId = widget.settings.appId;
+  const app = state.appsById.get(appId);
   const viewport = document.createElement("div");
   viewport.className = "live-app-viewport";
-  viewport.dataset.liveWidgetId = widget.id;
-  viewport.dataset.liveAppId = app.id;
-
+  if (app?.supportsDesktopWidget) {
+    viewport.dataset.liveWidgetId = widget.id;
+    viewport.dataset.liveAppId = app.id;
+  }
   const hint = document.createElement("div");
   hint.className = "live-app-overlay-hint";
   const badge = document.createElement("div");
   badge.className = "live-app-hint-badge";
-  const icon = document.createElement("img");
-  icon.className = "summary-app-icon";
-  icon.src = app.iconUrl;
-  icon.alt = app.name;
-  const nameSpan = document.createElement("span");
-  nameSpan.textContent = app.name;
-  badge.append(icon, nameSpan);
-  const strong = document.createElement("strong");
-  strong.textContent = state.isEditing ? "编辑模式 · 拖动或调整尺寸" : "正在加载实时窗口…";
-  const sub = document.createElement("span");
-  sub.textContent = state.isEditing
-    ? "应用实例在后台保持运行，点右上角「完成」立即恢复交互。"
-    : "独立隔离容器运行中，点右上角角标可一键全屏展开。";
-  hint.append(badge, strong, sub);
-  viewport.appendChild(hint);
-
-  frag.appendChild(viewport);
-  return frag;
+  if (app) {
+    const icon = document.createElement("img");
+    icon.className = "summary-app-icon";
+    icon.src = app.iconUrl;
+    icon.alt = "";
+    badge.append(icon);
+  }
+  badge.append(document.createTextNode(app?.name || appId));
+  const status = document.createElement("span");
+  status.textContent = !app?.supportsDesktopWidget
+    ? "实时组件当前不可用"
+    : state.isEditing ? "拖动或调整尺寸" : "正在加载实时组件…";
+  hint.append(badge, status);
+  viewport.append(hint);
+  return viewport;
 }
 
 function populateWidgetShell(shell, widget) {
@@ -678,20 +410,18 @@ function populateWidgetShell(shell, widget) {
   shell.dataset.type = widget.type;
 
   const inner = shell.querySelector(".widget-inner");
+  if (widget.type === "timer" && inner.firstElementChild?.dataset.editing === String(state.isEditing)) return;
   inner.textContent = "";
   switch (widget.type) {
     case "clock":
       inner.appendChild(buildClockInner(widget));
       break;
-    case "today-tasks":
-      inner.appendChild(buildTasksInner(widget));
+    case "timer": {
+      const timer = buildTimerWidget(state.isEditing);
+      timer.dataset.editing = String(state.isEditing);
+      inner.append(timer);
       break;
-    case "app-summary":
-      inner.appendChild(buildSummaryInner(widget));
-      break;
-    case "app-shortcuts":
-      inner.appendChild(buildShortcutsInner(widget));
-      break;
+    }
     case "live-app":
       inner.appendChild(buildLiveAppInner(widget));
       break;
@@ -757,58 +487,40 @@ function updateSelectionHighlight() {
   }
 }
 
-function isAnyOverlayCoveringCanvas() {
-  return (
-    state.isEditing ||
-    state.isGalleryOpen ||
-    !inspectorPopoverEl.classList.contains("hidden") ||
-    !wallpaperPopoverEl.classList.contains("hidden") ||
-    !layoutsPopoverEl.classList.contains("hidden") ||
-    !dockPopoverEl.classList.contains("hidden") ||
-    !contextMenuEl.classList.contains("hidden")
-  );
-}
-
 function scheduleLiveWidgetsSync() {
-  if (state.liveSyncRaf) cancelAnimationFrame(state.liveSyncRaf);
-  state.liveSyncRaf = requestAnimationFrame(() => {
-    state.liveSyncRaf = null;
-    syncLiveWidgetsToHost();
+  state.liveSyncPending = true;
+  if (state.liveSyncFrame != null || state.liveSyncInFlight) return;
+  state.liveSyncFrame = requestAnimationFrame(() => {
+    state.liveSyncFrame = null;
+    state.liveSyncPending = false;
+    state.liveSyncInFlight = true;
+    syncLiveWidgetsToHost().finally(() => {
+      state.liveSyncInFlight = false;
+      if (state.liveSyncPending) scheduleLiveWidgetsSync();
+    });
   });
 }
 
 async function syncLiveWidgetsToHost() {
-  const stageRect = desktopStageEl.getBoundingClientRect();
-  const visible = !isAnyOverlayCoveringCanvas();
-  const slots = [];
-  for (const vp of desktopGridEl.querySelectorAll(".live-app-viewport")) {
-    const widgetId = vp.dataset.liveWidgetId;
-    const appId = vp.dataset.liveAppId;
-    if (!widgetId || !appId) continue;
-    const rect = vp.getBoundingClientRect();
-    // Clip vertically against desktopStage so native overlay never bleeds over menubar or dock.
-    const clippedTop = Math.max(rect.top, stageRect.top);
-    const clippedBottom = Math.min(rect.bottom, stageRect.bottom);
-    const clippedLeft = Math.max(rect.left, stageRect.left);
-    const clippedRight = Math.min(rect.right, stageRect.right);
-    const width = Math.max(0, clippedRight - clippedLeft);
-    const height = Math.max(0, clippedBottom - clippedTop);
-    const computedRadius = Math.round(parseFloat(getComputedStyle(vp).borderTopLeftRadius) || 22);
-    slots.push({
-      widgetId,
-      appId,
-      x: Math.round(clippedLeft),
-      y: Math.round(clippedTop),
-      width: Math.round(width),
-      height: Math.round(height),
-      cornerRadius: computedRadius,
-    });
-  }
-  try {
-    await callBridge("launcher.syncLiveWidgets", { visible, slots });
-  } catch {
-    // Ignore transient stale-session sync while transitioning states.
-  }
+  const stage = desktopCanvasEl.getBoundingClientRect();
+  const visible = !document.hidden && !state.isEditing && !state.isGalleryOpen &&
+    [inspectorPopoverEl, wallpaperPopoverEl, layoutsPopoverEl, dockPopoverEl, contextMenuEl]
+      .every((popover) => popover.classList.contains("hidden"));
+  const slots = Array.from(desktopGridEl.querySelectorAll("[data-live-widget-id]"), (viewport) => {
+    const rect = viewport.getBoundingClientRect();
+    const x = Math.max(rect.left, stage.left);
+    const y = Math.max(rect.top, stage.top);
+    return {
+      widgetId: viewport.dataset.liveWidgetId,
+      appId: viewport.dataset.liveAppId,
+      x: Math.round(x),
+      y: Math.round(y),
+      width: Math.round(Math.max(0, Math.min(rect.right, stage.right) - x)),
+      height: Math.round(Math.max(0, Math.min(rect.bottom, stage.bottom) - y)),
+      cornerRadius: Math.round(parseFloat(getComputedStyle(viewport).borderTopLeftRadius) || 22),
+    };
+  });
+  await callBridge("launcher.syncLiveWidgets", { visible, slots }).catch(() => {});
 }
 
 function renderWidgetContentsInPlace() {
@@ -826,32 +538,42 @@ function renderWidgetContentsInPlace() {
 /* ===========================================================================
    GridStack Initialization & Two-Way Sync
    =========================================================================== */
-function updateResponsiveGridMetrics() {
-  const nextCellH = computeResponsiveCellHeight(desktopCanvasEl.clientHeight);
-  if (nextCellH === state.currentCellHeight) return;
-  state.currentCellHeight = nextCellH;
-  desktopGridEl.style.setProperty("--grid-cell-h", `${nextCellH}px`);
-  if (state.grid) {
-    state.grid.cellHeight(nextCellH);
-    scheduleLiveWidgetsSync();
-  }
+function availableGrid() {
+  return computeDesktopGrid(desktopCanvasEl.clientWidth, desktopCanvasEl.clientHeight);
 }
 
-function initGridStack() {
+function updateResponsiveGridMetrics() {
+  if (!state.gridBounds) return;
+  const next = availableGrid();
+  if (state.isEditing && state.draftLayout) {
+    // Preserve the edit when a window shrinks. The canvas can scroll until editing ends.
+    next.columns = Math.max(next.columns, state.draftLayout.columns);
+    next.rows = Math.max(next.rows, state.draftLayout.rows);
+    if (next.columns !== state.draftLayout.columns || next.rows !== state.draftLayout.rows) {
+      state.draftLayout = { ...state.draftLayout, ...next };
+    }
+  }
+  if (next.columns !== state.gridBounds.columns || next.rows !== state.gridBounds.rows) rebuildGridFromLayout();
+}
+
+function initGridStack(bounds) {
   if (state.grid) return;
-  updateResponsiveGridMetrics();
   state.grid = GridStack.init(
     {
-      column: GRID_COLUMNS,
-      maxRow: GRID_ROWS,
-      cellHeight: state.currentCellHeight,
-      margin: 8,
+      column: bounds.columns,
+      maxRow: bounds.rows,
+      cellHeight: GRID_CELL_SIZE,
+      margin: 4,
       float: true,
-      animate: true,
+      animate: false,
       staticGrid: true,
-      acceptWidgets: ".gallery-draggable",
+      acceptWidgets: (element) => {
+        if (!state.isEditing || !element.classList.contains("gallery-draggable")) return false;
+        const item = readGallerySpec(element);
+        return item != null && galleryItemBlockReason(item) == null;
+      },
       resizable: { handles: "se" },
-      draggable: { handle: ".widget-shell", cancel: "button, select, input, .task-check-btn" },
+      draggable: { handle: ".widget-shell", cancel: "button, select, input" },
     },
     desktopGridEl
   );
@@ -874,63 +596,56 @@ function initGridStack() {
   // Handle widget dragged directly from the bottom Widget Gallery onto the desktop!
   state.grid.on("dropped", (_event, _prevNode, newNode) => {
     if (!state.isEditing || !state.draftLayout || !newNode?.el) return;
-    const rawSpec = newNode.el.dataset.gallerySpec;
+    const spec = readGallerySpec(newNode.el);
     const droppedX = newNode.x;
     const droppedY = newNode.y;
     state.syncingGrid = true;
     state.grid.removeWidget(newNode.el, true);
     state.syncingGrid = false;
-    if (!rawSpec) return;
+    if (!spec) return;
 
-    try {
-      const spec = JSON.parse(rawSpec);
-      const entry = state.catalogByType.get(spec.type);
-      if (!entry) return;
-      if (!entry.allowMultiple && state.draftLayout.widgets.some((w) => w.type === spec.type)) {
-        showToast(`「${entry.name}」已在桌面上`);
-        return;
-      }
-      if (spec.type === "live-app" && state.draftLayout.widgets.filter((w) => w.type === "live-app").length >= 3) {
-        showToast("桌面最多同时运行 3 个实时交互应用");
-        return;
-      }
-      if (state.draftLayout.widgets.length >= MAX_WIDGETS) {
-        showToast("桌面组件已达到数量上限");
-        return;
-      }
-      syncDraftCoordsFromGrid();
-      const id = `w-${spec.type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-      const w = spec.colSpan || entry.defaultSize.colSpan;
-      const h = spec.rowSpan || entry.defaultSize.rowSpan;
-      const clampedX = Math.max(0, Math.min(GRID_COLUMNS - w, droppedX ?? 0));
-      const clampedY = Math.max(0, droppedY ?? 0);
-      const instance = {
-        id,
-        type: spec.type,
-        col: clampedX,
-        row: clampedY,
-        colSpan: w,
-        rowSpan: h,
-        settings: spec.settings || {},
-      };
-      if (!canPlaceWidget(state.draftLayout, instance, state.catalogByType)) {
-        const slot = findFirstFreeSlot(state.draftLayout, w, h);
-        if (!slot) {
-          showToast("桌面没有足够的空间");
-          return;
-        }
-        Object.assign(instance, slot);
-        if (!canPlaceWidget(state.draftLayout, instance, state.catalogByType)) return;
-      }
-      state.draftLayout.widgets.push(instance);
-      state.selectedWidgetId = id;
-      mountSingleWidgetInGrid(instance, true);
-      syncDraftCoordsFromGrid();
-      renderGallery();
-      showToast(`已将「${spec.label || entry.name}」拖放到桌面`);
-    } catch {
-      // Ignore malformed drop spec.
+    const entry = state.catalogByType.get(spec.type);
+    if (!entry) return;
+    const reason = galleryItemBlockReason(spec);
+    if (reason) {
+      showToast(galleryBlockLabels[reason]);
+      return;
     }
+    if (state.draftLayout.widgets.length >= MAX_WIDGETS) {
+      showToast("桌面组件已达到数量上限");
+      return;
+    }
+    syncDraftCoordsFromGrid();
+    const id = `w-${spec.type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const w = spec.colSpan || entry.defaultSize.colSpan;
+    const h = spec.rowSpan || entry.defaultSize.rowSpan;
+    const clampedX = Math.max(0, Math.min(state.draftLayout.columns - w, droppedX ?? 0));
+    const clampedY = Math.max(0, droppedY ?? 0);
+    const instance = {
+      id,
+      type: spec.type,
+      col: clampedX,
+      row: clampedY,
+      colSpan: w,
+      rowSpan: h,
+      settings: spec.settings || {},
+    };
+    if (!canPlaceWidget(state.draftLayout, instance, state.catalogByType)) {
+      const slot = findFirstFreeSlot(state.draftLayout, w, h);
+      if (!slot) {
+        showToast("桌面没有足够的空间");
+        return;
+      }
+      Object.assign(instance, slot);
+      if (!canPlaceWidget(state.draftLayout, instance, state.catalogByType)) return;
+    }
+    state.draftLayout.widgets.push(instance);
+    state.selectedWidgetId = id;
+    mountSingleWidgetInGrid(instance, true);
+    syncDraftCoordsFromGrid();
+    renderGallery();
+    scheduleLiveWidgetsSync();
+    showToast(`已将「${spec.label || entry.name}」拖放到桌面`);
   });
 }
 
@@ -971,9 +686,9 @@ function mountSingleWidgetInGrid(widget, animatePop = false) {
     w: widget.colSpan,
     h: widget.rowSpan,
     minW: entry?.minColSpan ?? 1,
-    maxW: entry?.maxColSpan ?? GRID_COLUMNS,
+    maxW: Math.min(entry?.maxColSpan ?? state.gridBounds.columns, state.gridBounds.columns),
     minH: entry?.minRowSpan ?? 1,
-    maxH: Math.min(entry?.maxRowSpan ?? GRID_ROWS, GRID_ROWS),
+    maxH: Math.min(entry?.maxRowSpan ?? state.gridBounds.rows, state.gridBounds.rows),
   });
   state.syncingGrid = prevSyncing;
 
@@ -983,36 +698,44 @@ function mountSingleWidgetInGrid(widget, animatePop = false) {
 }
 
 function rebuildGridFromLayout() {
-  initGridStack();
-  const layout = activeLayout();
-  if (!layout) return;
+  const active = activeLayout();
+  if (!active) return;
+  const layout = state.isEditing ? active : fitAvailableWidgets(active).layout;
+  const bounds = { columns: layout.columns, rows: layout.rows };
 
+  initGridStack(bounds);
+  state.gridBounds = bounds;
+  desktopGridEl.style.setProperty("--desktop-grid-width", `${bounds.columns * GRID_CELL_SIZE}px`);
+  desktopGridEl.style.setProperty("--desktop-grid-height", `${bounds.rows * GRID_CELL_SIZE}px`);
+  desktopGridEl.style.setProperty("--desktop-grid-step", `${GRID_CELL_SIZE}px`);
   applyWallpaperAndBackdrop(layout);
   document.body.classList.toggle("is-editing", state.isEditing);
   editPillBarEl.classList.toggle("hidden", !state.isEditing);
   renderEditingControls();
 
   state.syncingGrid = true;
+  // Native overlay geometry should use the settled grid positions when leaving edit mode or resizing.
+  state.grid.setAnimation(false);
   // IMPORTANT: removeAll MUST run outside batchUpdate(), otherwise GridStack v14 skips
   // _notify(removedNodes) and leaks prior .grid-stack-item DOM elements underneath new ones.
   state.grid.removeAll(true, false);
   for (const stale of desktopGridEl.querySelectorAll(".grid-stack-item")) {
     stale.remove();
   }
+  state.grid.column(bounds.columns, "none");
+  state.grid.updateOptions({ maxRow: bounds.rows });
   state.grid.setStatic(!state.isEditing);
-  updateResponsiveGridMetrics();
   state.grid.batchUpdate();
   for (const widget of layout.widgets) {
     if (!state.catalogByType.has(widget.type) && !state.isEditing) continue;
     mountSingleWidgetInGrid(widget, false);
   }
   state.grid.batchUpdate(false);
+  state.grid.setAnimation(state.isEditing);
   state.syncingGrid = false;
   updateLiveClocks();
   renderDock();
   scheduleLiveWidgetsSync();
-  // Re-sync live overlay coordinates once the edit-mode scale transition settles.
-  setTimeout(scheduleLiveWidgetsSync, 320);
 }
 
 function deleteWidgetById(widgetId) {
@@ -1063,7 +786,8 @@ function renderDock() {
   dockEl.classList.add(`dock-size-${state.dockConfig.size}`);
 
   const visibleApps = resolveDockApps(state.apps, state.dockConfig);
-  dockEl.classList.toggle("hidden", visibleApps.length === 0 && !state.dockConfig.showQuickActions);
+  dockEl.classList.toggle("hidden", visibleApps.length === 0);
+  document.body.classList.toggle("no-dock", visibleApps.length === 0);
 
   for (const app of visibleApps) {
     const btn = document.createElement("button");
@@ -1086,74 +810,6 @@ function renderDock() {
     dockEl.appendChild(btn);
   }
 
-  if (state.dockConfig.showQuickActions) {
-    if (visibleApps.length > 0) {
-      const sep = document.createElement("span");
-      sep.className = "dock-sep";
-      dockEl.appendChild(sep);
-    }
-
-    const editDockBtn = document.createElement("button");
-    editDockBtn.type = "button";
-    editDockBtn.className = `dock-item action${state.isEditing ? " active" : ""}`;
-    editDockBtn.append(makeIcon(LayoutGrid, 20));
-    const editTip = document.createElement("span");
-    editTip.className = "dock-tooltip";
-    editTip.textContent = state.isEditing ? "小组件库" : "编辑桌面";
-    editDockBtn.setAttribute("aria-label", editTip.textContent);
-    editDockBtn.appendChild(editTip);
-    editDockBtn.addEventListener("click", () => {
-      if (!state.isEditing) {
-        enterEditMode(true);
-      } else {
-        toggleGallery();
-      }
-    });
-
-    const wpDockBtn = document.createElement("button");
-    wpDockBtn.type = "button";
-    wpDockBtn.className = "dock-item action";
-    wpDockBtn.append(makeIcon(ImageIcon, 20));
-    const wpTip = document.createElement("span");
-    wpTip.className = "dock-tooltip";
-    wpTip.textContent = "壁纸与氛围";
-    wpDockBtn.setAttribute("aria-label", wpTip.textContent);
-    wpDockBtn.appendChild(wpTip);
-    wpDockBtn.addEventListener("click", () => {
-      if (!state.isEditing) enterEditMode(false);
-      openWallpaperPopover();
-    });
-
-    const dockCfgBtn = document.createElement("button");
-    dockCfgBtn.type = "button";
-    dockCfgBtn.className = "dock-item action";
-    dockCfgBtn.append(makeIcon(SlidersHorizontal, 19));
-    const cfgTip = document.createElement("span");
-    cfgTip.className = "dock-tooltip";
-    cfgTip.textContent = "自定义程序坞";
-    dockCfgBtn.setAttribute("aria-label", cfgTip.textContent);
-    dockCfgBtn.appendChild(cfgTip);
-    dockCfgBtn.addEventListener("click", () => {
-      openDockConfigPopover();
-    });
-
-    const refreshDockBtn = document.createElement("button");
-    refreshDockBtn.type = "button";
-    refreshDockBtn.className = "dock-item action";
-    refreshDockBtn.append(makeIcon(RefreshCw, 19));
-    const refTip = document.createElement("span");
-    refTip.className = "dock-tooltip";
-    refTip.textContent = "刷新状态";
-    refreshDockBtn.setAttribute("aria-label", refTip.textContent);
-    refreshDockBtn.appendChild(refTip);
-    refreshDockBtn.addEventListener("click", () => {
-      refreshStatus();
-      showToast("已刷新桌面状态与摘要");
-    });
-
-    if (state.allowDesktopEditing) dockEl.append(editDockBtn, wpDockBtn, dockCfgBtn);
-    dockEl.appendChild(refreshDockBtn);
-  }
 }
 
 function renderDockConfigPopover(focusAppId, focusAction) {
@@ -1162,7 +818,6 @@ function renderDockConfigPopover(focusAppId, focusAction) {
     btn.classList.toggle("active", selected);
     btn.setAttribute("aria-pressed", String(selected));
   }
-  chkDockQuickActionsEl.checked = state.dockConfig.showQuickActions;
 
   dockAppConfigListEl.textContent = "";
   const pinnedIds = materializePinnedIds(state.dockConfig, state.apps);
@@ -1245,7 +900,6 @@ function openDockConfigPopover() {
   renderDockConfigPopover();
   dockPopoverEl.classList.remove("hidden");
   dockSizeSegEl.querySelector(".active")?.focus();
-  scheduleLiveWidgetsSync();
   animate(dockPopoverEl, { y: [10, 0], opacity: [0, 1] }, { type: "spring", stiffness: 420, damping: 28 });
 }
 
@@ -1253,89 +907,46 @@ function openDockConfigPopover() {
    Bottom Slide-Up Widget Gallery (Click OR Drag directly onto Desktop!)
    =========================================================================== */
 function buildGalleryItems() {
-  const firstAppId = state.apps[0]?.id;
-  const items = [];
-
-  // Put interactive live desktop apps at the very front so users never confuse them with read-only summary cards!
-  const sortedApps = [...state.apps].sort((a, b) => (a.id === "focus-timer" ? -1 : b.id === "focus-timer" ? 1 : 0));
-  for (const app of sortedApps) {
-    if (app.supportsDesktopWidget) {
-      items.push({
-        label: `${app.name} · 实时运行`,
-        type: "live-app",
-        colSpan: 5,
-        rowSpan: 4,
-        previewBig: "⚡ 桌面直接运行",
-        previewSub: "完整交互 · 可一键全屏展开",
-        settings: { appId: app.id, surface: "glass" },
-      });
-    }
-  }
-
-  items.push(
+  const items = [
     {
-      label: "透明大时钟",
-      type: "clock",
-      colSpan: 4,
-      rowSpan: 2,
-      previewBig: "16:20",
-      previewSub: "无框悬浮在壁纸上",
+      label: "时钟", type: "clock",
+      previewBig: "16:20", previewSub: "数字或指针表盘",
       settings: { showGreeting: true, clockStyle: "digital", surface: "clear" },
     },
     {
-      label: "指针表盘时钟",
-      type: "clock",
-      colSpan: 4,
-      rowSpan: 2,
-      previewBig: "◔ 16:20",
-      previewSub: "毛玻璃经典表盘",
-      settings: { showGreeting: true, clockStyle: "analog", surface: "glass" },
+      label: "计时器", type: "timer",
+      previewBig: "25:00", previewSub: "倒计时或正计时", settings: { surface: "glass" },
     },
-    {
-      label: "今日任务清单",
-      type: "today-tasks",
-      colSpan: 5,
-      rowSpan: 4,
-      previewBig: "☑ 2 项",
-      previewSub: "桌面直接勾选完成",
-      settings: { surface: "glass" },
-    },
-    {
-      label: "学习工具箱",
-      type: "app-shortcuts",
-      colSpan: 5,
-      rowSpan: 3,
-      previewBig: `${state.apps.length} 应用`,
-      previewSub: "全部已启用工具网格",
-      settings: { mode: "all", surface: "glass" },
-    }
-  );
-
-  for (const app of sortedApps) {
-    const sum = state.appSummaries[app.id];
+  ];
+  for (const app of state.apps.filter((item) => item.supportsDesktopWidget)) {
     items.push({
-      label: `${app.name} · 精简摘要卡`,
-      type: "app-summary",
-      colSpan: 4,
-      rowSpan: 2,
-      previewBig: sum?.badge || app.name.slice(0, 4),
-      previewSub: sum?.subtitle || "只读状态卡 · 点击打开全屏",
-      settings: { appId: app.id, surface: "glass" },
-    });
-  }
-
-  if (firstAppId) {
-    items.push({
-      label: "单应用快捷卡",
-      type: "app-shortcuts",
-      colSpan: 3,
-      rowSpan: 2,
-      previewBig: "快捷入口",
-      previewSub: "绑定单个学习工具",
-      settings: { mode: "single", appId: firstAppId, surface: "glass" },
+      label: app.name, type: "live-app", iconUrl: app.iconUrl,
+      previewSub: "桌面实时运行", settings: { appId: app.id, surface: "glass" },
     });
   }
   return items;
+}
+
+const galleryBlockLabels = {
+  APP_WIDGET_EXISTS: "已添加",
+  SINGLETON_EXISTS: "已添加",
+  LIVE_WIDGET_LIMIT: `最多 ${MAX_LIVE_WIDGETS} 个实时应用`,
+  APP_UNAVAILABLE: "组件不可用",
+};
+
+function readGallerySpec(element) {
+  try {
+    return JSON.parse(element.dataset.gallerySpec);
+  } catch {
+    return null;
+  }
+}
+
+function galleryItemBlockReason(item) {
+  if (item.type === "live-app" && !state.appsById.get(item.settings?.appId)?.supportsDesktopWidget) {
+    return "APP_UNAVAILABLE";
+  }
+  return widgetPlacementConflict(state.draftLayout, item, state.catalogByType, null);
 }
 
 function renderGallery() {
@@ -1343,24 +954,34 @@ function renderGallery() {
   galleryStripEl.textContent = "";
   const items = buildGalleryItems();
 
-  const liveAppCount = state.draftLayout.widgets.filter((w) => w.type === "live-app").length;
   for (const item of items) {
     const entry = state.catalogByType.get(item.type);
-    const singletonExists = entry && !entry.allowMultiple && state.draftLayout.widgets.some((w) => w.type === item.type);
-    const liveLimitReached = item.type === "live-app" && liveAppCount >= 3;
-    const exists = singletonExists || liveLimitReached;
+    if (!entry) continue;
+    const unavailable = galleryItemBlockReason(item);
 
     const card = document.createElement("div");
-    card.className = `gallery-card${exists ? " disabled" : " gallery-draggable"}`;
-    card.setAttribute("gs-w", String(item.colSpan));
-    card.setAttribute("gs-h", String(item.rowSpan));
+    card.className = `gallery-card${unavailable ? " disabled" : " gallery-draggable"}`;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-label", item.type === "live-app" ? `添加${item.label}实时组件` : `添加${item.label}`);
+    card.setAttribute("aria-disabled", String(Boolean(unavailable)));
+    if (!unavailable) card.tabIndex = 0;
+    card.setAttribute("gs-w", String(entry.defaultSize.colSpan));
+    card.setAttribute("gs-h", String(entry.defaultSize.rowSpan));
     card.dataset.gallerySpec = JSON.stringify(item);
 
     const preview = document.createElement("div");
     preview.className = "gallery-preview";
     const big = document.createElement("div");
     big.className = "gallery-preview-big";
-    big.textContent = item.previewBig;
+    if (item.iconUrl) {
+      const icon = document.createElement("img");
+      icon.className = "gallery-app-icon";
+      icon.src = item.iconUrl;
+      icon.alt = "";
+      big.append(icon);
+    } else {
+      big.textContent = item.previewBig;
+    }
     const sub = document.createElement("div");
     sub.className = "gallery-preview-sub";
     sub.textContent = item.previewSub;
@@ -1373,12 +994,19 @@ function renderGallery() {
     name.textContent = item.label;
     const tag = document.createElement("span");
     tag.className = "gallery-add-tag";
-    tag.textContent = exists ? "已添加" : "+ 添加";
+    tag.textContent = unavailable ? galleryBlockLabels[unavailable] : "+ 添加";
     foot.append(name, tag);
 
     card.append(preview, foot);
-    if (!exists) {
+    if (!unavailable) {
+      card.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        card.click();
+      });
       card.addEventListener("click", () => {
+        const reason = galleryItemBlockReason(item);
+        if (reason) return showToast(galleryBlockLabels[reason]);
         const added = addWidget(state.draftLayout, item.type, state.catalogByType, item.settings);
         if (!added.ok) {
           showToast(`无法添加：${added.reason}`);
@@ -1392,6 +1020,7 @@ function renderGallery() {
           syncDraftCoordsFromGrid();
         }
         renderGallery();
+        scheduleLiveWidgetsSync();
         showToast(`已添加「${item.label}」`);
       });
     }
@@ -1418,6 +1047,7 @@ function setGalleryOpen(open) {
   } else {
     widgetGalleryEl.classList.add("hidden");
   }
+  scheduleLiveWidgetsSync();
 }
 
 function toggleGallery() {
@@ -1468,56 +1098,6 @@ function updateWidgetSetting(widgetId, patch, immediateSave = false) {
   }
 }
 
-function switchAppWidgetMode(widgetId, targetType) {
-  if (!ensureDesktopEditingAllowed()) return;
-  if (state.managedDesktop && !enterEditMode(false)) return;
-  const targetLayout = state.isEditing ? state.draftLayout : state.savedLayout;
-  if (!targetLayout) return;
-  const widget = targetLayout.widgets.find((w) => w.id === widgetId);
-  if (!widget || widget.type === targetType) return;
-  if (targetType === "live-app") {
-    const liveCount = targetLayout.widgets.filter((w) => w.type === "live-app").length;
-    if (liveCount >= 3) {
-      showToast("桌面最多同时运行 3 个实时交互应用");
-      return;
-    }
-  }
-  const candidate = { ...widget, type: targetType };
-  const targetEntry = state.catalogByType.get(targetType);
-  if (targetEntry) {
-    candidate.colSpan = Math.min(targetEntry.maxColSpan, Math.max(targetEntry.minColSpan, widget.colSpan));
-    candidate.rowSpan = Math.min(targetEntry.maxRowSpan, Math.max(targetEntry.minRowSpan, widget.rowSpan));
-    candidate.col = Math.min(widget.col, GRID_COLUMNS - candidate.colSpan);
-    candidate.row = Math.min(widget.row, GRID_ROWS - candidate.rowSpan);
-  }
-  if (!canPlaceWidget(targetLayout, candidate, state.catalogByType)) {
-    const others = { ...targetLayout, widgets: targetLayout.widgets.filter((item) => item.id !== widgetId) };
-    const slot = findFirstFreeSlot(others, candidate.colSpan, candidate.rowSpan);
-    if (!slot) {
-      showToast("桌面没有足够的空间切换组件形态");
-      return;
-    }
-    Object.assign(candidate, slot);
-  }
-  Object.assign(widget, candidate);
-  closePopovers();
-  rebuildGridFromLayout();
-  if (state.isEditing) {
-    syncDraftCoordsFromGrid();
-    renderGallery();
-    showToast(targetType === "live-app" ? "已切换为桌面实时运行窗口（点击「完成」保存）" : "已切换为精简摘要卡（点击「完成」保存）");
-  } else {
-    callBridge("launcher.saveDesktop", { layout: state.savedLayout })
-      .then((res) => {
-        if (res?.layout) state.savedLayout = res.layout;
-        showToast(targetType === "live-app" ? "已切换为桌面实时运行窗口" : "已切换为精简摘要卡");
-      })
-      .catch((err) => {
-        showToast(`切换展示形态失败：${err.code ?? "ERR"} (${err.message})`);
-      });
-  }
-}
-
 function openInspectorForWidget(widgetId, anchorRect) {
   if (!ensureDesktopEditingAllowed()) return;
   closePopovers();
@@ -1539,32 +1119,6 @@ function openInspectorForWidget(widgetId, anchorRect) {
   closeBtn.addEventListener("click", closePopovers);
   head.append(title, closeBtn);
   inspectorPopoverEl.appendChild(head);
-
-  // 0. Quick mode switch between live-app and app-summary for apps supporting desktop widgets
-  if (widget.type === "app-summary" || widget.type === "live-app") {
-    const boundApp = widget.settings?.appId ? state.appsById.get(widget.settings.appId) : null;
-    if (boundApp?.supportsDesktopWidget) {
-      const modeBlock = document.createElement("div");
-      const modeLabel = document.createElement("div");
-      modeLabel.className = "pop-label";
-      modeLabel.textContent = "桌面展示形态";
-      const modeSeg = document.createElement("div");
-      modeSeg.className = "segmented";
-      for (const [val, text] of [
-        ["live-app", "⚡ 实时运行"],
-        ["app-summary", "精简摘要卡"],
-      ]) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = `seg-btn${widget.type === val ? " active" : ""}`;
-        b.textContent = text;
-        b.addEventListener("click", () => switchAppWidgetMode(widgetId, val));
-        modeSeg.appendChild(b);
-      }
-      modeBlock.append(modeLabel, modeSeg);
-      inspectorPopoverEl.appendChild(modeBlock);
-    }
-  }
 
   // 1. Surface material selector (Glass / Paper / Clear)
   const surfBlock = document.createElement("div");
@@ -1620,33 +1174,6 @@ function openInspectorForWidget(widgetId, anchorRect) {
     inspectorPopoverEl.appendChild(clkBlock);
   }
 
-  // 3. App selector for app-summary, live-app, or single app-shortcuts
-  if (
-    widget.type === "app-summary" ||
-    widget.type === "live-app" ||
-    (widget.type === "app-shortcuts" && widget.settings?.mode === "single")
-  ) {
-    const appBlock = document.createElement("div");
-    const appLabel = document.createElement("div");
-    appLabel.className = "pop-label";
-    appLabel.textContent = "绑定学习应用";
-    const sel = document.createElement("select");
-    sel.className = "pop-select";
-    const candidates = widget.type === "live-app" ? state.apps.filter((a) => a.supportsDesktopWidget) : state.apps;
-    for (const app of candidates) {
-      const opt = document.createElement("option");
-      opt.value = app.id;
-      opt.textContent = app.name;
-      sel.appendChild(opt);
-    }
-    sel.value = widget.settings?.appId || candidates[0]?.id || "";
-    sel.addEventListener("change", () => {
-      updateWidgetSetting(widgetId, { appId: sel.value }, !state.isEditing);
-    });
-    appBlock.append(appLabel, sel);
-    inspectorPopoverEl.appendChild(appBlock);
-  }
-
   // 4. Quick preset sizes (edit mode)
   if (state.isEditing && entry?.allowedSizes?.length > 1) {
     const szBlock = document.createElement("div");
@@ -1691,7 +1218,6 @@ function openInspectorForWidget(widgetId, anchorRect) {
 
   positionPopoverNear(inspectorPopoverEl, anchorRect);
   inspectorPopoverEl.classList.remove("hidden");
-  scheduleLiveWidgetsSync();
   animate(inspectorPopoverEl, { scale: [0.92, 1], opacity: [0, 1] }, { type: "spring", stiffness: 460, damping: 28 });
 }
 
@@ -1723,7 +1249,6 @@ function openWallpaperPopover() {
   }
 
   wallpaperPopoverEl.classList.remove("hidden");
-  scheduleLiveWidgetsSync();
   animate(wallpaperPopoverEl, { y: [-8, 0], opacity: [0, 1], scale: [0.96, 1] }, { type: "spring", stiffness: 440, damping: 28 });
 }
 
@@ -1755,7 +1280,6 @@ function showContextMenu(x, y, items) {
   const top = Math.min(window.innerHeight - menuH - 8, Math.max(44, y));
   contextMenuEl.style.left = `${left}px`;
   contextMenuEl.style.top = `${top}px`;
-  scheduleLiveWidgetsSync();
   animate(contextMenuEl, { scale: [0.94, 1], opacity: [0, 1] }, { duration: 0.14 });
 }
 
@@ -1918,7 +1442,7 @@ document.addEventListener("contextmenu", (e) => {
 document.addEventListener("pointerdown", (e) => {
   if (
     !e.target.closest(
-      "#inspector-popover, #wallpaper-popover, #layouts-popover, #dock-popover, #context-menu, .widget-badge-more, #btn-open-wallpaper, #btn-open-layouts, #btn-open-dock-config, .dock-item.action"
+      "#inspector-popover, #wallpaper-popover, #layouts-popover, #dock-popover, #context-menu, .widget-badge-more, #btn-open-wallpaper, #btn-open-layouts, #btn-open-dock-config"
     )
   ) {
     closePopovers();
@@ -1947,7 +1471,7 @@ function enterEditMode(openGallery = false) {
   if (!state.isEditing) {
     state.isEditing = true;
     state.editBaseETag = state.baseETag;
-    state.draftLayout = cloneLayout(state.savedLayout);
+    state.draftLayout = fitAvailableWidgets(state.savedLayout).layout;
     if (state.managedDesktop) {
       state.savedDockConfig = state.dockConfig;
       callBridge("launcher.setDesktopEditing", { editing: true, baseETag: state.editBaseETag })
@@ -2028,28 +1552,31 @@ async function saveEditMode() {
   }
 }
 
-function renderMiniGridPreview(widgets) {
+function renderMiniGridPreview(layout) {
   const mini = document.createElement("div");
   mini.className = "layout-mini-grid";
-  const maxRow = Math.max(6, ...widgets.map((w) => (w.row || 0) + (w.rowSpan || 2)));
-  for (const w of widgets) {
+  for (const w of layout.widgets) {
     const blk = document.createElement("div");
-    blk.className = `layout-mini-block${w.type === "live-app" ? " live" : ""}`;
-    blk.style.left = `${(w.col / GRID_COLUMNS) * 100}%`;
-    blk.style.top = `${(w.row / maxRow) * 100}%`;
-    blk.style.width = `calc(${(w.colSpan / GRID_COLUMNS) * 100}% - 2px)`;
-    blk.style.height = `calc(${(w.rowSpan / maxRow) * 100}% - 2px)`;
+    blk.className = "layout-mini-block";
+    blk.style.left = `${(w.col / layout.columns) * 100}%`;
+    blk.style.top = `${(w.row / layout.rows) * 100}%`;
+    blk.style.width = `calc(${(w.colSpan / layout.columns) * 100}% - 2px)`;
+    blk.style.height = `calc(${(w.rowSpan / layout.rows) * 100}% - 2px)`;
     blk.style.margin = "1px";
     mini.appendChild(blk);
   }
   return mini;
 }
 
+function fitAvailableWidgets(layout) {
+  const widgets = layout.widgets.filter(({ type }) => state.catalogByType.has(type));
+  return fitLayoutToGrid({ ...layout, ...availableGrid(), widgets }, state.catalogByType);
+}
+
 function applyDraftLayoutSnapshot(nextLayout, toastText) {
   if (!enterEditMode(false)) return;
-  const fitted = fitLayoutToGrid(cloneLayout(nextLayout), state.catalogByType);
+  const fitted = fitAvailableWidgets(cloneLayout(nextLayout));
   state.draftLayout = fitted.layout;
-  if (!state.draftLayout.columns) state.draftLayout.columns = GRID_COLUMNS;
   if (!state.draftLayout.wallpaperBackdrop) {
     state.draftLayout.wallpaperBackdrop = { scrimOpacity: 0.16, blurRadius: 0 };
   }
@@ -2061,7 +1588,7 @@ function applyDraftLayoutSnapshot(nextLayout, toastText) {
 function renderLayoutsPopover() {
   layoutPresetGridEl.textContent = "";
   for (const preset of BUILTIN_LAYOUT_PRESETS) {
-    const previewWidgets = preset.buildWidgets(state.apps);
+    const previewLayout = buildPresetLayout(preset.id, state.apps, activeLayout());
     const card = document.createElement("button");
     card.type = "button";
     card.className = "layout-preset-card";
@@ -2071,7 +1598,7 @@ function renderLayoutsPopover() {
     const descEl = document.createElement("div");
     descEl.className = "layout-preset-desc";
     descEl.textContent = preset.tagline;
-    card.append(renderMiniGridPreview(previewWidgets), nameEl, descEl);
+    card.append(renderMiniGridPreview(previewLayout), nameEl, descEl);
     card.addEventListener("click", () => {
       const next = buildPresetLayout(preset.id, state.apps, activeLayout());
       applyDraftLayoutSnapshot(next, `已应用「${preset.name}」布局（点击「完成」保存）`);
@@ -2137,7 +1664,6 @@ function openLayoutsPopover() {
   closePopovers();
   renderLayoutsPopover();
   layoutsPopoverEl.classList.remove("hidden");
-  scheduleLiveWidgetsSync();
   animate(layoutsPopoverEl, { y: [-8, 0], opacity: [0, 1] }, { type: "spring", stiffness: 420, damping: 28 });
 }
 
@@ -2284,12 +1810,15 @@ async function loadDesktopConfig() {
   state.presets = data.presets || [];
   state.widgetCatalog = data.widgetCatalog || [];
   state.catalogByType = new Map(state.widgetCatalog.map((item) => [item.type, item]));
-  const fitted = fitLayoutToGrid(data.layout, state.catalogByType);
-  state.savedLayout = fitted.layout;
+  state.savedLayout = data.layout.rows
+    ? data.layout : buildPresetLayout("balanced", state.apps, data.layout);
+  const fitted = fitAvailableWidgets(state.savedLayout);
   if (data.recoveredFromCorruption && data.recoveryDiagnostic) {
     showRecoveryNotice(data.recoveryDiagnostic);
   } else if (fitted.removed) {
-    showRecoveryNotice(`桌面已重排为 6 行，有 ${fitted.removed} 个组件因空间不足未放入。`);
+    showRecoveryNotice(`有 ${fitted.removed} 个组件未放入桌面。`, "layout");
+  } else if (recoveryBannerEl.dataset.kind === "layout") {
+    recoveryBannerEl.classList.add("hidden");
   }
 }
 
@@ -2321,14 +1850,11 @@ async function refreshStatus() {
     syncLabelEl.textContent = conn.label;
     state.apps = status.apps || [];
     state.appsById = new Map(state.apps.map((a) => [a.id, a]));
-    state.tasks = status.tasks || [];
-    state.appSummaries = status.appSummaries || {};
-    const focusSummary = state.appSummaries["focus-timer"];
+    const focusSummary = status.appSummaries?.["focus-timer"];
     dabingPet?.setFocusActive(focusSummary?.clockAnchor?.mode === "countdown");
     if (status.petSync) {
       dabingPet?.applyOrchardSync(status.petSync);
     }
-    state.diagnostics = status.diagnostics || [];
 
     if (!state.grid) {
       rebuildGridFromLayout();
@@ -2336,6 +1862,7 @@ async function refreshStatus() {
       renderWidgetContentsInPlace();
       renderDock();
     }
+    if (state.isGalleryOpen) renderGallery();
   } catch (err) {
     if (err.code === "STALE_SESSION") return;
     syncPillEl.className = "status-chip offline";
@@ -2367,10 +1894,6 @@ dockSizeSegEl.addEventListener("click", (e) => {
   renderDock();
   renderDockConfigPopover();
 });
-chkDockQuickActionsEl.addEventListener("change", () => {
-  if (!setDockConfig({ ...state.dockConfig, showQuickActions: chkDockQuickActionsEl.checked })) return;
-  renderDock();
-});
 btnResetDockConfigEl.addEventListener("click", () => {
   if (!resetActiveDockConfig()) return;
   renderDock();
@@ -2396,11 +1919,14 @@ btnParentEl.addEventListener("click", async () => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     updateLiveClocks();
-    scheduleLiveWidgetsSync();
   }
+  scheduleLiveWidgetsSync();
 });
 
-desktopStageEl.addEventListener("scroll", scheduleLiveWidgetsSync, { passive: true });
+desktopCanvasEl.addEventListener("scroll", scheduleLiveWidgetsSync, { passive: true });
+desktopStageEl.addEventListener("transitionend", (event) => {
+  if (event.target === desktopStageEl || event.target === desktopCanvasEl) scheduleLiveWidgetsSync();
+});
 window.addEventListener("resize", () => {
   updateResponsiveGridMetrics();
   scheduleLiveWidgetsSync();
@@ -2411,6 +1937,7 @@ if (typeof ResizeObserver !== "undefined") {
     scheduleLiveWidgetsSync();
   });
   ro.observe(desktopCanvasEl);
+  ro.observe(desktopGridEl);
 }
 
 onHostLifecycleEvent((event) => {

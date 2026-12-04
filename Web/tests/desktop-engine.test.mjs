@@ -18,9 +18,10 @@ import {
   saveCustomLayoutSlot,
 } from "../launcher/layout-presets.js";
 import {
-  GRID_ROWS,
+  GRID_CELL_SIZE,
   addWidget,
-  computeResponsiveCellHeight,
+  canPlaceWidget,
+  computeDesktopGrid,
   cycleWidgetSize,
   fitLayoutToGrid,
   formatClockAnchor,
@@ -66,6 +67,7 @@ function makeBaseLayout() {
   return {
     schemaVersion: 1,
     columns: 12,
+    rows: 6,
     wallpaper: { kind: "preset", id: "morning-paper" },
     widgets: [
       { id: "clock-1", type: "clock", col: 0, row: 0, colSpan: 4, rowSpan: 2, settings: {} },
@@ -83,6 +85,34 @@ test("detects collision on move/place and allows valid placement", () => {
   const moved = placeWidgetAt(base, "clock-1", 8, 0, catalog);
   assert.equal(moved.ok, true);
   assert.equal(moved.layout.widgets[0].col, 8);
+});
+
+test("one live widget per app across click, drop, movement, re-add and saved layouts", () => {
+  const live = new Map([["live-app", {
+    defaultSize: { colSpan: 30, rowSpan: 22 },
+    allowedSizes: [{ colSpan: 30, rowSpan: 22 }],
+    allowMultiple: true,
+  }]]);
+  const empty = { ...makeBaseLayout(), columns: 120, rows: 60, widgets: [] };
+  const add = (layout, appId, id = appId) => addWidget(layout, "live-app", live, { appId }, () => id);
+  const first = add(empty, "focus-timer");
+  assert.equal(first.ok, true);
+  assert.equal(add(first.layout, "focus-timer", "duplicate").reason, "APP_WIDGET_EXISTS");
+  const drop = { ...first.layout.widgets[0], id: "duplicate", col: 70 };
+  assert.equal(canPlaceWidget(first.layout, drop, live), false);
+  assert.equal(canPlaceWidget(first.layout, { ...drop, settings: { appId: "word-buddy" } }, live), true);
+  const moved = placeWidgetAt(first.layout, first.widgetId, 70, 0, live);
+  assert.equal(moved.ok, true);
+  const priorCopy = { ...drop, col: 0 };
+  assert.deepEqual(fitLayoutToGrid({
+    ...moved.layout, widgets: [...moved.layout.widgets, priorCopy],
+  }, live).layout.widgets, moved.layout.widgets);
+  assert.equal(add(removeWidget(moved.layout, first.widgetId).layout, "focus-timer").ok, true);
+
+  const second = add(first.layout, "word-buddy");
+  const third = add(second.layout, "app-three");
+  assert.equal(third.ok, true);
+  assert.equal(add(third.layout, "app-four").reason, "LIVE_WIDGET_LIMIT");
 });
 
 test("resizes within allowed sizes, clamps right edge, and preserves singleton rules", () => {
@@ -154,7 +184,7 @@ test("GridStack v14 integration uses makeWidget(el, opts) and removes prior node
   assert.ok(removeAllIdx > 0 && batchIdx > 0 && removeAllIdx < batchIdx, "removeAll must execute before batchUpdate to avoid leaking DOM nodes");
 });
 
-test("built-in desktop layout presets fit the 12×6 grid without overlap and custom slots persist", () => {
+test("built-in desktop layouts fit their default grid without overlap and custom slots persist", () => {
   const appSets = [
     [
       { id: "focus-timer", supportsDesktopWidget: true },
@@ -173,8 +203,8 @@ test("built-in desktop layout presets fit the 12×6 grid without overlap and cus
   for (const apps of appSets) {
     for (const preset of BUILTIN_LAYOUT_PRESETS) {
       const layout = buildPresetLayout(preset.id, apps, null);
-      assert.equal(layout.columns, 12);
-      assert.ok(layout.widgets.length >= 3);
+      assert.deepEqual([layout.columns, layout.rows], [64, 40]);
+      assert.deepEqual(layout.widgets.map((widget) => widget.type), ["clock", "timer"]);
       for (let i = 0; i < layout.widgets.length; i += 1) {
         const w = layout.widgets[i];
         assert.ok(isWithinGridBounds(w), `${preset.id}:${w.id} exceeds the desktop grid`);
@@ -205,10 +235,18 @@ test("built-in desktop layout presets fit the 12×6 grid without overlap and cus
   assert.equal(afterDel.length, 0);
 });
 
-test("six responsive rows fit the canvas with the component library open or closed", () => {
-  assert.equal(GRID_ROWS, 6);
-  assert.equal(computeResponsiveCellHeight(756), 126);
-  assert.equal(computeResponsiveCellHeight(214), 35);
+test("desktop cells keep a constant size while rows and columns follow the viewport", () => {
+  assert.equal(GRID_CELL_SIZE, 16);
+  assert.deepEqual(computeDesktopGrid(1180, 620), { columns: 73, rows: 38 });
+  assert.deepEqual(computeDesktopGrid(1920, 900), { columns: 120, rows: 56 });
+  const large = buildPresetLayout("balanced", [], null);
+  const desktopCatalog = new Map(large.widgets.map((widget) => [widget.type, {
+    minColSpan: 10, maxColSpan: 32, minRowSpan: 6, maxRowSpan: 24,
+  }]));
+  const compact = fitLayoutToGrid({ ...large, columns: 25, rows: 25 }, desktopCatalog);
+  assert.equal(compact.removed, 0);
+  assert.deepEqual(compact.layout.widgets.map((w) => [w.col, w.row]), [[0, 0], [0, 8]]);
+  assert.deepEqual(large.widgets.map((w) => [w.col, w.row]), [[0, 0], [17, 0]]);
 });
 
 test("reflows legacy rows, shrinks displaced widgets to a supported size, and omits only unplaced widgets", () => {
@@ -232,7 +270,7 @@ test("reflows legacy rows, shrinks displaced widgets to a supported size, and om
   assert.deepEqual(fitLayoutToGrid(result.layout, catalog), { layout: result.layout, removed: 0 });
 });
 
-test("Dock persists pin order, size and tools, including temporarily disabled apps", () => {
+test("Dock persists pin order and size, including temporarily disabled apps", () => {
   const store = new Map();
   const mockStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
