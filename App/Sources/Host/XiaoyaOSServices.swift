@@ -755,12 +755,13 @@ struct NativeGlassMyTreeWidget: View {
                     ctx.fill(Path(ellipseIn: CGRect(x: cx - 10, y: baseY - 31, width: 10, height: 6)), with: .color(Color(red: 0.32, green: 0.76, blue: 0.50)))
                     ctx.fill(Path(ellipseIn: CGRect(x: cx, y: baseY - 30, width: 10, height: 6)), with: .color(Color(red: 0.32, green: 0.76, blue: 0.50)))
                 } else {
-                    let h: CGFloat = CGFloat(14 + tree.stage * 4)
+                    let stage = CGFloat(tree.stage)
+                    let h: CGFloat = 14 + stage * 4
                     var trunk = Path()
                     trunk.move(to: CGPoint(x: cx, y: baseY - 12))
                     trunk.addLine(to: CGPoint(x: cx, y: baseY - 12 - h))
                     ctx.stroke(trunk, with: .color(Color(red: 0.46, green: 0.32, blue: 0.22)), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                    let r: CGFloat = CGFloat(10 + tree.stage * 2.2)
+                    let r: CGFloat = 10 + stage * 2.2
                     let cy = baseY - 14 - h
                     ctx.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r * 0.85, width: r * 2, height: r * 1.7)), with: .color(tree.species.leafTint))
                     if tree.stage >= 4 {
