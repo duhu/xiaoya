@@ -274,6 +274,13 @@ struct NativeDeclarativeCardView: View {
 
     private static let maxRenderDepth = 8
 
+    private var resolvedAccent: Color {
+        if let hex = document.accentHex, let parsed = Color(xiaoyaHex: hex) {
+            return parsed
+        }
+        return accent
+    }
+
     var body: some View {
         renderNode(document.root, depth: 0)
             .padding(16)
@@ -285,6 +292,7 @@ struct NativeDeclarativeCardView: View {
         guard depth <= Self.maxRenderDepth else {
             return AnyView(EmptyView())
         }
+        let activeAccent = resolvedAccent
         switch node {
         case let .vstack(spacing, alignment, children):
             let align: HorizontalAlignment = switch alignment {
@@ -336,7 +344,7 @@ struct NativeDeclarativeCardView: View {
             )
 
         case let .badge(label, symbol, tone):
-            let color = resolveTone(tone, defaultColor: accent)
+            let color = resolveTone(tone, defaultColor: activeAccent)
             return AnyView(
                 HStack(spacing: 4) {
                     if let symbol, !symbol.isEmpty {
@@ -356,7 +364,7 @@ struct NativeDeclarativeCardView: View {
             return AnyView(
                 Image(systemName: symbol)
                     .font(.system(size: CGFloat(size ?? 15), weight: .semibold))
-                    .foregroundStyle(resolveTone(tone, defaultColor: accent))
+                    .foregroundStyle(resolveTone(tone, defaultColor: activeAccent))
             )
 
         case let .progress(value, total, style, label):
@@ -368,7 +376,7 @@ struct NativeDeclarativeCardView: View {
                             .stroke(Color.primary.opacity(0.12), lineWidth: 5)
                         Circle()
                             .trim(from: 0, to: ratio)
-                            .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .stroke(activeAccent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                         if let label {
                             Text(label)
@@ -392,7 +400,7 @@ struct NativeDeclarativeCardView: View {
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.primary.opacity(0.12))
                                 Capsule()
-                                    .fill(accent)
+                                    .fill(activeAccent)
                                     .frame(width: geo.size.width * ratio)
                             }
                         }
@@ -409,7 +417,7 @@ struct NativeDeclarativeCardView: View {
                             x: .value("项", point.label),
                             y: .value(unit ?? "值", point.value)
                         )
-                        .foregroundStyle(accent)
+                        .foregroundStyle(activeAccent)
                         .interpolationMethod(.catmullRom)
 
                         AreaMark(
@@ -418,7 +426,7 @@ struct NativeDeclarativeCardView: View {
                         )
                         .foregroundStyle(
                             LinearGradient(
-                                colors: [accent.opacity(0.32), accent.opacity(0.02)],
+                                colors: [activeAccent.opacity(0.32), activeAccent.opacity(0.02)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -429,7 +437,7 @@ struct NativeDeclarativeCardView: View {
                             x: .value("项", point.label),
                             y: .value(unit ?? "值", point.value)
                         )
-                        .foregroundStyle(accent.gradient)
+                        .foregroundStyle(activeAccent.gradient)
                         .cornerRadius(4)
                     }
                 }
@@ -461,7 +469,7 @@ struct NativeDeclarativeCardView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(
-                        isPrimary ? accent : primaryInk.opacity(0.08),
+                        isPrimary ? activeAccent : primaryInk.opacity(0.08),
                         in: Capsule()
                     )
                     .foregroundStyle(isPrimary ? Color.white : primaryInk)
@@ -488,7 +496,7 @@ struct NativeDeclarativeCardView: View {
     private func resolveTone(_ tone: String?, defaultColor: Color? = nil) -> Color {
         switch tone {
         case "secondary": return secondaryInk
-        case "accent": return accent
+        case "accent": return resolvedAccent
         case "success": return .green
         case "warning": return .orange
         case "primary": return primaryInk
