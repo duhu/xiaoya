@@ -40,6 +40,11 @@ private enum SnapshotIntegrityError: Error {
     case mismatch
 }
 
+private enum PlatformStreamEvent {
+    case desktopConfigChanged(revision: Int64)
+    case remoteCommand(PlatformRemoteCommandPayload)
+}
+
 private struct PlatformDesktopEvent {
     private struct Change: Decodable {
         let revision: Int64
@@ -50,16 +55,23 @@ private struct PlatformDesktopEvent {
     private var id = ""
     private var data: [String] = []
 
-    mutating func read(line: String) throws -> Int64? {
+    mutating func read(line: String) throws -> PlatformStreamEvent? {
         if line.isEmpty {
             defer { self = PlatformDesktopEvent() }
-            if name != "desktop.config.changed" { return nil }
-            let change = try JSONDecoder().decode(Change.self, from: Data(data.joined(separator: "\n").utf8))
-            guard id.hasPrefix("de_"), let sequence = Int64(id.dropFirst(3)), sequence > 0,
-                  change.revision > 0, !change.releaseId.isEmpty else {
-                throw PlatformPairingError.invalidResponse
+            let rawData = Data(data.joined(separator: "\n").utf8)
+            if name == "desktop.config.changed" {
+                let change = try JSONDecoder().decode(Change.self, from: rawData)
+                guard id.hasPrefix("de_"), let sequence = Int64(id.dropFirst(3)), sequence > 0,
+                      change.revision > 0, !change.releaseId.isEmpty else {
+                    throw PlatformPairingError.invalidResponse
+                }
+                return .desktopConfigChanged(revision: change.revision)
             }
-            return change.revision
+            if name == "remote.command" {
+                let cmd = try JSONDecoder().decode(PlatformRemoteCommandPayload.self, from: rawData)
+                return .remoteCommand(cmd)
+            }
+            return nil
         }
         let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
@@ -84,6 +96,7 @@ public actor PlatformDesktopSync {
     private let queueURL: URL
     private let stateURL: URL
     private let onChange: @Sendable () async -> Void
+    private let onRemoteCommand: @Sendable (PlatformRemoteCommandPayload) async -> Void
     private var desktopState: PlatformDesktopState?
     private var activeBinding: PlatformDeviceBinding?
     private var configuration: ManagedDesktopConfiguration?
@@ -103,23 +116,27 @@ public actor PlatformDesktopSync {
     public init(
         pairing: PlatformPairingClient,
         rootDirectory: URL,
-        onChange: @escaping @Sendable () async -> Void = {}
+        onChange: @escaping @Sendable () async -> Void = {},
+        onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in }
     ) {
         self.init(
             pairing: pairing, rootDirectory: rootDirectory,
-            heartbeatInterval: .seconds(30), retryInterval: .seconds(2), onChange: onChange
+            heartbeatInterval: .seconds(30), retryInterval: .seconds(2),
+            onChange: onChange, onRemoteCommand: onRemoteCommand
         )
     }
 
     init(
         pairing: PlatformPairingClient, rootDirectory: URL, heartbeatInterval: Duration,
-        retryInterval: Duration, onChange: @escaping @Sendable () async -> Void = {}
+        retryInterval: Duration, onChange: @escaping @Sendable () async -> Void = {},
+        onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in }
     ) {
         self.pairing = pairing
         queueURL = rootDirectory.appendingPathComponent("platform-desktop-pending.json")
         let file = rootDirectory.appendingPathComponent("platform-desktop-state.json")
         stateURL = file
         self.onChange = onChange
+        self.onRemoteCommand = onRemoteCommand
         if let data = try? Data(contentsOf: file),
            var saved = try? JSONDecoder().decode(PlatformDesktopState.self, from: data) {
             if let snapshot = saved.effective, (try? snapshot.validate(for: saved.deviceId)) != nil {
@@ -240,10 +257,18 @@ public actor PlatformDesktopSync {
                         throw PlatformPairingError.invalidResponse
                     }
                     buffer.removeAll(keepingCapacity: true)
-                    if let revision = try event.read(line: line), revision > (queued?.desiredRevision ?? 0) {
-                        _ = try await fetchAndQueue(binding)
-                        guard (queued?.desiredRevision ?? 0) >= revision else {
-                            throw PlatformPairingError.invalidResponse
+                    if let parsed = try event.read(line: line) {
+                        switch parsed {
+                        case let .desktopConfigChanged(revision):
+                            if revision > (queued?.desiredRevision ?? 0) {
+                                _ = try await fetchAndQueue(binding)
+                                guard (queued?.desiredRevision ?? 0) >= revision else {
+                                    throw PlatformPairingError.invalidResponse
+                                }
+                            }
+                        case let .remoteCommand(command):
+                            await onRemoteCommand(command)
+                            await acknowledgeRemoteCommand(binding: binding, commandId: command.commandId)
                         }
                     }
                 }
@@ -528,6 +553,33 @@ public actor PlatformDesktopSync {
         try persist(state)
         await onChange()
         _ = try await fetchAndQueue(binding)
+    }
+
+    public func syncGrowthEvents(_ events: [PlatformGrowthSyncEvent]) async throws -> PlatformGrowthSyncResponse? {
+        guard !events.isEmpty, let binding = activeBinding else { return nil }
+        var request = binding.request(path: "growth/events")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(PlatformGrowthSyncRequest(events: events))
+        return try await load(PlatformGrowthSyncResponse.self, request: request, status: 200)
+    }
+
+    public func fetchGrowthSnapshotData() async throws -> Data? {
+        guard let binding = activeBinding else { return nil }
+        let request = binding.request(path: "growth")
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
+            throw PlatformPairingError.invalidResponse
+        }
+        return data
+    }
+
+    private func acknowledgeRemoteCommand(binding: PlatformDeviceBinding, commandId: String) async {
+        var request = binding.request(path: "commands/\(commandId)/ack")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        _ = try? await load(PlatformRemoteCommandAck.self, request: request, status: 200)
     }
 
     private func load<Value: Decodable>(

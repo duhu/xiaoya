@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import SwiftUI
 import XiaoyaCore
+import XiaoyaPlatform
 
 // MARK: - Offline Dabing Voice Player (15 Clips Reused from Xiaomi Growth)
 
@@ -461,6 +462,9 @@ final class XiaoyaOSKernel: ObservableObject {
     let dabing: DabingCompanionService
     let voice: XiaoyaVoicePlayer
 
+    private var platformSync: PlatformDesktopSync?
+    private var flushInFlight = false
+
     private init() {
         self.focus = FocusSessionService()
         self.growth = GrowthLedgerService()
@@ -538,6 +542,38 @@ final class XiaoyaOSKernel: ObservableObject {
             rewardXp: min(6, max(2, stars * 2 + energy / 3)),
             priority: .normal
         ))
+        Task { await flushPendingGrowthEvents() }
+    }
+
+    func attachPlatformSync(_ sync: PlatformDesktopSync) {
+        self.platformSync = sync
+        Task { await flushPendingGrowthEvents() }
+    }
+
+    func handleRemoteCommand(_ payload: PlatformRemoteCommandPayload) {
+        let cmd = FocusRemoteCommand(
+            commandId: payload.commandId,
+            action: payload.action,
+            goal: payload.goal,
+            minutes: payload.minutes,
+            message: payload.message
+        )
+        focus.applyRemoteCommand(cmd)
+    }
+
+    func flushPendingGrowthEvents() async {
+        guard !flushInFlight, let sync = platformSync else { return }
+        let pending = growth.pendingEvents
+        guard !pending.isEmpty else { return }
+        flushInFlight = true
+        defer { flushInFlight = false }
+        let wireEvents = pending.map {
+            PlatformGrowthSyncEvent(eventId: $0.eventId, kind: $0.kind, sourceAppId: $0.sourceAppId, payload: $0.payload)
+        }
+        if let response = try? await sync.syncGrowthEvents(wireEvents) {
+            let confirmed = Set(response.appliedEventIds).union(response.skippedEventIds)
+            growth.markEventsSynced(ids: confirmed)
+        }
     }
 }
 

@@ -508,10 +508,17 @@ final class HostWindowController: NSWindowController {
 
         if let fileDesktopStore {
             platformDesktopSync = PlatformDesktopSync(
-                pairing: platformPairingClient, rootDirectory: fileDesktopStore.rootDirectory
-            ) { [weak self] in
-                await self?.dispatchPlatformDesktopChanged()
-            }
+                pairing: platformPairingClient,
+                rootDirectory: fileDesktopStore.rootDirectory,
+                onChange: { [weak self] in
+                    await self?.dispatchPlatformDesktopChanged()
+                },
+                onRemoteCommand: { command in
+                    await MainActor.run {
+                        XiaoyaOSKernel.shared.handleRemoteCommand(command)
+                    }
+                }
+            )
         }
 
         let service = LauncherBridgeService(
@@ -1004,6 +1011,7 @@ final class HostWindowController: NSWindowController {
 
     private func startPlatformDesktopSync() {
         guard let sync = platformDesktopSync, persistentDatabaseError == nil, !startInRecoveryMode else { return }
+        XiaoyaOSKernel.shared.attachPlatformSync(sync)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         platformSyncTask?.cancel()
         platformWakeTask?.cancel()
@@ -1090,6 +1098,7 @@ final class HostWindowController: NSWindowController {
                 try? await Task.sleep(for: .seconds(10))
                 guard let self, !Task.isCancelled else { break }
                 let drain = await self.syncCoordinator.drainReadyEvents()
+                await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
                 if !drain.ackedEventIds.isEmpty || !drain.quarantinedEventIds.isEmpty {
                     self.dispatchStatusChangedToHome()
                 }
