@@ -40,16 +40,31 @@ public enum HostDisplayModeScript {
         let topInset = mode == .widget ? 44 : 0
         let rightInset = mode == .widget ? 44 : 0
         let radius = max(0, Int(cornerRadius.rounded()))
+        let glassFlag = mode == .widget ? "1" : "0"
         return """
         (function() {
           var apply = function() {
             var root = document.documentElement;
             if (!root) return;
             root.dataset.xiaoyaMode = "\(modeLiteral)";
+            root.dataset.xiaoyaGlass = "\(glassFlag)";
             root.style.setProperty("--xiaoya-mode", "\(modeLiteral)");
+            root.style.setProperty("--xiaoya-glass-host", "\(glassFlag)");
             root.style.setProperty("--xiaoya-corner-inset-top", "\(topInset)px");
             root.style.setProperty("--xiaoya-corner-inset-right", "\(rightInset)px");
             root.style.setProperty("--xiaoya-widget-radius", "\(radius)px");
+            if (!document.getElementById("__xiaoya-host-native-polish")) {
+              var st = document.createElement("style");
+              st.id = "__xiaoya-host-native-polish";
+              st.textContent = [
+                "html, body { -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }",
+                "html[data-xiaoya-mode='widget'] ::-webkit-scrollbar { width: 6px; height: 6px; }",
+                "html[data-xiaoya-mode='widget'] ::-webkit-scrollbar-track { background: transparent; }",
+                "html[data-xiaoya-mode='widget'] ::-webkit-scrollbar-thumb { background: rgba(20, 42, 34, 0.22); border-radius: 999px; }",
+                "html[data-xiaoya-mode='widget'] ::-webkit-scrollbar-thumb:hover { background: rgba(20, 42, 34, 0.36); }"
+              ].join("\\n");
+              (document.head || root).appendChild(st);
+            }
           };
           apply();
           if (document.readyState === "loading") {
@@ -67,19 +82,22 @@ public enum HostDisplayModeScript {
         let topInset = mode == .widget ? 44 : 0
         let rightInset = mode == .widget ? 44 : 0
         let radius = max(0, Int(cornerRadius.rounded()))
+        let glassFlag = mode == .widget ? "1" : "0"
         return """
         (function() {
           var root = document.documentElement;
           if (root) {
             root.dataset.xiaoyaMode = "\(modeLiteral)";
+            root.dataset.xiaoyaGlass = "\(glassFlag)";
             root.style.setProperty("--xiaoya-mode", "\(modeLiteral)");
+            root.style.setProperty("--xiaoya-glass-host", "\(glassFlag)");
             root.style.setProperty("--xiaoya-corner-inset-top", "\(topInset)px");
             root.style.setProperty("--xiaoya-corner-inset-right", "\(rightInset)px");
             root.style.setProperty("--xiaoya-widget-radius", "\(radius)px");
           }
           try {
             window.dispatchEvent(new CustomEvent("xiaoya:displaymodechange", {
-              detail: { mode: "\(modeLiteral)", cornerRadius: \(radius) }
+              detail: { mode: "\(modeLiteral)", cornerRadius: \(radius), glassHost: \(glassFlag == "1" ? "true" : "false") }
             }));
           } catch (_) {}
           try {

@@ -2513,6 +2513,20 @@ html[data-xiaoya-mode="widget"] .active-head {
   padding-right: var(--xiaoya-corner-inset-right, 44px);
 }
 
+/* Native macOS Liquid Glass host fusion in desktop widget mode */
+html[data-xiaoya-mode="widget"][data-xiaoya-glass="1"],
+html[data-xiaoya-mode="widget"][data-xiaoya-glass="1"] body {
+  background: transparent !important;
+}
+
+html[data-xiaoya-mode="widget"][data-xiaoya-glass="1"] .stage,
+html[data-xiaoya-mode="widget"][data-xiaoya-glass="1"] .app-shell,
+html[data-xiaoya-mode="widget"][data-xiaoya-glass="1"] .screen {
+  background: rgba(246, 251, 247, 0.56) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
 /* Xiaoya Settings Controls inside #settings-modal */
 .xy-settings-group {
   margin-bottom: 14px;

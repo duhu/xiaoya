@@ -9,6 +9,8 @@ import XiaoyaPlatform
 private final class EmbeddedWidgetHostView: NSView {
     let webView: WKWebView
     let expandButton: NSButton
+    private let glassBackdropView: NSView
+    private let expandBackdropView: NSView
     private var trackingAreaRef: NSTrackingArea?
     private var hoverRevealEnabled = true
     private var isPointerInside = false
@@ -16,15 +18,28 @@ private final class EmbeddedWidgetHostView: NSView {
     init(webView: WKWebView, expandButton: NSButton) {
         self.webView = webView
         self.expandButton = expandButton
+        self.glassBackdropView = NativeGlassFactory.makeSurfaceView(cornerRadius: 24)
+        self.expandBackdropView = NativeGlassFactory.makeSurfaceView(cornerRadius: 15)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = true
 
+        glassBackdropView.translatesAutoresizingMaskIntoConstraints = true
+        glassBackdropView.autoresizingMask = [.width, .height]
+        glassBackdropView.frame = bounds
+        addSubview(glassBackdropView)
+
         webView.translatesAutoresizingMaskIntoConstraints = true
         webView.autoresizingMask = [.width, .height]
         webView.frame = bounds
         addSubview(webView)
+
+        expandBackdropView.translatesAutoresizingMaskIntoConstraints = true
+        expandBackdropView.autoresizingMask = [.minXMargin, .minYMargin]
+        expandBackdropView.alphaValue = 0
+        expandBackdropView.isHidden = true
+        addSubview(expandBackdropView)
 
         expandButton.translatesAutoresizingMaskIntoConstraints = true
         expandButton.autoresizingMask = [.minXMargin, .minYMargin]
@@ -39,8 +54,19 @@ private final class EmbeddedWidgetHostView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func setGlassBackdropEnabled(_ enabled: Bool, cornerRadius: CGFloat) {
+        glassBackdropView.isHidden = !enabled
+        if #available(macOS 26.0, *), let glass = glassBackdropView as? NSGlassEffectView {
+            glass.cornerRadius = cornerRadius
+        } else {
+            glassBackdropView.layer?.cornerRadius = cornerRadius
+        }
+        webView.setValue(!enabled, forKey: "drawsBackground")
+    }
+
     override func layout() {
         super.layout()
+        glassBackdropView.frame = bounds
         webView.frame = bounds
         positionExpandButton()
     }
@@ -86,40 +112,49 @@ private final class EmbeddedWidgetHostView: NSView {
     private func positionExpandButton() {
         let btnSize: CGFloat = 30
         let inset: CGFloat = 10
-        expandButton.frame = NSRect(
+        let rect = NSRect(
             x: bounds.width - btnSize - inset,
             y: bounds.height - btnSize - inset,
             width: btnSize,
             height: btnSize
         )
+        expandBackdropView.frame = rect
+        expandButton.frame = rect
     }
 
     private func updateExpandButtonVisibility(animated: Bool) {
         let shouldShow = hoverRevealEnabled && isPointerInside && !isHidden
         if shouldShow {
+            expandBackdropView.isHidden = false
             expandButton.isHidden = false
             if animated {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.16
+                    expandBackdropView.animator().alphaValue = 1
                     expandButton.animator().alphaValue = 1
                 }
             } else {
+                expandBackdropView.alphaValue = 1
                 expandButton.alphaValue = 1
             }
         } else {
             if animated {
                 NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = 0.18
+                    expandBackdropView.animator().alphaValue = 0
                     expandButton.animator().alphaValue = 0
                 }, completionHandler: { [weak self] in
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         if !(self.hoverRevealEnabled && self.isPointerInside && !self.isHidden) {
+                            self.expandBackdropView.isHidden = true
                             self.expandButton.isHidden = true
                         }
                     }
                 })
             } else {
+                expandBackdropView.alphaValue = 0
+                expandBackdropView.isHidden = true
                 expandButton.alphaValue = 0
                 expandButton.isHidden = true
             }
@@ -414,6 +449,13 @@ final class HostWindowController: NSWindowController {
         mountFill(toolbarHosting, inside: appToolbar)
 
         webContainerArea.translatesAutoresizingMaskIntoConstraints = false
+        webContainerArea.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWebContainerAreaFrameChanged),
+            name: NSView.frameDidChangeNotification,
+            object: webContainerArea
+        )
         bootOverlay.font = .systemFont(ofSize: 18, weight: .medium)
         bootOverlay.alignment = .center
         bootOverlay.translatesAutoresizingMaskIntoConstraints = false
@@ -1121,16 +1163,10 @@ final class HostWindowController: NSWindowController {
             button.title = "↗"
             button.font = .systemFont(ofSize: 13, weight: .semibold)
         }
-        button.contentTintColor = NSColor(calibratedRed: 0.08, green: 0.21, blue: 0.18, alpha: 0.85)
+        button.contentTintColor = NSColor.labelColor.withAlphaComponent(0.88)
         button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.82).cgColor
+        button.layer?.backgroundColor = NSColor.clear.cgColor
         button.layer?.cornerRadius = 15
-        button.layer?.borderWidth = 1
-        button.layer?.borderColor = NSColor(calibratedRed: 0.08, green: 0.21, blue: 0.18, alpha: 0.14).cgColor
-        button.layer?.shadowColor = NSColor.black.cgColor
-        button.layer?.shadowOpacity = 0.12
-        button.layer?.shadowRadius = 6
-        button.layer?.shadowOffset = CGSize(width: 0, height: -2)
         button.translatesAutoresizingMaskIntoConstraints = true
         return button
     }
@@ -1162,6 +1198,7 @@ final class HostWindowController: NSWindowController {
         hostView.frame = targetRect
         hostView.layer?.cornerRadius = CGFloat(frame.cornerRadius)
         hostView.layer?.masksToBounds = true
+        hostView.setGlassBackdropEnabled(true, cornerRadius: CGFloat(frame.cornerRadius))
         let hasUsableSize = frame.width >= 24 && frame.height >= 24
         let isForegroundAppBlocking = (appContainer != nil) || (expandedWidgetId != nil)
         let hidden = !visible || !hasUsableSize || isForegroundAppBlocking
@@ -1472,10 +1509,15 @@ final class HostWindowController: NSWindowController {
                 toolbarHeightConstraint.constant = 48
                 contentHost.layoutSubtreeIfNeeded()
                 hostView.setHoverRevealEnabled(false)
-                hostView.layer?.cornerRadius = 0
-                hostView.frame = webContainerArea.bounds
-                hostView.autoresizingMask = [.width, .height]
+                hostView.setGlassBackdropEnabled(false, cornerRadius: 0)
                 hostView.isHidden = false
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.24
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    hostView.animator().frame = webContainerArea.bounds
+                    hostView.layer?.cornerRadius = 0
+                }
+                hostView.autoresizingMask = [.width, .height]
                 container.webView.evaluateJavaScript(
                     HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0),
                     completionHandler: nil
@@ -1486,8 +1528,24 @@ final class HostWindowController: NSWindowController {
                 toolbarHeightConstraint.constant = 0
                 contentHost.layoutSubtreeIfNeeded()
                 setHomeSurfaceHidden(false)
-                applyEmbeddedFrame(widgetId: widgetId, visible: lastEmbeddedVisible)
-                setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                if let hostView = embeddedHostViews[widgetId], let frame = embeddedFrames[widgetId] {
+                    let targetRect = nsRect(for: frame)
+                    let radius = CGFloat(frame.cornerRadius)
+                    hostView.autoresizingMask = []
+                    hostView.setGlassBackdropEnabled(true, cornerRadius: radius)
+                    hostView.isHidden = !lastEmbeddedVisible
+                    hostView.setHoverRevealEnabled(lastEmbeddedVisible)
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.22
+                        ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        hostView.animator().frame = targetRect
+                        hostView.layer?.cornerRadius = radius
+                    }
+                }
+                for otherId in embeddedContainers.keys where otherId != widgetId {
+                    applyEmbeddedFrame(widgetId: otherId, visible: lastEmbeddedVisible)
+                }
+                glassDesktopViewModel?.requestEmbeddedSync()
                 if let container = embeddedContainers[widgetId] {
                     let radius = embeddedFrames[widgetId]?.cornerRadius ?? 22
                     container.webView.evaluateJavaScript(
@@ -1539,8 +1597,10 @@ final class HostWindowController: NSWindowController {
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
                     toolbarHeightConstraint.constant = 0
+                    contentHost.layoutSubtreeIfNeeded()
                     setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                    glassDesktopViewModel?.requestEmbeddedSync()
                 } else if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }),
                           let retiring = embeddedContainers.removeValue(forKey: widgetId) {
                     embeddedEpochs.removeValue(forKey: widgetId)
@@ -1569,8 +1629,10 @@ final class HostWindowController: NSWindowController {
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
                     toolbarHeightConstraint.constant = 0
+                    contentHost.layoutSubtreeIfNeeded()
                     setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                    glassDesktopViewModel?.requestEmbeddedSync()
                 }
                 if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }) {
                     embeddedEpochs.removeValue(forKey: widgetId)
@@ -1586,8 +1648,10 @@ final class HostWindowController: NSWindowController {
                     if expandedWidgetId == widgetId {
                         expandedWidgetId = nil
                         toolbarHeightConstraint.constant = 0
+                        contentHost.layoutSubtreeIfNeeded()
                         setHomeSurfaceHidden(false)
                         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+                        glassDesktopViewModel?.requestEmbeddedSync()
                     }
                 }
                 if let closing = closingContainers.removeValue(forKey: epoch) {
@@ -1917,6 +1981,11 @@ final class HostWindowController: NSWindowController {
         guard let hostWindow = window, let sheet = activeSheetWindow else { return }
         hostWindow.endSheet(sheet)
         activeSheetWindow = nil
+    }
+
+    @objc private func handleWebContainerAreaFrameChanged() {
+        guard appContainer == nil, expandedWidgetId == nil else { return }
+        setAllEmbeddedContainersVisible(lastEmbeddedVisible)
     }
 
     @objc private func handleBackHome() {

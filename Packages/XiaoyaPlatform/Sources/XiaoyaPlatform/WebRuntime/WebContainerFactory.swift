@@ -87,6 +87,9 @@ public enum WebContainerFactory {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = false
         webView.isInspectable = isDevMode && (policy.containerKind != .thirdPartyWeb)
+        if initialDisplayMode == .widget {
+            webView.setValue(false, forKey: "drawsBackground")
+        }
 
         let delegate = XiaoyaWebViewDelegate(
             policy: policy,
