@@ -353,8 +353,11 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onToggleTask: (String, Bool) -> Void
     let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
 
-    @StateObject private var dabingPet = NativeDabingPetController()
-    @State private var now = Date()
+    @ObservedObject private var osKernel = XiaoyaOSKernel.shared
+    private var dabingPet: DabingCompanionService { osKernel.dabing }
+    private var littleForestStore: GrowthLedgerService { osKernel.growth }
+    @State private var showLittleForest = false
+    @State private var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State private var showAddWidgetPopover = false
     @State private var showWallpaperPopover = false
     @State private var hoveredDockAppId: String?
@@ -365,7 +368,6 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State private var lastSyncedVisible: Bool?
     @State private var lastSyncedSlots: [NativeEmbeddedSlotRequest] = []
 
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private let cellSize = NativeDesktopViewModel.cellSize
 
     private var palette: NativeDesktopWallpaperPalette {
@@ -411,27 +413,45 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     var body: some View {
         ZStack {
-            wallpaperLayer
-
             VStack(spacing: 12) {
                 topMenuBar
                     .padding(.top, 12)
+                    .zIndex(30)
 
                 gridStage
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.horizontal, 18)
+                    .clipped()
 
                 bottomDock
                     .padding(.bottom, 14)
+                    .zIndex(30)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
+                isHiddenForLittleForest: showLittleForest,
                 accent: effectiveAccent,
                 primaryInk: effectivePrimaryInk
             )
             .zIndex(60)
+
+            if showLittleForest {
+                NativeLittleForestOverlay(
+                    store: littleForestStore,
+                    dabingPet: dabingPet,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            showLittleForest = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(65)
+            }
 
             if let notice = viewModel.statusNotice {
                 VStack {
@@ -446,17 +466,18 @@ struct LiquidGlassDesktopPrototypeView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .animation(.easeInOut(duration: 0.2), value: viewModel.statusNotice)
+                .zIndex(70)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(wallpaperLayer)
+        .clipped()
         .coordinateSpace(name: "desktopRoot")
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
         .foregroundStyle(effectivePrimaryInk)
         .tint(effectiveAccent)
         .onAppear {
             DabingPetEventBus.shared.attach(dabingPet)
-        }
-        .onReceive(ticker) { date in
-            now = date
         }
         .onChange(of: viewModel.layout.widgets) { _, _ in
             syncEmbeddedSlotsIfNeeded()
@@ -474,7 +495,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     @ViewBuilder
     private var wallpaperLayer: some View {
-        ZStack {
+        GeometryReader { proxy in
             if let customImage = activeCustomWallpaperImage {
                 let hasLocal = viewModel.themePrefs.localWallpaperPath != nil
                 let blur = hasLocal ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? 0)
@@ -482,11 +503,12 @@ struct LiquidGlassDesktopPrototypeView: View {
                 Image(nsImage: customImage)
                     .resizable()
                     .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
                     .blur(radius: CGFloat(blur))
                     .overlay(
                         Color.black.opacity(scrim)
                     )
-                    .ignoresSafeArea()
             } else {
                 MeshGradient(
                     width: 3,
@@ -499,9 +521,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                     colors: palette.colors
                 )
                 .animation(.easeInOut(duration: 0.45), value: palette.id)
-                .ignoresSafeArea()
+                .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
+        .ignoresSafeArea()
     }
 
     @ViewBuilder
@@ -514,9 +537,11 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Text("·")
                     .foregroundStyle(.secondary)
-                Text(now.formatted(.dateTime.month().day().weekday(.abbreviated)))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+                TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
+                    Text(timeline.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
 
                 Circle()
                     .fill(viewModel.isOnline ? Color.green : Color.orange)
@@ -556,6 +581,24 @@ struct LiquidGlassDesktopPrototypeView: View {
                     addWidgetPopoverContent
                 }
             }
+
+            Button {
+                withAnimation(.snappy(duration: 0.22)) {
+                    showLittleForest.toggle()
+                }
+            } label: {
+                Label("小森林", systemImage: "tree.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+            .xiaoyaLiquidGlass(
+                in: Capsule(),
+                tint: showLittleForest ? effectiveAccent.opacity(0.28) : nil,
+                interactive: true
+            )
+            .help(showLittleForest ? "收起小米的小森林" : "打开小米的小森林（坚持足迹与大饼院子）")
 
             Button {
                 dabingPet.toggleVisible()
@@ -1170,7 +1213,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                 return false
             }()
             NativeGlassClockWidget(
-                now: now,
                 accent: effectiveAccent,
                 clockStyle: clockStyle,
                 surface: surface,
@@ -1201,6 +1243,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 initialShortBreakMinutes: initialShortBreak,
                 initialLongBreakMinutes: initialLongBreak,
                 initialFocusTag: initialTag,
+                externalFocusRequest: pendingTimerFocusRequest,
                 width: width,
                 height: height,
                 onPersistPreferences: { mode, minutes, shortBreak, longBreak, tag in
@@ -1224,6 +1267,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     ))
                 },
                 onFocusCompleted: { tag, mins in
+                    littleForestStore.recordFocusSession(minutes: mins, energyCells: max(1, mins))
                     DabingPetEventBus.shared.emit(PetCompanionEvent(
                         sourceAppId: "native.timer",
                         event: .focusCompleted,
@@ -1239,6 +1283,31 @@ struct LiquidGlassDesktopPrototypeView: View {
                         message: "进入 \(breakMins) 分钟休息啦，和大饼一起喝口水、眺望一下远处吧！",
                         priority: .normal
                     ))
+                },
+                onFocusPhaseChanged: { stateRaw, tag in
+                    if stateRaw == FocusClockState.distracted.rawValue {
+                        dabingPet.say("发现走神啦～轻轻把注意力拉回「\(tag)」吧！", duration: 2.6, interactive: false)
+                    } else if stateRaw == FocusClockState.interrupted.rawValue {
+                        dabingPet.say("先处理手头小事，大饼在这儿等你回来～", duration: 2.4, interactive: false)
+                    }
+                },
+                onOpenLittleForest: {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        showLittleForest = true
+                    }
+                }
+            )
+        case "my-tree":
+            NativeGlassMyTreeWidget(
+                growth: littleForestStore,
+                dabing: dabingPet,
+                accent: effectiveAccent,
+                width: width,
+                height: height,
+                onOpenLittleForest: {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        showLittleForest = true
+                    }
                 }
             )
         case "today-tasks":
@@ -1255,6 +1324,32 @@ struct LiquidGlassDesktopPrototypeView: View {
                             rewardXp: 4,
                             priority: .normal
                         ))
+                    }
+                },
+                onLocalTaskCompleted: { title in
+                    DabingPetEventBus.shared.emit(PetCompanionEvent(
+                        sourceAppId: "native.today-tasks",
+                        event: .taskCompleted,
+                        message: "完成「\(title)」啦！大饼给你比个心～",
+                        rewardXp: 4,
+                        priority: .normal
+                    ))
+                },
+                onAllTasksCompleted: {
+                    DabingPetEventBus.shared.emit(PetCompanionEvent(
+                        sourceAppId: "native.today-tasks",
+                        event: .milestoneAchieved,
+                        message: "今日学习任务全部通关啦！大饼为你欢呼！",
+                        rewardXp: 6,
+                        priority: .high
+                    ))
+                },
+                onStartFocusForTask: { title in
+                    if viewModel.hasWidget(type: "timer") {
+                        pendingTimerFocusRequest = NativeTimerFocusRequest(title: title)
+                        viewModel.showNotice("已用专注时钟开始「\(title)」")
+                    } else {
+                        viewModel.showNotice("请先在「编辑桌面 → 添加组件」放入专注时钟")
                     }
                 },
                 onOpenApp: { appId, taskId in onOpenApp(appId, taskId) }
@@ -1410,13 +1505,23 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
 
             addWidgetRow(
-                title: "番茄钟与计时器",
-                subtitle: "专注/休息循环、番茄进度点、倒计时与正计时（16×10）",
+                title: "专注时钟",
+                subtitle: "小米成长同款：专注中 / 走神了 / 等一下 三态圆环与彩虹复盘",
                 symbol: "timer",
                 disabled: viewModel.hasWidget(type: "timer"),
                 disabledBadge: "已添加"
             ) {
                 addBuiltInWidget(type: "timer")
+            }
+
+            addWidgetRow(
+                title: "我的小树",
+                subtitle: "6 阶段成长进度、喂专注星星或直达全屏小森林（16×10）",
+                symbol: "tree.fill",
+                disabled: viewModel.hasWidget(type: "my-tree"),
+                disabledBadge: "已添加"
+            ) {
+                addBuiltInWidget(type: "my-tree")
             }
 
             addWidgetRow(
@@ -1692,9 +1797,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                 gridRows: gridRows,
                 existing: viewModel.layout.widgets
             ) {
-                let settings: [String: JSONValue] = type == "clock"
-                    ? ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("glass"), "showSeconds": .bool(false)]
-                    : ["mode": .string("pomodoro"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
+                let settings: [String: JSONValue]
+                if type == "clock" {
+                    settings = ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("glass"), "showSeconds": .bool(false)]
+                } else if type == "my-tree" {
+                    settings = ["surface": .string("glass")]
+                } else {
+                    settings = ["mode": .string("pomodoro"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
+                }
                 let instance = DesktopWidgetInstance(
                     id: "widget-\(type)-\(UUID().uuidString.prefix(8).lowercased())",
                     type: type,

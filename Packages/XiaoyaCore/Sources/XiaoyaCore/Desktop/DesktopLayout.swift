@@ -539,6 +539,17 @@ public enum DesktopCatalog {
             allowMultiple: false
         ),
         WidgetCatalogEntry(
+            type: "my-tree", name: "我的小树", description: "展示当前小树 6 阶段成长进度、喂专注星星或进入全屏小森林",
+            defaultSize: DesktopWidgetSize(colSpan: 16, rowSpan: 10),
+            minColSpan: 12, maxColSpan: 32, minRowSpan: 8, maxRowSpan: 24,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 12, rowSpan: 8),
+                DesktopWidgetSize(colSpan: 16, rowSpan: 10),
+                DesktopWidgetSize(colSpan: 24, rowSpan: 14)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
             type: "today-tasks", name: "今日任务", description: "勾选完成学习任务或一键进入学习应用",
             defaultSize: DesktopWidgetSize(colSpan: 20, rowSpan: 16),
             minColSpan: 14, maxColSpan: 40, minRowSpan: 10, maxRowSpan: 32,

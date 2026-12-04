@@ -577,6 +577,22 @@ final class NativeDabingPetController: ObservableObject {
         profile.save()
     }
 
+    func applyLittleForestInteraction(bondDelta: Int = 0, moodDelta: Double = 0, energyDelta: Double = 0, scarfId: String? = nil) {
+        if bondDelta != 0 {
+            profile.bondXp = max(0, profile.bondXp + bondDelta)
+        }
+        if moodDelta != 0 {
+            profile.mood = min(100, max(0, profile.mood + moodDelta))
+        }
+        if energyDelta != 0 {
+            profile.energy = min(100, max(0, profile.energy + energyDelta))
+        }
+        if let scarfId {
+            profile.scarfId = scarfId
+        }
+        persistProfile()
+    }
+
     func updateSettings(_ mutate: (inout DabingPetSettings) -> Void) {
         mutate(&profile.settings)
         if !profile.settings.enableParticles {
@@ -1650,7 +1666,7 @@ final class NativeDabingPetController: ObservableObject {
 
 @MainActor
 private final class DabingRightClickMonitor: ObservableObject {
-    private var monitor: Any?
+    private nonisolated(unsafe) var monitor: Any?
     var isTargetHovered: Bool = false
     var onRightClick: (() -> Void)?
 
@@ -1685,6 +1701,7 @@ private final class DabingRightClickMonitor: ObservableObject {
 struct NativeDabingPetOverlay: View {
     @ObservedObject var controller: NativeDabingPetController
     let isEditingDesktop: Bool
+    var isHiddenForLittleForest: Bool = false
     let accent: Color
     let primaryInk: Color
 
@@ -1696,7 +1713,7 @@ struct NativeDabingPetOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if controller.profile.visible && !controller.isHiddenForFocus {
+            if controller.profile.visible && !controller.isHiddenForFocus && !isHiddenForLittleForest {
                 let cw = controller.effectiveCanvasWidth
                 let ch = controller.effectiveCanvasHeight
                 let maxFromRight = max(20.0, Double(proxy.size.width - cw - 20))
@@ -1729,9 +1746,9 @@ struct NativeDabingPetOverlay: View {
                 .coordinateSpace(name: "dabingStage")
                 .onAppear {
                     DabingPetEventBus.shared.attach(controller)
-                    rightClickMonitor.onRightClick = { [weak controller] in
-                        guard let controller, !isEditingDesktop else { return }
-                        controller.showMenuPopover.toggle()
+                    rightClickMonitor.onRightClick = { [weak weakController = controller] in
+                        guard let weakController, !isEditingDesktop else { return }
+                        weakController.showMenuPopover.toggle()
                     }
                     rightClickMonitor.start()
                 }
@@ -1742,11 +1759,30 @@ struct NativeDabingPetOverlay: View {
         }
     }
 
+    private var speechBubbleDownOffset: CGFloat {
+        let sf = controller.profile.settings.scalePreset.factor
+        let baseClearance: CGFloat = {
+            if controller.mode == .happy {
+                return 26
+            }
+            if controller.mode == .sleep || ((controller.mode == .rest || controller.mode == .curious) && controller.profile.settings.anglePreference == .curled) {
+                return 72
+            }
+            if controller.mode == .stretch {
+                return 66
+            }
+            return 42
+        }()
+        let acc = controller.profile.settings.accessory
+        let accessoryHeadroom: CGFloat = (acc == .sprout || acc == .sleepCap || acc == .bow) ? 12 : 0
+        return max(8, baseClearance - accessoryHeadroom) * sf
+    }
+
     private func petCluster(stageSize: CGSize, maxFromRight: Double, maxFromBottom: Double) -> some View {
         let cw = controller.effectiveCanvasWidth
         let ch = controller.effectiveCanvasHeight
 
-        return VStack(spacing: 4) {
+        return VStack(spacing: 0) {
             if let speech = controller.speechText, !speech.isEmpty {
                 Text(speech)
                     .font(.system(size: 12, weight: .semibold))
@@ -1756,6 +1792,10 @@ struct NativeDabingPetOverlay: View {
                     .padding(.vertical, 7)
                     .frame(maxWidth: 224)
                     .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .offset(y: speechBubbleDownOffset)
+                    .animation(.easeInOut(duration: 0.22), value: speechBubbleDownOffset)
+                    .allowsHitTesting(false)
+                    .zIndex(10)
             }
 
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
@@ -2259,7 +2299,15 @@ private struct StageYarnBallView: View {
     }
 }
 
-private struct DabingSpriteCanvas: View {
+enum DabingYardPose {
+    case walk(facingLeft: Bool, isWalking: Bool, isSprinting: Bool)
+    case sit(blissful: Bool)
+    case eat
+    case happy
+    case sleep(flipX: Bool)
+}
+
+struct DabingSpriteCanvas: View {
     let timeSec: Double
     let mode: DabingPetMode
     let fetchPhase: DabingFetchPhase
@@ -2275,6 +2323,23 @@ private struct DabingSpriteCanvas: View {
     let actionElapsed: Double
     let snackFlight: DabingSnackFlight?
     let particles: [DabingParticle]
+
+    /// Shared world-space renderer so Little Forest renders the exact same knitted plush Dabing
+    /// (same V-knit stitches, flared boots, folded ears, tasseled scarf, and head accessories).
+    func drawInWorld(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale: CGFloat, yardPose: DabingYardPose) {
+        switch yardPose {
+        case .walk(let facingLeft, let isWalking, let isSprinting):
+            drawSideWalkingDabing(in: &ctx, x: x, y: y, scale: scale, facingLeft: facingLeft, isWalking: isWalking, isSprinting: isSprinting)
+        case .sit(let blissful):
+            drawThreeQuarterSeatedDabing(in: &ctx, x: x, y: y, scale: scale, blissful: blissful)
+        case .eat:
+            drawEatingSnackDabing(in: &ctx, x: x, y: y, scale: scale)
+        case .happy:
+            drawFrontCheeringDabing(in: &ctx, x: x, y: y, scale: scale)
+        case .sleep(let flipX):
+            drawCurledCompanionDabing(in: &ctx, x: x, y: y, scale: scale, flipX: flipX)
+        }
+    }
 
     private let greyLight = Color(red: 0.863, green: 0.851, blue: 0.839)
     private let greyMain = Color(red: 0.784, green: 0.773, blue: 0.765)
