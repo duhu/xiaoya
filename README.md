@@ -14,38 +14,30 @@
 - 当前宿主框架交接：[docs/小芽宿主框架交接-2026-12-02.md](docs/小芽宿主框架交接-2026-12-02.md)
 - 跨端协议契约：[Contracts/](Contracts/)
 
-## 快速验证与运行（M2）
+## 本地构建与运行
+
+需要 macOS、包含 macOS 26 或更新 SDK 的 Xcode、`xcodegen` 和 Node.js 20.19 或更新的 20.x（或 22.12 及以上）。最低运行版本为 macOS 15。以下命令从仓库根目录运行。
 
 ```sh
-# 1. 拉取固定版本 GRDB.swift v7.12.1 源码包（8 MB + SHA-256 校验，不拉 300 MB Git 历史）
 ./Ops/fetch-deps.sh
-
-# 2. 运行核心层和平台层的 Swift Testing 回归测试
+npm --prefix Web ci
+npm --prefix Web run check
+npm --prefix Web run build
+./Ops/sync-web-assets.sh --from-web-build
 swift test
 
-# 3. 同步 Web 资源、生成 Xcode 工程并构建 XiaoyaLauncher.app
-./Ops/sync-web-assets.sh
 xcodegen generate
 xcodebuild -project XiaoyaLauncher.xcodeproj -scheme XiaoyaLauncher -configuration Debug \
-  -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO build
+  -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
 
-# 4. 可选：在管理员账户初始化家长 PIN（写入 /Library/Application Support/XiaoyaLauncher/parent-auth.json）
-sudo ./Ops/set-parent-pin.sh
-
-# 5. 启动普通调试窗口
-open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app
+open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app --args --dev
 ```
 
-## Web 检查与构建
+`fetch-deps.sh` 下载并校验固定版本的 GRDB.swift。`sync-web-assets.sh` 将 `Web/dist/Launcher` 同步到应用资源目录。独立应用包由后台登记后发布到设备。若旧版小芽正在运行，先正常退出再打开刚构建的 `.app`。
 
-使用 Node.js 20.19 或更高的 20.x 版本，也可使用 22.12 或更新版本。`Web/launcher` 使用 GridStack、Motion 与 Lucide 并通过 Vite 打包为随包静态资源，按首页和每个工具分别保留独立内容根供 `WKWebView` 加载。
+macOS 26 及以上默认打开原生 Liquid Glass 学习桌面。验收 Web 首页时，可在 Debug 启动参数中添加 `--web-home`。正式打包、儿童账户安装和版本回滚见[运维与恢复手册](docs/运维与恢复手册.md)。
 
-```sh
-(cd Web && npm ci && npm run check && npm run build)
-./Ops/sync-web-assets.sh
-```
-
-### 独立 App 接入
+## 独立 App 接入
 
 在 `Web` 安装依赖后，生成开发包并运行本机接入验收。
 
