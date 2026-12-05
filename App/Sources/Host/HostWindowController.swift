@@ -518,9 +518,9 @@ final class HostWindowController: NSWindowController {
                         XiaoyaOSKernel.shared.handleRemoteCommand(command)
                     }
                 },
-                onBindingChanged: { deviceId in
+                onGrowthScopeChanged: { scope in
                     await MainActor.run {
-                        XiaoyaOSKernel.shared.handleBindingChanged(deviceId: deviceId)
+                        XiaoyaOSKernel.shared.handleGrowthScopeChanged(scope)
                     }
                 }
             )
@@ -1089,9 +1089,11 @@ final class HostWindowController: NSWindowController {
         if isGlassPreview {
             Task { @MainActor [weak self] in
                 await self?.loadGlassDesktopLayout()
+                self?.dispatchStatusChangedToHome()
             }
             return
         }
+        dispatchStatusChangedToHome()
         guard let webView = homeContainer?.webView, !webView.isHidden else { return }
         BridgeGateway.dispatchHostEvent(to: webView, payload: ["type": "desktop.changed"])
     }
@@ -1124,6 +1126,9 @@ final class HostWindowController: NSWindowController {
         Task { @MainActor [weak self, weak homeWebView] in
             guard let self, let homeWebView else { return }
             let health = await self.backend.checkHealth()
+            let isPaired = await self.platformDesktopSync?.hasActiveBinding() ?? false
+            let isPlatformOnline = await self.platformDesktopSync?.isConnectedToPlatform() ?? false
+            let effectiveOnline = isPaired ? (health == .online && isPlatformOnline) : (health == .online)
             let pending = (try? await self.progressStore.pendingOutboxCount()) ?? 0
             // The page follows this event with a Bridge request that requires the active home session.
             guard case let .home(activeEpoch) = await self.coordinator.state,
@@ -1134,7 +1139,7 @@ final class HostWindowController: NSWindowController {
                 to: homeWebView,
                 payload: [
                     "type": "status.changed",
-                    "online": health == .online,
+                    "online": effectiveOnline,
                     "pendingSyncCount": pending
                 ]
             )

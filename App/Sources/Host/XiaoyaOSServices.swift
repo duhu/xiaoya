@@ -391,63 +391,30 @@ final class FocusSessionService: ObservableObject {
         return f.string(from: Date())
     }
 
-    static func summarize(segments: [FocusSessionSegment]) -> FocusSessionTotals {
-        var focusMs = 0.0
-        var distractedMs = 0.0
-        var interruptedMs = 0.0
-        var longestFocusMs = 0.0
-        var distractionCount = 0
-
-        for seg in segments {
-            let dur = seg.durationMs
-            guard dur > 0 else { continue }
-            switch seg.state {
-            case .focus:
-                focusMs += dur
-                if dur > longestFocusMs { longestFocusMs = dur }
-            case .distracted:
-                distractedMs += dur
-                distractionCount += 1
-            case .interrupted:
-                interruptedMs += dur
-            }
+    private static func toCoreKind(_ state: FocusClockState) -> FocusSegmentKind {
+        switch state {
+        case .focus: return .focus
+        case .distracted: return .distracted
+        case .interrupted: return .interrupted
         }
-        let totalMs = focusMs + distractedMs + interruptedMs
+    }
+
+    static func summarize(segments: [FocusSessionSegment]) -> FocusSessionTotals {
+        let samples = segments.map { FocusSegmentSample(startMs: $0.startMs, endMs: $0.endMs, kind: toCoreKind($0.state)) }
+        let m = FocusSessionCalculator.summarize(segments: samples)
         return FocusSessionTotals(
-            focusMs: focusMs,
-            distractedMs: distractedMs,
-            interruptedMs: interruptedMs,
-            totalMs: totalMs,
-            longestFocusMs: longestFocusMs,
-            distractionCount: distractionCount
+            focusMs: m.focusMs,
+            distractedMs: m.distractedMs,
+            interruptedMs: m.interruptedMs,
+            totalMs: m.totalMs,
+            longestFocusMs: m.longestFocusMs,
+            distractionCount: m.distractionCount
         )
     }
 
     static func computeEnergyCells(segments: [FocusSessionSegment], totalMs: Double) -> Int {
-        guard totalMs > 0 else { return 0 }
-        let bucketCount = min(maxEnergyBuckets, Int(ceil(totalMs / bucketMs)))
-        var earned = 0
-        for idx in 0..<bucketCount {
-            let bStart = Double(idx) * bucketMs
-            let bEnd = min(totalMs, bStart + bucketMs)
-            guard (bEnd - bStart) >= minBucketMs else { continue }
-            var f = 0.0
-            var d = 0.0
-            var i = 0.0
-            for seg in segments {
-                let overlap = min(seg.endMs, bEnd) - max(seg.startMs, bStart)
-                guard overlap > 0 else { continue }
-                switch seg.state {
-                case .focus: f += overlap
-                case .distracted: d += overlap
-                case .interrupted: i += overlap
-                }
-            }
-            if f > 0 && f >= d && f >= i {
-                earned += 1
-            }
-        }
-        return earned
+        let samples = segments.map { FocusSegmentSample(startMs: $0.startMs, endMs: $0.endMs, kind: toCoreKind($0.state)) }
+        return FocusSessionCalculator.computeEnergyCells(segments: samples, totalMs: totalMs)
     }
 }
 
@@ -798,14 +765,7 @@ struct NativeGlassMyTreeWidget: View {
     }
 
     private func stageFraction(for tree: ForestTreeInstance) -> Double {
-        switch tree.stage {
-        case 1: return min(1, max(0.05, Double(tree.energy) / 30.0))
-        case 2: return min(1, max(0.05, Double(tree.energy - 30) / 50.0))
-        case 3: return min(1, max(0.05, Double(tree.energy - 80) / 70.0))
-        case 4: return min(1, max(0.05, Double(tree.energy - 150) / 80.0))
-        case 5: return min(1, max(0.05, Double(tree.energy - 230) / 70.0))
-        default: return min(1, max(0.08, Double(tree.fruitCycleEnergy) / 15.0))
-        }
+        GrowthStageRules.stageFraction(energy: tree.energy, fruitCycleEnergy: tree.fruitCycleEnergy)
     }
 
     private func miniTreeBadge(tree: ForestTreeInstance, ripeCount: Int) -> some View {

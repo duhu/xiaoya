@@ -254,7 +254,7 @@ public actor PlatformDesktopSync {
                     throw Self.responseError(body)
                 }
                 guard response.mimeType == "text/event-stream" else { throw PlatformPairingError.invalidResponse }
-                platformConnected = true
+                await setPlatformConnected(true)
                 var event = PlatformDesktopEvent()
                 var buffer = Data()
                 for try await byte in bytes {
@@ -291,10 +291,10 @@ public actor PlatformDesktopSync {
                     }
                 }
             } catch let error as PlatformPairingError where error.needsNewPairing {
-                platformConnected = false
+                await setPlatformConnected(false)
                 if await markRevoked(binding) { return }
             } catch {
-                platformConnected = false
+                await setPlatformConnected(false)
                 if Task.isCancelled { return }
                 logger.debug("Desktop event stream interrupted: \(error.localizedDescription, privacy: .private)")
             }
@@ -315,15 +315,15 @@ public actor PlatformDesktopSync {
                 ])
                 let heartbeat = try await load(Heartbeat.self, request: request)
                 guard heartbeat.deviceId == binding.identity.deviceId else { throw PlatformPairingError.invalidResponse }
-                platformConnected = true
+                await setPlatformConnected(true)
                 if let revision = heartbeat.desiredRevision, revision > (queued?.desiredRevision ?? 0) {
                     _ = try await fetchAndQueue(binding)
                 }
             } catch let error as PlatformPairingError where error.needsNewPairing {
-                platformConnected = false
+                await setPlatformConnected(false)
                 if await markRevoked(binding) { return }
             } catch {
-                platformConnected = false
+                await setPlatformConnected(false)
                 if Task.isCancelled { return }
                 logger.debug("Desktop heartbeat interrupted: \(error.localizedDescription, privacy: .private)")
             }
@@ -588,6 +588,12 @@ public actor PlatformDesktopSync {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(PlatformGrowthSyncRequest(events: events))
         return try await load(PlatformGrowthSyncResponse.self, request: request, status: 200)
+    }
+
+    private func setPlatformConnected(_ connected: Bool) async {
+        guard platformConnected != connected else { return }
+        platformConnected = connected
+        await onChange()
     }
 
     public func isConnectedToPlatform() -> Bool {

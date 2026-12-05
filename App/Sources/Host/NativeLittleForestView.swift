@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 import XiaoyaPlatform
 
 // MARK: - Xiaomi Growth Native Little Forest (小米的小森林 · 坚持足迹 + 2.5D 大饼大院子)
@@ -55,47 +56,10 @@ struct ForestTreeInstance: Identifiable, Codable, Equatable, Sendable {
 
     var species: ForestTreeSpecies { ForestTreeSpecies.resolve(speciesId) }
 
-    var stage: Int {
-        if energy >= 300 { return 6 }
-        if energy >= 230 { return 5 }
-        if energy >= 150 { return 4 }
-        if energy >= 80 { return 3 }
-        if energy >= 30 { return 2 }
-        return 1
-    }
-
-    var stageName: String {
-        switch stage {
-        case 1: return "破土嫩芽"
-        case 2: return "舒展小苗"
-        case 3: return "枝繁小树"
-        case 4: return "满树开花"
-        case 5: return "青涩挂果"
-        default: return "硕果成熟"
-        }
-    }
-
-    var nextHint: String {
-        switch stage {
-        case 1: return "舒展小苗"
-        case 2: return "枝繁小树"
-        case 3: return "满树开花"
-        case 4: return "青涩挂果"
-        case 5: return "硕果成熟"
-        default: return "结出新果"
-        }
-    }
-
-    var remainingToNext: Int {
-        switch stage {
-        case 1: return max(1, 30 - energy)
-        case 2: return max(1, 80 - energy)
-        case 3: return max(1, 150 - energy)
-        case 4: return max(1, 230 - energy)
-        case 5: return max(1, 300 - energy)
-        default: return max(1, 15 - fruitCycleEnergy)
-        }
-    }
+    var stage: Int { GrowthStageRules.stage(forEnergy: energy) }
+    var stageName: String { GrowthStageRules.stageName(forStage: stage) }
+    var nextHint: String { GrowthStageRules.nextHint(forStage: stage) }
+    var remainingToNext: Int { GrowthStageRules.remainingToNext(energy: energy, fruitCycleEnergy: fruitCycleEnergy) }
 }
 
 enum ForestFruitState: String, Codable, Equatable, Sendable {

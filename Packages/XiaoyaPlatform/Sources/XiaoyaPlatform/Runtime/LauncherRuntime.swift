@@ -405,9 +405,17 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
             return .object(obj)
         }
 
+        let isPlatformPaired = await platformDesktopSync?.hasActiveBinding() ?? false
+        let isPlatformConnected = await platformDesktopSync?.isConnectedToPlatform() ?? false
+        let effectiveOnline = isPlatformPaired
+            ? (health == .online && isPlatformConnected)
+            : (health == .online)
+
         var statusObj: [String: JSONValue] = [
-            "online": .bool(health == .online),
-            "backendState": .string(health.rawValue),
+            "online": .bool(effectiveOnline),
+            "platformPaired": .bool(isPlatformPaired),
+            "platformConnected": .bool(isPlatformConnected),
+            "backendState": .string(effectiveOnline ? health.rawValue : "offline"),
             "pendingSyncCount": .number(Double(pending)),
             "apps": .array(appCards),
             "tasks": .array(taskItems),
