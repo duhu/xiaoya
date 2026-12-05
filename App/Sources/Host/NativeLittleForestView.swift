@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaPlatform
 
 // MARK: - Xiaomi Growth Native Little Forest (小米的小森林 · 坚持足迹 + 2.5D 大饼大院子)
 
@@ -255,13 +256,12 @@ final class LittleForestStore: ObservableObject {
 
     private static let storageKey = "xiaoya.nativeLittleForest.snapshot.v1"
     private static let pendingEventsKey = "xiaoya.nativeLittleForest.pendingEvents.v1"
-    private static let boundDeviceKey = "xiaoya.nativeLittleForest.boundDeviceId.v1"
 
     @Published var snapshot: LittleForestSnapshot
     @Published var pendingEvents: [PendingGrowthEvent] = []
     @Published var toastMessage: String? = nil
 
-    private var boundDeviceId: String?
+    var growthScope: PlatformGrowthScope?
     private var toastTask: Task<Void, Never>?
 
     private static var ledgerFileURL: URL? {
@@ -274,7 +274,6 @@ final class LittleForestStore: ObservableObject {
     }
 
     init() {
-        self.boundDeviceId = UserDefaults.standard.string(forKey: Self.boundDeviceKey)
         if let fileURL = Self.ledgerFileURL,
            let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode(LittleForestSnapshot.self, from: data) {
@@ -301,50 +300,105 @@ final class LittleForestStore: ObservableObject {
         if let evData = try? JSONEncoder().encode(pendingEvents) {
             UserDefaults.standard.set(evData, forKey: Self.pendingEventsKey)
         }
-        if let boundDeviceId {
-            UserDefaults.standard.set(boundDeviceId, forKey: Self.boundDeviceKey)
-        }
     }
 
-    func handleBindingChanged(deviceId: String?) {
-        guard let newDeviceId = deviceId, !newDeviceId.isEmpty else {
-            return
-        }
-        if let oldDeviceId = boundDeviceId, oldDeviceId != newDeviceId {
-            pendingEvents.removeAll { $0.deviceId != newDeviceId }
-        } else if boundDeviceId == nil {
-            pendingEvents = pendingEvents.map {
-                PendingGrowthEvent(
-                    eventId: $0.eventId,
-                    kind: $0.kind,
-                    sourceAppId: $0.sourceAppId,
-                    createdAt: $0.createdAt,
-                    deviceId: $0.deviceId ?? newDeviceId,
-                    payload: $0.payload
-                )
-            }
-        }
-        boundDeviceId = newDeviceId
-        save()
-    }
-
-    func pendingEvents(forDeviceId deviceId: String) -> [PendingGrowthEvent] {
-        pendingEvents.filter { $0.deviceId == deviceId }
+    func pendingEvents(for scope: PlatformGrowthScope) -> [PendingGrowthEvent] {
+        // Older events without a verified pairing stay local after an upgrade or re-pair.
+        pendingEvents.filter { $0.scope == scope }
     }
 
     func enqueueEvent(kind: String, sourceAppId: String = "os.core", payload: [String: String] = [:]) {
-        let ev = PendingGrowthEvent(kind: kind, sourceAppId: sourceAppId, deviceId: boundDeviceId, payload: payload)
+        let ev = PendingGrowthEvent(kind: kind, sourceAppId: sourceAppId, scope: growthScope, payload: payload)
         pendingEvents.append(ev)
-        if pendingEvents.count > 200 {
-            pendingEvents.removeFirst(pendingEvents.count - 200)
+        let scopedIndices = pendingEvents.indices.filter { pendingEvents[$0].scope == ev.scope }
+        if scopedIndices.count > 200, let oldestIndex = scopedIndices.first {
+            pendingEvents.remove(at: oldestIndex)
         }
         save()
     }
 
-    func markEventsSynced(ids: Set<String>) {
+    func markEventsSynced(ids: Set<String>, scope: PlatformGrowthScope) {
         guard !ids.isEmpty else { return }
-        pendingEvents.removeAll { ids.contains($0.eventId) }
+        pendingEvents.removeAll { $0.scope == scope && ids.contains($0.eventId) }
         save()
+    }
+
+    /// Hydrates the local growth ledger from the platform's authoritative snapshot.
+    /// Skips overwriting when the current device scope still has unsent local offline events
+    /// unless the user switched to a different family/device scope.
+    @discardableResult
+    func hydrateFromPlatform(_ remote: PlatformGrowthSnapshot, scope: PlatformGrowthScope) -> Bool {
+        guard growthScope == scope else { return false }
+        let scopeKey = "\(scope.serviceURL.absoluteString)|\(scope.deviceId)"
+        let lastScopeKey = UserDefaults.standard.string(forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
+        let switchedScope = (lastScopeKey != nil && lastScopeKey != scopeKey)
+        let hasUnsyncedForScope = !pendingEvents(for: scope).isEmpty
+        if hasUnsyncedForScope && !switchedScope {
+            return false
+        }
+
+        let mappedTrees: [ForestTreeInstance] = remote.trees.isEmpty
+            ? [ForestTreeInstance(id: 1, speciesId: "apple", seed: 104729, energy: 0, slot: 0, isPrimary: true, fruitCycleEnergy: 0)]
+            : remote.trees.map {
+                ForestTreeInstance(
+                    id: $0.id,
+                    speciesId: $0.speciesId,
+                    seed: $0.seed,
+                    energy: $0.energy,
+                    slot: $0.slot,
+                    isPrimary: $0.isPrimary,
+                    fruitCycleEnergy: $0.fruitCycleEnergy
+                )
+            }
+
+        let mappedFruits: [ForestFruitInstance] = remote.fruits.map {
+            ForestFruitInstance(
+                id: $0.id,
+                treeId: $0.treeId,
+                speciesId: $0.speciesId,
+                branchSlot: $0.branchSlot,
+                state: $0.state == "fallen" ? .fallen : .ripe,
+                sproutEnergy: $0.sproutEnergy,
+                groundX: $0.groundX,
+                groundY: $0.groundY
+            )
+        }
+
+        var mappedBasket: [String: ForestBasketItem] = [:]
+        for (speciesId, item) in remote.basket {
+            mappedBasket[speciesId] = ForestBasketItem(pickedCount: item.pickedCount, availableCount: item.availableCount)
+        }
+
+        let mappedWeekDays: [ForestWeekDayRecord] = remote.weekDays.isEmpty
+            ? LittleForestSnapshot.fresh().weekDays
+            : remote.weekDays.map {
+                ForestWeekDayRecord(id: $0.id, label: $0.label, rounds: $0.rounds, focusMinutes: $0.focusMinutes)
+            }
+
+        let nextTreeId = (mappedTrees.map(\.id).max() ?? 1) + 1
+        let nextFruitId = (mappedFruits.map(\.id).max() ?? 0) + 1
+        let scarves = remote.unlockedScarves.isEmpty ? ["classic"] : remote.unlockedScarves
+
+        snapshot = LittleForestSnapshot(
+            trees: mappedTrees,
+            fruits: mappedFruits,
+            basket: mappedBasket,
+            starBalance: remote.starBalance,
+            totalEnergy: remote.totalEnergy,
+            totalSessions: remote.totalSessions,
+            totalFocusMinutes: remote.totalFocusMinutes,
+            streakDays: remote.streakDays,
+            affection: remote.affection,
+            equippedScarf: remote.equippedScarf.isEmpty ? "classic" : remote.equippedScarf,
+            unlockedScarves: scarves,
+            weekDays: mappedWeekDays,
+            nextTreeId: nextTreeId,
+            nextFruitId: nextFruitId,
+            hasStudyActivity: remote.hasStudyActivity
+        )
+        UserDefaults.standard.set(scopeKey, forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
+        save()
+        return true
     }
 
     func showToast(_ message: String) {

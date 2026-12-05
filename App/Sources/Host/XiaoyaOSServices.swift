@@ -84,7 +84,7 @@ struct PendingGrowthEvent: Identifiable, Codable, Equatable, Sendable {
     let kind: String          // "focus_session" | "feed_star" | "pick_fruit" | "drop_fruit" | "feed_seed" | "feed_snack" | "dye_scarf" | "app_growth"
     let sourceAppId: String
     let createdAt: String
-    let deviceId: String?
+    let scope: PlatformGrowthScope?
     let payload: [String: String]
 
     var id: String { eventId }
@@ -94,14 +94,14 @@ struct PendingGrowthEvent: Identifiable, Codable, Equatable, Sendable {
         kind: String,
         sourceAppId: String = "os.core",
         createdAt: String = ISO8601DateFormatter().string(from: Date()),
-        deviceId: String? = nil,
+        scope: PlatformGrowthScope? = nil,
         payload: [String: String] = [:]
     ) {
         self.eventId = eventId
         self.kind = kind
         self.sourceAppId = sourceAppId
         self.createdAt = createdAt
-        self.deviceId = deviceId
+        self.scope = scope
         self.payload = payload
     }
 }
@@ -467,6 +467,7 @@ final class XiaoyaOSKernel: ObservableObject {
 
     private var platformSync: PlatformDesktopSync?
     private var flushInFlight = false
+    private var focusStateReportTask: Task<Void, Never>?
 
     private init() {
         self.focus = FocusSessionService()
@@ -481,6 +482,13 @@ final class XiaoyaOSKernel: ObservableObject {
 
         focus.onStateChanged = { [weak self] state, tag, active in
             guard let self else { return }
+            Task { await self.reportFocusStateToPlatform() }
+            if active {
+                self.startFocusStateHeartbeat()
+            } else {
+                self.focusStateReportTask?.cancel()
+                self.focusStateReportTask = nil
+            }
             if !active {
                 DabingPetEventBus.shared.emit(PetCompanionEvent(
                     sourceAppId: "os.focus",
@@ -517,6 +525,10 @@ final class XiaoyaOSKernel: ObservableObject {
                 rewardXp: 10,
                 priority: .high
             ))
+            Task {
+                await self.flushPendingGrowthEvents()
+                await self.reportFocusStateToPlatform()
+            }
         }
     }
 
@@ -550,13 +562,21 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func attachPlatformSync(_ sync: PlatformDesktopSync) {
         self.platformSync = sync
-        Task { await flushPendingGrowthEvents() }
+        Task {
+            await flushPendingGrowthEvents()
+            await hydrateGrowthFromPlatform()
+            await reportFocusStateToPlatform()
+        }
     }
 
-    func handleBindingChanged(deviceId: String?) {
-        growth.handleBindingChanged(deviceId: deviceId)
-        if deviceId != nil {
-            Task { await flushPendingGrowthEvents() }
+    func handleGrowthScopeChanged(_ scope: PlatformGrowthScope?) {
+        growth.growthScope = scope
+        if scope != nil {
+            Task {
+                await flushPendingGrowthEvents()
+                await hydrateGrowthFromPlatform()
+                await reportFocusStateToPlatform()
+            }
         }
     }
 
@@ -571,11 +591,51 @@ final class XiaoyaOSKernel: ObservableObject {
         focus.applyRemoteCommand(cmd)
     }
 
+    func hydrateGrowthFromPlatform() async {
+        guard let sync = platformSync, let scope = growth.growthScope else { return }
+        if let remote = try? await sync.fetchGrowthSnapshot(scope: scope) {
+            _ = growth.hydrateFromPlatform(remote, scope: scope)
+        }
+    }
+
+    func reportFocusStateToPlatform() async {
+        guard let sync = platformSync else { return }
+        let isActive = focus.screen == .active
+        let stateName: String
+        if !isActive {
+            stateName = "idle"
+        } else {
+            switch focus.currentState {
+            case .focus: stateName = "focus"
+            case .distracted: stateName = "distracted"
+            case .interrupted: stateName = "interrupted"
+            }
+        }
+        let payload = PlatformDeviceFocusStatePayload(
+            active: isActive,
+            state: stateName,
+            goal: focus.focusTag,
+            targetMinutes: focus.focusMinutes,
+            elapsedSeconds: isActive ? Int(focus.currentElapsedMs() / 1000.0) : 0,
+            activeAppId: nil
+        )
+        await sync.reportFocusState(payload)
+    }
+
+    private func startFocusStateHeartbeat() {
+        focusStateReportTask?.cancel()
+        focusStateReportTask = Task { @MainActor [weak self] in
+            while let self, self.focus.screen == .active, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard self.focus.screen == .active, !Task.isCancelled else { break }
+                await self.reportFocusStateToPlatform()
+            }
+        }
+    }
+
     func flushPendingGrowthEvents() async {
-        guard !flushInFlight, let sync = platformSync else { return }
-        guard let currentDeviceId = await sync.currentBoundDeviceId() else { return }
-        growth.handleBindingChanged(deviceId: currentDeviceId)
-        let pending = growth.pendingEvents(forDeviceId: currentDeviceId)
+        guard !flushInFlight, let sync = platformSync, let scope = growth.growthScope else { return }
+        let pending = growth.pendingEvents(for: scope)
         guard !pending.isEmpty else { return }
         flushInFlight = true
         defer { flushInFlight = false }
@@ -588,9 +648,9 @@ final class XiaoyaOSKernel: ObservableObject {
                 payload: $0.payload
             )
         }
-        if let response = try? await sync.syncGrowthEvents(wireEvents, expectedDeviceId: currentDeviceId) {
+        if let response = try? await sync.syncGrowthEvents(wireEvents, scope: scope) {
             let confirmed = Set(response.appliedEventIds).union(response.skippedEventIds)
-            growth.markEventsSynced(ids: confirmed)
+            growth.markEventsSynced(ids: confirmed, scope: scope)
         }
     }
 }

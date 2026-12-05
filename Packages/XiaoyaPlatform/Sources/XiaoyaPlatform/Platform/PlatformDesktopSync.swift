@@ -97,9 +97,11 @@ public actor PlatformDesktopSync {
     private let stateURL: URL
     private let onChange: @Sendable () async -> Void
     private let onRemoteCommand: @Sendable (PlatformRemoteCommandPayload) async -> Void
-    private let onBindingChanged: @Sendable (String?) async -> Void
+    private let onGrowthScopeChanged: @Sendable (PlatformGrowthScope?) async -> Void
     private var desktopState: PlatformDesktopState?
     private var activeBinding: PlatformDeviceBinding?
+    private var platformConnected = false
+    private var remoteCommandAwaitingAck: String?
     private var configuration: ManagedDesktopConfiguration?
     private var editingBase: String?
     private var enabledApps: Set<String> = []
@@ -119,12 +121,12 @@ public actor PlatformDesktopSync {
         rootDirectory: URL,
         onChange: @escaping @Sendable () async -> Void = {},
         onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in },
-        onBindingChanged: @escaping @Sendable (String?) async -> Void = { _ in }
+        onGrowthScopeChanged: @escaping @Sendable (PlatformGrowthScope?) async -> Void = { _ in }
     ) {
         self.init(
             pairing: pairing, rootDirectory: rootDirectory,
             heartbeatInterval: .seconds(30), retryInterval: .seconds(2),
-            onChange: onChange, onRemoteCommand: onRemoteCommand, onBindingChanged: onBindingChanged
+            onChange: onChange, onRemoteCommand: onRemoteCommand, onGrowthScopeChanged: onGrowthScopeChanged
         )
     }
 
@@ -132,7 +134,7 @@ public actor PlatformDesktopSync {
         pairing: PlatformPairingClient, rootDirectory: URL, heartbeatInterval: Duration,
         retryInterval: Duration, onChange: @escaping @Sendable () async -> Void = {},
         onRemoteCommand: @escaping @Sendable (PlatformRemoteCommandPayload) async -> Void = { _ in },
-        onBindingChanged: @escaping @Sendable (String?) async -> Void = { _ in }
+        onGrowthScopeChanged: @escaping @Sendable (PlatformGrowthScope?) async -> Void = { _ in }
     ) {
         self.pairing = pairing
         queueURL = rootDirectory.appendingPathComponent("platform-desktop-pending.json")
@@ -140,7 +142,7 @@ public actor PlatformDesktopSync {
         stateURL = file
         self.onChange = onChange
         self.onRemoteCommand = onRemoteCommand
-        self.onBindingChanged = onBindingChanged
+        self.onGrowthScopeChanged = onGrowthScopeChanged
         if let data = try? Data(contentsOf: file),
            var saved = try? JSONDecoder().decode(PlatformDesktopState.self, from: data) {
             if let snapshot = saved.effective, (try? snapshot.validate(for: saved.deviceId)) != nil {
@@ -194,13 +196,18 @@ public actor PlatformDesktopSync {
             await connection?.value
             if Task.isCancelled { break }
             let previousDeviceId = activeBinding?.identity.deviceId
+            if activeBinding != binding {
+                remoteCommandAwaitingAck = nil
+                platformConnected = false
+            }
             activeBinding = binding
             if previousDeviceId != binding?.identity.deviceId {
                 editingBase = nil
             }
-            await onBindingChanged(binding?.identity.deviceId)
+            await onGrowthScopeChanged(binding?.growthScope)
             guard let binding else {
                 connection = nil
+                platformConnected = false
                 await onChange()
                 continue
             }
@@ -247,6 +254,7 @@ public actor PlatformDesktopSync {
                     throw Self.responseError(body)
                 }
                 guard response.mimeType == "text/event-stream" else { throw PlatformPairingError.invalidResponse }
+                platformConnected = true
                 var event = PlatformDesktopEvent()
                 var buffer = Data()
                 for try await byte in bytes {
@@ -272,14 +280,21 @@ public actor PlatformDesktopSync {
                                 }
                             }
                         case let .remoteCommand(command):
-                            await onRemoteCommand(command)
-                            await acknowledgeRemoteCommand(binding: binding, commandId: command.commandId)
+                            if remoteCommandAwaitingAck != command.commandId {
+                                await onRemoteCommand(command)
+                                remoteCommandAwaitingAck = command.commandId
+                            }
+                            // Reconnect on a failed ACK so the platform can replay this command.
+                            try await acknowledgeRemoteCommand(binding: binding, commandId: command.commandId)
+                            remoteCommandAwaitingAck = nil
                         }
                     }
                 }
             } catch let error as PlatformPairingError where error.needsNewPairing {
+                platformConnected = false
                 if await markRevoked(binding) { return }
             } catch {
+                platformConnected = false
                 if Task.isCancelled { return }
                 logger.debug("Desktop event stream interrupted: \(error.localizedDescription, privacy: .private)")
             }
@@ -300,12 +315,15 @@ public actor PlatformDesktopSync {
                 ])
                 let heartbeat = try await load(Heartbeat.self, request: request)
                 guard heartbeat.deviceId == binding.identity.deviceId else { throw PlatformPairingError.invalidResponse }
+                platformConnected = true
                 if let revision = heartbeat.desiredRevision, revision > (queued?.desiredRevision ?? 0) {
                     _ = try await fetchAndQueue(binding)
                 }
             } catch let error as PlatformPairingError where error.needsNewPairing {
+                platformConnected = false
                 if await markRevoked(binding) { return }
             } catch {
+                platformConnected = false
                 if Task.isCancelled { return }
                 logger.debug("Desktop heartbeat interrupted: \(error.localizedDescription, privacy: .private)")
             }
@@ -337,7 +355,7 @@ public actor PlatformDesktopSync {
 
         // Heartbeat and SSE can fetch concurrently. A late response must not replace a newer queued revision.
         if let queued, (queued.desiredRevision ?? 0) > (snapshot.desiredRevision ?? 0) {
-            return queued.eventCursor
+            return snapshot.eventCursor
         }
         if queued != snapshot {
             try JSONEncoder().encode(snapshot).write(to: queueURL, options: .atomic)
@@ -560,23 +578,30 @@ public actor PlatformDesktopSync {
         _ = try await fetchAndQueue(binding)
     }
 
-    public func currentBoundDeviceId() -> String? {
-        activeBinding?.identity.deviceId
-    }
-
     public func syncGrowthEvents(
         _ events: [PlatformGrowthSyncEvent],
-        expectedDeviceId: String? = nil
+        scope: PlatformGrowthScope
     ) async throws -> PlatformGrowthSyncResponse? {
-        guard !events.isEmpty, let binding = activeBinding else { return nil }
-        if let expectedDeviceId, binding.identity.deviceId != expectedDeviceId {
-            return nil
-        }
+        guard !events.isEmpty, let binding = activeBinding, binding.growthScope == scope else { return nil }
         var request = binding.request(path: "growth/events")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(PlatformGrowthSyncRequest(events: events))
         return try await load(PlatformGrowthSyncResponse.self, request: request, status: 200)
+    }
+
+    public func isConnectedToPlatform() -> Bool {
+        activeBinding != nil && platformConnected
+    }
+
+    public func hasActiveBinding() -> Bool {
+        activeBinding != nil
+    }
+
+    public func fetchGrowthSnapshot(scope: PlatformGrowthScope) async throws -> PlatformGrowthSnapshot? {
+        guard let binding = activeBinding, binding.growthScope == scope else { return nil }
+        let request = binding.request(path: "growth")
+        return try await load(PlatformGrowthSnapshot.self, request: request, status: 200)
     }
 
     public func fetchGrowthSnapshotData() async throws -> Data? {
@@ -589,12 +614,25 @@ public actor PlatformDesktopSync {
         return data
     }
 
-    private func acknowledgeRemoteCommand(binding: PlatformDeviceBinding, commandId: String) async {
+    public func reportFocusState(_ payload: PlatformDeviceFocusStatePayload) async {
+        guard let binding = activeBinding else { return }
+        var request = binding.request(path: "focus-state")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let body = try? JSONEncoder().encode(payload) else { return }
+        request.httpBody = body
+        _ = try? await session.data(for: request)
+    }
+
+    private func acknowledgeRemoteCommand(binding: PlatformDeviceBinding, commandId: String) async throws {
         var request = binding.request(path: "commands/\(commandId)/ack")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data("{}".utf8)
-        _ = try? await load(PlatformRemoteCommandAck.self, request: request, status: 200)
+        let ack = try await load(PlatformRemoteCommandAck.self, request: request)
+        guard ack.commandId == commandId, ack.deviceId == binding.identity.deviceId, ack.status == "acked" else {
+            throw PlatformPairingError.invalidResponse
+        }
     }
 
     private func load<Value: Decodable>(
