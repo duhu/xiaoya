@@ -600,6 +600,51 @@ final class XiaoyaOSKernel: ObservableObject {
         }
     }
 
+    func growthSummaryJSON() -> JSONValue {
+        let s = growth.snapshot
+        let tree = growth.primaryTree
+        return .object([
+            "starBalance": .number(Double(s.starBalance)),
+            "totalEnergy": .number(Double(s.totalEnergy)),
+            "totalSessions": .number(Double(s.totalSessions)),
+            "totalFocusMinutes": .number(Double(s.totalFocusMinutes)),
+            "streakDays": .number(Double(s.streakDays)),
+            "treeCount": .number(Double(s.trees.count)),
+            "ripeFruitCount": .number(Double(growth.ripeFruitCount)),
+            "primaryTree": .object([
+                "speciesId": .string(tree.speciesId),
+                "speciesName": .string(tree.species.name),
+                "stage": .number(Double(tree.stage)),
+                "stageName": .string(tree.stageName),
+                "energy": .number(Double(tree.energy)),
+                "remainingToNext": .number(Double(tree.remainingToNext)),
+            ])
+        ])
+    }
+
+    func focusStateJSON() -> JSONValue {
+        let isActive = focus.screen == .active
+        let stateName: String
+        if !isActive {
+            stateName = "idle"
+        } else {
+            switch focus.currentState {
+            case .focus: stateName = "focus"
+            case .distracted: stateName = "distracted"
+            case .interrupted: stateName = "interrupted"
+            }
+        }
+        return .object([
+            "active": .bool(isActive),
+            "state": .string(stateName),
+            "goal": .string(focus.focusTag),
+            "targetMinutes": .number(Double(focus.focusMinutes)),
+            "elapsedSeconds": .number(Double(isActive ? Int(focus.currentElapsedMs() / 1000.0) : 0)),
+            "todayRounds": .number(Double(focus.todayRounds)),
+            "todayEnergy": .number(Double(focus.todayEnergy)),
+        ])
+    }
+
     func flushPendingGrowthEvents() async {
         guard !flushInFlight, let sync = platformSync, let scope = growth.growthScope else { return }
         let pending = growth.pendingEvents(for: scope)

@@ -312,6 +312,8 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     private let syncCoordinator: OutboxSyncCoordinator
     private let wallpaperPicker: @Sendable () async throws -> PickedWallpaperAsset?
     private let petStateProvider: @Sendable () async -> JSONValue
+    private let growthSummaryProvider: @Sendable () async -> JSONValue
+    private let focusStateProvider: @Sendable () async -> JSONValue
 
     public init(
         registry: AppRegistry,
@@ -331,6 +333,28 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
                 "scarfId": .string("classic"),
                 "accessory": .string("none")
             ])
+        },
+        growthSummaryProvider: @escaping @Sendable () async -> JSONValue = {
+            .object([
+                "starBalance": .number(0),
+                "totalEnergy": .number(0),
+                "totalSessions": .number(0),
+                "totalFocusMinutes": .number(0),
+                "streakDays": .number(0),
+                "treeCount": .number(1),
+                "ripeFruitCount": .number(0)
+            ])
+        },
+        focusStateProvider: @escaping @Sendable () async -> JSONValue = {
+            .object([
+                "active": .bool(false),
+                "state": .string("idle"),
+                "goal": .string("专注学习"),
+                "targetMinutes": .number(25),
+                "elapsedSeconds": .number(0),
+                "todayRounds": .number(0),
+                "todayEnergy": .number(0)
+            ])
         }
     ) {
         self.registry = registry
@@ -342,6 +366,8 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
         self.wallpaperPicker = wallpaperPicker
         self.petStateProvider = petStateProvider
+        self.growthSummaryProvider = growthSummaryProvider
+        self.focusStateProvider = focusStateProvider
     }
 
     public func updateRegistry(_ newRegistry: AppRegistry) async {
@@ -592,5 +618,13 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
 
     public func petStatePayload() async -> JSONValue {
         await petStateProvider()
+    }
+
+    public func growthSummaryPayload() async -> JSONValue {
+        await growthSummaryProvider()
+    }
+
+    public func focusStatePayload() async -> JSONValue {
+        await focusStateProvider()
     }
 }

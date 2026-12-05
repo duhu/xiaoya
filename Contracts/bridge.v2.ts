@@ -200,6 +200,34 @@ export interface PetStateDTO {
   accessory: string;
 }
 
+export interface GrowthSummaryDTO {
+  starBalance: number;
+  totalEnergy: number;
+  totalSessions: number;
+  totalFocusMinutes: number;
+  streakDays: number;
+  treeCount: number;
+  ripeFruitCount: number;
+  primaryTree?: {
+    speciesId: string;
+    speciesName: string;
+    stage: number;
+    stageName: string;
+    energy: number;
+    remainingToNext: number;
+  };
+}
+
+export interface FocusStateDTO {
+  active: boolean;
+  state: "idle" | "focus" | "distracted" | "interrupted";
+  goal: string;
+  targetMinutes: number;
+  elapsedSeconds: number;
+  todayRounds: number;
+  todayEnergy: number;
+}
+
 export interface BridgeMethodMap {
   "launcher.ready": {
     params: Record<string, never>;
@@ -209,6 +237,8 @@ export interface BridgeMethodMap {
     params: Record<string, never>;
     result: {
       online: boolean;
+      platformPaired?: boolean;
+      platformConnected?: boolean;
       backendState: "online" | "offline" | "auth_required" | "degraded";
       pendingSyncCount: number;
       apps: AppCardDTO[];
@@ -363,6 +393,14 @@ export interface BridgeMethodMap {
       energy: number;
       stars: number;
     };
+  };
+  "growth.getSummary": {
+    params: Record<string, never>;
+    result: GrowthSummaryDTO;
+  };
+  "focus.getState": {
+    params: Record<string, never>;
+    result: FocusStateDTO;
   };
 }
 

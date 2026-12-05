@@ -1,7 +1,7 @@
 # 小芽学习桌面（Xiaoya Learning OS）统一架构与接入指南
 
 > 适用范围：`dev-xiaoya`（macOS 大屏宿主桌面）、`dev-xiaoya-platform`（家庭平台与手机遥控服务）、`dev-xiaoai`（原「小米成长」数据迁出源）  
-> 文档版本：v1.0（对应 Phase 1–4 统一架构落地）
+> 文档版本：v1.1（对应 Phase 1–4 统一架构 + 客户端基建收口）
 
 ## 1. 背景与核心设计理念
 
@@ -83,11 +83,13 @@ flowchart TB
 - 在 `Packages/XiaoyaCore/Sources/XiaoyaCore/Desktop/DesktopLayout.swift` 中注册为内置小组件 `"my-tree"`，并在 `dev-xiaoya-platform/xiaoya_platform/desktop_config.py` 中同步放行校验。
 - 在桌面常驻展示当前主树阶段、能量进度条、连学天数、星星余额，支持一键「喂 1 颗星 (+3)」及一键「进小森林」。
 
-### 3.3 平台实时通道与后台同步
+### 3.3 平台实时通道、云端水合与在线态联动
 
 - `HostWindowController` 启动时将 `PlatformDesktopSync` 绑定至 `XiaoyaOSKernel.shared.attachPlatformSync(_:)`。
-- SSE 监听到 `event: remote.command` 后解析 `PlatformRemoteCommandPayload`，交给 `XiaoyaOSKernel.shared.handleRemoteCommand(_:)` 执行，并自动 POST `commands/{cmdId}/ack` 回执。
-- 后台同步循环每 10 秒调用 `XiaoyaOSKernel.shared.flushPendingGrowthEvents()`，将离线队列批量上行至平台并去重核销。
+- **云端成长快照下行水合**：配对完成、换绑家庭或重装启动后，先上行当前 `PlatformGrowthScope` 的未同步队列，再调用 `GET /api/v1/device/growth` 拉取权威快照并水合至 `LittleForestStore`（保留未上行离线事件，切换家庭时自动隔离）。
+- **Mac → 手机专注态实时回传**：专注开始、三态切换、结束以及运行中每 10 秒，客户端自动调用 `POST /api/v1/device/focus-state` 上报实时专注状态，手机 `/remote` 顶部状态条每 4 秒刷新展示。
+- **真实平台在线态联动**：已配对模式下，桌面状态栏与 `launcher.getStatus` 的 `online` / `platformConnected` 实时跟随 `PlatformDesktopSync` 的 SSE 与心跳连接态。
+- **纯逻辑下沉 `XiaoyaCore`**：专注分段统计、3 秒防误触合并、能量格/星星结算与 6 阶段成长规则已下沉至 `Packages/XiaoyaCore/Sources/XiaoyaCore/OS/OSKernelLogic.swift`，并配套 `OSKernelLogicTests.swift`。
 
 ## 4. 平台成长服务、手机遥控与数据库 Schema（`dev-xiaoya-platform`）
 
@@ -115,8 +117,10 @@ flowchart TB
 | `GET /api/v1/commands` | 家长后台 / 手机遥控 | 查询近期下发的遥控指令及回执状态 |
 | `POST /api/v1/commands` | 家长手机遥控 | 下发遥控指令（写入 `device_remote_commands` 并向设备推送 SSE `remote.command`） |
 | `GET /api/v1/device/events` | Mac 宿主桌面 | 设备长连接 SSE 事件流，承载桌面配置更新与 `remote.command` |
-| `GET /api/v1/device/growth` | Mac 宿主桌面 | 拉取平台侧最新成长快照 |
+| `GET /api/v1/device/growth` | Mac 宿主桌面 | 拉取平台侧最新成长快照（用于启动/重装/换绑水合） |
 | `POST /api/v1/device/growth/events` | Mac 宿主桌面 | 批量上行离线成长事件，按 `eventId` 幂等处理并返回 `appliedEventIds` / `skippedEventIds` |
+| `POST /api/v1/device/focus-state` | Mac 宿主桌面 | 上报当前专注状态、目标、设定时长与已进行秒数（写入 `010_device_focus_state.sql`） |
+| `GET /api/v1/admin/focus-state` | 家长后台 / 手机遥控 | 获取家庭下所有 Mac 设备的实时专注状态 |
 | `POST /api/v1/device/commands/{cmdId}/ack` | Mac 宿主桌面 | 回执遥控指令已执行 |
 
 ### 4.3 遥控指令 Action 列表
@@ -142,7 +146,7 @@ flowchart TB
   "schemaVersion": 1,
   "id": "homework-2",
   "name": "作业本 2.0",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "web",
   "category": "core",
   "icon": "icon.svg",
@@ -156,24 +160,40 @@ flowchart TB
 
 ### 5.2 Bridge 调用格式
 
-插件完成学习打卡后，向宿主发送 `growth.emit` 请求（受 `BridgeRouter` 限流保护：每会话每秒最多 4 次，支持关闭宽限期写入）：
+插件加载时用 Bridge v2 调用 `app.ready`。打卡后调用 `growth.emit`，收到成功回执后显示已记录。宿主对每个会话限流，每秒最多 4 次，并允许在关闭宽限期内写入。
 
 ```js
-window.webkit?.messageHandlers?.xiaoyaBridge?.postMessage({
-  v: 1,
-  requestId: "evt-" + Date.now(),
-  method: "growth.emit",
-  params: {
-    kind: "homework_done",
-    energy: 4,      // 范围 0–60
-    stars: 1,       // 范围 0–10
-    minutes: 10,    // 范围 0–180
-    note: "完成数学口算练习"
-  }
+const bridge = window.webkit.messageHandlers.xiaoyaBridge;
+async function callBridge(method, params) {
+  const reply = await bridge.postMessage({
+    v: 2,
+    requestId: `${method}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    method,
+    params
+  });
+  if (!reply.ok) throw new Error(reply.error.message);
+  return reply.result;
+}
+
+const ready = callBridge("app.ready", { sdkVersion: "2.0.0" });
+
+// 打卡事件处理中调用。
+await ready;
+await callBridge("growth.emit", {
+  kind: "homework_done",
+  energy: 4,
+  stars: 1,
+  minutes: 10,
+  note: "完成数学口算练习"
 });
 ```
 
 宿主侧流转路径：`BridgeRouter` 鉴权与参数裁剪 → 产生 `CoordinatorEffect.growthEvent(GrowthBridgeEvent)` → `HostWindowController` 调用 `XiaoyaOSKernel.shared.handleExternalGrowthEvent(...)` → 更新小树能量/星星、触发大饼祝贺并异步同步至平台。
+
+除写入型 `growth.emit` 外，Bridge v2 还提供两项只读查询接口（与 `pet.getState` 一致，无需额外写权限，每秒限流 5 次）：
+
+- `growth.getSummary`：返回星星余额、累计能量、专注轮次/分钟数、连学天数、树木数、熟果数与主树当前阶段。
+- `focus.getState`：返回当前是否专注中、三态值（`idle` / `focus` / `distracted` / `interrupted`）、专注目标、设定时长、已进行秒数及今日统计。
 
 ### 5.3 官方首批学科插件包
 

@@ -175,6 +175,8 @@ public protocol BridgeServiceDelegate: Sendable {
         summary: AppSummaryInput?
     ) async throws -> (summary: AppSummaryRecord?, updatedAtMs: Int64)
     func petStatePayload() async -> JSONValue
+    func growthSummaryPayload() async -> JSONValue
+    func focusStatePayload() async -> JSONValue
 }
 
 public extension BridgeServiceDelegate {
@@ -193,6 +195,30 @@ public extension BridgeServiceDelegate {
             "bondTitle": .string("暖心小伴"),
             "scarfId": .string("classic"),
             "accessory": .string("none")
+        ])
+    }
+
+    func growthSummaryPayload() async -> JSONValue {
+        .object([
+            "starBalance": .number(0),
+            "totalEnergy": .number(0),
+            "totalSessions": .number(0),
+            "totalFocusMinutes": .number(0),
+            "streakDays": .number(0),
+            "treeCount": .number(1),
+            "ripeFruitCount": .number(0)
+        ])
+    }
+
+    func focusStatePayload() async -> JSONValue {
+        .object([
+            "active": .bool(false),
+            "state": .string("idle"),
+            "goal": .string("专注学习"),
+            "targetMinutes": .number(25),
+            "elapsedSeconds": .number(0),
+            "todayRounds": .number(0),
+            "todayEnergy": .number(0)
         ])
     }
 }
@@ -241,7 +267,9 @@ public actor BridgeRouter {
         "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0),
         "pet.emitEvent": .init(maxRequests: 5, windowSeconds: 1.0),
         "pet.getState": .init(maxRequests: 5, windowSeconds: 1.0),
-        "growth.emit": .init(maxRequests: 4, windowSeconds: 1.0)
+        "growth.emit": .init(maxRequests: 4, windowSeconds: 1.0),
+        "growth.getSummary": .init(maxRequests: 5, windowSeconds: 1.0),
+        "focus.getState": .init(maxRequests: 5, windowSeconds: 1.0)
     ]
 
     public init(
@@ -957,6 +985,14 @@ public actor BridgeRouter {
                 ),
                 [.growthEvent(growthEv)]
             )
+
+        case "growth.getSummary":
+            let summaryPayload = await delegate.growthSummaryPayload()
+            return (.success(requestId: request.requestId, result: summaryPayload), [])
+
+        case "focus.getState":
+            let focusPayload = await delegate.focusStatePayload()
+            return (.success(requestId: request.requestId, result: focusPayload), [])
 
         default:
             return (.failure(requestId: request.requestId, code: .forbidden, message: "Method not allowed for app"), [])

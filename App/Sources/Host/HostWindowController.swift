@@ -542,6 +542,16 @@ final class HostWindowController: NSWindowController {
                 await MainActor.run {
                     DabingPetEventBus.shared.currentStateSnapshot()
                 }
+            },
+            growthSummaryProvider: {
+                await MainActor.run {
+                    XiaoyaOSKernel.shared.growthSummaryJSON()
+                }
+            },
+            focusStateProvider: {
+                await MainActor.run {
+                    XiaoyaOSKernel.shared.focusStateJSON()
+                }
             }
         )
         self.bridgeService = service
