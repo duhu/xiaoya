@@ -1,6 +1,6 @@
 # 小芽学习桌面（Xiaoya Learning OS）统一架构与接入指南
 
-> 适用范围：`dev-xiaoya`（macOS 大屏宿主桌面）、`dev-xiaoya-platform`（家庭平台与手机遥控服务）、`dev-xiaoai`（原「小米成长」数据迁出源）  
+> 适用范围：`dev-xiaoya`（macOS 大屏宿主桌面）、`dev-xiaoya-platform`（家庭平台与手机遥控服务）、`dev-xiaoai`（原「小米成长」数据迁出源）\
 > 文档版本：v1.1（对应 Phase 1–4 统一架构 + 客户端基建收口）
 
 ## 1. 背景与核心设计理念

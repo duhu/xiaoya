@@ -222,7 +222,9 @@ final class LittleForestStore: ObservableObject {
     private static let pendingEventsKey = "xiaoya.nativeLittleForest.pendingEvents.v1"
 
     @Published var snapshot: LittleForestSnapshot
-    @Published var pendingEvents: [PendingGrowthEvent] = []
+    private var legacyPendingEvents: [QueuedGrowthEvent] = []
+    private var growthStore: GRDBGrowthStore?
+    private var committedSnapshot: LittleForestSnapshot?
     @Published var toastMessage: String? = nil
 
     var growthScope: PlatformGrowthScope?
@@ -249,42 +251,100 @@ final class LittleForestStore: ObservableObject {
             self.snapshot = LittleForestSnapshot.fresh()
         }
         if let evData = UserDefaults.standard.data(forKey: Self.pendingEventsKey),
-           let evList = try? JSONDecoder().decode([PendingGrowthEvent].self, from: evData) {
-            self.pendingEvents = evList
+           let evList = try? JSONDecoder().decode([QueuedGrowthEvent].self, from: evData) {
+            self.legacyPendingEvents = evList
+        }
+    }
+
+    func attachGrowthStore(_ store: GRDBGrowthStore) {
+        do {
+            let initial = try JSONEncoder().encode(snapshot)
+            let saved = try store.loadOrMigrate(snapshot: initial, events: legacyPendingEvents)
+            snapshot = try JSONDecoder().decode(LittleForestSnapshot.self, from: saved)
+            committedSnapshot = snapshot
+            legacyPendingEvents.removeAll()
+            growthStore = store
+        } catch {
+            showToast("无法打开成长账本，请检查本机存储。")
         }
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(snapshot) {
-            UserDefaults.standard.set(data, forKey: Self.storageKey)
-            if let fileURL = Self.ledgerFileURL {
-                try? data.write(to: fileURL, options: .atomic)
+        _ = commit()
+    }
+
+    private func commit(event: QueuedGrowthEvent? = nil) -> Bool {
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            if let growthStore {
+                guard try growthStore.save(snapshot: data, event: event) else {
+                    if let committedSnapshot { snapshot = committedSnapshot }
+                    return false
+                }
+            } else {
+                if let event {
+                    guard !legacyPendingEvents.contains(where: { $0.id == event.id && $0.scope == event.scope }) else {
+                        if let committedSnapshot { snapshot = committedSnapshot }
+                        return false
+                    }
+                    legacyPendingEvents.append(event)
+                }
+                if let fileURL = Self.ledgerFileURL {
+                    try data.write(to: fileURL, options: .atomic)
+                }
+                UserDefaults.standard.set(data, forKey: Self.storageKey)
+                UserDefaults.standard.set(try JSONEncoder().encode(legacyPendingEvents), forKey: Self.pendingEventsKey)
             }
-        }
-        if let evData = try? JSONEncoder().encode(pendingEvents) {
-            UserDefaults.standard.set(evData, forKey: Self.pendingEventsKey)
+            committedSnapshot = snapshot
+            return true
+        } catch {
+            if let committedSnapshot { snapshot = committedSnapshot }
+            showToast("成长记录保存失败，请重试。")
+            return false
         }
     }
 
-    func pendingEvents(for scope: PlatformGrowthScope) -> [PendingGrowthEvent] {
-        // Older events without a verified pairing stay local after an upgrade or re-pair.
-        pendingEvents.filter { $0.scope == scope }
-    }
-
-    func enqueueEvent(kind: String, sourceAppId: String = "os.core", payload: [String: String] = [:]) {
-        let ev = PendingGrowthEvent(kind: kind, sourceAppId: sourceAppId, scope: growthScope, payload: payload)
-        pendingEvents.append(ev)
-        let scopedIndices = pendingEvents.indices.filter { pendingEvents[$0].scope == ev.scope }
-        if scopedIndices.count > 200, let oldestIndex = scopedIndices.first {
-            pendingEvents.remove(at: oldestIndex)
+    func adoptLegacyDeviceQueue(for scope: PlatformGrowthScope) {
+        do {
+            try growthStore?.adoptLegacyDeviceQueue(for: scope)
+        } catch {
+            showToast("暂时无法读取旧版成长队列。")
         }
-        save()
     }
 
-    func markEventsSynced(ids: Set<String>, scope: PlatformGrowthScope) {
-        guard !ids.isEmpty else { return }
-        pendingEvents.removeAll { $0.scope == scope && ids.contains($0.eventId) }
-        save()
+    func pendingEvents(for scope: PlatformGrowthScope, limit: Int = 1) -> [QueuedGrowthEvent] {
+        do {
+            if let growthStore { return try growthStore.pending(for: scope, limit: limit) }
+        } catch {
+            showToast("暂时无法读取成长队列。")
+            return []
+        }
+        return Array(legacyPendingEvents.lazy.filter { $0.scope?.ownerKey == scope.ownerKey }.prefix(limit))
+    }
+
+    @discardableResult
+    func enqueueEvent(
+        kind: String, sourceAppId: String = "os.core", payload: [String: String] = [:], eventId: String? = nil
+    ) -> Bool {
+        commit(event: QueuedGrowthEvent(
+            eventId: eventId ?? UUID().uuidString.lowercased(),
+            kind: kind, sourceAppId: sourceAppId, scope: growthScope, payload: payload
+        ))
+    }
+
+    func markEventsSynced(ids: Set<String>, scope: PlatformGrowthScope) -> Bool {
+        do {
+            if let growthStore {
+                try growthStore.acknowledge(ids, scope: scope)
+            } else {
+                legacyPendingEvents.removeAll { $0.scope?.ownerKey == scope.ownerKey && ids.contains($0.id) }
+                save()
+            }
+            return true
+        } catch {
+            showToast("暂时无法保存成长回执，稍后会重新确认。")
+            return false
+        }
     }
 
     /// Hydrates the local growth ledger from the platform's authoritative snapshot.
@@ -293,9 +353,10 @@ final class LittleForestStore: ObservableObject {
     @discardableResult
     func hydrateFromPlatform(_ remote: PlatformGrowthSnapshot, scope: PlatformGrowthScope) -> Bool {
         guard growthScope == scope else { return false }
-        let scopeKey = "\(scope.serviceURL.absoluteString)|\(scope.deviceId)"
+        let scopeKey = scope.ownerKey
+        let legacyKey = "\(scope.serviceURL.absoluteString)|\(scope.deviceId)"
         let lastScopeKey = UserDefaults.standard.string(forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
-        let switchedScope = (lastScopeKey != nil && lastScopeKey != scopeKey)
+        let switchedScope = lastScopeKey != nil && lastScopeKey != scopeKey && lastScopeKey != legacyKey
         let hasUnsyncedForScope = !pendingEvents(for: scope).isEmpty
         if hasUnsyncedForScope && !switchedScope {
             return false
@@ -431,7 +492,42 @@ final class LittleForestStore: ObservableObject {
         ])
     }
 
-    func applyExternalGrowthEvent(sourceAppId: String, kind: String, minutes: Int, energy: Int, stars: Int, note: String?) {
+    func applyExternalGrowthEvent(
+        sourceAppId: String, kind: String, minutes: Int, energy: Int, stars: Int, note: String?, eventId: String?
+    ) -> Bool {
+        applyGrowthReward(minutes: minutes, energy: energy, stars: stars)
+        return enqueueEvent(kind: "app_growth", sourceAppId: sourceAppId, payload: [
+            "subkind": kind,
+            "minutes": String(minutes),
+            "energy": String(energy),
+            "stars": String(stars),
+            "note": note ?? "",
+        ], eventId: eventId)
+    }
+
+    func consumeLocalStudyRewards() {
+        guard let growthStore, growthScope == nil else { return }
+        do {
+            while let reward = try growthStore.nextLocalStudyReward() {
+                applyGrowthReward(
+                    minutes: Int(reward.payload["minutes"] ?? "") ?? 0,
+                    energy: Int(reward.payload["energy"] ?? "") ?? 0,
+                    stars: Int(reward.payload["stars"] ?? "") ?? 0
+                )
+                let data = try JSONEncoder().encode(snapshot)
+                guard try growthStore.applyLocalStudyReward(reward.id, snapshot: data) else {
+                    if let committedSnapshot { snapshot = committedSnapshot }
+                    return
+                }
+                committedSnapshot = snapshot
+            }
+        } catch {
+            if let committedSnapshot { snapshot = committedSnapshot }
+            showToast("稍后会继续确认本机学习奖励。")
+        }
+    }
+
+    private func applyGrowthReward(minutes: Int, energy: Int, stars: Int) {
         snapshot.hasStudyActivity = true
         if minutes > 0 {
             let todayIdx = LittleForestSnapshot.currentWeekdayIndex()
@@ -449,13 +545,6 @@ final class LittleForestStore: ObservableObject {
         if energy > 0 {
             grantEnergyToPrimaryTree(energy)
         }
-        enqueueEvent(kind: "app_growth", sourceAppId: sourceAppId, payload: [
-            "subkind": kind,
-            "minutes": String(minutes),
-            "energy": String(energy),
-            "stars": String(stars),
-            "note": note ?? "",
-        ])
     }
 
     func feedStarToPrimaryTree() -> Bool {
@@ -1012,7 +1101,7 @@ final class LittleForestYardSim: ObservableObject {
         }
     }
 
-    func step(now: Date, viewSize: CGSize) {
+    func step(now: Date, viewSize: CGSize, freezeDog: Bool = false) {
         let dt = min(0.05, max(0.004, now.timeIntervalSince(lastTick)))
         lastTick = now
 
@@ -1040,11 +1129,23 @@ final class LittleForestYardSim: ObservableObject {
             ball.y = min(ForestYardGeometry.groundMaxY, max(ForestYardGeometry.groundMinY, ball.y))
         }
 
-        // Dog AI
+        // Dog AI (paused while desktop Dabing is walking in so target landing coordinate stays steady)
         var desiredVX = 0.0
         var desiredVY = 0.0
         let walkSpd = 178.0
         let runSpd = 248.0
+        if freezeDog {
+            dogVX = 0
+            dogVY = 0
+            dogTarget = nil
+            zoom += (targetZoom - zoom) * min(1, dt * 10)
+            if followPet {
+                camX += (dogX - camX) * min(1, dt * 6.0)
+                camY += ((dogY - 32) - camY) * min(1, dt * 6.0)
+            }
+            clampCamera(viewSize: viewSize)
+            return
+        }
 
         if dogState == .eat {
             eatTimer -= dt
@@ -1250,179 +1351,765 @@ final class LittleForestYardSim: ObservableObject {
 
 // MARK: - Main Floating Native Little Forest Modal Overlay
 
-@MainActor
-struct NativeLittleForestOverlay: View {
-    @ObservedObject var store: LittleForestStore
-    @ObservedObject var dabingPet: NativeDabingPetController
-    let accent: Color
-    let onClose: () -> Void
+// MARK: - Shared 6-Stage Botanical Tree Renderer (Identical on Desktop Widget & Little Forest)
 
-    @StateObject private var yardSim = LittleForestYardSim()
-    @State private var activeTab: Int = 1 // 0 = 坚持足迹, 1 = 我的小森林
-    @State private var isFullscreen: Bool = false
-    @State private var showBasketStrip: Bool = true
-    @State private var showScarfDrawer: Bool = false
-    @State private var pendingFruitChoice: ForestFruitInstance? = nil
-    @State private var pendingSeedFeed: ForestFruitInstance? = nil
-    @State private var inspectedTreeId: Int? = nil
+enum ForestTreeRenderer {
+    private typealias V = SIMD2<Float>
+
+    private struct Random {
+        var state: UInt32
+        mutating func next() -> Float {
+            state &+= 0x6D2B79F5
+            var t = state
+            t = (t ^ (t >> 15)) &* (t | 1)
+            t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
+            return Float(t ^ (t >> 14)) / 4_294_967_296
+        }
+    }
+
+    private struct Curve {
+        var origin: V
+        var control: V
+        var end: V
+        func at(_ t: Float) -> (point: V, angle: Float) {
+            let m: Float = 1 - t
+            let first = origin * (m * m) + control * (2 * m * t)
+            let direction = (control - origin) * (2 * m) + (end - control) * (2 * t)
+            return (first + end * (t * t), atan2(direction.y, direction.x))
+        }
+    }
+
+    private struct Branch {
+        let curve: Curve
+        let radii: V
+        let depth: Int
+        let birth: Float
+        let span: Float
+        let parent: Int?
+        let attachment: Float
+        let phase: Float
+    }
+
+    private struct Leaf {
+        let branch: Int
+        let t: Float
+        let angle: Float
+        let size: Float
+        let birth: Float
+        let layer: Int
+        var cotyledon = false
+    }
+
+    private struct Bloom {
+        let branch: Int
+        let t: Float
+        let offset: V
+        let size: Float
+        let birth: Float
+        var light = false
+        var angle: Float = 0
+    }
+
+    private struct TreeProfile {
+        let spread, reach, leader: Float
+        var leafLength: Float = 1
+        var leafWidth: Float = 1
+        var flowerSize: Float = 1
+        var flowerFade: Float = 0.48
+        static let original = Self(spread: 1, reach: 1, leader: 0.54)
+
+        static func species(_ id: String) -> Self {
+            switch id {
+            case "apple": return Self(spread: 1.12, reach: 1.04, leader: 0.51)
+            case "peach": return Self(spread: 1.47, reach: 1.15, leader: 0.38, leafLength: 1.14, leafWidth: 0.55, flowerSize: 1.18, flowerFade: 0.9)
+            case "pear": return Self(spread: 0.71, reach: 0.96, leader: 0.77, leafLength: 0.8, leafWidth: 1.13, flowerSize: 0.78, flowerFade: 0.83)
+            case "orange": return Self(spread: 0.98, reach: 0.9, leader: 0.5)
+            case "cherry": return Self(spread: 1.28, reach: 1.06, leader: 0.48)
+            case "starfruit": return Self(spread: 1.16, reach: 1.09, leader: 0.6)
+            default: return .original
+            }
+        }
+    }
+
+    private struct Blueprint {
+        var branches: [Branch] = []
+        var leaves: [Leaf] = []
+        var flowers: [Bloom] = []
+        var buds: [Bloom] = []
+        let profile: TreeProfile
+
+        init(seed: Int, profile: TreeProfile) {
+            self.profile = profile
+            var random = Random(state: UInt32(truncatingIfNeeded: seed == 0 ? 104729 : seed))
+            let heading = -.pi / 2 + (random.next() - 0.5) * 0.14
+            addBranch(&random, at: .zero, angle: heading, length: 152, thickness: 16,
+                      depth: 0, birth: 0, span: 58, parent: nil, attachment: 0)
+        }
+
+        mutating func addBranch(_ random: inout Random, at start: V, angle: Float, length: Float,
+                                thickness: Float, depth: Int, birth: Float, span: Float,
+                                parent: Int?, attachment: Float) {
+            let bend = (random.next() - 0.5) * (depth == 0 ? 0.24 : 0.42)
+            let endAngle = angle + bend * 0.65 - (angle + .pi / 2) * (depth > 0 ? 0.14 : 0)
+            let control = start + ForestTreeRenderer.unit(angle + bend * 0.55) * (length * 0.52)
+            let curve = Curve(origin: start, control: control, end: start + ForestTreeRenderer.unit(endAngle) * length)
+            let branch = Branch(curve: curve, radii: V(thickness, thickness * (depth == 0 ? 0.58 : 0.52)),
+                                depth: depth, birth: birth, span: span, parent: parent,
+                                attachment: attachment, phase: random.next() * 2 * .pi)
+            let index = branches.count
+            branches.append(branch)
+
+            if depth == 0 {
+                let sprouts: [(Float, Float, Float, Float)] = [(0.48, -1, 2, 18), (0.52, 1, 4, 19),
+                                                               (0.78, -1, 12, 22), (0.82, 1, 16, 22)]
+                for (t, side, birth, size) in sprouts {
+                    leaves.append(Leaf(branch: index, t: t, angle: side * (0.85 + random.next() * 0.25),
+                                       size: size, birth: birth, layer: 2, cotyledon: true))
+                }
+            }
+
+            if depth < 3 {
+                let count = depth == 0 ? 4 : depth == 1 ? 3 : 2
+                for i in 0..<count {
+                    let t = min(0.98, depth == 0 ? 0.44 + Float(i) * 0.175
+                                : 0.42 + Float(i) * (0.52 / Float(max(1, count - 1))))
+                    let (point, tangent) = curve.at(t)
+                    let side: Float = (i.isMultiple(of: 2) ? -1 : 1) * (random.next() > 0.12 ? 1 : -1)
+                    let spread: Float = (depth == 0 ? 0.56 : 0.50) + random.next() * 0.30
+                    let heading = (tangent + side * spread * profile.spread) * 0.82 - Float.pi * 0.5 * 0.18
+                    let childLength = length * (depth == 0 ? profile.reach : 1) * (depth == 0 ? 0.64 - Float(i) * 0.06 : 0.66 + random.next() * 0.12)
+                    let childThickness = max(2.2, ForestTreeRenderer.mix(branch.radii.x, branch.radii.y, t) * 0.70)
+                    let childBirth = birth + span * (0.35 + t * 0.55) + Float(depth * 12 + i * 7)
+                    let childSpan = 38 + random.next() * 18
+                    addBranch(&random, at: point, angle: heading, length: childLength, thickness: childThickness,
+                              depth: depth + 1, birth: childBirth, span: childSpan, parent: index, attachment: t)
+                }
+                if depth == 0 {
+                    let heading = -.pi / 2 + (random.next() - 0.5) * 0.22
+                    addBranch(&random, at: curve.at(0.99).point, angle: heading, length: length * profile.leader,
+                              thickness: branch.radii.y * 0.84, depth: 1, birth: 34, span: 42,
+                              parent: index, attachment: 0.99)
+                }
+            }
+
+            if depth > 0 {
+                let count = depth == 1 ? 6 : depth == 2 ? 9 : 11
+                for i in 0..<count {
+                    let t = min(1, 0.25 + Float(i) / Float(count) * 0.75 + random.next() * 0.08)
+                    let angle = (i.isMultiple(of: 2) ? -1 : 1) * (0.45 + random.next() * 0.95)
+                    let size = (depth == 3 ? 13 : 16) + random.next() * 10
+                    let leafBirth = min(255, birth + 10 + t * 42 + random.next() * 55)
+                    leaves.append(Leaf(branch: index, t: t, angle: angle, size: size, birth: leafBirth, layer: i % 3))
+                }
+            }
+
+            if depth >= 2 && random.next() > 0.22 {
+                for _ in 0..<(depth == 3 ? 2 : 1) {
+                    let t = 0.55 + random.next() * 0.43
+                    let offset = V((random.next() - 0.5) * 14, (random.next() - 0.5) * 12)
+                    let size = 6.5 + random.next() * 4
+                    let flowerBirth = 152 + random.next() * 78
+                    let light = random.next() > 0.45
+                    let angle = random.next() * 2 * .pi
+                    flowers.append(Bloom(branch: index, t: t, offset: offset, size: size,
+                                         birth: flowerBirth, light: light, angle: angle))
+                    if random.next() > 0.46 {
+                        let budOffset = V((random.next() - 0.5) * 10, 5 + random.next() * 7)
+                        let budSize = 4.8 + random.next() * 2.4
+                        buds.append(Bloom(branch: index, t: t, offset: budOffset, size: budSize,
+                                          birth: 228 + random.next() * 46))
+                    }
+                }
+            }
+        }
+    }
+
+    private struct LiveBranch {
+        let curve: Curve
+        let radii: V
+        let growth: Float
+        let sway: Float
+        let depth: Int
+    }
+
+    private final class BlueprintCache: @unchecked Sendable {
+        static let shared = BlueprintCache()
+        private let lock = NSLock()
+        private var storage: [String: Blueprint] = [:]
+
+        func blueprint(seed: Int, speciesId: String, isPrimary: Bool) -> Blueprint {
+            let key = "\(seed)|\(isPrimary ? "primary" : speciesId)"
+            lock.lock()
+            if let cached = storage[key] {
+                lock.unlock()
+                return cached
+            }
+            lock.unlock()
+            let profile: TreeProfile = isPrimary ? .original : .species(speciesId)
+            let built = Blueprint(seed: seed, profile: profile)
+            lock.lock()
+            storage[key] = built
+            lock.unlock()
+            return built
+        }
+    }
+
+    private static func evaluateLive(
+        blueprint: Blueprint,
+        energyRaw: Int,
+        wind: Float,
+        time: Float
+    ) -> (energy: Float, zoom: Float, live: [LiveBranch?], minPt: V, maxPt: V) {
+        let amount = Float(max(0, energyRaw))
+        let energy = 24 + min(300, amount) * (276.0 / 300.0)
+        let zoom = (1.30 - smooth(0.05, 0.85, energy / 300) * 0.34) * 1.48
+        var live: [LiveBranch?] = []
+        live.reserveCapacity(blueprint.branches.count)
+        var minimum = V(-40, -200)
+        var maximum = V(40, -40)
+
+        for branch in blueprint.branches {
+            let fraction = smooth(branch.birth, branch.birth + branch.span, energy)
+            guard fraction > 0.005 else { live.append(nil); continue }
+            var start = branch.curve.origin
+            var angle: Float = 0
+            if let parent = branch.parent {
+                guard let ancestor = live[parent], ancestor.growth >= branch.attachment * 0.9 else {
+                    live.append(nil)
+                    continue
+                }
+                start = ancestor.curve.at(min(1, branch.attachment / max(0.01, ancestor.growth))).point
+                angle = ancestor.sway
+            }
+            let depth = Float(branch.depth)
+            angle += wind * (depth + 0.5) * 0.018 * (0.4 + 0.6 * fraction)
+                + sin(time * 1.6 + branch.phase) * 0.012 * depth
+            let origin = branch.curve.origin
+            let control = start + rotate((branch.curve.control - origin) * fraction, angle)
+            let end = start + rotate((branch.curve.end - origin) * fraction, angle)
+            let curve = Curve(origin: start, control: control, end: end)
+            let thickness = fraction * (0.55 + 0.55 * smooth(0, 220, energy))
+            live.append(LiveBranch(curve: curve, radii: branch.radii * thickness, growth: fraction,
+                                   sway: angle, depth: branch.depth))
+            if branch.depth > 0 {
+                minimum = V(min(minimum.x, end.x), min(minimum.y, end.y))
+                maximum = V(max(maximum.x, end.x), max(maximum.y, end.y))
+            }
+        }
+        return (energy, zoom, live, minimum, maximum)
+    }
+
+    static func fruitHitPoints(
+        x: Double,
+        y: Double,
+        scale sc: Double,
+        tree: ForestTreeInstance,
+        potted: Bool,
+        ripeFruits: [ForestFruitInstance],
+        wind: Double = 0
+    ) -> [(fruit: ForestFruitInstance, point: CGPoint)] {
+        guard !ripeFruits.isEmpty else { return [] }
+        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
+        let eval = evaluateLive(blueprint: blueprint, energyRaw: tree.energy, wind: Float(wind), time: 0)
+        let width = max(120.0, Double(eval.maxPt.x - eval.minPt.x) * 0.55)
+        let top = abs(min(-180.0, Double(eval.minPt.y)))
+        let rootY = potted ? -78.0 : -2.0
+        let treeScale = sc * Double(eval.zoom)
+        return ripeFruits.map { f in
+            let off = ForestYardGeometry.fruitBranchOffsets[f.branchSlot % ForestYardGeometry.fruitBranchOffsets.count]
+            let fx = off.0 * width * 1.75 + wind * 14.0
+            let fy = off.1 * top * 1.15 - 12.0
+            return (f, CGPoint(x: x + fx * treeScale, y: y + rootY * sc + fy * treeScale))
+        }
+    }
+
+    /// Tight silhouette hit-test path (pot + trunk + live foliage crown) so frameless desktop trees
+    /// ignore hover, left-click, and right-click on transparent empty space around the plant.
+    static func entityHitPath(
+        x: Double,
+        y: Double,
+        scale sc: Double,
+        tree: ForestTreeInstance,
+        potted: Bool
+    ) -> Path {
+        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
+        let eval = evaluateLive(blueprint: blueprint, energyRaw: tree.energy, wind: 0, time: 0)
+        var path = Path()
+
+        // 1. Smiling ceramic pot or soil mound
+        if potted {
+            path.addRoundedRect(
+                in: CGRect(x: x - 98 * sc, y: y - 84 * sc, width: 196 * sc, height: 106 * sc),
+                cornerSize: CGSize(width: 18 * sc, height: 18 * sc)
+            )
+        } else {
+            path.addEllipse(in: CGRect(x: x - 62 * sc, y: y - 22 * sc, width: 124 * sc, height: 48 * sc))
+        }
+
+        // 2. Trunk & live botanical crown
+        let rootY = y + (potted ? -78.0 : -2.0) * sc
+        let treeScale = sc * Double(eval.zoom)
+
+        if tree.stage <= 1 {
+            path.addEllipse(in: CGRect(
+                x: x - 46 * treeScale,
+                y: rootY - 98 * treeScale,
+                width: 92 * treeScale,
+                height: 104 * treeScale
+            ))
+        } else {
+            let trunkTopY = rootY + Double(eval.maxPt.y) * treeScale
+            let trunkH = max(24 * treeScale, rootY - trunkTopY + 8 * treeScale)
+            path.addRect(CGRect(
+                x: x - 24 * treeScale,
+                y: trunkTopY,
+                width: 48 * treeScale,
+                height: trunkH
+            ))
+
+            let crownMinX = x + (Double(eval.minPt.x) - 36.0) * treeScale
+            let crownMaxX = x + (Double(eval.maxPt.x) + 36.0) * treeScale
+            let crownMinY = rootY + (Double(eval.minPt.y) - 36.0) * treeScale
+            let crownMaxY = rootY + (Double(eval.maxPt.y) + 28.0) * treeScale
+            path.addEllipse(in: CGRect(
+                x: crownMinX,
+                y: crownMinY,
+                width: max(60 * treeScale, crownMaxX - crownMinX),
+                height: max(60 * treeScale, crownMaxY - crownMinY)
+            ))
+        }
+
+        return path
+    }
+
+    static func drawTree(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        scale sc: Double,
+        tree: ForestTreeInstance,
+        potted: Bool,
+        ripeFruits: [ForestFruitInstance],
+        timeSec: Double,
+        wind: Double,
+        showLabel: Bool = true
+    ) {
+        let sp = tree.species
+        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
+        let time = Float(timeSec.truncatingRemainder(dividingBy: 3600))
+        let windF = Float(wind)
+        let eval = evaluateLive(blueprint: blueprint, energyRaw: tree.energy, wind: windF, time: time)
+
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        // Ground shadow
+        oval(ctx, at: CGPoint(x: 0, y: potted ? 26 : 4), rx: potted ? 148 : 118, ry: potted ? 20 : 28,
+             color: hexColor(0x163830).opacity(potted ? 0.12 : 0.16))
+
+        if potted {
+            drawSmilingPot(ctx)
+        } else {
+            let ring = Path(ellipseIn: CGRect(x: -62, y: -21, width: 124, height: 46))
+            ctx.fill(ring, with: .color(Color(red: 0.725, green: 0.545, blue: 0.357)))
+            ctx.stroke(ring, with: .color(Color(red: 0.525, green: 0.376, blue: 0.231)), lineWidth: 2.5)
+            ctx.fill(Path(ellipseIn: CGRect(x: -50, y: -17, width: 100, height: 34)), with: .color(Color(red: 0.482, green: 0.345, blue: 0.239)))
+        }
+
+        // Procedural Organic Tree (1:1 Xiaomi Growth OrchardDrawing)
+        let rootY: CGFloat = potted ? -78 : -2
+        var tCtx = ctx
+        tCtx.translateBy(x: 0, y: rootY)
+        tCtx.scaleBy(x: CGFloat(eval.zoom), y: CGFloat(eval.zoom))
+
+        let leafTint = rgbHex(sp.leafTintHex, fallback: 0x1B8A5A)
+        drawLeaves(tCtx, blueprint: blueprint, live: eval.live, layer: 0, tint: leafTint, energy: eval.energy, wind: windF, time: time)
+        for branch in eval.live.compactMap({ $0 }) {
+            drawWood(tCtx, branch, energy: eval.energy)
+        }
+        for layer in 1...2 {
+            drawLeaves(tCtx, blueprint: blueprint, live: eval.live, layer: layer, tint: leafTint, energy: eval.energy, wind: windF, time: time)
+        }
+
+        // Lv.4+ 5-petal blossoms
+        let petal = rgbHex(sp.petalHex, fallback: 0xFFF1F2)
+        for bloom in blueprint.flowers {
+            guard let branch = eval.live[bloom.branch] else { continue }
+            let opening = smooth(bloom.birth, bloom.birth + 22, eval.energy)
+            guard opening > 0.02 else { continue }
+            let position = branch.curve.at(bloom.t).point + bloom.offset
+            let opacity = Double(1 - smooth(255, 298, eval.energy) * blueprint.profile.flowerFade)
+            drawFlower(tCtx, position, radius: bloom.size * opening * blueprint.profile.flowerSize,
+                       angle: bloom.angle + branch.sway * 2,
+                       petal: blendHex(petal, 0xFFFFFF, bloom.light ? 0.45 : 0), opacity: opacity)
+        }
+
+        // Lv.5 immature green fruit buds (also shown at Lv.6 while waiting for next ripe fruit)
+        if tree.stage == 5 || (tree.stage >= 6 && ripeFruits.isEmpty) {
+            for bud in blueprint.buds {
+                guard let branch = eval.live[bud.branch] else { continue }
+                let opening = smooth(bud.birth, bud.birth + 24, eval.energy)
+                guard opening > 0.04 else { continue }
+                let position = branch.curve.at(bud.t).point + V(bud.offset.x, bud.offset.y * opening)
+                drawFruitGlyph(in: tCtx, x: CGFloat(position.x), y: CGFloat(position.y), r: CGFloat(bud.size * opening),
+                               shape: .round, color: hexColor(0x7EC868), highlight: hexColor(0xD9F99D))
+            }
+        }
+
+        // Floating growth sparkles around potted tree (green for Lv.2..5, golden for Lv.6 mature)
+        if potted && tree.energy >= 30 {
+            let sparkCount = min(7, max(2, tree.energy / 40))
+            for i in 0..<sparkCount {
+                let idx = Float(i)
+                let angle = time * 0.45 + idx * 1.9
+                let sx = cos(angle * 1.1) * Float(55 + (i % 3) * 26)
+                let sy = -85 - Float((i * 19) % 105) + sin(time * 1.3 + idx) * 12
+                let alpha = 0.22 + 0.30 * (0.5 + 0.5 * sin(time * 2 + idx * 2.1))
+                let r = CGFloat(2.4 + Float(i % 2))
+                oval(tCtx, at: CGPoint(x: CGFloat(sx), y: CGFloat(sy)), rx: r, ry: r,
+                     color: hexColor(tree.stage >= 6 ? 0xF5B93B : 0x52D291).opacity(Double(alpha)))
+            }
+        }
+
+        // Lv.6 Glowing Ripe Fruits swaying on branches
+        let width = max(120.0, Double(eval.maxPt.x - eval.minPt.x) * 0.55)
+        let top = abs(min(-180.0, Double(eval.minPt.y)))
+        let fruitRadius: CGFloat = potted ? 12.0 : 10.5
+        for f in ripeFruits {
+            let off = ForestYardGeometry.fruitBranchOffsets[f.branchSlot % ForestYardGeometry.fruitBranchOffsets.count]
+            let phase = Double(f.branchSlot)
+            let fx = CGFloat(off.0 * width * 1.75 + wind * 14.0)
+            let fy = CGFloat(off.1 * top * 1.15 - 12.0)
+            let pulse = 0.5 + 0.5 * sin(timeSec * 2.6 + phase * 1.3)
+            let rot = wind * 0.09 + sin(timeSec * 2.1 + phase) * 0.05
+            drawFruitGlyph(in: tCtx, x: fx, y: fy, r: fruitRadius, species: sp, rotation: rot, glow: pulse)
+        }
+
+        if showLabel {
+            let tagText = "\(sp.emoji) \(String(sp.name.prefix(4))) Lv.\(tree.stage)"
+            let pillW: CGFloat = 112
+            let pillH: CGFloat = 24
+            let py: CGFloat = potted ? 24 : 16
+            let pill = Path(roundedRect: CGRect(x: -pillW * 0.5, y: py, width: pillW, height: pillH), cornerRadius: 12)
+            ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.992, blue: 0.965).opacity(0.88)))
+            ctx.stroke(pill, with: .color(Color(red: 0.086, green: 0.220, blue: 0.188).opacity(0.16)), lineWidth: 1.4)
+            ctx.draw(Text(tagText).font(.system(size: 13, weight: .bold)).foregroundStyle(Color(red: 0.176, green: 0.318, blue: 0.259)), at: CGPoint(x: 0, y: py + pillH * 0.5))
+        }
+    }
+
+    private static func drawSmilingPot(_ ctx: GraphicsContext) {
+        var potCtx = ctx
+        potCtx.translateBy(x: 0, y: -68)
+        var pot = Path()
+        pot.move(to: CGPoint(x: -90, y: 4))
+        pot.addQuadCurve(to: CGPoint(x: -68, y: 86), control: CGPoint(x: -92, y: 68))
+        pot.addLine(to: CGPoint(x: 68, y: 86))
+        pot.addQuadCurve(to: CGPoint(x: 90, y: 4), control: CGPoint(x: 92, y: 68))
+        pot.closeSubpath()
+        potCtx.fill(pot, with: .linearGradient(Gradient(colors: [hexColor(0xFDF2DF), hexColor(0xDFB98E)]), startPoint: CGPoint(x: -86, y: 0), endPoint: CGPoint(x: 96, y: 86)))
+        let rim = Path(roundedRect: CGRect(x: -98, y: -14, width: 196, height: 26), cornerRadius: 13)
+        potCtx.fill(rim, with: .linearGradient(Gradient(colors: [hexColor(0xFFF7E8), hexColor(0xE8C79E)]), startPoint: CGPoint(x: -98, y: -14), endPoint: CGPoint(x: 98, y: 12)))
+        let face = hexColor(0x5A3F2D)
+        for side in [-1.0, 1.0] {
+            oval(potCtx, at: CGPoint(x: side * 26, y: 44), rx: 4.5, ry: 4.5, color: face)
+            oval(potCtx, at: CGPoint(x: side * 42, y: 51), rx: 9, ry: 5.5, color: hexColor(0xF4987E).opacity(0.45))
+        }
+        var smile = Path()
+        smile.move(to: CGPoint(x: -10, y: 49))
+        smile.addQuadCurve(to: CGPoint(x: 10, y: 49), control: CGPoint(x: 0, y: 60))
+        potCtx.stroke(smile, with: .color(face), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+        oval(potCtx, at: CGPoint(x: 0, y: -10), rx: 78, ry: 13, color: hexColor(0x7E593E))
+        oval(potCtx, at: CGPoint(x: 0, y: -8), rx: 64, ry: 8, color: hexColor(0x684730))
+    }
+
+    private static func drawWood(_ context: GraphicsContext, _ branch: LiveBranch, energy: Float) {
+        var left: [CGPoint] = []
+        var right: [CGPoint] = []
+        left.reserveCapacity(8)
+        right.reserveCapacity(8)
+        for i in 0...7 {
+            let t = Float(i) / 7
+            let (vertex, angle) = branch.curve.at(t)
+            let delta = unit(angle + .pi / 2) * mix(branch.radii.x, branch.radii.y, t)
+            let lp = vertex + delta
+            let rp = vertex - delta
+            left.append(CGPoint(x: CGFloat(lp.x), y: CGFloat(lp.y)))
+            right.append(CGPoint(x: CGFloat(rp.x), y: CGFloat(rp.y)))
+        }
+        let shape = Path { p in p.addLines(left + right.reversed()); p.closeSubpath() }
+        let shade = smooth(28, 118, energy) * (branch.depth == 0 ? 1 : 0.72)
+        context.fill(shape, with: .color(blendHex(0x3D9C68, 0x765239, shade)))
+        if branch.depth <= 1 && branch.radii.x > 3 {
+            let edge = Path { $0.addLines(Array(left[1..<7])) }
+            context.stroke(edge, with: .color(hexColor(0xFFF8E2).opacity(0.2)),
+                           style: StrokeStyle(lineWidth: max(1, CGFloat(branch.radii.x * 0.16)), lineCap: .round))
+        }
+    }
+
+    private static func drawLeaves(
+        _ context: GraphicsContext,
+        blueprint: Blueprint,
+        live: [LiveBranch?],
+        layer: Int,
+        tint: UInt32,
+        energy: Float,
+        wind: Float,
+        time: Float
+    ) {
+        let palette: [UInt32] = [0x19724E, 0x28A16B, 0x52C284]
+        let color = blendHex(palette[layer], tint, layer == 1 ? 0.35 : 0.22)
+        for leaf in blueprint.leaves where leaf.layer == layer {
+            guard let branch = live[leaf.branch] else { continue }
+            let opening = smooth(leaf.birth, leaf.birth + 10, energy)
+            let alpha = leaf.cotyledon ? 1 - smooth(85, 145, energy) : 1
+            guard opening > 0.03, alpha > 0.02 else { continue }
+            let (point, angle) = branch.curve.at(leaf.t)
+            let flutter = sin(time * 2.6 + leaf.birth) * 0.06 * abs(wind + 0.3)
+            var local = context
+            local.translateBy(x: CGFloat(point.x), y: CGFloat(point.y))
+            local.rotate(by: .radians(Double(angle + leaf.angle + flutter)))
+            if !leaf.cotyledon {
+                local.scaleBy(x: CGFloat(blueprint.profile.leafLength), y: CGFloat(blueprint.profile.leafWidth))
+            }
+            let size = CGFloat(leaf.size * opening)
+            let outline = Path { path in
+                path.move(to: .zero)
+                path.addCurve(to: CGPoint(x: size * 1.42, y: 0), control1: CGPoint(x: size * 0.38, y: -size * 0.52),
+                              control2: CGPoint(x: size * 1.05, y: -size * 0.36))
+                path.addCurve(to: .zero, control1: CGPoint(x: size * 1.05, y: size * 0.36),
+                              control2: CGPoint(x: size * 0.38, y: size * 0.52))
+                path.closeSubpath()
+            }
+            local.fill(outline, with: .color(color.opacity(Double(alpha))))
+            let vein = Path { $0.addLines([CGPoint(x: size * 0.14, y: 0), CGPoint(x: size * 1.08, y: 0)]) }
+            local.stroke(vein, with: .color(.white.opacity(Double(alpha) * 72 / 255)), lineWidth: max(0.8, size * 0.06))
+        }
+    }
+
+    private static func drawFlower(
+        _ context: GraphicsContext,
+        _ point: V,
+        radius: Float,
+        angle: Float,
+        petal: Color,
+        opacity: Double
+    ) {
+        var local = context
+        local.translateBy(x: CGFloat(point.x), y: CGFloat(point.y))
+        local.rotate(by: .radians(Double(angle)))
+        let r = CGFloat(radius)
+        for _ in 0..<5 {
+            local.rotate(by: .degrees(72))
+            oval(local, at: CGPoint(x: r * 0.65, y: 0), rx: r * 0.58, ry: r * 0.38, color: petal.opacity(opacity))
+        }
+        oval(local, at: .zero, rx: r * 0.34, ry: r * 0.34, color: hexColor(0xF6BC3B).opacity(opacity))
+    }
+
+    static func drawFruitGlyph(
+        in rawCtx: GraphicsContext,
+        x: CGFloat,
+        y: CGFloat,
+        r: CGFloat,
+        species: ForestTreeSpecies,
+        rotation: Double = 0,
+        glow: Double = 0
+    ) {
+        drawFruitGlyph(in: rawCtx, x: x, y: y, r: r, shape: species.shape,
+                       color: species.fruitColor, highlight: species.highlightColor,
+                       rotation: rotation, glow: glow)
+    }
+
+    private static func drawFruitGlyph(
+        in rawCtx: GraphicsContext,
+        x: CGFloat,
+        y: CGFloat,
+        r: CGFloat,
+        shape: ForestFruitShape,
+        color: Color,
+        highlight: Color,
+        rotation: Double = 0,
+        glow: Double = 0
+    ) {
+        var local = rawCtx
+        local.translateBy(x: x, y: y)
+        if glow > 0 {
+            oval(local, at: .zero, rx: r * 1.5, ry: r * 1.5, color: highlight.opacity(0.18 + 0.16 * glow))
+        }
+        local.rotate(by: .radians(rotation))
+        func p(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: px * r, y: py * r) }
+        func dot(_ px: CGFloat, _ py: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ tint: Color) {
+            oval(local, at: p(px, py), rx: rx * r, ry: ry * r, color: tint)
+        }
+        func stalk(_ top: CGFloat, _ end: CGFloat) {
+            let path = Path { $0.addLines([p(0, top), p(0, end)]) }
+            local.stroke(path, with: .color(hexColor(0x6C4D35)),
+                         style: StrokeStyle(lineWidth: max(1.5, r * 0.16), lineCap: .round))
+        }
+        switch shape {
+        case .twin:
+            let path = Path {
+                $0.move(to: p(-0.55, 0.15))
+                $0.addQuadCurve(to: p(0, -1.25), control: p(-0.25, -1.05))
+                $0.addQuadCurve(to: p(0.58, 0.28), control: p(0.32, -0.95))
+            }
+            local.stroke(path, with: .color(hexColor(0x5B7C47)),
+                         style: StrokeStyle(lineWidth: max(1.6, r * 0.18), lineCap: .round))
+            dot(-0.55, 0.28, 0.62, 0.62, color)
+            dot(0.52, 0.42, 0.60, 0.60, color)
+            dot(-0.72, 0.08, 0.18, 0.18, .white.opacity(0.6))
+            dot(0.35, 0.22, 0.17, 0.17, .white.opacity(0.6))
+        case .pear:
+            stalk(-1.38, -0.85)
+            let outline = Path {
+                $0.move(to: p(0, -0.95))
+                $0.addCurve(to: p(0.95, 0.25), control1: p(0.58, -0.90), control2: p(0.62, -0.22))
+                $0.addCurve(to: p(0, 1.15), control1: p(1.08, 0.90), control2: p(0.48, 1.18))
+                $0.addCurve(to: p(-0.95, 0.25), control1: p(-0.48, 1.18), control2: p(-1.08, 0.90))
+                $0.addCurve(to: p(0, -0.95), control1: p(-0.62, -0.22), control2: p(-0.58, -0.90))
+                $0.closeSubpath()
+            }
+            local.fill(outline, with: .color(color))
+            dot(-0.32, 0.09, 0.20, 0.27, .white.opacity(0.6))
+        case .peach:
+            dot(0.425, -0.985, 0.375, 0.265, hexColor(0x2DA165))
+            let outline = Path {
+                $0.move(to: p(0, 1.12))
+                $0.addCurve(to: p(0.36, -0.88), control1: p(1.15, 0.52), control2: p(1.12, -0.78))
+                $0.addCurve(to: p(0, -0.68), control1: p(0.10, -0.92), control2: p(0, -0.68))
+                $0.addCurve(to: p(-0.36, -0.88), control1: p(0, -0.68), control2: p(-0.10, -0.92))
+                $0.addCurve(to: p(0, 1.12), control1: p(-1.12, -0.78), control2: p(-1.15, 0.52))
+                $0.closeSubpath()
+            }
+            local.fill(outline, with: .color(color))
+            dot(-0.38, -0.28, 0.26, 0.24, highlight.opacity(0.53))
+        case .star:
+            let star = Path { path in
+                for i in 0..<10 {
+                    let a = Double(i) * Double.pi / 5 - Double.pi / 2
+                    let length = i.isMultiple(of: 2) ? 1.18 : 0.54
+                    let vertex = p(cos(a) * length, sin(a) * length)
+                    if i == 0 { path.move(to: vertex) } else { path.addLine(to: vertex) }
+                }
+                path.closeSubpath()
+            }
+            local.fill(star, with: .color(color))
+            dot(-0.18, -0.22, 0.24, 0.24, .white.opacity(0.69))
+        case .round:
+            stalk(-1.32, -0.72)
+            dot(0.36, -1.03, 0.32, 0.21, hexColor(0x2AA468))
+            dot(0, 0, 1, 1, color)
+            dot(-0.31, -0.32, 0.25, 0.20, .white.opacity(0.56))
+        }
+    }
+
+    private static func unit(_ angle: Float) -> V { V(cos(angle), sin(angle)) }
+    private static func rotate(_ v: V, _ a: Float) -> V { V(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a)) }
+    private static func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
+    private static func smooth(_ lo: Float, _ hi: Float, _ x: Float) -> Float {
+        let t = max(0, min(1, (x - lo) / (hi - lo)))
+        return t * t * (3 - 2 * t)
+    }
+    private static func rgbHex(_ value: String, fallback: UInt32) -> UInt32 {
+        UInt32(value.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? fallback
+    }
+    private static func hexColor(_ color: UInt32) -> Color {
+        Color(red: Double(color >> 16 & 255) / 255, green: Double(color >> 8 & 255) / 255, blue: Double(color & 255) / 255)
+    }
+    private static func blendHex(_ a: UInt32, _ b: UInt32, _ t: Float) -> Color {
+        let r = UInt32(mix(Float(a >> 16 & 255), Float(b >> 16 & 255), t).rounded()) << 16
+        let g = UInt32(mix(Float(a >> 8 & 255), Float(b >> 8 & 255), t).rounded()) << 8
+        let bl = UInt32(mix(Float(a & 255), Float(b & 255), t).rounded())
+        return hexColor(r | g | bl)
+    }
+    private static func oval(_ context: GraphicsContext, at center: CGPoint, rx: CGFloat, ry: CGFloat, color: Color) {
+        context.fill(Path(ellipseIn: CGRect(x: center.x - rx, y: center.y - ry, width: rx * 2, height: ry * 2)), with: .color(color))
+    }
+}
+
+// MARK: - Standalone Floating Overlay: 成长足迹 (Shared Growth Ledger)
+
+@MainActor
+struct NativeFootprintsOverlay: View {
+    @ObservedObject var store: LittleForestStore
+    let accent: Color
+    var onOpenLittleForest: (() -> Void)? = nil
+    let onClose: () -> Void
 
     private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
     private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
     private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
 
     var body: some View {
-        let corner: CGFloat = isFullscreen ? 0 : 26
-        return ZStack {
-            if !isFullscreen {
-                Color.black.opacity(0.24)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        onClose()
-                    }
-            }
+        ZStack {
+            Color.black.opacity(0.24)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    onClose()
+                }
 
             VStack(spacing: 12) {
-                headerBar
+                HStack(spacing: 12) {
+                    HStack(spacing: 9) {
+                        ZStack {
+                            Circle()
+                                .fill(Color(red: 0.996, green: 0.953, blue: 0.839))
+                                .frame(width: 34, height: 34)
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(Color(red: 0.851, green: 0.467, blue: 0.024))
+                        }
 
-                if activeTab == 0 {
-                    footprintsTab
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    forestYardTab
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .padding(isFullscreen ? 14 : 18)
-            .frame(maxWidth: isFullscreen ? .infinity : 1120, maxHeight: isFullscreen ? .infinity : 760)
-            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .shadow(color: .black.opacity(isFullscreen ? 0 : 0.22), radius: isFullscreen ? 0 : 26, y: isFullscreen ? 0 : 10)
-            .padding(.horizontal, isFullscreen ? 0 : 24)
-            .padding(.vertical, isFullscreen ? 0 : 24)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isFullscreen)
-            .overlay(alignment: .bottom) {
-                if let toast = store.toastMessage {
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(ink.opacity(0.92), in: Capsule())
-                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
-                        .padding(.bottom, isFullscreen ? 24 : 42)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
-                }
-            }
-            .overlay {
-                if let fruit = pendingFruitChoice {
-                    fruitChoiceDialog(fruit)
-                } else if let seed = pendingSeedFeed {
-                    seedFeedDialog(seed)
-                } else if let treeId = inspectedTreeId,
-                          let tree = store.snapshot.trees.first(where: { $0.id == treeId }) {
-                    treeGrowthDialog(tree)
-                }
-            }
-        }
-        .onAppear {
-            if !store.snapshot.unlockedScarves.contains(dabingPet.profile.scarfId) {
-                store.snapshot.unlockedScarves.append(dabingPet.profile.scarfId)
-            }
-            store.snapshot.equippedScarf = dabingPet.profile.scarfId
-        }
-    }
-
-    // MARK: Header
-
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.886, green: 0.961, blue: 0.918))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "tree.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(greenDeep)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text("小米的小森林")
-                            .font(.system(size: 17.5, weight: .bold))
-                            .foregroundStyle(ink)
-                        Text("大饼已进园")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(greenDeep)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("成长足迹")
+                                .font(.system(size: 17.5, weight: .bold))
+                                .foregroundStyle(ink)
+                            Text(store.snapshot.streakDays > 0
+                                 ? "已经连续打卡 \(store.snapshot.streakDays) 天啦 · 与小森林、桌面专注时钟实时共享"
+                                 : "每天安静学习一点点 · 与小森林、桌面专注时钟实时共享")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(greenDeep.opacity(0.9))
+                        }
                     }
-                    Text(store.snapshot.streakDays > 0
-                         ? "已经连续打卡 \(store.snapshot.streakDays) 天啦 · 与桌面同一只大饼实时同步"
-                         : "今天一起来点亮第一朵小花吧 · 与桌面同一只大饼实时同步")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(greenDeep.opacity(0.9))
+
+                    Spacer(minLength: 10)
+
+                    if let onOpenLittleForest {
+                        Button(action: onOpenLittleForest) {
+                            Label("去小森林", systemImage: "tree.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(greenDeep)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(muted)
+                            .frame(width: 32, height: 32)
+                            .background(Color.white.opacity(0.60), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("关闭成长足迹")
                 }
-            }
 
-            Spacer(minLength: 10)
-
-            // Segmented tab pill (坚持足迹 | 我的小森林)
-            HStack(spacing: 4) {
-                tabButton("坚持足迹", index: 0)
-                tabButton("我的小森林", index: 1)
+                footprintsContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(4)
-            .background(Color.white.opacity(0.45), in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
-
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    isFullscreen.toggle()
-                }
-            } label: {
-                Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(ink)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.60), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help(isFullscreen ? "退出全屏" : "全屏展开小森林")
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(muted)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.60), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("关闭小森林（大饼将回到桌面）")
+            .padding(18)
+            .frame(maxWidth: 1040, maxHeight: 700)
+            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .shadow(color: .black.opacity(0.22), radius: 26, y: 10)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 24)
         }
     }
 
-    private func tabButton(_ title: String, index: Int) -> some View {
-        let active = (activeTab == index)
-        return Button {
-            withAnimation(.snappy(duration: 0.2)) {
-                activeTab = index
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: 12.5, weight: .bold))
-                .foregroundStyle(active ? .white : ink.opacity(0.8))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
-                .background(active ? greenDeep : Color.clear, in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: TAB 0 — 坚持足迹 (7-Day Flower Sticker Book + 8 Milestones)
-
-    private var footprintsTab: some View {
+    private var footprintsContent: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 // Top Band: Streak Hero + 7-Day Flower Sticker Book
@@ -1668,7 +2355,156 @@ struct NativeLittleForestOverlay: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.65), lineWidth: 1))
     }
 
-    // MARK: TAB 1 — 我的小森林 (2.5D 大饼大院子 + 围巾工坊 + 果篮收藏)
+}
+
+// MARK: - Main Floating Native Little Forest Modal Overlay (2.5D 大饼大院子 + 果园 + 围巾工坊)
+
+@MainActor
+struct NativeLittleForestOverlay: View {
+    @ObservedObject var store: LittleForestStore
+    @ObservedObject var dabingPet: NativeDabingPetController
+    let accent: Color
+    var onOpenFootprints: (() -> Void)? = nil
+    let onClose: () -> Void
+
+    @StateObject private var yardSim = LittleForestYardSim()
+    @State private var isFullscreen: Bool = false
+    @State private var showBasketStrip: Bool = true
+    @State private var showScarfDrawer: Bool = false
+    @State private var pendingFruitChoice: ForestFruitInstance? = nil
+    @State private var pendingSeedFeed: ForestFruitInstance? = nil
+    @State private var inspectedTreeId: Int? = nil
+
+    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
+    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
+    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+
+    var body: some View {
+        let corner: CGFloat = isFullscreen ? 0 : 26
+        return ZStack {
+            if !isFullscreen {
+                Color.black.opacity(0.24)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        onClose()
+                    }
+            }
+
+            VStack(spacing: 12) {
+                headerBar
+
+                forestYardTab
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(isFullscreen ? 14 : 18)
+            .frame(maxWidth: isFullscreen ? .infinity : 1120, maxHeight: isFullscreen ? .infinity : 760)
+            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .shadow(color: .black.opacity(isFullscreen ? 0 : 0.22), radius: isFullscreen ? 0 : 26, y: isFullscreen ? 0 : 10)
+            .padding(.horizontal, isFullscreen ? 0 : 24)
+            .padding(.vertical, isFullscreen ? 0 : 24)
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isFullscreen)
+            .overlay(alignment: .bottom) {
+                if let toast = store.toastMessage {
+                    Text(toast)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(ink.opacity(0.92), in: Capsule())
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                        .padding(.bottom, isFullscreen ? 24 : 42)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
+                }
+            }
+            .overlay {
+                if let fruit = pendingFruitChoice {
+                    fruitChoiceDialog(fruit)
+                } else if let seed = pendingSeedFeed {
+                    seedFeedDialog(seed)
+                } else if let treeId = inspectedTreeId,
+                          let tree = store.snapshot.trees.first(where: { $0.id == treeId }) {
+                    treeGrowthDialog(tree)
+                }
+            }
+        }
+        .onAppear {
+            if !store.snapshot.unlockedScarves.contains(dabingPet.profile.scarfId) {
+                store.snapshot.unlockedScarves.append(dabingPet.profile.scarfId)
+            }
+            store.snapshot.equippedScarf = dabingPet.profile.scarfId
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.886, green: 0.961, blue: 0.918))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "tree.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(greenDeep)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text("小米的小森林")
+                            .font(.system(size: 17.5, weight: .bold))
+                            .foregroundStyle(ink)
+                        Text("大饼已进园")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(greenDeep)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
+                    }
+                    Text("与桌面同一棵小树、同一只大饼实时同步")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(greenDeep.opacity(0.9))
+                }
+            }
+
+            Spacer(minLength: 10)
+
+            if let onOpenFootprints {
+                Button(action: onOpenFootprints) {
+                    Label("成长足迹", systemImage: "star.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(red: 0.706, green: 0.325, blue: 0.035))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 0.996, green: 0.953, blue: 0.839), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    isFullscreen.toggle()
+                }
+            } label: {
+                Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(ink)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.60), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(isFullscreen ? "退出全屏" : "全屏展开小森林")
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(muted)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.60), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭小森林（大饼将回到桌面）")
+        }
+    }
 
     private var forestYardTab: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -2290,13 +3126,28 @@ private struct LittleForestYardCanvasView: View {
 
     var body: some View {
         GeometryReader { geo in
+            let frameInRoot = geo.frame(in: .named("desktopRoot"))
             TimelineView(.animation(minimumInterval: 1.0 / 45.0)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 Canvas { rawCtx, size in
                     drawYardScene(ctx: rawCtx, size: size, timeSec: t)
                 }
+                .onAppear {
+                    sim.clampCamera(viewSize: geo.size)
+                    publishYardAnchor(frameInRoot: frameInRoot, size: geo.size)
+                }
                 .onChange(of: timeline.date) { _, newDate in
-                    sim.step(now: newDate, viewSize: geo.size)
+                    let entering = (dabingPet.forestTransitionPhase == .entering)
+                    sim.step(now: newDate, viewSize: geo.size, freezeDog: entering)
+                    publishYardAnchor(frameInRoot: frameInRoot, size: geo.size)
+                }
+                .onChange(of: dabingPet.forestTransitionPhase) { oldPhase, newPhase in
+                    if oldPhase == .entering && newPhase == .inside {
+                        sim.dogFlipX = dabingPet.lastForestWalkFacingLeft ? -1 : 1
+                        sim.dogVX = 0
+                        sim.dogVY = 0
+                        sim.roamTimer = 1.6
+                    }
                 }
                 .contentShape(Rectangle())
                 .gesture(
@@ -2319,6 +3170,19 @@ private struct LittleForestYardCanvasView: View {
         }
     }
 
+    private func publishYardAnchor(frameInRoot: CGRect, size: CGSize) {
+        guard size.width > 10, size.height > 10 else { return }
+        let sc = ForestYardGeometry.depthScale(y: sim.dogY)
+        let localX = (sim.dogX - sim.camX) * sim.zoom + Double(size.width) * 0.5
+        let localY = (sim.dogY - sim.dogZ * sc - sim.camY) * sim.zoom + Double(size.height) * 0.5
+        let rootPt = CGPoint(
+            x: frameInRoot.minX + CGFloat(localX),
+            y: frameInRoot.minY + CGFloat(localY)
+        )
+        let yardScale = CGFloat(0.92 * sc * sim.zoom)
+        dabingPet.updateForestAnchor(footPointInRoot: rootPt, scale: yardScale)
+    }
+
     private func handleTap(at screenPt: CGPoint, viewSize: CGSize) {
         let wp = sim.screenToWorld(screenPt, viewSize: viewSize)
 
@@ -2333,16 +3197,15 @@ private struct LittleForestYardCanvasView: View {
         }
 
         // 2. Tap Ripe Fruit
-        for fruit in store.snapshot.fruits where fruit.state == .ripe {
-            guard let tree = store.snapshot.trees.first(where: { $0.id == fruit.treeId }) else { continue }
+        for tree in store.snapshot.trees {
+            let ripe = store.snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }
+            guard !ripe.isEmpty else { continue }
             let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
             let sc = ForestYardGeometry.depthScale(y: pos.y) * pos.scale
-            let rootY = pos.potted ? -78.0 : -2.0
-            let off = ForestYardGeometry.fruitBranchOffsets[fruit.branchSlot % ForestYardGeometry.fruitBranchOffsets.count]
-            let fx = pos.x + off.0 * 165.0 * sc
-            let fy = pos.y + (rootY + off.1 * 185.0 - 24.0) * sc
-            if hypot(Double(wp.x) - fx, Double(wp.y) - fy) <= 32 {
-                onTapRipeFruit(fruit)
+            let hits = ForestTreeRenderer.fruitHitPoints(x: pos.x, y: pos.y, scale: sc, tree: tree, potted: pos.potted, ripeFruits: ripe)
+            if let hit = hits.min(by: { hypot(Double(wp.x - $0.point.x), Double(wp.y - $0.point.y)) < hypot(Double(wp.x - $1.point.x), Double(wp.y - $1.point.y)) }),
+               hypot(Double(wp.x - hit.point.x), Double(wp.y - hit.point.y)) <= 34 {
+                onTapRipeFruit(hit.fruit)
                 return
             }
         }
@@ -2741,160 +3604,18 @@ private struct LittleForestYardCanvasView: View {
         let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
         let sc = ForestYardGeometry.depthScale(y: pos.y) * pos.scale
         let wind = ForestYardGeometry.meadowWind(timeSec: timeSec, normX: pos.x / ForestYardGeometry.worldW)
-        let sp = tree.species
-        let growth = min(1.0, max(0.22, Double(tree.energy) / 300.0))
-
-        var ctx = rawCtx
-        ctx.translateBy(x: pos.x, y: pos.y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        // Ground shadow
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: pos.potted ? -112 : -118, y: pos.potted ? -12 : -26, width: pos.potted ? 224 : 236, height: 68)),
-            with: .color(Color(red: 0.102, green: 0.243, blue: 0.188).opacity(0.16))
+        ForestTreeRenderer.drawTree(
+            in: rawCtx,
+            x: pos.x,
+            y: pos.y,
+            scale: sc,
+            tree: tree,
+            potted: pos.potted,
+            ripeFruits: ripeFruits,
+            timeSec: timeSec,
+            wind: wind,
+            showLabel: true
         )
-
-        if pos.potted {
-            // Smiling cream ceramic pot (1:1 Xiaomi Growth primary tree pot!)
-            var potCtx = ctx
-            potCtx.translateBy(x: 0, y: -68)
-            var pot = Path()
-            pot.move(to: CGPoint(x: -90, y: 4))
-            pot.addQuadCurve(to: CGPoint(x: -68, y: 86), control: CGPoint(x: -92, y: 68))
-            pot.addLine(to: CGPoint(x: 68, y: 86))
-            pot.addQuadCurve(to: CGPoint(x: 90, y: 4), control: CGPoint(x: 92, y: 68))
-            pot.closeSubpath()
-            potCtx.fill(pot, with: .linearGradient(Gradient(colors: [Color(red: 0.992, green: 0.949, blue: 0.875), Color(red: 0.875, green: 0.725, blue: 0.557)]), startPoint: CGPoint(x: -86, y: 0), endPoint: CGPoint(x: 96, y: 86)))
-            let rim = Path(roundedRect: CGRect(x: -98, y: -14, width: 196, height: 26), cornerRadius: 13)
-            potCtx.fill(rim, with: .linearGradient(Gradient(colors: [Color(red: 1.0, green: 0.969, blue: 0.910), Color(red: 0.910, green: 0.780, blue: 0.620)]), startPoint: CGPoint(x: -98, y: -14), endPoint: CGPoint(x: 98, y: 12)))
-            // Smiling face
-            potCtx.fill(Path(ellipseIn: CGRect(x: -30.5, y: 39.5, width: 9, height: 9)), with: .color(Color(red: 0.353, green: 0.247, blue: 0.176)))
-            potCtx.fill(Path(ellipseIn: CGRect(x: 21.5, y: 39.5, width: 9, height: 9)), with: .color(Color(red: 0.353, green: 0.247, blue: 0.176)))
-            var smile = Path()
-            smile.move(to: CGPoint(x: -10, y: 49))
-            smile.addQuadCurve(to: CGPoint(x: 10, y: 49), control: CGPoint(x: 0, y: 60))
-            potCtx.stroke(smile, with: .color(Color(red: 0.353, green: 0.247, blue: 0.176)), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-            potCtx.fill(Path(ellipseIn: CGRect(x: -51, y: 45.5, width: 18, height: 11)), with: .color(Color(red: 0.957, green: 0.596, blue: 0.494).opacity(0.45)))
-            potCtx.fill(Path(ellipseIn: CGRect(x: 33, y: 45.5, width: 18, height: 11)), with: .color(Color(red: 0.957, green: 0.596, blue: 0.494).opacity(0.45)))
-            potCtx.fill(Path(ellipseIn: CGRect(x: -78, y: -23, width: 156, height: 26)), with: .color(Color(red: 0.494, green: 0.349, blue: 0.243)))
-        } else {
-            // Planted soil ring
-            let ring = Path(ellipseIn: CGRect(x: -62, y: -21, width: 124, height: 46))
-            ctx.fill(ring, with: .color(Color(red: 0.725, green: 0.545, blue: 0.357)))
-            ctx.stroke(ring, with: .color(Color(red: 0.525, green: 0.376, blue: 0.231)), lineWidth: 2.5)
-            ctx.fill(Path(ellipseIn: CGRect(x: -50, y: -17, width: 100, height: 34)), with: .color(Color(red: 0.482, green: 0.345, blue: 0.239)))
-        }
-
-        // Botanical Trunk & Layered Canopy (6 distinct stages: 嫩芽 -> 幼苗 -> 成树 -> 含苞 -> 繁花 -> 硕果)
-        let rootY: CGFloat = pos.potted ? -78 : -2
-        let swayX = CGFloat(wind * 14)
-        var tCtx = ctx
-        tCtx.translateBy(x: 0, y: rootY)
-
-        if tree.stage == 1 {
-            // Lv.1 破土嫩芽: tender green sprout + 2 cotyledon leaves
-            let h: CGFloat = 34 + CGFloat(min(30, tree.energy)) * 0.7
-            var stem = Path()
-            stem.move(to: .zero)
-            stem.addQuadCurve(to: CGPoint(x: swayX * 0.35, y: -h), control: CGPoint(x: swayX * 0.15, y: -h * 0.5))
-            tCtx.stroke(stem, with: .color(Color(red: 0.24, green: 0.66, blue: 0.36)), style: StrokeStyle(lineWidth: 6, lineCap: .round))
-            for side in [-1.0, 1.0] {
-                var lf = Path()
-                lf.move(to: CGPoint(x: swayX * 0.35, y: -h + 4))
-                lf.addQuadCurve(to: CGPoint(x: swayX * 0.35 + CGFloat(side * 28), y: -h - 14), control: CGPoint(x: swayX * 0.35 + CGFloat(side * 16), y: -h - 18))
-                lf.addQuadCurve(to: CGPoint(x: swayX * 0.35, y: -h + 4), control: CGPoint(x: swayX * 0.35 + CGFloat(side * 14), y: -h + 4))
-                tCtx.fill(lf, with: .color(Color(red: 0.34, green: 0.78, blue: 0.44)))
-            }
-        } else {
-            let trunkH = CGFloat(tree.stage == 2 ? 96 : (124 + growth * 84))
-            let barkColor = tree.stage <= 2
-                ? Color(red: 0.31, green: 0.58, blue: 0.38)
-                : Color(red: 0.463, green: 0.322, blue: 0.224)
-            var trunk = Path()
-            trunk.move(to: CGPoint(x: -14 * growth - 4, y: 0))
-            trunk.addQuadCurve(to: CGPoint(x: -6 * growth + swayX * 0.4, y: -trunkH), control: CGPoint(x: -9 * growth, y: -trunkH * 0.5))
-            trunk.addLine(to: CGPoint(x: 6 * growth + swayX * 0.4, y: -trunkH))
-            trunk.addQuadCurve(to: CGPoint(x: 14 * growth + 4, y: 0), control: CGPoint(x: 9 * growth, y: -trunkH * 0.5))
-            trunk.closeSubpath()
-            tCtx.fill(trunk, with: .color(barkColor))
-
-            for side in [-1.0, 1.0] {
-                var br = Path()
-                br.move(to: CGPoint(x: swayX * 0.25, y: -trunkH * 0.62))
-                br.addQuadCurve(
-                    to: CGPoint(x: CGFloat(side * (32 + growth * 68)) + swayX * 0.7, y: -trunkH * 0.96),
-                    control: CGPoint(x: CGFloat(side * 26), y: -trunkH * 0.72)
-                )
-                tCtx.stroke(br, with: .color(barkColor), style: StrokeStyle(lineWidth: CGFloat(5 + growth * 5), lineCap: .round))
-            }
-
-            let canopyCY = -trunkH * 0.98
-            let puffR = CGFloat(tree.stage == 2 ? 32 : (42 + growth * 48))
-            let puffs: [(CGFloat, CGFloat, CGFloat, Color)] = tree.stage == 2
-                ? [
-                    (-puffR * 0.78, canopyCY + 8, puffR * 0.76, sp.leafTint),
-                    (puffR * 0.78, canopyCY + 6, puffR * 0.76, sp.leafTint),
-                    (0, canopyCY - puffR * 0.28, puffR * 0.86, Color(red: 0.322, green: 0.761, blue: 0.518)),
-                ]
-                : [
-                    (-puffR * 0.82, canopyCY + 14, puffR * 0.82, Color(red: 0.098, green: 0.447, blue: 0.306)),
-                    (puffR * 0.80, canopyCY + 12, puffR * 0.84, Color(red: 0.098, green: 0.447, blue: 0.306)),
-                    (0, canopyCY - puffR * 0.38, puffR * 0.92, sp.leafTint),
-                    (-puffR * 0.48, canopyCY - 4, puffR * 0.78, Color(red: 0.157, green: 0.631, blue: 0.420)),
-                    (puffR * 0.48, canopyCY - 2, puffR * 0.76, Color(red: 0.157, green: 0.631, blue: 0.420)),
-                    (0, canopyCY + 10, puffR * 0.74, Color(red: 0.322, green: 0.761, blue: 0.518)),
-                ]
-            for (px, py, pr, col) in puffs {
-                let cx = px + swayX * 0.75
-                tCtx.fill(Path(ellipseIn: CGRect(x: cx - pr, y: py - pr * 0.86, width: pr * 2, height: pr * 1.72)), with: .color(col))
-            }
-
-            // Stage 4: 含苞待放 (Flower Buds) / Stage 5+: 繁花满枝 (Full 5-Petal Blossoms)
-            if tree.stage == 4 {
-                let budOffsets: [(CGFloat, CGFloat)] = [(-50, -14), (44, -22), (-14, -46), (20, 8), (-30, 14)]
-                for (bx, by) in budOffsets {
-                    let pt = CGPoint(x: bx * CGFloat(growth) + swayX * 0.8, y: canopyCY + by * CGFloat(growth))
-                    tCtx.fill(Path(ellipseIn: CGRect(x: pt.x - 5, y: pt.y - 7, width: 10, height: 14)), with: .color(sp.petalColor))
-                }
-            } else if tree.stage >= 5 {
-                let blossomOffsets: [(CGFloat, CGFloat)] = [(-56, -18), (48, -28), (-16, -54), (24, 6), (-36, 16)]
-                for (i, (bx, by)) in blossomOffsets.enumerated() {
-                    let pt = CGPoint(x: bx * CGFloat(growth) + swayX * 0.8, y: canopyCY + by * CGFloat(growth))
-                    let br: CGFloat = 6.5
-                    for p in 0..<5 {
-                        let a = Double(p) * 2 * .pi / 5 + Double(i)
-                        let px = pt.x + CGFloat(cos(a)) * br * 0.65
-                        let py = pt.y + CGFloat(sin(a)) * br * 0.65
-                        tCtx.fill(Path(ellipseIn: CGRect(x: px - 4, y: py - 4, width: 8, height: 8)), with: .color(sp.petalColor))
-                    }
-                    tCtx.fill(Path(ellipseIn: CGRect(x: pt.x - 2.6, y: pt.y - 2.6, width: 5.2, height: 5.2)), with: .color(Color(red: 0.965, green: 0.737, blue: 0.231)))
-                }
-            }
-        }
-
-        // Ripe Fruits with glowing pulse (clickable!)
-        for f in ripeFruits {
-            let off = ForestYardGeometry.fruitBranchOffsets[f.branchSlot % ForestYardGeometry.fruitBranchOffsets.count]
-            let fx = CGFloat(off.0 * 165.0) + swayX * 0.75
-            let fy = CGFloat(off.1 * 185.0 - 24.0)
-            let pulse = 0.5 + 0.5 * sin(timeSec * 2.6 + Double(f.branchSlot) * 1.4)
-            let fr: CGFloat = 14.5
-            tCtx.fill(
-                Path(ellipseIn: CGRect(x: fx - fr * CGFloat(1.48 + 0.16 * pulse), y: fy - fr * CGFloat(1.48 + 0.16 * pulse), width: fr * 2 * CGFloat(1.48 + 0.16 * pulse), height: fr * 2 * CGFloat(1.48 + 0.16 * pulse))),
-                with: .color(sp.highlightColor.opacity(0.24 + 0.18 * pulse))
-            )
-            drawFruitGlyph(in: tCtx, x: fx, y: fy, r: fr, species: sp)
-        }
-
-        // Species + Lv label pill beneath trunk
-        let tagText = "\(sp.emoji) \(String(sp.name.prefix(4))) Lv.\(tree.stage)"
-        let pillW: CGFloat = 112
-        let pillH: CGFloat = 24
-        let py: CGFloat = pos.potted ? 22 : 16
-        let pill = Path(roundedRect: CGRect(x: -pillW * 0.5, y: py, width: pillW, height: pillH), cornerRadius: 12)
-        ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.992, blue: 0.965).opacity(0.88)))
-        ctx.stroke(pill, with: .color(Color(red: 0.086, green: 0.220, blue: 0.188).opacity(0.16)), lineWidth: 1.4)
-        ctx.draw(Text(tagText).font(.system(size: 13, weight: .bold)).foregroundStyle(Color(red: 0.176, green: 0.318, blue: 0.259)), at: CGPoint(x: 0, y: py + pillH * 0.5))
     }
 
     private func drawFallenSeed(in ctx: GraphicsContext, seed: ForestFruitInstance, timeSec: Double) {
@@ -2916,7 +3637,7 @@ private struct LittleForestYardCanvasView: View {
             ctx.stroke(arc, with: .color(Color(red: 0.063, green: 0.725, blue: 0.506)), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
         }
 
-        drawFruitGlyph(in: ctx, x: gx, y: gy, r: r, species: seed.species)
+        ForestTreeRenderer.drawFruitGlyph(in: ctx, x: gx, y: gy, r: r, species: seed.species)
 
         if seed.sproutEnergy > 0 {
             let pulse = CGFloat(0.8 + 0.2 * sin(timeSec * 3.2 + Double(seed.id)))
@@ -2932,43 +3653,10 @@ private struct LittleForestYardCanvasView: View {
         )
     }
 
-    private func drawFruitGlyph(in rawCtx: GraphicsContext, x: CGFloat, y: CGFloat, r: CGFloat, species: ForestTreeSpecies) {
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        switch species.shape {
-        case .twin:
-            var stem = Path()
-            stem.move(to: CGPoint(x: -r * 0.55, y: r * 0.15))
-            stem.addQuadCurve(to: CGPoint(x: 0, y: -r * 1.25), control: CGPoint(x: -r * 0.25, y: -r * 1.05))
-            stem.addQuadCurve(to: CGPoint(x: r * 0.58, y: r * 0.28), control: CGPoint(x: r * 0.32, y: -r * 0.95))
-            ctx.stroke(stem, with: .color(Color(red: 0.357, green: 0.486, blue: 0.278)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            ctx.fill(Path(ellipseIn: CGRect(x: -r * 1.15, y: -r * 0.34, width: r * 1.24, height: r * 1.24)), with: .color(species.fruitColor))
-            ctx.fill(Path(ellipseIn: CGRect(x: -r * 0.08, y: -r * 0.18, width: r * 1.20, height: r * 1.20)), with: .color(species.fruitColor))
-        case .star:
-            var star = Path()
-            for i in 0..<10 {
-                let a = -Double.pi / 2 + Double(i) * .pi / 5
-                let rad = (i % 2 == 0) ? r * 1.18 : r * 0.54
-                let pt = CGPoint(x: CGFloat(cos(a)) * rad, y: CGFloat(sin(a)) * rad)
-                if i == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
-            }
-            star.closeSubpath()
-            ctx.fill(star, with: .color(species.fruitColor))
-            ctx.fill(Path(ellipseIn: CGRect(x: -r * 0.42, y: -r * 0.44, width: r * 0.48, height: r * 0.48)), with: .color(.white.opacity(0.65)))
-        default:
-            var stem = Path()
-            stem.move(to: CGPoint(x: 0, y: -r * 1.3))
-            stem.addLine(to: CGPoint(x: 0, y: -r * 0.72))
-            ctx.stroke(stem, with: .color(Color(red: 0.424, green: 0.302, blue: 0.208)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            ctx.fill(Path(ellipseIn: CGRect(x: 0, y: -r * 1.2, width: r * 0.64, height: r * 0.38)), with: .color(Color(red: 0.165, green: 0.643, blue: 0.408)))
-            ctx.fill(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)), with: .color(species.fruitColor))
-            ctx.fill(Path(ellipseIn: CGRect(x: -r * 0.55, y: -r * 0.52, width: r * 0.5, height: r * 0.36)), with: .color(.white.opacity(0.56)))
-        }
-    }
-
     // MARK: Unified Knitted Plush Dabing in the Yard (Same Entity & Renderer as Desktop)
 
     private func drawYardDabing(in rawCtx: GraphicsContext, timeSec: Double) {
+        guard dabingPet.forestTransitionPhase != .entering else { return }
         let sc = ForestYardGeometry.depthScale(y: sim.dogY)
         let isMoving = hypot(sim.dogVX, sim.dogVY) > 14
         let isSprinting = (sim.dogState == .chase)

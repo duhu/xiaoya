@@ -117,7 +117,7 @@ actor StubBridgeDelegate: BridgeServiceDelegate {
 
 @Suite("BridgeRouter Security & Capabilities")
 struct BridgeRouterTests {
-    private func makeFixture(allowCompletion: Bool = false) async -> (
+    private func makeFixture(allowCompletion: Bool = false, allowGrowth: Bool = false) async -> (
         coordinator: AppSessionCoordinator,
         router: BridgeRouter,
         store: InMemoryProgressStore,
@@ -131,6 +131,7 @@ struct BridgeRouterTests {
         var registry = AppRegistry()
         var capabilities: Set<Capability> = [.learningContextRead, .learningProgressWrite]
         if allowCompletion { capabilities.insert(.learningTaskComplete) }
+        if allowGrowth { capabilities.insert(.growthEmit) }
         let policy = PolicyEngine(policy: LauncherPolicy(apps: [
             "demo-hello": AppPolicyRule(
                 enabled: true,
@@ -145,7 +146,7 @@ struct BridgeRouterTests {
             category: .training,
             icon: "icon.svg",
             entry: .bundled(path: "index.html"),
-            capabilities: [.learningContextRead, .learningProgressWrite, .learningTaskComplete],
+            capabilities: [.learningContextRead, .learningProgressWrite, .learningTaskComplete, .growthEmit],
             offline: .bundled
         )
         _ = registry.register(manifest: manifest, policyEngine: policy)
@@ -463,6 +464,28 @@ struct BridgeRouterTests {
             context: homeCtx
         )
         #expect(third.reply.ok == true)
+    }
+
+    @Test("Bridge v2 forwards plugin growth only when the capability is granted", arguments: [true, false])
+    func pluginGrowth(allowed: Bool) async throws {
+        let fixture = await makeFixture(allowGrowth: allowed)
+        let context = try await openTool(router: fixture.router, homeEpoch: fixture.homeEpoch)
+        let outcome = await fixture.router.route(
+            request: BridgeRequest(
+                v: 2, requestId: "plugin-growth", method: "growth.emit",
+                params: ["kind": .string("homework_done"), "minutes": .number(10), "energy": .number(4)]
+            ),
+            context: context
+        )
+        if allowed {
+            #expect(outcome.reply.result?.objectValue?["accepted"] == .bool(true))
+            #expect(outcome.effects == [.growthEvent(GrowthBridgeEvent(
+                sourceAppId: "demo-hello", kind: "homework_done", minutes: 10, energy: 4
+            ))])
+        } else {
+            #expect(outcome.reply.error?.code == .forbidden)
+            #expect(outcome.effects.isEmpty)
+        }
     }
 
     @Test("Dabing Companion Protocol: pet.emitEvent, throttling, XP clamp, pet.getState, and finishTask auto-emit")

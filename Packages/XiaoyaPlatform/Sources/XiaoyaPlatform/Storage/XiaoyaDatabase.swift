@@ -135,6 +135,33 @@ public final class XiaoyaDatabase: Sendable {
                 );
                 """)
         }
+        migrator.registerMigration("v3_native_growth_and_study") { db in
+            try db.execute(sql: """
+                CREATE TABLE native_growth_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    snapshot BLOB NOT NULL
+                );
+
+                CREATE TABLE native_growth_outbox (
+                    sequence INTEGER PRIMARY KEY,
+                    owner_key TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    payload BLOB NOT NULL,
+                    UNIQUE (owner_key, event_id)
+                );
+
+                CREATE TABLE native_study_progress (
+                    app_id TEXT PRIMARY KEY,
+                    cache BLOB NOT NULL
+                );
+
+                CREATE TABLE native_study_local_rewards (
+                    event_id TEXT PRIMARY KEY,
+                    payload BLOB NOT NULL,
+                    consumed INTEGER NOT NULL DEFAULT 0
+                );
+                """)
+        }
         return migrator
     }
 }

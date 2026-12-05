@@ -21,4 +21,5 @@ ThirdParty/
 Web/node_modules/
 Web/**/node_modules/
 Web/**/dist/
+/App/Resources/BundledWeb/Apps/
 *.log

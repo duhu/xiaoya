@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import Foundation
 import SwiftUI
 import XiaoyaCore
@@ -20,6 +21,7 @@ final class XiaoyaVoicePlayer {
     static let shared = XiaoyaVoicePlayer()
 
     var enabled: Bool = true
+    var isMutedForFocus: Bool = false
     private var activeSound: NSSound?
     private var textToClip: [String: String] = [:]
 
@@ -36,8 +38,13 @@ final class XiaoyaVoicePlayer {
         textToClip = map
     }
 
+    func stop() {
+        activeSound?.stop()
+        activeSound = nil
+    }
+
     func play(cue: DabingVoiceCue) {
-        guard enabled else { return }
+        guard enabled && !isMutedForFocus else { return }
         let clipName: String
         switch cue {
         case .focusStart:
@@ -55,7 +62,7 @@ final class XiaoyaVoicePlayer {
     }
 
     func playIfIndexed(text: String) {
-        guard enabled, let clipName = textToClip[text] else { return }
+        guard enabled && !isMutedForFocus, let clipName = textToClip[text] else { return }
         playClip(named: clipName)
     }
 
@@ -74,35 +81,6 @@ final class XiaoyaVoicePlayer {
             return url
         }
         return Bundle.main.url(forResource: name, withExtension: ext)
-    }
-}
-
-// MARK: - Pending Offline Growth Event Queue (Ready for Platform Sync)
-
-struct PendingGrowthEvent: Identifiable, Codable, Equatable, Sendable {
-    let eventId: String
-    let kind: String          // "focus_session" | "feed_star" | "pick_fruit" | "drop_fruit" | "feed_seed" | "feed_snack" | "dye_scarf" | "app_growth"
-    let sourceAppId: String
-    let createdAt: String
-    let scope: PlatformGrowthScope?
-    let payload: [String: String]
-
-    var id: String { eventId }
-
-    init(
-        eventId: String = UUID().uuidString.lowercased(),
-        kind: String,
-        sourceAppId: String = "os.core",
-        createdAt: String = ISO8601DateFormatter().string(from: Date()),
-        scope: PlatformGrowthScope? = nil,
-        payload: [String: String] = [:]
-    ) {
-        self.eventId = eventId
-        self.kind = kind
-        self.sourceAppId = sourceAppId
-        self.createdAt = createdAt
-        self.scope = scope
-        self.payload = payload
     }
 }
 
@@ -171,7 +149,7 @@ final class FocusSessionService: ObservableObject {
     @Published var screen: FocusSessionScreen = .setup
     @Published var focusMinutes: Int = 25
     @Published var focusTag: String = "专注学习"
-    @Published var soundEnabled: Bool = true
+    @Published var soundEnabled: Bool = false
     @Published var currentState: FocusClockState = .focus
     @Published var closedSegments: [FocusSessionSegment] = []
     @Published var lastRecord: FocusSessionRecord? = nil
@@ -184,6 +162,7 @@ final class FocusSessionService: ObservableObject {
     private var overtimeMonitorTask: Task<Void, Never>?
 
     var onSessionCompleted: ((FocusSessionRecord) -> Void)?
+    var onSessionFinished: ((FocusSessionRecord) -> Void)?
     var onStateChanged: ((FocusClockState, String, Bool) -> Void)?
 
     private static let dateKey = "xiaoya.focusService.todayDate"
@@ -227,9 +206,10 @@ final class FocusSessionService: ObservableObject {
         closedSegments = []
         overtimeNotified = false
         screen = .active
+        XiaoyaVoicePlayer.shared.stop()
+        XiaoyaVoicePlayer.shared.isMutedForFocus = true
         startOvertimeMonitor()
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        XiaoyaVoicePlayer.shared.play(cue: .focusStart)
         onStateChanged?(.focus, focusTag, true)
     }
 
@@ -249,11 +229,6 @@ final class FocusSessionService: ObservableObject {
 
         currentState = nextState
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        if nextState == .distracted {
-            XiaoyaVoicePlayer.shared.play(cue: .distracted)
-        } else if nextState == .interrupted {
-            XiaoyaVoicePlayer.shared.play(cue: .interrupted)
-        }
         onStateChanged?(nextState, focusTag, true)
     }
 
@@ -285,11 +260,11 @@ final class FocusSessionService: ObservableObject {
         if totals.totalMs >= 10_000 {
             recordTodayStats(energyCells: energyCells)
         }
-        playGentleChime()
-        XiaoyaVoicePlayer.shared.play(cue: .focusComplete)
+        XiaoyaVoicePlayer.shared.stop()
+        XiaoyaVoicePlayer.shared.isMutedForFocus = false
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
 
-        onStateChanged?(.focus, focusTag, false)
+        onSessionFinished?(record)
         if totals.focusMs >= 30_000 {
             onSessionCompleted?(record)
         }
@@ -298,6 +273,8 @@ final class FocusSessionService: ObservableObject {
 
     func abort() {
         overtimeMonitorTask?.cancel()
+        XiaoyaVoicePlayer.shared.stop()
+        XiaoyaVoicePlayer.shared.isMutedForFocus = false
         screen = .setup
         closedSegments = []
         segmentStartMs = 0
@@ -325,7 +302,9 @@ final class FocusSessionService: ObservableObject {
         case "abort", "cancel":
             if screen == .active { abort() }
         case "encourage":
-            XiaoyaVoicePlayer.shared.play(cue: .encourage)
+            if screen != .active {
+                XiaoyaVoicePlayer.shared.play(cue: .encourage)
+            }
             DabingPetEventBus.shared.emit(PetCompanionEvent(
                 sourceAppId: "remote.parent",
                 event: .encourage,
@@ -346,7 +325,6 @@ final class FocusSessionService: ObservableObject {
                 guard self.screen == .active, !Task.isCancelled else { break }
                 if !self.overtimeNotified && self.currentElapsedMs() >= self.targetMs {
                     self.overtimeNotified = true
-                    self.playGentleChime()
                 }
             }
         }
@@ -430,16 +408,23 @@ final class XiaoyaOSKernel: ObservableObject {
     let focus: FocusSessionService
     let growth: GrowthLedgerService
     let dabing: DabingCompanionService
+    let environment: DesktopEnvironment
+    let models: AIModelRegistryService
+    let hanzi: HanziController
     let voice: XiaoyaVoicePlayer
 
     private var platformSync: PlatformDesktopSync?
     private var flushInFlight = false
     private var focusStateReportTask: Task<Void, Never>?
+    private var growthRetryTask: Task<Void, Never>?
 
     private init() {
         self.focus = FocusSessionService()
         self.growth = GrowthLedgerService()
         self.dabing = DabingCompanionService()
+        self.environment = DesktopEnvironment()
+        self.models = AIModelRegistryService()
+        self.hanzi = HanziController()
         self.voice = XiaoyaVoicePlayer.shared
         wireInternalLoops()
     }
@@ -449,6 +434,8 @@ final class XiaoyaOSKernel: ObservableObject {
 
         focus.onStateChanged = { [weak self] state, tag, active in
             guard let self else { return }
+            self.environment.focusActive = active
+            self.environment.focusMood = state
             Task { await self.reportFocusStateToPlatform() }
             if active {
                 self.startFocusStateHeartbeat()
@@ -457,27 +444,27 @@ final class XiaoyaOSKernel: ObservableObject {
                 self.focusStateReportTask = nil
             }
             if !active {
-                DabingPetEventBus.shared.emit(PetCompanionEvent(
-                    sourceAppId: "os.focus",
-                    event: .focusInterrupted,
-                    message: nil,
-                    priority: .high
-                ))
+                self.dabing.endFocusPerchWithoutCelebration()
                 return
             }
             switch state {
             case .focus:
-                DabingPetEventBus.shared.emit(PetCompanionEvent(
-                    sourceAppId: "os.focus",
-                    event: .focusStarted,
-                    message: "嘘～大饼乖乖陪你专注「\(tag)」",
-                    priority: .high
-                ))
+                self.dabing.beginFocusPerch(tag: tag)
             case .distracted:
-                self.dabing.say("发现走神啦～轻轻把注意力拉回「\(tag)」吧！", duration: 2.6, interactive: false)
+                self.dabing.reactToFocusDistracted(tag: tag)
             case .interrupted:
-                self.dabing.say("先处理手头小事，大饼在这儿等你回来～", duration: 2.4, interactive: false)
+                self.dabing.reactToFocusInterrupted()
             }
+        }
+
+        focus.onSessionFinished = { [weak self] record in
+            guard let self else { return }
+            self.environment.focusActive = false
+            self.environment.focusMood = .focus
+            self.focusStateReportTask?.cancel()
+            self.focusStateReportTask = nil
+            self.dabing.celebrateFocusFinishAndEyeRest(record: record)
+            Task { await self.reportFocusStateToPlatform() }
         }
 
         focus.onSessionCompleted = { [weak self] record in
@@ -485,13 +472,6 @@ final class XiaoyaOSKernel: ObservableObject {
             let effectiveMins = max(1, Int(round(record.totals.focusMs / 60_000.0)))
             let energy = max(1, record.energyCells)
             self.growth.recordFocusSession(minutes: effectiveMins, energyCells: energy, goal: record.goal)
-            DabingPetEventBus.shared.emit(PetCompanionEvent(
-                sourceAppId: "os.focus",
-                event: .focusCompleted,
-                message: "太棒啦！！完成 \(effectiveMins) 分钟「\(record.goal)」，收获 +\(energy) 能量与 \(record.earnedStars) 颗小星星！",
-                rewardXp: 10,
-                priority: .high
-            ))
             Task {
                 await self.flushPendingGrowthEvents()
                 await self.reportFocusStateToPlatform()
@@ -506,16 +486,22 @@ final class XiaoyaOSKernel: ObservableObject {
         minutes: Int = 0,
         energy: Int = 0,
         stars: Int = 0,
-        note: String? = nil
+        note: String? = nil,
+        completionId: String? = nil
     ) {
-        growth.applyExternalGrowthEvent(
+        let eventId = completionId.map { id in
+            let digest = SHA256.hash(data: Data("\(sourceAppId):\(id)".utf8))
+            return "study-" + digest.map { String(format: "%02x", $0) }.joined()
+        }
+        guard growth.applyExternalGrowthEvent(
             sourceAppId: sourceAppId,
             kind: kind,
             minutes: minutes,
             energy: energy,
             stars: stars,
-            note: note
-        )
+            note: note,
+            eventId: eventId
+        ) else { return }
         let msg = note ?? "完成学习任务啦！小树能量悄悄长大了一点～"
         DabingPetEventBus.shared.emit(PetCompanionEvent(
             sourceAppId: sourceAppId,
@@ -529,6 +515,14 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func attachPlatformSync(_ sync: PlatformDesktopSync) {
         self.platformSync = sync
+        growthRetryTask?.cancel()
+        growthRetryTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                guard let self, !Task.isCancelled else { return }
+                await self.flushPendingGrowthEvents()
+            }
+        }
         Task {
             await flushPendingGrowthEvents()
             await hydrateGrowthFromPlatform()
@@ -538,12 +532,15 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func handleGrowthScopeChanged(_ scope: PlatformGrowthScope?) {
         growth.growthScope = scope
-        if scope != nil {
+        if let scope {
+            growth.adoptLegacyDeviceQueue(for: scope)
             Task {
                 await flushPendingGrowthEvents()
                 await hydrateGrowthFromPlatform()
                 await reportFocusStateToPlatform()
             }
+        } else {
+            growth.consumeLocalStudyRewards()
         }
     }
 
@@ -647,71 +644,279 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func flushPendingGrowthEvents() async {
         guard !flushInFlight, let sync = platformSync, let scope = growth.growthScope else { return }
-        let pending = growth.pendingEvents(for: scope)
-        guard !pending.isEmpty else { return }
         flushInFlight = true
         defer { flushInFlight = false }
-        let wireEvents = pending.map {
-            PlatformGrowthSyncEvent(
-                eventId: $0.eventId,
-                kind: $0.kind,
-                sourceAppId: $0.sourceAppId,
-                createdAt: $0.createdAt,
-                payload: $0.payload
-            )
+
+        var reconcile = false
+        while !Task.isCancelled, growth.growthScope == scope {
+            let pending = growth.pendingEvents(for: scope, limit: 40)
+            guard !pending.isEmpty else { break }
+            let wire = pending.map {
+                PlatformGrowthSyncEvent(
+                    eventId: $0.eventId, kind: $0.kind, sourceAppId: $0.sourceAppId,
+                    createdAt: $0.createdAt, payload: $0.payload
+                )
+            }
+            guard let response = try? await sync.syncGrowthEvents(wire, scope: scope) else { break }
+            let confirmed = Set(response.appliedEventIds)
+                .union(response.skippedEventIds)
+                .intersection(wire.map(\.eventId))
+            guard !confirmed.isEmpty, growth.markEventsSynced(ids: confirmed, scope: scope) else { break }
+            reconcile = true
         }
-        if let response = try? await sync.syncGrowthEvents(wireEvents, scope: scope) {
-            let confirmed = Set(response.appliedEventIds).union(response.skippedEventIds)
-            growth.markEventsSynced(ids: confirmed, scope: scope)
+        if reconcile, growth.growthScope == scope {
+            await hydrateGrowthFromPlatform()
         }
     }
 }
 
-// MARK: - Permanent Desktop Widget: 「我的小树」 (6-Stage Tree Progress + Feed Star + Enter Little Forest)
+private struct TreeEntityHitShape: Shape {
+    let isFrameless: Bool
+    let showBadge: Bool
+    let tree: ForestTreeInstance
+
+    func path(in rect: CGRect) -> Path {
+        if !isFrameless {
+            return RoundedRectangle(cornerRadius: 24, style: .continuous).path(in: rect)
+        }
+        let w = Double(rect.width)
+        let h = Double(rect.height)
+        let bottomReserve: Double = showBadge ? 24.0 : 8.0
+        let usableH = max(80.0, h - bottomReserve)
+        let sc = max(0.18, min((w * 0.92) / 460.0, (usableH * 0.94) / 500.0))
+        let footY = usableH * 0.91
+        return ForestTreeRenderer.entityHitPath(x: w * 0.5, y: footY, scale: sc, tree: tree, potted: true)
+    }
+}
+
+// MARK: - Permanent Desktop Widget: 「我的小树」 (Living Entity Shell + Frameless Potted Tree + Right-Click Menu)
 
 @MainActor
 struct NativeGlassMyTreeWidget: View {
     @ObservedObject var growth: GrowthLedgerService
     @ObservedObject var dabing: DabingCompanionService
+    @ObservedObject private var environment = XiaoyaOSKernel.shared.environment
     let accent: Color
+    let surface: String
+    let showBadge: Bool
+    let isEditingDesktop: Bool
     let width: CGFloat
     let height: CGFloat
     let onOpenLittleForest: () -> Void
+    let onUpdateSettings: (String, Bool) -> Void
+
+    @State private var showMenuPopover = false
+    @State private var isHovered = false
 
     private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
     private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
     private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
     private let amberDeep = Color(red: 0.851, green: 0.467, blue: 0.024)
 
+    private var isFrameless: Bool { surface != "glass" }
+
     var body: some View {
         let tree = growth.primaryTree
-        let isCompact = height < 190 || width < 235
-        let stageProgress = stageFraction(for: tree)
-        let ripeCount = growth.ripeFruitCount
+        let ripeFruits = growth.snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }
 
-        VStack(alignment: .leading, spacing: isCompact ? 7 : 10) {
+        ZStack(alignment: .bottom) {
+            if !isFrameless {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.clear)
+                    .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+
+            // Live Procedural Potted Botanical Tree (1:1 identical morphology to Little Forest)
+            GeometryReader { geo in
+                let frameInRoot = geo.frame(in: .named("desktopRoot"))
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    let now = timeline.date
+                    let t = now.timeIntervalSinceReferenceDate
+                    Canvas { ctx, size in
+                        let layout = treeLayout(in: size, hasBadge: showBadge)
+                        if isFrameless && (isHovered || !ripeFruits.isEmpty) {
+                            let glowR = min(size.width, size.height) * 0.44
+                            let glowCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.48)
+                            let glowTint = ripeFruits.isEmpty
+                                ? Color(red: 1.0, green: 0.965, blue: 0.843).opacity(isHovered ? 0.30 : 0.0)
+                                : Color(red: 1.0, green: 0.953, blue: 0.808).opacity(isHovered ? 0.38 : 0.22)
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: glowCenter.x - glowR, y: glowCenter.y - glowR, width: glowR * 2, height: glowR * 2)),
+                                with: .radialGradient(Gradient(colors: [glowTint, .clear]), center: glowCenter, startRadius: 4, endRadius: glowR)
+                            )
+                        }
+                        let squash = DesktopLivingFX.pulseSquash(since: environment.lastTreePulseTime, now: now)
+                        var treeCtx = ctx
+                        if squash.sx != 1.0 || squash.sy != 1.0 {
+                            treeCtx.translateBy(x: layout.x, y: layout.y)
+                            treeCtx.scaleBy(x: squash.sx, y: squash.sy)
+                            treeCtx.translateBy(x: -layout.x, y: -layout.y)
+                        }
+                        let wind = environment.wind(at: t, normX: 0.5)
+                        ForestTreeRenderer.drawTree(
+                            in: treeCtx,
+                            x: layout.x,
+                            y: layout.y,
+                            scale: layout.scale,
+                            tree: tree,
+                            potted: true,
+                            ripeFruits: ripeFruits,
+                            timeSec: t,
+                            wind: wind,
+                            showLabel: false
+                        )
+                        DesktopLivingFX.drawPulseBurst(
+                            in: ctx,
+                            center: CGPoint(x: layout.x, y: layout.y - size.height * 0.38),
+                            radius: min(size.width, size.height) * 0.36,
+                            kind: environment.lastTreePulseKind,
+                            since: environment.lastTreePulseTime,
+                            now: now
+                        )
+                    }
+                    .onAppear {
+                        publishTreeAnchor(frameInRoot: frameInRoot, size: geo.size, tree: tree, hasRipe: !ripeFruits.isEmpty)
+                    }
+                    .onChange(of: frameInRoot) { _, newFrame in
+                        publishTreeAnchor(frameInRoot: newFrame, size: geo.size, tree: tree, hasRipe: !ripeFruits.isEmpty)
+                    }
+                    .onChange(of: ripeFruits.count) { _, newCount in
+                        publishTreeAnchor(frameInRoot: frameInRoot, size: geo.size, tree: tree, hasRipe: newCount > 0)
+                    }
+                    .onChange(of: tree.stage) { _, _ in
+                        publishTreeAnchor(frameInRoot: frameInRoot, size: geo.size, tree: tree, hasRipe: !ripeFruits.isEmpty)
+                    }
+                    .contentShape(TreeEntityHitShape(isFrameless: isFrameless, showBadge: showBadge, tree: tree))
+                    .desktopEntityRightClick(
+                        enabled: !isEditingDesktop,
+                        onHoverChanged: { isHovered = $0 }
+                    ) {
+                        showMenuPopover.toggle()
+                    }
+                    .gesture(
+                        SpatialTapGesture().onEnded { tap in
+                            guard !isEditingDesktop else { return }
+                            let layout = treeLayout(in: geo.size, hasBadge: showBadge)
+                            let hits = ForestTreeRenderer.fruitHitPoints(
+                                x: layout.x, y: layout.y, scale: layout.scale,
+                                tree: tree, potted: true, ripeFruits: ripeFruits
+                            )
+                            if let hit = hits.min(by: { hypot(Double(tap.location.x - $0.point.x), Double(tap.location.y - $0.point.y)) < hypot(Double(tap.location.x - $1.point.x), Double(tap.location.y - $1.point.y)) }),
+                               hypot(Double(tap.location.x - hit.point.x), Double(tap.location.y - hit.point.y)) <= 28 {
+                                if let picked = growth.pickFruit(id: hit.fruit.id) {
+                                    environment.triggerTreePulse(.fruitPicked)
+                                    dabing.reactToDesktopTreeEvent(message: "在桌面摘下一颗\(picked.fruitName)啦！", xpGain: 2, moodGain: 6)
+                                    XiaoyaVoicePlayer.shared.play(cue: .encourage)
+                                }
+                            } else {
+                                // Gentle living-plant rustle on entity tap (Little Forest opens via right-click menu or top bar)
+                                environment.triggerTreePulse(.tapped)
+                                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                            }
+                        }
+                    )
+                }
+            }
+            .padding(isFrameless ? 2 : 10)
+
+            if showBadge {
+                HStack(spacing: 5) {
+                    Text(tree.species.emoji)
+                        .font(.system(size: 11))
+                    Text("Lv.\(tree.stage) \(tree.stageName)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                    if !ripeFruits.isEmpty {
+                        Text("· \(ripeFruits.count)果可摘")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(amberDeep)
+                            .lineLimit(1)
+                    } else if growth.snapshot.starBalance > 0 {
+                        Text("· ✨\(growth.snapshot.starBalance)")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.604, green: 0.345, blue: 0.047))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.65), lineWidth: 0.9))
+                .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+                .padding(.bottom, isFrameless ? 4 : 10)
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear {
+            environment.unregisterAnchor(id: "desktop.primary-tree")
+        }
+        .popover(isPresented: $showMenuPopover, arrowEdge: .top) {
+            myTreeRightClickMenuPopover(tree: tree, ripeFruits: ripeFruits)
+        }
+        .help("左键轻摇小树（有熟果时可直接点果采摘）· 右键打开小树菜单与设置")
+    }
+
+    private func publishTreeAnchor(frameInRoot: CGRect, size: CGSize, tree: ForestTreeInstance, hasRipe: Bool) {
+        guard frameInRoot.width > 10, frameInRoot.height > 10 else { return }
+        let layout = treeLayout(in: size, hasBadge: showBadge)
+        let foot = CGPoint(x: frameInRoot.minX + CGFloat(layout.x), y: frameInRoot.minY + CGFloat(layout.y))
+        environment.registerAnchor(DesktopLivingAnchor(
+            id: "desktop.primary-tree",
+            kind: .tree,
+            footPointInRoot: foot,
+            boundsInRoot: frameInRoot,
+            hasRipeFruit: hasRipe,
+            stage: tree.stage,
+            speciesName: tree.species.name
+        ))
+    }
+
+    private func treeLayout(in size: CGSize, hasBadge: Bool) -> (x: Double, y: Double, scale: Double) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let bottomReserve: Double = hasBadge ? 24.0 : 8.0
+        let usableH = max(80.0, h - bottomReserve)
+        // OrchardDrawing crown spans roughly width ~460, height ~495 above pot foot
+        let sc = min((w * 0.92) / 460.0, (usableH * 0.94) / 500.0)
+        let footY = usableH * 0.91
+        return (w * 0.5, footY, max(0.18, sc))
+    }
+
+    private func myTreeRightClickMenuPopover(tree: ForestTreeInstance, ripeFruits: [ForestFruitInstance]) -> some View {
+        let stageLabels = ["嫩芽", "小苗", "小树", "开花", "挂果", "熟果"]
+        let progress = GrowthStageRules.stageFraction(energy: tree.energy, fruitCycleEnergy: tree.fruitCycleEnergy)
+
+        return VStack(alignment: .leading, spacing: 11) {
             // Header
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 ZStack {
                     Circle()
                         .fill(Color(red: 0.886, green: 0.961, blue: 0.918))
-                        .frame(width: 24, height: 24)
-                    Text(tree.species.emoji)
-                        .font(.system(size: 13))
+                        .frame(width: 34, height: 34)
+                    Text(tree.species.emoji).font(.system(size: 18))
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tree.species.name)
-                        .font(.system(size: isCompact ? 12.5 : 13.5, weight: .bold))
-                        .foregroundStyle(ink)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(tree.species.name)
+                            .font(.system(size: 13.5, weight: .bold))
+                        Text("Lv.\(tree.stage) \(tree.stageName)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(greenDeep)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
+                    }
+                    Text(tree.stage >= 6
+                         ? (ripeFruits.isEmpty ? "已成熟 · 再攒 \(tree.remainingToNext) 能量结新果" : "已成熟 · 树上挂着 \(ripeFruits.count) 颗熟果")
+                         : "累计 \(tree.energy) 能量 · 再浇 \(tree.remainingToNext) 点\(tree.nextHint)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Text("Lv.\(tree.stage) \(tree.stageName)")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(greenDeep)
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .bold))
+                    Image(systemName: "sparkles").font(.system(size: 9.5, weight: .bold))
                     Text("\(growth.snapshot.starBalance)")
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                 }
@@ -721,144 +926,166 @@ struct NativeGlassMyTreeWidget: View {
                 .background(Color(red: 0.996, green: 0.953, blue: 0.839), in: Capsule())
             }
 
-            // Center Mini Botanical Preview + Progress Info
-            HStack(spacing: 10) {
-                miniTreeBadge(tree: tree, ripeCount: ripeCount)
-                    .frame(width: isCompact ? 56 : 74, height: isCompact ? 56 : 74)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(tree.stage >= 6
-                         ? (ripeCount > 0 ? "树上挂着 \(ripeCount) 颗熟果，去摘进果篮吧！" : "已成熟！再攒 \(tree.remainingToNext) 能量结新果")
-                         : "累计 \(tree.energy) 能量 · 再浇 \(tree.remainingToNext) 点\(tree.nextHint)")
-                        .font(.system(size: isCompact ? 10.5 : 11.5, weight: .semibold))
-                        .foregroundStyle(ink.opacity(0.86))
-                        .lineLimit(2)
-
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.09))
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(red: 0.063, green: 0.725, blue: 0.506), greenDeep],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: max(6, g.size.width * stageProgress))
-                        }
+            // 6-Stage Mini Progress Strip
+            VStack(spacing: 5) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.09))
+                        Capsule()
+                            .fill(LinearGradient(colors: [Color(red: 0.063, green: 0.725, blue: 0.506), greenDeep], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(6, g.size.width * progress))
                     }
-                    .frame(height: 6)
+                }
+                .frame(height: 5.5)
 
-                    HStack(spacing: 8) {
-                        Text("连学 \(growth.snapshot.streakDays) 天")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(muted)
-                        Text("·")
-                            .foregroundStyle(muted.opacity(0.5))
-                        Text("果园 \(growth.snapshot.trees.count)/\(LittleForestStore.maxTrees) 棵")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(muted)
+                HStack(spacing: 2) {
+                    ForEach(1...6, id: \.self) { lv in
+                        Text(stageLabels[lv - 1])
+                            .font(.system(size: 9.5, weight: lv == tree.stage ? .bold : .medium))
+                            .foregroundStyle(lv == tree.stage ? greenDeep : (lv < tree.stage ? Color.primary.opacity(0.65) : .secondary))
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }
-            .frame(maxHeight: .infinity)
 
-            // Bottom Actions: Feed 1 Star (+3 Energy) & Enter Little Forest
-            HStack(spacing: 7) {
-                Button {
+            Divider()
+
+            // Quick Actions Grid (Dabing-style tiles)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                treeMenuActionTile(
+                    title: "喂 1 颗星 (+3)",
+                    symbol: "sparkles",
+                    highlight: growth.snapshot.starBalance > 0,
+                    disabled: growth.snapshot.starBalance < 1
+                ) {
                     if growth.feedStarToPrimaryTree() {
-                        dabing.triggerHappy("给小树喂了 1 颗专注小星星，能量 +3！", xpGain: 2, moodGain: 6)
+                        environment.triggerTreePulse(.starFed)
+                        dabing.reactToDesktopTreeEvent(message: "给小树喂了 1 颗专注小星星，能量 +3！", xpGain: 2, moodGain: 6)
                         XiaoyaVoicePlayer.shared.play(cue: .encourage)
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text(isCompact ? "喂 1 星" : "喂 1 颗星 (+3)")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(
-                        growth.snapshot.starBalance > 0 ? amberDeep : Color.gray.opacity(0.45),
-                        in: Capsule()
-                    )
                 }
-                .buttonStyle(.plain)
-                .disabled(growth.snapshot.starBalance < 1)
 
-                Button(action: onOpenLittleForest) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "tree.fill")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text("进小森林")
-                            .font(.system(size: 11, weight: .bold))
+                if let firstRipe = ripeFruits.first {
+                    treeMenuActionTile(
+                        title: "摘熟果 (\(ripeFruits.count))",
+                        symbol: "basket.fill",
+                        highlight: true,
+                        disabled: false
+                    ) {
+                        if let picked = growth.pickFruit(id: firstRipe.id) {
+                            environment.triggerTreePulse(.fruitPicked)
+                            dabing.reactToDesktopTreeEvent(message: "在桌面摘下一颗\(picked.fruitName)啦！", xpGain: 2, moodGain: 6)
+                        }
                     }
-                    .foregroundStyle(greenDeep)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(isCompact ? 12 : 15)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    private func stageFraction(for tree: ForestTreeInstance) -> Double {
-        GrowthStageRules.stageFraction(energy: tree.energy, fruitCycleEnergy: tree.fruitCycleEnergy)
-    }
-
-    private func miniTreeBadge(tree: ForestTreeInstance, ripeCount: Int) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.89, green: 0.96, blue: 0.92), Color(red: 0.97, green: 0.98, blue: 0.95)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            Canvas { ctx, size in
-                let cx = size.width * 0.5
-                let baseY = size.height * 0.84
-                // Cream pot
-                let pot = Path(roundedRect: CGRect(x: cx - 15, y: baseY - 12, width: 30, height: 14), cornerRadius: 5)
-                ctx.fill(pot, with: .color(Color(red: 0.94, green: 0.84, blue: 0.71)))
-                // Trunk / sprout
-                if tree.stage == 1 {
-                    var stem = Path()
-                    stem.move(to: CGPoint(x: cx, y: baseY - 12))
-                    stem.addLine(to: CGPoint(x: cx, y: baseY - 26))
-                    ctx.stroke(stem, with: .color(greenDeep), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    ctx.fill(Path(ellipseIn: CGRect(x: cx - 10, y: baseY - 31, width: 10, height: 6)), with: .color(Color(red: 0.32, green: 0.76, blue: 0.50)))
-                    ctx.fill(Path(ellipseIn: CGRect(x: cx, y: baseY - 30, width: 10, height: 6)), with: .color(Color(red: 0.32, green: 0.76, blue: 0.50)))
                 } else {
-                    let stage = CGFloat(tree.stage)
-                    let h: CGFloat = 14 + stage * 4
-                    var trunk = Path()
-                    trunk.move(to: CGPoint(x: cx, y: baseY - 12))
-                    trunk.addLine(to: CGPoint(x: cx, y: baseY - 12 - h))
-                    ctx.stroke(trunk, with: .color(Color(red: 0.46, green: 0.32, blue: 0.22)), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                    let r: CGFloat = 10 + stage * 2.2
-                    let cy = baseY - 14 - h
-                    ctx.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r * 0.85, width: r * 2, height: r * 1.7)), with: .color(tree.species.leafTint))
-                    if tree.stage >= 4 {
-                        for (dx, dy) in [(-r * 0.45, -2.0), (r * 0.42, -5.0), (0.0, -r * 0.45)] {
-                            ctx.fill(Path(ellipseIn: CGRect(x: cx + dx - 2.5, y: cy + dy - 2.5, width: 5, height: 5)), with: .color(tree.species.petalColor))
-                        }
-                    }
-                    if tree.stage >= 6 || ripeCount > 0 {
-                        for (dx, dy) in [(-r * 0.42, 2.0), (r * 0.38, 1.0)] {
-                            ctx.fill(Path(ellipseIn: CGRect(x: cx + dx - 3.5, y: cy + dy - 3.5, width: 7, height: 7)), with: .color(tree.species.fruitColor))
-                        }
+                    treeMenuActionTile(
+                        title: tree.stage >= 6 ? "体验结新果" : "体验下一阶段",
+                        symbol: "wand.and.stars",
+                        highlight: false,
+                        disabled: false
+                    ) {
+                        growth.advanceTreeNextStagePreview(id: tree.id)
+                        environment.triggerTreePulse(.stageUp)
+                        dabing.reactToDesktopTreeEvent(message: "哇！小树又长大啦！", xpGain: 1, moodGain: 4)
                     }
                 }
+
+                if dabing.profile.visible && !dabing.isHiddenForFocus {
+                    treeMenuActionTile(
+                        title: "叫大饼来树下",
+                        symbol: "pawprint.fill",
+                        highlight: false,
+                        disabled: false
+                    ) {
+                        showMenuPopover = false
+                        dabing.visitDesktopTree(explicitCall: true)
+                    }
+                }
+
+                treeMenuActionTile(
+                    title: "进入小森林",
+                    symbol: "tree.fill",
+                    highlight: false,
+                    disabled: false
+                ) {
+                    showMenuPopover = false
+                    onOpenLittleForest()
+                }
+            }
+
+            Divider()
+
+            // Display Settings (Right-Click Settings, Same Philosophy as Dabing)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("外观设置")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    treeOptionChip("无框摆放", selected: isFrameless) {
+                        onUpdateSettings("clear", showBadge)
+                    }
+                    treeOptionChip("玻璃卡片", selected: !isFrameless) {
+                        onUpdateSettings("glass", showBadge)
+                    }
+                }
+
+                Toggle(isOn: Binding(
+                    get: { showBadge },
+                    set: { onUpdateSettings(surface, $0) }
+                )) {
+                    Text("显示底部等级状态签")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             }
         }
+        .padding(14)
+        .frame(width: 286)
+    }
+
+    private func treeMenuActionTile(
+        title: String,
+        symbol: String,
+        highlight: Bool,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .bold))
+                Text(title)
+                    .font(.system(size: 11, weight: .bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(highlight ? .white : Color.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .background(
+                highlight ? amberDeep : Color.primary.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1.0)
+    }
+
+    private func treeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                selected ? accent.opacity(0.22) : Color.primary.opacity(0.07),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(selected ? accent : Color.clear, lineWidth: 1.2)
+            )
     }
 }

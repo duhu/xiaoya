@@ -1,10 +1,12 @@
 import Foundation
 import Security
+import XiaoyaCore
 
 public struct PlatformDeviceIdentity: Codable, Equatable, Sendable {
     public let deviceId: String
     public let deviceName: String
     public let pairedAt: String
+    let studyScope: String?
 }
 
 public enum PlatformPairingStatus: Equatable, Sendable {
@@ -13,25 +15,26 @@ public enum PlatformPairingStatus: Equatable, Sendable {
     case paired(PlatformDeviceIdentity, URL)
     case offline(PlatformDeviceIdentity, URL)
     case revoked(URL)
+    case signedOut(URL)
 }
 
 public enum PlatformPairingError: LocalizedError, Equatable {
     case invalidAddress
-    case invalidCode
+    case invalidLogin
     case alreadyPaired
     case busy
     case invalidResponse
-    case keychain(OSStatus)
+    case credentialGenerationFailed
     case rejected(code: String, message: String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidAddress: "请输入有效的服务地址。开发机可以使用回环 HTTP 地址。"
-        case .invalidCode: "请输入 6 位数字配对码。"
-        case .alreadyPaired: "当前桌面已经配对。请从管理后台撤销后再配对。"
-        case .busy: "正在检查配对状态，请稍候。"
+        case .invalidLogin: "请输入家庭账号和密码。"
+        case .alreadyPaired: "这台桌面已经登录，请先退出。"
+        case .busy: "家庭账号操作正在进行，请稍候。"
         case .invalidResponse: "管理服务返回了无法识别的响应。"
-        case let .keychain(status): "无法访问本机钥匙串（\(status)）。"
+        case .credentialGenerationFailed: "无法生成设备凭证，请重试。"
         case let .rejected(_, message): message
         }
     }
@@ -52,49 +55,28 @@ protocol PlatformPairingPersistence: Sendable {
     func save(_ data: Data) throws
 }
 
-struct DevicePairingKeychain: PlatformPairingPersistence {
-    let account: String
+struct DeviceCredentialFile: PlatformPairingPersistence {
+    let directory: URL
 
-    private var attributes: [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "cn.pang.xiaoya.launcher.platform-pairing",
-            kSecAttrAccount as String: account
-        ]
-    }
+    var filename = "session.json"
+
+    var file: URL { directory.appending(path: filename) }
 
     func load() throws -> Data? {
-        var query = attributes
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &value)
-        if status == errSecItemNotFound {
+        do {
+            return try Data(contentsOf: file)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return nil
         }
-        guard status == errSecSuccess else {
-            throw PlatformPairingError.keychain(status)
-        }
-        guard let data = value as? Data else {
-            throw PlatformPairingError.invalidResponse
-        }
-        return data
     }
 
     func save(_ data: Data) throws {
-        let update = [kSecValueData as String: data]
-        var status = SecItemUpdate(attributes as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = attributes
-            item[kSecValueData as String] = data
-            status = SecItemAdd(item as CFDictionary, nil)
-            if status == errSecDuplicateItem {
-                status = SecItemUpdate(attributes as CFDictionary, update as CFDictionary)
-            }
-        }
-        guard status == errSecSuccess else {
-            throw PlatformPairingError.keychain(status)
-        }
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try data.write(to: file, options: .atomic)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 }
 
@@ -116,6 +98,10 @@ struct PlatformDeviceBinding: Equatable, Sendable {
     let identity: PlatformDeviceIdentity
     let credential: String
 
+    var growthScope: PlatformGrowthScope {
+        PlatformGrowthScope(serviceURL: url, deviceId: identity.deviceId, studyScope: identity.studyScope)
+    }
+
     func request(path: String) -> URLRequest {
         var request = URLRequest(url: url.appending(path: "api/v1/device/" + path))
         request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
@@ -126,18 +112,19 @@ struct PlatformDeviceBinding: Equatable, Sendable {
 public actor PlatformPairingClient {
     typealias Request = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
-    private struct Claim: Codable {
-        let code: String
-        let attemptId: String
+    private struct Login: Encodable {
+        let username: String
+        let password: String
         let deviceName: String
         let launcherVersion: String
         let credential: String
     }
 
     private enum Stored: Codable {
-        case pending(URL, Claim)
+        case pending(URL, username: String, credential: String)
         case paired(URL, PlatformDeviceIdentity, String)
         case revoked(URL)
+        case signedOut(URL)
     }
 
     struct ErrorEnvelope: Decodable {
@@ -150,11 +137,18 @@ public actor PlatformPairingClient {
 
     private let persistence: any PlatformPairingPersistence
     private let request: Request
+    private let studyCacheDirectory: URL?
+    private let studyStore: GRDBStudyProgressStore?
+    private var studySyncInFlight: Set<String> = []
+    private var studyCacheGenerations: [String: Int] = [:]
     private var inFlight = false
     private var bindingListeners: [UUID: AsyncStream<PlatformDeviceBinding?>.Continuation] = [:]
 
-    public init(keychainAccount: String = "desktop") {
-        persistence = DevicePairingKeychain(account: keychainAccount)
+    public init(studyDatabase: XiaoyaDatabase? = nil) {
+        studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        persistence = DeviceCredentialFile(directory: support.appending(path: "XiaoyaLauncher/FamilyDevice"))
+        studyCacheDirectory = support.appending(path: "XiaoyaLauncher/StudyProgress")
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 10
@@ -170,8 +164,13 @@ public actor PlatformPairingClient {
         }
     }
 
-    init(persistence: any PlatformPairingPersistence, request: @escaping Request) {
+    init(
+        persistence: any PlatformPairingPersistence, studyCacheDirectory: URL? = nil,
+        studyDatabase: XiaoyaDatabase? = nil, request: @escaping Request
+    ) {
         self.persistence = persistence
+        self.studyCacheDirectory = studyCacheDirectory
+        self.studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
         self.request = request
     }
 
@@ -183,15 +182,16 @@ public actor PlatformPairingClient {
         switch try load() {
         case nil:
             return .unpaired
-        case let .pending(url, _):
+        case let .pending(url, _, _):
             return .pending(url)
         case let .revoked(url):
             return .revoked(url)
+        case let .signedOut(url):
+            return .signedOut(url)
         case let .paired(url, identity, credential):
             let check = PlatformDeviceBinding(url: url, identity: identity, credential: credential).request(path: "session")
-            let remote: PlatformDeviceIdentity
             do {
-                remote = try await device(from: check, status: 200)
+                let remote = try await device(from: check, status: 200)
                 guard remote.deviceId == identity.deviceId else {
                     throw PlatformPairingError.invalidResponse
                 }
@@ -202,47 +202,42 @@ public actor PlatformPairingClient {
                 try Task.checkCancellation()
                 return .offline(identity, url)
             }
-            return .paired(remote, url)
+            return .paired(identity, url)
         }
     }
 
-    public func pair(
-        address: String, code: String, deviceName: String, launcherVersion: String
+    public func login(
+        address: String, username: String, password: String, deviceName: String, launcherVersion: String
     ) async throws -> PlatformPairingStatus {
         guard !inFlight else { throw PlatformPairingError.busy }
         inFlight = true
         defer { inFlight = false }
 
         let url = try Self.serviceURL(address)
-        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard code.utf8.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            throw PlatformPairingError.invalidCode
-        }
+        let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !username.isEmpty, !password.isEmpty else { throw PlatformPairingError.invalidLogin }
 
-        let claim: Claim
+        let credential: String
         switch try load() {
         case .paired:
             throw PlatformPairingError.alreadyPaired
-        case let .pending(previousURL, saved) where previousURL == url && saved.code == code:
-            claim = saved
+        case let .pending(previousURL, previousUser, saved) where previousURL == url && previousUser == username:
+            credential = saved
         default:
-            claim = Claim(
-                code: code,
-                attemptId: UUID().uuidString.lowercased(),
-                deviceName: deviceName,
-                launcherVersion: launcherVersion,
-                credential: try Self.newCredential()
-            )
-            try save(.pending(url, claim))
+            credential = try Self.newCredential()
+            try save(.pending(url, username: username, credential: credential))
         }
 
-        var request = URLRequest(url: url.appending(path: "api/v1/device/pairing-claims"))
+        var request = URLRequest(url: url.appending(path: "api/v1/device/login"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(claim)
+        request.httpBody = try JSONEncoder().encode(Login(
+            username: username, password: password, deviceName: deviceName,
+            launcherVersion: launcherVersion, credential: credential
+        ))
         do {
             let identity = try await device(from: request, status: 201)
-            try save(.paired(url, identity, claim.credential))
+            try save(.paired(url, identity, credential))
             return .paired(identity, url)
         } catch let error as PlatformPairingError where error.needsNewPairing {
             try save(.revoked(url))
@@ -250,13 +245,230 @@ public actor PlatformPairingClient {
         }
     }
 
+    public func logout() async throws -> PlatformPairingStatus {
+        guard !inFlight else { throw PlatformPairingError.busy }
+        guard let binding = try deviceBinding() else {
+            return try await status()
+        }
+        inFlight = true
+        defer { inFlight = false }
+
+        var request = binding.request(path: "logout")
+        request.httpMethod = "POST"
+        let (body, response) = try await self.request(request)
+        if response.statusCode != 204 {
+            let error = Self.responseError(body)
+            guard error.needsNewPairing else { throw error }
+        }
+        try save(.signedOut(binding.url))
+        return .signedOut(binding.url)
+    }
+
+    func syncStudyProgress(
+        appId: String, scope: String?, entries: [JSONValue], completions: [String: String] = [:]
+    ) async throws -> JSONValue {
+        let signedOut: JSONValue = .object(["scope": .null, "synced": .bool(false)])
+        guard let binding = try deviceBinding() else { return signedOut }
+        let activeScope = binding.identity.studyScope ?? binding.identity.deviceId
+        let offline: JSONValue = .object(["scope": .string(activeScope), "synced": .bool(false)])
+        guard scope == activeScope else { return offline }
+
+        var request = binding.request(path: "study-progress/" + appId)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var payload = ["entries": JSONValue.array(entries)]
+        if !completions.isEmpty {
+            payload["completions"] = .object(completions.mapValues(JSONValue.string))
+        }
+        let body = try JSONEncoder().encode(payload)
+        guard body.count <= 32 * 1024 else { return offline }
+        request.httpBody = body
+        do {
+            let (data, response) = try await self.request(request)
+            guard try deviceBinding() == binding else { return signedOut }
+            if response.statusCode != 200 {
+                let error = Self.responseError(data)
+                if error.needsNewPairing {
+                    try invalidateBinding(binding)
+                    return signedOut
+                }
+                return offline
+            }
+            let result = try JSONDecoder().decode([String: JSONValue].self, from: data)
+            guard case let .array(remote) = result["entries"] else { return offline }
+            return .object([
+                "scope": .string(activeScope), "synced": .bool(true), "entries": .array(remote),
+                "conflicts": result["conflicts"] ?? .array([]),
+                "rewardReceipts": result["rewardReceipts"] ?? .array([])
+            ])
+        } catch {
+            try Task.checkCancellation()
+            return try deviceBinding() == binding ? offline : signedOut
+        }
+    }
+
+    func updateStudyProgress(
+        appId: String, operation: StudyProgressOperation, scope: String?, entries: [JSONValue],
+        completionId: String? = nil, background: Bool = false
+    ) async throws -> JSONValue {
+        let file = try studyCacheFile(appId)
+        let activeScope = try studyScope()
+        let cacheKey = activeScope ?? "local"
+        var cache = try loadStudyCache(appId: appId, file: file)
+        if let activeScope, !cache.adoptedLocal {
+            let local = cache.states["local"]?.records ?? []
+            cache.states[activeScope, default: .init()].apply(local, appId: appId, enqueue: true)
+            cache.adoptedLocal = true
+            try saveStudyCache(cache, appId: appId, file: file)
+        }
+        var state = cache.states[cacheKey] ?? .init()
+
+        switch operation {
+        case .read:
+            let notices = state.unshownConflicts ?? []
+            if !notices.isEmpty {
+                state.unshownConflicts = nil
+                cache.states[cacheKey] = state
+                try saveStudyCache(cache, appId: appId, file: file)
+            }
+            return state.response(scope: activeScope, conflicts: notices)
+        case .save:
+            guard scope == activeScope else { return state.response(scope: activeScope) }
+            let formatter = ISO8601DateFormatter()
+            formatter.timeZone = .current
+            let timestamp = formatter.string(from: Date())
+            let previous = completionId.flatMap { state.completionReward(id: $0, appId: appId, at: timestamp) }
+            state.apply(entries, appId: appId, enqueue: activeScope != nil)
+            var localReward: QueuedGrowthEvent?
+            if let completionId {
+                guard studyStore != nil,
+                      entries.contains(where: { $0.objectValue?["id"]?.stringValue == completionId }),
+                      let reward = state.completionReward(id: completionId, appId: appId, at: timestamp) else {
+                    throw PlatformPairingError.invalidResponse
+                }
+                if previous == nil {
+                    if activeScope == nil {
+                        localReward = reward
+                    } else {
+                        var queued = state.rewardTimes ?? [:]
+                        queued[completionId] = queued[completionId] ?? timestamp
+                        state.rewardTimes = queued
+                    }
+                }
+            }
+            cache.states[cacheKey] = state
+            try saveStudyCache(cache, appId: appId, file: file, localReward: localReward)
+            return state.response(scope: activeScope, saved: true)
+        case .sync:
+            guard let activeScope, scope == activeScope, studySyncInFlight.insert(appId).inserted else {
+                return state.response(scope: activeScope)
+            }
+            defer { studySyncInFlight.remove(appId) }
+            let generation = studyCacheGenerations[appId, default: 0]
+            let sent = Array(state.pending.prefix(40))
+            let completions = state.completions(in: sent)
+            let result = try await syncStudyProgress(
+                appId: appId, scope: activeScope, entries: sent, completions: completions
+            ).objectValue
+            let latestScope = try studyScope()
+            cache = try loadStudyCache(appId: appId, file: file)
+            state = cache.states[latestScope ?? "local"] ?? .init()
+            guard latestScope == activeScope, generation == studyCacheGenerations[appId, default: 0],
+                  result?["synced"] == .bool(true), case let .array(remote) = result?["entries"] else {
+                return state.response(scope: latestScope)
+            }
+            let receipts: Set<String>
+            if case let .array(values) = result?["rewardReceipts"] {
+                receipts = Set(values.compactMap(\.stringValue))
+            } else {
+                receipts = []
+            }
+            guard Set(completions.keys).isSubset(of: receipts) else {
+                return state.response(scope: latestScope)
+            }
+            state.receive(remote, acknowledged: sent, rewardReceipts: receipts, appId: appId)
+            var notices = state.unshownConflicts ?? []
+            if case let .array(conflicts) = result?["conflicts"] {
+                notices.append(contentsOf: conflicts)
+            }
+            state.unshownConflicts = background && !notices.isEmpty ? notices : nil
+            cache.states[cacheKey] = state
+            try saveStudyCache(cache, appId: appId, file: file)
+            return state.response(scope: latestScope, synced: true, conflicts: background ? [] : notices, rewardReceipts: receipts)
+        }
+    }
+
+    public func syncPendingStudyProgress() async -> Bool {
+        guard studyStore != nil, let scope = try? studyScope() else { return false }
+        var rewardsConfirmed = false
+        for appId in StudyProgressOperation.appIDs.sorted() {
+            guard !Task.isCancelled, (try? studyScope()) == scope,
+                  let file = try? studyCacheFile(appId) else { break }
+            while !Task.isCancelled, (try? studyScope()) == scope,
+                  let cache = try? loadStudyCache(appId: appId, file: file),
+                  let state = cache.states[scope], !state.pending.isEmpty {
+                guard let result = try? await updateStudyProgress(
+                    appId: appId, operation: .sync, scope: scope, entries: [], background: true
+                ).objectValue,
+                    result["synced"] == .bool(true) else { break }
+                if case let .array(receipts) = result["rewardReceipts"], !receipts.isEmpty {
+                    rewardsConfirmed = true
+                }
+                if (result["pending"]?.intValue ?? 0) >= state.pending.count { break }
+            }
+        }
+        return rewardsConfirmed
+    }
+
+    public func clearStudyProgress(appId: String) throws {
+        guard StudyProgressOperation.appIDs.contains(appId) else { return }
+        let file = try studyCacheFile(appId)
+        studyCacheGenerations[appId, default: 0] += 1
+        if let studyStore { try studyStore.save(.init(), appId: appId) }
+        do {
+            try FileManager.default.removeItem(at: file.file)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+        }
+    }
+
+    private func loadStudyCache(appId: String, file: DeviceCredentialFile) throws -> StudyProgressCache {
+        if let studyStore { return try studyStore.load(appId: appId, legacyFile: file) }
+        return try StudyProgressCache.load(file)
+    }
+
+    private func saveStudyCache(
+        _ cache: StudyProgressCache, appId: String, file: DeviceCredentialFile, localReward: QueuedGrowthEvent? = nil
+    ) throws {
+        if let studyStore {
+            try studyStore.save(cache, appId: appId, localReward: localReward)
+        } else {
+            try cache.save(file)
+        }
+    }
+
+    private func studyCacheFile(_ appId: String) throws -> DeviceCredentialFile {
+        guard StudyProgressOperation.appIDs.contains(appId), let studyCacheDirectory else {
+            throw PlatformPairingError.invalidResponse
+        }
+        return DeviceCredentialFile(directory: studyCacheDirectory, filename: appId + ".json")
+    }
+
+    private func studyScope() throws -> String? {
+        guard let binding = try deviceBinding() else { return nil }
+        return binding.identity.studyScope ?? binding.identity.deviceId
+    }
+
+    private static func responseError(_ body: Data) -> PlatformPairingError {
+        if let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: body) {
+            return .rejected(code: error.error.code, message: error.error.message)
+        }
+        return .invalidResponse
+    }
+
     private func device(from request: URLRequest, status: Int) async throws -> PlatformDeviceIdentity {
         let (data, response) = try await self.request(request)
         if response.statusCode != status {
-            if let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: data) {
-                throw PlatformPairingError.rejected(code: error.error.code, message: error.error.message)
-            }
-            throw PlatformPairingError.invalidResponse
+            throw Self.responseError(data)
         }
         guard let identity = try? JSONDecoder().decode(PlatformDeviceIdentity.self, from: data),
               !identity.deviceId.isEmpty, !identity.deviceName.isEmpty, !identity.pairedAt.isEmpty else {
@@ -290,7 +502,7 @@ public actor PlatformPairingClient {
         }
     }
 
-    private func deviceBinding() throws -> PlatformDeviceBinding? {
+    func deviceBinding() throws -> PlatformDeviceBinding? {
         Self.deviceBinding(try load())
     }
 
@@ -345,7 +557,7 @@ public actor PlatformPairingClient {
         let status = bytes.withUnsafeMutableBytes { buffer in
             SecRandomCopyBytes(kSecRandomDefault, buffer.count, buffer.baseAddress!)
         }
-        guard status == errSecSuccess else { throw PlatformPairingError.keychain(status) }
+        guard status == errSecSuccess else { throw PlatformPairingError.credentialGenerationFailed }
         return bytes.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")

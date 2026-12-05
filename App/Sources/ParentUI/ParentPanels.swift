@@ -278,6 +278,7 @@ struct ParentSystemDiagnostics: Equatable {
 
 enum ParentCenterTab: String, CaseIterable, Identifiable {
     case apps = "应用管理"
+    case models = "模型管理"
     case system = "系统管理"
 
     var id: String { rawValue }
@@ -285,6 +286,7 @@ enum ParentCenterTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .apps: return "square.grid.2x2.fill"
+        case .models: return "cpu.fill"
         case .system: return "gearshape.2.fill"
         }
     }
@@ -698,6 +700,9 @@ private struct ParentCenterView: View {
             switch tab {
             case .apps:
                 return vm.managedApps.count
+            case .models:
+                let count = XiaoyaOSKernel.shared.models.enabledCount
+                return count > 0 ? count : nil
             case .system:
                 let issues = vm.diagnostics.issueCount
                 return issues > 0 ? issues : nil
@@ -775,6 +780,7 @@ private struct ParentCenterView: View {
             } else {
                 switch vm.selectedTab {
                 case .apps: appsManagementView
+                case .models: ParentModelManagementView(registry: XiaoyaOSKernel.shared.models)
                 case .system: systemManagementView
                 }
             }
@@ -1222,8 +1228,8 @@ private struct ParentCenterView: View {
     private var deviceSecurityContent: some View {
         VStack(alignment: .leading, spacing: 22) {
             groupedSection(
-                title: "管理后台配对",
-                footer: "配对后可从家长端远程下发学习应用、同步桌面布局与查看设备状态。"
+                title: "家庭账号",
+                footer: "登录后，这台 Mac 会出现在设备列表中，并同步家庭的成长记录和学科进度。"
             ) {
                 PlatformPairingView(client: vm.platformPairingClient)
             }

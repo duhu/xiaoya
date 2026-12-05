@@ -308,12 +308,14 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     private let documentStore: any AppDocumentStoreProtocol
     private let desktopStore: any DesktopStoreProtocol
     private let platformDesktopSync: PlatformDesktopSync?
+    private let platformPairing: PlatformPairingClient?
     private let backend: any LearningBackendProtocol
     private let syncCoordinator: OutboxSyncCoordinator
     private let wallpaperPicker: @Sendable () async throws -> PickedWallpaperAsset?
     private let petStateProvider: @Sendable () async -> JSONValue
     private let growthSummaryProvider: @Sendable () async -> JSONValue
     private let focusStateProvider: @Sendable () async -> JSONValue
+    private let studyProgressDidChange: @Sendable (_ local: Bool, _ confirmedReward: Bool) async -> Void
 
     public init(
         registry: AppRegistry,
@@ -323,6 +325,8 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         documentStore: any AppDocumentStoreProtocol = InMemoryAppDocumentStore(),
         desktopStore: any DesktopStoreProtocol = InMemoryDesktopStore(),
         platformDesktopSync: PlatformDesktopSync? = nil,
+        platformPairing: PlatformPairingClient? = nil,
+        studyProgressDidChange: @escaping @Sendable (Bool, Bool) async -> Void = { _, _ in },
         wallpaperPicker: @escaping @Sendable () async throws -> PickedWallpaperAsset? = { nil },
         petStateProvider: @escaping @Sendable () async -> JSONValue = {
             .object([
@@ -362,6 +366,8 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         self.documentStore = documentStore
         self.desktopStore = desktopStore
         self.platformDesktopSync = platformDesktopSync
+        self.platformPairing = platformPairing
+        self.studyProgressDidChange = studyProgressDidChange
         self.backend = backend
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
         self.wallpaperPicker = wallpaperPicker
@@ -582,6 +588,33 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         )
         _ = await syncCoordinator.drainReadyEvents()
         return event.eventId
+    }
+
+    public func updateStudyProgress(
+        for session: ActiveAppSession, operation: StudyProgressOperation, scope: String?, entries: [JSONValue], completionId: String?
+    ) async throws -> JSONValue {
+        guard let platformPairing else { throw PlatformPairingError.invalidResponse }
+        let result = try await platformPairing.updateStudyProgress(
+            appId: session.appId, operation: operation, scope: scope, entries: entries, completionId: completionId
+        )
+        let response = result.objectValue
+        let receivedRewards: Bool
+        if case let .array(receipts) = response?["rewardReceipts"] {
+            receivedRewards = !receipts.isEmpty
+        } else {
+            receivedRewards = false
+        }
+        if (response?["saved"] == .bool(true) && response?["scope"] == .null) || receivedRewards {
+            await studyProgressDidChange(response?["scope"] == .null, receivedRewards)
+        }
+        return result
+    }
+
+    public func syncStudyProgress(
+        for session: ActiveAppSession, scope: String?, entries: [JSONValue]
+    ) async throws -> JSONValue {
+        try await platformPairing?.syncStudyProgress(appId: session.appId, scope: scope, entries: entries)
+            ?? .object(["scope": .null, "synced": .bool(false)])
     }
 
     public func appDocumentPayload(for session: ActiveAppSession) async throws -> JSONValue {

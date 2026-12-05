@@ -646,9 +646,12 @@ struct NativeGlassTimerWidget: View {
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
     @State private var showGoalPopover = false
+    @State private var isEditingCustomMinutes = false
+    @State private var isStartButtonHovered = false
     @State private var didSeedInitialPreferences = false
+    @FocusState private var isCustomMinutesFocused: Bool
 
-    private let durationPresets = [10, 20, 30, 40]
+    private let durationPresets = [10, 15, 20, 30, 45]
     private let goalPresets = ["专注学习", "语文", "数学", "英语", "阅读", "作业", "练琴", "科学"]
 
     init(
@@ -709,6 +712,21 @@ struct NativeGlassTimerWidget: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(
+            GeometryReader { geo in
+                let frame = geo.frame(in: .named("desktopRoot"))
+                Color.clear
+                    .onAppear {
+                        XiaoyaOSKernel.shared.environment.publishFocusCardFrame(frame)
+                    }
+                    .onChange(of: frame) { _, newFrame in
+                        XiaoyaOSKernel.shared.environment.publishFocusCardFrame(newFrame)
+                    }
+            }
+        )
+        .onDisappear {
+            XiaoyaOSKernel.shared.environment.clearFocusCardFrame()
+        }
         .onAppear {
             if !didSeedInitialPreferences {
                 didSeedInitialPreferences = true
@@ -739,207 +757,577 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
-    // MARK: - 1. Setup Screen (目标 + 10/20/30/40 分 + 自定义时长 + 开始按钮)
+    // MARK: - 1. Setup Screen (重新设计：大数字步进器 + 一键时长胶囊 + 一键目标栏 + 宽/标准/紧凑自适应)
+
+    private var displayedGoalTags: [String] {
+        if goalPresets.contains(focusTag) {
+            return goalPresets
+        }
+        return [focusTag] + goalPresets
+    }
+
+    private func goalSymbol(for tag: String) -> String {
+        switch tag {
+        case "专注学习": return "sparkles"
+        case "语文": return "book.closed.fill"
+        case "数学": return "function"
+        case "英语": return "textformat.abc"
+        case "阅读": return "book.fill"
+        case "作业": return "pencil.and.list.clipboard"
+        case "练琴": return "music.note"
+        case "科学": return "atom"
+        default: return "tag.fill"
+        }
+    }
 
     private var setupScreen: some View {
-        let isCompact = height < 235 || width < 245
+        let isWide = width >= 390 && height >= 205
+        let isCompact = !isWide && (height < 235 || width < 250)
 
-        return VStack(alignment: .leading, spacing: isCompact ? 8 : 12) {
-            // Header row
-            HStack(spacing: 6) {
+        return Group {
+            if isWide {
+                wideSetupLayout
+            } else if isCompact {
+                compactSetupLayout
+            } else {
+                standardSetupLayout
+            }
+        }
+        .onChange(of: isCustomMinutesFocused) { _, focused in
+            if !focused && isEditingCustomMinutes {
+                commitInlineCustomMinutes()
+            }
+        }
+    }
+
+    // Standard vertical layout
+    private var standardSetupLayout: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            setupHeader(compact: false, showInlineGoalPill: false)
+
+            goalHorizontalStrip
+
+            heroDurationStage(compact: false, wide: false)
+                .frame(maxHeight: .infinity)
+
+            startFocusCTAButton(compact: false, includeGoalName: width >= 275)
+        }
+        .padding(15)
+    }
+
+    // Wide two-column layout
+    private var wideSetupLayout: some View {
+        HStack(spacing: 14) {
+            // Left: Hero duration dial + quick presets + start CTA
+            VStack(spacing: 10) {
+                heroDurationStage(compact: false, wide: true)
+                    .frame(maxHeight: .infinity)
+
+                startFocusCTAButton(compact: false, includeGoalName: true)
+            }
+            .frame(maxWidth: .infinity)
+
+            // Right: Header + 2-column 1-tap goal grid
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(FocusClockState.focus.arcColor)
-                        .frame(width: 7.5, height: 7.5)
-                    Text("开始专注")
-                        .font(.system(size: isCompact ? 13 : 14.5, weight: .bold))
-                        .foregroundStyle(FocusClockPalette.ink)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(FocusClockState.focus.arcColor)
+                            .frame(width: 7, height: 7)
+                        Text("专注目标")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(FocusClockPalette.ink)
+                    }
+                    Spacer(minLength: 4)
+                    setupStatusBadge(compact: true)
                 }
 
-                Spacer(minLength: 4)
+                wideGoalGrid
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .frame(width: max(154, min(width * 0.43, 212)))
+            .padding(11)
+            .background(Color.white.opacity(0.34), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.white.opacity(0.55), lineWidth: 1)
+            )
+        }
+        .padding(14)
+    }
 
-                if todayStats.rounds > 0 && width >= 230 {
-                    Text("今日 \(todayStats.rounds) 轮 · \(todayStats.energy) 格")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(FocusClockState.focus.textColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(FocusClockState.focus.pillBackground, in: Capsule())
-                }
+    // Compact layout for small widget sizes
+    private var compactSetupLayout: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            setupHeader(compact: true, showInlineGoalPill: true)
 
-                Button {
-                    focusService.soundEnabled.toggle()
-                } label: {
-                    Image(systemName: soundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(FocusClockPalette.muted)
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help(soundEnabled ? "已开启到点轻提示音" : "提示音已静音")
+            heroDurationStage(compact: true, wide: false)
+                .frame(maxHeight: .infinity)
+
+            startFocusCTAButton(compact: true, includeGoalName: false)
+        }
+        .padding(11)
+    }
+
+    private func setupHeader(compact: Bool, showInlineGoalPill: Bool) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5.5) {
+                Circle()
+                    .fill(FocusClockState.focus.arcColor)
+                    .frame(width: compact ? 6.5 : 7.5, height: compact ? 6.5 : 7.5)
+                Text("专注时钟")
+                    .font(.system(size: compact ? 12.5 : 14, weight: .bold))
+                    .foregroundStyle(FocusClockPalette.ink)
             }
 
-            // Goal selector pill
-            HStack(spacing: 8) {
-                Text("目标")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(FocusClockPalette.muted)
+            Spacer(minLength: 4)
 
+            if showInlineGoalPill {
                 Button {
                     customTagDraft = ""
                     showGoalPopover.toggle()
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
+                        Image(systemName: goalSymbol(for: focusTag))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(FocusClockState.focus.textColor)
                         Text(focusTag)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(FocusClockPalette.ink)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 8, weight: .bold))
                             .foregroundStyle(FocusClockPalette.muted)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.55), in: Capsule())
-                    .overlay(Capsule().stroke(FocusClockPalette.inputBorder.opacity(0.65), lineWidth: 1))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.58), in: Capsule())
+                    .overlay(Capsule().stroke(FocusClockPalette.inputBorder.opacity(0.6), lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showGoalPopover, arrowEdge: .bottom) {
                     goalPickerPopover
                 }
-
-                Spacer(minLength: 0)
+            } else {
+                setupStatusBadge(compact: compact)
             }
+        }
+    }
 
-            Spacer(minLength: 0)
+    @ViewBuilder
+    private func setupStatusBadge(compact: Bool) -> some View {
+        if todayStats.rounds > 0 {
+            HStack(spacing: 3.5) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 9, weight: .bold))
+                Text(compact ? "\(todayStats.rounds)轮·\(todayStats.energy)格" : "今日 \(todayStats.rounds) 轮 · \(todayStats.energy) 格")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(FocusClockState.focus.textColor)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3)
+            .background(FocusClockState.focus.pillBackground, in: Capsule())
+        } else if !compact && width >= 255 {
+            HStack(spacing: 3.5) {
+                Image(systemName: "speaker.slash.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                Text("静音专注")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(FocusClockPalette.muted)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.45), in: Capsule())
+        }
+    }
 
-            // Duration presets + custom numeric input
-            VStack(alignment: .leading, spacing: isCompact ? 6 : 8) {
-                HStack {
-                    Text("专注时长")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(FocusClockPalette.muted)
-                    Spacer()
-                    if !isCompact {
-                        Text("1–120 分钟")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(FocusClockPalette.muted.opacity(0.8))
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    ForEach(durationPresets, id: \.self) { mins in
-                        let selected = (focusMinutes == mins && !isCustomMinutesInvalid)
+    // 1-Tap Horizontal Goal Chip Strip (Standard mode)
+    private var goalHorizontalStrip: some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5.5) {
+                    ForEach(displayedGoalTags, id: \.self) { tag in
+                        let selected = (focusTag == tag)
                         Button {
-                            focusService.focusMinutes = mins
-                            customMinutesInput = String(mins)
+                            withAnimation(.snappy(duration: 0.2)) {
+                                focusService.focusTag = tag
+                            }
                             persistPrefs()
                         } label: {
-                            Text("\(mins)分")
-                                .font(.system(size: isCompact ? 11.5 : 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(selected ? FocusClockPalette.chipActiveText : FocusClockPalette.inkSoft)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, isCompact ? 6 : 8)
-                                .background(
-                                    selected ? FocusClockPalette.chipActiveBg : Color.white.opacity(0.42),
-                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            HStack(spacing: 4) {
+                                Image(systemName: goalSymbol(for: tag))
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(tag)
+                                    .font(.system(size: 11.5, weight: selected ? .bold : .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(selected ? FocusClockPalette.chipActiveText : FocusClockPalette.inkSoft)
+                            .padding(.horizontal, 9.5)
+                            .padding(.vertical, 5)
+                            .background(
+                                selected ? FocusClockPalette.chipActiveBg : Color.white.opacity(0.44),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    selected ? FocusClockPalette.chipActiveText.opacity(0.75) : Color.white.opacity(0.55),
+                                    lineWidth: selected ? 1.2 : 0.9
                                 )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .stroke(
-                                            selected ? FocusClockPalette.chipActiveText : Color.primary.opacity(0.10),
-                                            lineWidth: selected ? 1.4 : 1
-                                        )
-                                )
+                            )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-
-                // Custom input row
-                HStack(spacing: 7) {
-                    Text("自定义")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(FocusClockPalette.muted)
-
-                    TextField("25", text: $customMinutesInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(isCustomMinutesInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.ink)
-                        .multilineTextAlignment(.center)
-                        .frame(width: 54)
-                        .padding(.vertical, 4.5)
-                        .background(Color.white.opacity(0.58), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(
-                                    isCustomMinutesInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.inputBorder,
-                                    lineWidth: 1.25
-                                )
-                        )
-                        .onChange(of: customMinutesInput) { _, newValue in
-                            let filtered = newValue.filter(\.isNumber)
-                            if filtered != newValue {
-                                customMinutesInput = String(filtered.prefix(3))
-                                return
-                            }
-                            if let parsed = Int(filtered), parsed >= 1, parsed <= 120 {
-                                focusService.focusMinutes = parsed
-                                persistPrefs()
-                            }
-                        }
-                        .onSubmit {
-                            if !isCustomMinutesInvalid {
-                                startSession()
-                            }
-                        }
-
-                    Text("分钟")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(FocusClockPalette.muted)
-
-                    Spacer(minLength: 0)
-
-                    if isCustomMinutesInvalid {
-                        Text("请输入 1–120")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(FocusClockPalette.inputInvalid)
-                    }
-                }
+                .padding(.vertical, 1)
             }
+            .scrollIndicators(.hidden)
 
-            Spacer(minLength: 0)
-
-            // Full-width Xiaomi Growth green gradient CTA
             Button {
-                startSession()
+                customTagDraft = ""
+                showGoalPopover.toggle()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 11.5, weight: .bold))
-                    Text("开始 \(focusMinutes) 分钟")
-                        .font(.system(size: isCompact ? 12.5 : 13.5, weight: .bold))
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isCompact ? 8.5 : 10.5)
-                .background(
-                    LinearGradient(
-                        colors: [FocusClockPalette.ctaStart, FocusClockPalette.ctaEnd],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: Capsule()
-                )
-                .shadow(color: FocusClockPalette.ctaEnd.opacity(0.28), radius: 8, y: 3)
+                Image(systemName: "plus")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(FocusClockPalette.inkSoft)
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.52), in: Circle())
+                    .overlay(Circle().stroke(FocusClockPalette.inputBorder.opacity(0.55), lineWidth: 0.9))
             }
             .buttonStyle(.plain)
-            .disabled(isCustomMinutesInvalid)
-            .opacity(isCustomMinutesInvalid ? 0.5 : 1)
+            .help("自定义专注目标")
+            .popover(isPresented: $showGoalPopover, arrowEdge: .bottom) {
+                goalPickerPopover
+            }
         }
-        .padding(isCompact ? 13 : 16)
+    }
+
+    // 2-Column 1-Tap Goal Grid (Wide mode)
+    private var wideGoalGrid: some View {
+        let gridTags = Array(displayedGoalTags.prefix(7))
+        let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+
+        return LazyVGrid(columns: columns, spacing: 6) {
+            ForEach(gridTags, id: \.self) { tag in
+                let selected = (focusTag == tag)
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        focusService.focusTag = tag
+                    }
+                    persistPrefs()
+                } label: {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: goalSymbol(for: tag))
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(tag)
+                            .font(.system(size: 11, weight: selected ? .bold : .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(selected ? FocusClockPalette.chipActiveText : FocusClockPalette.inkSoft)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6.5)
+                    .background(
+                        selected ? FocusClockPalette.chipActiveBg : Color.white.opacity(0.50),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(
+                                selected ? FocusClockPalette.chipActiveText.opacity(0.75) : Color.primary.opacity(0.06),
+                                lineWidth: selected ? 1.25 : 0.8
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                customTagDraft = ""
+                showGoalPopover.toggle()
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("自定义")
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(FocusClockPalette.muted)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6.5)
+                .background(Color.white.opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(FocusClockPalette.inputBorder.opacity(0.75), style: StrokeStyle(lineWidth: 1, dash: [3, 2.5]))
+                )
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showGoalPopover, arrowEdge: .leading) {
+                goalPickerPopover
+            }
+        }
+    }
+
+    // Hero Duration Stage: Tactile − / 25:00 / + stepper + 1-tap quick duration pills
+    private func heroDurationStage(compact: Bool, wide: Bool) -> some View {
+        let presets = compact ? [10, 20, 30, 45] : durationPresets
+        let timeFontSize: CGFloat = compact ? 28 : (wide ? 38 : (height >= 290 ? 40 : 34))
+
+        return VStack(spacing: compact ? 7 : 10) {
+            Spacer(minLength: 0)
+
+            // Main tactile stepper row
+            HStack(spacing: compact ? 10 : 14) {
+                durationStepButton(systemName: "minus", disabled: focusMinutes <= 1, compact: compact) {
+                    adjustFocusMinutes(by: -5)
+                }
+                .help("减少 5 分钟")
+
+                if isEditingCustomMinutes {
+                    HStack(spacing: 5) {
+                        TextField("25", text: $customMinutesInput)
+                            .textFieldStyle(.plain)
+                            .focused($isCustomMinutesFocused)
+                            .font(.system(size: compact ? 20 : 24, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isCustomMinutesInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.ink)
+                            .multilineTextAlignment(.center)
+                            .frame(width: compact ? 52 : 64)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(
+                                        isCustomMinutesInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.ctaStart,
+                                        lineWidth: 1.5
+                                    )
+                            )
+                            .onChange(of: customMinutesInput) { _, newValue in
+                                let filtered = String(newValue.filter(\.isNumber).prefix(3))
+                                if filtered != newValue {
+                                    customMinutesInput = filtered
+                                    return
+                                }
+                                if let parsed = Int(filtered), parsed >= 1, parsed <= 120 {
+                                    focusService.focusMinutes = parsed
+                                    persistPrefs()
+                                }
+                            }
+                            .onSubmit {
+                                commitInlineCustomMinutes()
+                            }
+
+                        Text("分")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(FocusClockPalette.muted)
+
+                        Button {
+                            commitInlineCustomMinutes()
+                        } label: {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    isCustomMinutesInvalid ? FocusClockPalette.muted.opacity(0.5) : FocusClockPalette.ctaStart,
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isCustomMinutesInvalid)
+                    }
+                    .frame(minWidth: compact ? 104 : 126)
+                } else {
+                    Button {
+                        customMinutesInput = String(focusMinutes)
+                        withAnimation(.snappy(duration: 0.18)) {
+                            isEditingCustomMinutes = true
+                        }
+                        DispatchQueue.main.async {
+                            isCustomMinutesFocused = true
+                        }
+                    } label: {
+                        VStack(spacing: compact ? 0 : 2) {
+                            Text(String(format: "%02d:00", focusMinutes))
+                                .font(.system(size: timeFontSize, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(FocusClockPalette.ink)
+                                .contentTransition(.numericText())
+                                .animation(.snappy(duration: 0.22), value: focusMinutes)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+
+                            if !compact {
+                                Text("点时间自定义 · 1–120 分")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
+                            }
+                        }
+                        .frame(minWidth: compact ? 92 : 126)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击输入自定义分钟数 (1–120)")
+                }
+
+                durationStepButton(systemName: "plus", disabled: focusMinutes >= 120, compact: compact) {
+                    adjustFocusMinutes(by: 5)
+                }
+                .help("增加 5 分钟")
+            }
+
+            if isEditingCustomMinutes && isCustomMinutesInvalid {
+                Text("请输入 1 到 120 之间的分钟数")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(FocusClockPalette.inputInvalid)
+            }
+
+            // 1-Tap Quick Duration Segmented Pills
+            HStack(spacing: 4) {
+                ForEach(presets, id: \.self) { mins in
+                    let selected = (focusMinutes == mins && !isCustomMinutesInvalid)
+                    Button {
+                        selectDuration(mins)
+                    } label: {
+                        Text("\(mins)分")
+                            .font(.system(size: compact ? 10.5 : 11.5, weight: selected ? .bold : .semibold, design: .rounded))
+                            .foregroundStyle(selected ? FocusClockPalette.chipActiveText : FocusClockPalette.inkSoft.opacity(0.88))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, compact ? 4.5 : 5.5)
+                            .background(
+                                selected ? FocusClockPalette.chipActiveBg : Color.clear,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    selected ? FocusClockPalette.chipActiveText.opacity(0.55) : Color.clear,
+                                    lineWidth: 1
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.38), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 0.9))
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, compact ? 9 : 12)
+        .padding(.vertical, compact ? 7 : 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.white.opacity(0.34), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.55), lineWidth: 1)
+        )
+    }
+
+    private func durationStepButton(
+        systemName: String,
+        disabled: Bool,
+        compact: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let size: CGFloat = compact ? 28 : 34
+        return Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: compact ? 11.5 : 13, weight: .bold))
+                .foregroundStyle(disabled ? FocusClockPalette.muted.opacity(0.4) : FocusClockPalette.ink)
+                .frame(width: size, height: size)
+                .background(Color.white.opacity(disabled ? 0.30 : 0.72), in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.75), lineWidth: 1))
+                .shadow(color: .black.opacity(disabled ? 0 : 0.06), radius: 3, y: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func startFocusCTAButton(compact: Bool, includeGoalName: Bool) -> some View {
+        let labelText = includeGoalName
+            ? "开始专注 · \(focusMinutes) 分钟"
+            : "开始 \(focusMinutes) 分钟"
+
+        return Button {
+            if isEditingCustomMinutes {
+                commitInlineCustomMinutes()
+            }
+            startSession()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: compact ? 10.5 : 11.5, weight: .bold))
+                Text(labelText)
+                    .font(.system(size: compact ? 12.5 : 13.5, weight: .bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, compact ? 8 : 10.5)
+            .background(
+                LinearGradient(
+                    colors: [FocusClockPalette.ctaStart, FocusClockPalette.ctaEnd],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: Capsule()
+            )
+            .brightness(isStartButtonHovered ? 0.04 : 0)
+            .shadow(color: FocusClockPalette.ctaEnd.opacity(isStartButtonHovered ? 0.36 : 0.26), radius: isStartButtonHovered ? 10 : 7, y: 3)
+            .scaleEffect(isStartButtonHovered ? 1.01 : 1.0)
+            .animation(.easeOut(duration: 0.16), value: isStartButtonHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isStartButtonHovered = hovering
+        }
+        .disabled(isEditingCustomMinutes && isCustomMinutesInvalid)
+        .opacity((isEditingCustomMinutes && isCustomMinutesInvalid) ? 0.5 : 1)
+    }
+
+    private func selectDuration(_ mins: Int) {
+        let clamped = max(1, min(120, mins))
+        withAnimation(.snappy(duration: 0.2)) {
+            focusService.focusMinutes = clamped
+            customMinutesInput = String(clamped)
+            isEditingCustomMinutes = false
+            isCustomMinutesFocused = false
+        }
+        persistPrefs()
+    }
+
+    private func adjustFocusMinutes(by delta: Int) {
+        if isEditingCustomMinutes {
+            commitInlineCustomMinutes()
+        }
+        let current = focusMinutes
+        let next: Int
+        if delta > 0 {
+            let remainder = current % 5
+            next = remainder == 0 ? current + 5 : current + (5 - remainder)
+        } else {
+            let remainder = current % 5
+            next = remainder == 0 ? current - 5 : current - remainder
+        }
+        selectDuration(max(1, min(120, next)))
+    }
+
+    private func commitInlineCustomMinutes() {
+        let trimmed = customMinutesInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Int(trimmed), parsed >= 1, parsed <= 120 {
+            focusService.focusMinutes = parsed
+            customMinutesInput = String(parsed)
+            persistPrefs()
+        } else {
+            customMinutesInput = String(focusMinutes)
+        }
+        withAnimation(.snappy(duration: 0.18)) {
+            isEditingCustomMinutes = false
+            isCustomMinutesFocused = false
+        }
     }
 
     // MARK: - 2. Active Focus Screen (三态圆环 + 轻触切换 + 实时统计 + 三色进度条 + 底部操控栏)

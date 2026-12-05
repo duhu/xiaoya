@@ -454,6 +454,21 @@ final class DabingPetEventBus {
 
 // MARK: - Dabing State Controller
 
+enum DabingForestTransitionPhase: Equatable, Sendable {
+    case desktop
+    case entering
+    case inside
+    case exiting
+}
+
+enum DabingFocusPerchPhase: Equatable, Sendable {
+    case desktop
+    case movingToPerch
+    case perched
+    case celebratingOnPerch
+    case returningToDesktop
+}
+
 @MainActor
 final class NativeDabingPetController: ObservableObject {
     @Published var profile: DabingPetProfile = DabingPetProfile.load()
@@ -476,9 +491,45 @@ final class NativeDabingPetController: ObservableObject {
     @Published var landingBounceAge: Double? = nil
     @Published var pawSwatAge: Double? = nil
 
+    // Little Forest exact-coordinate walk-in / walk-out state (transient, never overwrites saved desktop position)
+    @Published var forestTransitionPhase: DabingForestTransitionPhase = .desktop
+    @Published var forestCurrentFootPoint: CGPoint? = nil // In desktopRoot coordinates (origin top-left)
+    @Published var forestDrawScale: CGFloat? = nil        // Exact screen-space scale matching yard/desktop
+    @Published var forestVisualFlipX: Bool? = nil
+    @Published var forestWalkPhase: Double? = nil
+
+    // Focus-card top-edge perch choreography (transient, preserves user's saved desktop spot)
+    @Published var focusPerchPhase: DabingFocusPerchPhase = .desktop
+    @Published var focusPerchFootPoint: CGPoint? = nil
+    @Published var focusPerchFlipX: Bool? = nil
+    private var focusPerchDustAccum: Double = 0
+
+    // Live anchor reported by LittleForestYardCanvasView in desktopRoot coordinates
+    var forestAnchorFootPoint: CGPoint? = nil
+    var forestAnchorScale: CGFloat = 0.74
+    var lastForestWalkFacingLeft: Bool = false
+
+    var isTransitioningForest: Bool {
+        forestTransitionPhase == .entering || forestTransitionPhase == .exiting
+    }
+
+    var isUsingFocusPerchPosition: Bool {
+        focusPerchPhase != .desktop && focusPerchFootPoint != nil
+    }
+
+    var isPerchedOnFocusCard: Bool {
+        focusPerchPhase == .perched
+    }
+
+    private var forestStartFootPoint: CGPoint = .zero
+    private var forestStartScale: CGFloat = 0.98
+    private var forestInitialDistance: Double = 1.0
+    private var forestDustAccum: Double = 0
+
     private var modeUntil: Date? = nil
     private var patrolTargetX: Double? = nil
     private var patrolTargetY: Double? = nil
+    private var visitingTreeOnArrival: DesktopLivingAnchor? = nil
     private var fetchOriginOffsetX: Double = 28
     private var fetchOriginOffsetY: Double = 86
     private var fetchPhaseElapsed: Double = 0
@@ -575,6 +626,88 @@ final class NativeDabingPetController: ObservableObject {
 
     func persistProfile() {
         profile.save()
+    }
+
+    func desktopFootPoint(in stageSize: CGSize) -> CGPoint {
+        let sf = profile.settings.scalePreset.factor
+        let cw = effectiveCanvasWidth
+        let ch = effectiveCanvasHeight
+        let maxFromRight = max(20.0, Double(stageSize.width - cw - 20))
+        let maxFromBottom = max(86.0, Double(stageSize.height - ch - 64))
+        let clampedRight = min(maxFromRight, max(14.0, profile.offsetXFromRight))
+        let clampedBottom = min(maxFromBottom, max(78.0, profile.offsetYFromBottom))
+        return CGPoint(
+            x: stageSize.width - CGFloat(clampedRight) - cw * 0.5,
+            y: stageSize.height - CGFloat(clampedBottom) - 18.0 * sf
+        )
+    }
+
+    func updateForestAnchor(footPointInRoot: CGPoint, scale: CGFloat) {
+        guard footPointInRoot.x.isFinite, footPointInRoot.y.isFinite, scale > 0.1 else { return }
+        forestAnchorFootPoint = footPointInRoot
+        forestAnchorScale = scale
+    }
+
+    func beginEnterLittleForest() {
+        guard profile.visible && !isHiddenForFocus else {
+            forestTransitionPhase = .inside
+            clearForestVisualOverrides()
+            return
+        }
+        showMenuPopover = false
+        yarnBall = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
+        modeUntil = nil
+        lastTickTime = Date()
+
+        let sf = profile.settings.scalePreset.factor
+        let startPt = forestCurrentFootPoint ?? desktopFootPoint(in: lastStageSize)
+        let targetPt = forestAnchorFootPoint ?? CGPoint(x: lastStageSize.width * 0.5, y: lastStageSize.height * 0.56)
+
+        forestStartFootPoint = startPt
+        forestStartScale = forestDrawScale ?? (sf * 0.98)
+        forestInitialDistance = max(1.0, hypot(Double(targetPt.x - startPt.x), Double(targetPt.y - startPt.y)))
+        forestCurrentFootPoint = startPt
+        forestDrawScale = forestStartScale
+        forestVisualFlipX = (targetPt.x < startPt.x)
+        lastForestWalkFacingLeft = forestVisualFlipX ?? false
+        forestWalkPhase = forestWalkPhase ?? 0.0
+        forestDustAccum = 0
+        mode = .patrol
+        forestTransitionPhase = .entering
+        say("哒哒哒～我去小森林啦！", duration: 1.4, interactive: true)
+    }
+
+    func beginExitLittleForest() {
+        guard profile.visible && !isHiddenForFocus else {
+            forestTransitionPhase = .desktop
+            clearForestVisualOverrides()
+            return
+        }
+        lastTickTime = Date()
+        let startPt = forestCurrentFootPoint ?? forestAnchorFootPoint ?? CGPoint(x: lastStageSize.width * 0.5, y: lastStageSize.height * 0.56)
+        let targetPt = desktopFootPoint(in: lastStageSize)
+
+        forestStartFootPoint = startPt
+        forestStartScale = forestDrawScale ?? forestAnchorScale
+        forestInitialDistance = max(1.0, hypot(Double(targetPt.x - startPt.x), Double(targetPt.y - startPt.y)))
+        forestCurrentFootPoint = startPt
+        forestDrawScale = forestStartScale
+        forestVisualFlipX = (targetPt.x < startPt.x)
+        lastForestWalkFacingLeft = forestVisualFlipX ?? false
+        forestWalkPhase = forestWalkPhase ?? 0.0
+        forestDustAccum = 0
+        mode = .patrol
+        forestTransitionPhase = .exiting
+        say("溜达回桌面陪你啦～", duration: 2.0, interactive: true)
+    }
+
+    private func clearForestVisualOverrides() {
+        forestCurrentFootPoint = nil
+        forestDrawScale = nil
+        forestVisualFlipX = nil
+        forestWalkPhase = nil
     }
 
     func applyLittleForestInteraction(bondDelta: Int = 0, moodDelta: Double = 0, energyDelta: Double = 0, scarfId: String? = nil) {
@@ -678,10 +811,104 @@ final class NativeDabingPetController: ObservableObject {
         }
     }
 
+    func focusPerchTargetFootPoint(in stageSize: CGSize) -> CGPoint? {
+        guard let rect = XiaoyaOSKernel.shared.environment.focusCardFrameInRoot,
+              rect.width > 40, rect.height > 40 else {
+            return nil
+        }
+        let sf = profile.settings.scalePreset.factor
+        let x = min(stageSize.width - 54 * sf, max(54 * sf, rect.minX + min(rect.width * 0.68, rect.width - 54)))
+        let y = max(66 * sf, rect.minY + 6 * sf)
+        return CGPoint(x: x, y: y)
+    }
+
+    func beginFocusPerch(tag: String) {
+        let wasActive = focusActive
+        focusActive = true
+        showMenuPopover = false
+        yarnBall = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
+        visitingTreeOnArrival = nil
+
+        guard profile.visible && !isHiddenForFocus else {
+            applyFocusBehaviorState()
+            return
+        }
+
+        if focusPerchPhase == .perched || focusPerchPhase == .movingToPerch {
+            mode = .sleep
+            actionElapsed = 0
+            modeUntil = nil
+            if wasActive {
+                say("好呀，回来继续「\(tag)」，大饼继续趴着陪你～", duration: 2.6)
+            }
+            return
+        }
+
+        if focusPerchTargetFootPoint(in: lastStageSize) != nil {
+            focusPerchFootPoint = focusPerchFootPoint ?? desktopFootPoint(in: lastStageSize)
+            focusPerchPhase = .movingToPerch
+            focusPerchDustAccum = 0
+            mode = .patrol
+            modeUntil = nil
+            say("嘘～大饼趴到专注框上面陪你「\(tag)」哦", duration: 3.0)
+        } else {
+            applyFocusBehaviorState()
+            say(Self.focusLines.randomElement() ?? "嘘～大饼乖乖陪你专注", duration: 3.0)
+        }
+    }
+
+    func reactToFocusDistracted(tag: String) {
+        guard focusActive, profile.visible, !isHiddenForFocus else { return }
+        mode = .curious
+        modeUntil = Date().addingTimeInterval(4.5)
+        spawnParticles(.star, count: 2, x: Double(Self.baseCanvasWidth) * 0.5, y: 66)
+        say("嗯？走神啦？大饼抬头看看你，回来继续「\(tag)」吧～", duration: 3.2, interactive: true)
+    }
+
+    func reactToFocusInterrupted() {
+        guard focusActive, profile.visible, !isHiddenForFocus else { return }
+        mode = .stretch
+        actionElapsed = 0
+        modeUntil = Date().addingTimeInterval(2.3)
+        spawnParticles(.star, count: 3, x: Double(Self.baseCanvasWidth) * 0.5, y: 74)
+        say("先歇一会儿～大饼伸个懒腰在这儿等你回来哦", duration: 3.2, interactive: true)
+    }
+
+    func celebrateFocusFinishAndEyeRest(record: FocusSessionRecord) {
+        focusActive = false
+        performHaptic(.levelChange)
+        let effectiveMins = max(1, Int(round(record.totals.focusMs / 60_000.0)))
+        let hasFullReward = record.totals.focusMs >= 30_000
+        let line = hasFullReward
+            ? "太棒啦小米！完成 \(effectiveMins) 分钟「\(record.goal)」，收获 +\(record.energyCells) 能量！快站起来看看远处、活动活动身体吧～"
+            : "专注结束啦小米！快站起来看看远处、伸伸胳膊活动一下吧～"
+        let xpGain = hasFullReward ? 10 : 4
+        let moodGain: Double = hasFullReward ? 15 : 8
+
+        if focusPerchPhase == .perched || focusPerchPhase == .movingToPerch {
+            focusPerchPhase = .celebratingOnPerch
+            focusPerchFlipX = nil
+        }
+        triggerHappy(line, xpGain: xpGain, moodGain: moodGain, duration: 4.8)
+    }
+
+    func endFocusPerchWithoutCelebration() {
+        focusActive = false
+        modeUntil = nil
+        if focusPerchPhase == .perched || focusPerchPhase == .movingToPerch || focusPerchPhase == .celebratingOnPerch {
+            focusPerchPhase = .returningToDesktop
+            mode = .patrol
+        } else {
+            mode = .rest
+        }
+    }
+
     func celebrateFocusComplete() {
         focusActive = false
         performHaptic(.levelChange)
-        triggerHappy("太棒啦！！刚刚完成一轮专注，大饼为你欢呼！亲密 +10", xpGain: 10, moodGain: 15, duration: 4.2)
+        triggerHappy("太棒啦小米！专注完成啦，快去看看远处活动一下吧！亲密 +10", xpGain: 10, moodGain: 15, duration: 4.5)
     }
 
     func celebrateTaskComplete(title: String) {
@@ -834,6 +1061,9 @@ final class NativeDabingPetController: ObservableObject {
         showMenuPopover = false
         patrolTargetX = nil
         patrolTargetY = nil
+        focusPerchPhase = .desktop
+        focusPerchFootPoint = nil
+        focusPerchFlipX = nil
         landingBounceAge = nil
         if mode == .sleep || mode == .patrol {
             mode = .curious
@@ -1127,6 +1357,52 @@ final class NativeDabingPetController: ObservableObject {
         triggerHappy("换上「\(style.name)」围巾啦，好看吗？", xpGain: 2, moodGain: 6)
     }
 
+    /// Cross-entity interaction: Dabing walks over to the desktop potted tree to inspect ripe fruit or nap in its shade.
+    func visitDesktopTree(explicitCall: Bool = true) {
+        guard profile.visible, !isHiddenForFocus, !isTransitioningForest else { return }
+        if focusActive {
+            if explicitCall { say("专注中大饼先乖乖陪你，结束再去树下玩哦～", interactive: true) }
+            return
+        }
+        guard let tree = XiaoyaOSKernel.shared.environment.primaryDesktopTree else {
+            if explicitCall { say("桌面上还没有摆小树呢，在「编辑桌面」里放一棵吧～", interactive: true) }
+            return
+        }
+        let stageW = max(360.0, Double(lastStageSize.width))
+        let stageH = max(260.0, Double(lastStageSize.height))
+        let cw = Double(effectiveCanvasWidth)
+        let sf = Double(profile.settings.scalePreset.factor)
+        let maxX = max(40.0, stageW - cw - 20.0)
+        let maxY = max(86.0, stageH - Double(effectiveCanvasHeight) - 64.0)
+
+        // Stand cozily to the left or right of the potted tree (whichever side has more space)
+        let standOnLeft = Double(tree.footPointInRoot.x) > stageW * 0.36
+        let desiredFootX = Double(tree.footPointInRoot.x) + (standOnLeft ? -92.0 : 92.0)
+        let desiredFootY = Double(tree.footPointInRoot.y) + 6.0
+
+        let targetOffsetX = min(maxX, max(16.0, stageW - desiredFootX - cw * 0.5))
+        let targetOffsetY = min(maxY, max(78.0, stageH - desiredFootY - 18.0 * sf))
+
+        mode = .patrol
+        patrolTargetX = targetOffsetX
+        patrolTargetY = targetOffsetY
+        visitingTreeOnArrival = tree
+        modeUntil = Date().addingTimeInterval(18)
+        yarnBall = nil
+        if explicitCall {
+            say(tree.hasRipeFruit ? "哒哒哒～大饼跑去看看熟果啦！" : "哒哒哒～大饼去小树旁边乘凉啦！", duration: 2.2, interactive: true)
+        }
+    }
+
+    /// Cross-entity reaction: when the user feeds a star or picks fruit on the desktop tree, Dabing turns toward it and cheers.
+    func reactToDesktopTreeEvent(message: String, xpGain: Int = 2, moodGain: Double = 6) {
+        if let tree = XiaoyaOSKernel.shared.environment.primaryDesktopTree {
+            let myFoot = desktopFootPoint(in: lastStageSize)
+            profile.flipX = (tree.footPointInRoot.x < myFoot.x)
+        }
+        triggerHappy(message, xpGain: xpGain, moodGain: moodGain)
+    }
+
     func triggerHappy(_ line: String, xpGain: Int = 2, moodGain: Double = 6, duration: Double = 3.0) {
         let prevLevel = bondInfo.level
         mode = .happy
@@ -1134,6 +1410,7 @@ final class NativeDabingPetController: ObservableObject {
         yarnBall = nil
         patrolTargetX = nil
         patrolTargetY = nil
+        visitingTreeOnArrival = nil
         profile.mood = min(100, profile.mood + moodGain)
         profile.bondXp += xpGain
         spawnParticles(.heart, count: 5)
@@ -1153,6 +1430,86 @@ final class NativeDabingPetController: ObservableObject {
         }
         let dt = min(0.05, max(0.001, now.timeIntervalSince(lastTickTime)))
         lastTickTime = now
+
+        // 0. Little Forest true 2D walk to/from exact yard anchor (zero fade, seamless handoff)
+        if forestTransitionPhase == .entering || forestTransitionPhase == .exiting {
+            let sf = profile.settings.scalePreset.factor
+            let desktopPt = desktopFootPoint(in: stageSize)
+            let targetPt: CGPoint = forestTransitionPhase == .entering
+                ? (forestAnchorFootPoint ?? CGPoint(x: stageSize.width * 0.5, y: stageSize.height * 0.56))
+                : desktopPt
+            let targetScale: CGFloat = forestTransitionPhase == .entering
+                ? forestAnchorScale
+                : (sf * 0.98)
+
+            let curPt = forestCurrentFootPoint ?? forestStartFootPoint
+            let dx = Double(targetPt.x - curPt.x)
+            let dy = Double(targetPt.y - curPt.y)
+            let dist = hypot(dx, dy)
+
+            // Natural brisk patrol speed (~165-290 pt/s, gently adapting to large windows)
+            let baseSpeed = max(165.0, profile.settings.moveSpeed.pointsPerSecond * 1.85)
+            let walkSpeed = min(290.0, max(baseSpeed, forestInitialDistance / 1.75))
+            let step = walkSpeed * dt
+
+            if dist <= step + 2.0 {
+                forestCurrentFootPoint = targetPt
+                forestDrawScale = targetScale
+                if forestTransitionPhase == .entering {
+                    forestTransitionPhase = .inside
+                    clearForestVisualOverrides()
+                    if focusActive { applyFocusBehaviorState() } else { mode = .rest }
+                } else {
+                    forestTransitionPhase = .desktop
+                    clearForestVisualOverrides()
+                    if focusActive { applyFocusBehaviorState() } else { mode = .rest }
+                }
+                return
+            }
+
+            let nextPt = CGPoint(
+                x: curPt.x + CGFloat((dx / dist) * step),
+                y: curPt.y + CGFloat((dy / dist) * step)
+            )
+            forestCurrentFootPoint = nextPt
+
+            // Smoothly interpolate sprite scale from startScale -> targetScale along the walk
+            let totalDist = max(1.0, hypot(Double(targetPt.x - forestStartFootPoint.x), Double(targetPt.y - forestStartFootPoint.y)))
+            let progress = min(1.0, max(0.0, 1.0 - dist / totalDist))
+            forestDrawScale = forestStartScale + (targetScale - forestStartScale) * CGFloat(progress)
+
+            // Distance-locked stride phase (~54pt per full cycle -> unmistakable leg stepping)
+            forestWalkPhase = (forestWalkPhase ?? 0.0) + max(step * 0.116, dt * 12.0)
+            if abs(dx) > 1.5 {
+                let faceLeft = (dx < 0)
+                forestVisualFlipX = faceLeft
+                lastForestWalkFacingLeft = faceLeft
+            }
+
+            forestDustAccum += dt
+            if forestDustAccum >= 0.24 {
+                forestDustAccum = 0
+                let facingLeft = forestVisualFlipX ?? false
+                spawnParticles(
+                    .dust,
+                    count: 1,
+                    x: Double(Self.baseCanvasWidth) * (facingLeft ? 0.66 : 0.34),
+                    y: Double(Self.baseCanvasHeight) - 14
+                )
+            }
+
+            if !particles.isEmpty {
+                particles = particles.compactMap { p in
+                    var next = p
+                    next.life += dt
+                    guard next.life < next.maxLife else { return nil }
+                    next.x += next.vx * dt
+                    next.y -= 10 * dt
+                    return next
+                }
+            }
+            return
+        }
 
         // 1. Smooth gaze interpolation
         let gazeLerp = min(1.0, dt * 11.0)
@@ -1208,16 +1565,114 @@ final class NativeDabingPetController: ObservableObject {
         // 5. Mode expiration
         if let until = modeUntil, now >= until {
             let wasPatrol = (mode == .patrol)
+            let prevMode = mode
             modeUntil = nil
             yarnBall = nil
             patrolTargetX = nil
             patrolTargetY = nil
-            if focusActive {
-                applyFocusBehaviorState()
+            if focusPerchPhase == .celebratingOnPerch {
+                focusPerchPhase = .returningToDesktop
+                mode = .patrol
+            } else if focusActive {
+                if prevMode == .stretch {
+                    // After stretching during 「等一下」, rest calmly with half-squint eyes waiting
+                    mode = .rest
+                } else {
+                    applyFocusBehaviorState()
+                }
             } else {
                 mode = .rest
             }
             if wasPatrol { persistProfile() }
+        }
+
+        // 5b. Focus-card top-edge perch movement & smooth tracking
+        if !isDragging && focusPerchPhase != .desktop {
+            switch focusPerchPhase {
+            case .movingToPerch:
+                if let targetPt = focusPerchTargetFootPoint(in: stageSize) {
+                    let curPt = focusPerchFootPoint ?? desktopFootPoint(in: stageSize)
+                    let dx = Double(targetPt.x - curPt.x)
+                    let dy = Double(targetPt.y - curPt.y)
+                    let dist = hypot(dx, dy)
+                    let walkSpeed = max(185.0, profile.settings.moveSpeed.pointsPerSecond * 2.1)
+                    let step = walkSpeed * dt
+                    if dist <= step + 2.5 {
+                        focusPerchFootPoint = targetPt
+                        focusPerchFlipX = nil
+                        focusPerchPhase = .perched
+                        landingBounceAge = 0
+                        mode = .sleep
+                        actionElapsed = 0
+                        modeUntil = nil
+                        spawnParticles(.heart, count: 2, x: Double(Self.baseCanvasWidth) * 0.5, y: 74)
+                    } else {
+                        focusPerchFootPoint = CGPoint(
+                            x: curPt.x + CGFloat((dx / dist) * step),
+                            y: curPt.y + CGFloat((dy / dist) * step)
+                        )
+                        if abs(dx) > 1.5 {
+                            focusPerchFlipX = (dx < 0)
+                        }
+                        focusPerchDustAccum += dt
+                        if focusPerchDustAccum >= 0.24 {
+                            focusPerchDustAccum = 0
+                            let facingLeft = focusPerchFlipX ?? false
+                            spawnParticles(
+                                .dust,
+                                count: 1,
+                                x: Double(Self.baseCanvasWidth) * (facingLeft ? 0.66 : 0.34),
+                                y: Double(Self.baseCanvasHeight) - 14
+                            )
+                        }
+                    }
+                } else {
+                    focusPerchPhase = .desktop
+                    focusPerchFootPoint = nil
+                    focusPerchFlipX = nil
+                    applyFocusBehaviorState()
+                }
+            case .perched, .celebratingOnPerch:
+                if let targetPt = focusPerchTargetFootPoint(in: stageSize) {
+                    focusPerchFootPoint = targetPt
+                }
+            case .returningToDesktop:
+                let targetPt = desktopFootPoint(in: stageSize)
+                let curPt = focusPerchFootPoint ?? targetPt
+                let dx = Double(targetPt.x - curPt.x)
+                let dy = Double(targetPt.y - curPt.y)
+                let dist = hypot(dx, dy)
+                let walkSpeed = max(175.0, profile.settings.moveSpeed.pointsPerSecond * 1.95)
+                let step = walkSpeed * dt
+                if dist <= step + 2.5 {
+                    focusPerchPhase = .desktop
+                    focusPerchFootPoint = nil
+                    focusPerchFlipX = nil
+                    landingBounceAge = 0
+                    mode = .rest
+                } else {
+                    focusPerchFootPoint = CGPoint(
+                        x: curPt.x + CGFloat((dx / dist) * step),
+                        y: curPt.y + CGFloat((dy / dist) * step)
+                    )
+                    if abs(dx) > 1.5 {
+                        focusPerchFlipX = (dx < 0)
+                    }
+                    focusPerchDustAccum += dt
+                    if focusPerchDustAccum >= 0.26 {
+                        focusPerchDustAccum = 0
+                        let facingLeft = focusPerchFlipX ?? false
+                        spawnParticles(
+                            .dust,
+                            count: 1,
+                            x: Double(Self.baseCanvasWidth) * (facingLeft ? 0.66 : 0.34),
+                            y: Double(Self.baseCanvasHeight) - 14
+                        )
+                    }
+                }
+            case .desktop:
+                break
+            }
         }
 
         // 6. Sleep Zzz particles
@@ -1276,9 +1731,28 @@ final class NativeDabingPetController: ObservableObject {
                 profile.offsetYFromBottom = min(maxY, max(78, ty))
                 patrolTargetX = nil
                 patrolTargetY = nil
-                mode = .rest
-                modeUntil = nil
-                say("巡逻完毕！桌面一切安全，乖乖坐好～", duration: 2.5)
+                if let tree = visitingTreeOnArrival {
+                    visitingTreeOnArrival = nil
+                    let myFoot = desktopFootPoint(in: stageSize)
+                    profile.flipX = (tree.footPointInRoot.x < myFoot.x)
+                    XiaoyaOSKernel.shared.environment.triggerTreePulse(.dabingVisit)
+                    if tree.hasRipeFruit {
+                        mode = .happy
+                        modeUntil = Date().addingTimeInterval(3.8)
+                        spawnParticles(.star, count: 5)
+                        spawnParticles(.heart, count: 4)
+                        say("汪！\(tree.speciesName)结熟果啦，点一下果子就能摘下来哦～", duration: 3.6, interactive: true)
+                    } else {
+                        mode = .rest
+                        modeUntil = nil
+                        spawnParticles(.heart, count: 3)
+                        say("在\(tree.speciesName)旁边乘凉陪你学习，真舒服呀～", duration: 3.0)
+                    }
+                } else {
+                    mode = .rest
+                    modeUntil = nil
+                    say("巡逻完毕！桌面一切安全，乖乖坐好～", duration: 2.5)
+                }
                 persistProfile()
             } else {
                 let ux = dx / dist
@@ -1580,6 +2054,14 @@ final class NativeDabingPetController: ObservableObject {
         let canRoam = (profile.settings.roamZone != .corner)
         let roamThreshold = (activity == .lively) ? 45 : 28
 
+        if canRoam, let tree = XiaoyaOSKernel.shared.environment.primaryDesktopTree {
+            let visitChance = tree.hasRipeFruit ? 30 : 18
+            if roll < visitChance {
+                visitDesktopTree(explicitCall: false)
+                return
+            }
+        }
+
         if canRoam && roll < roamThreshold {
             let maxX = max(60.0, Double(stageSize.width - effectiveCanvasWidth - 28))
             let maxY = max(92.0, Double(stageSize.height - effectiveCanvasHeight - 84))
@@ -1662,69 +2144,93 @@ final class NativeDabingPetController: ObservableObject {
     }
 }
 
-// MARK: - Lightweight Right-Click Event Monitor (Zero Interference with Left Drag/Tap/Hover)
+// MARK: - Floating Liquid Glass Dabing Overlay (Clean Desktop + Right-Click Floating Menu)
 
-@MainActor
-private final class DabingRightClickMonitor: ObservableObject {
-    private nonisolated(unsafe) var monitor: Any?
-    var isTargetHovered: Bool = false
-    var onRightClick: (() -> Void)?
+/// Tight entity-silhouette hit shape so Dabing only responds to hover, left-click, drag, and right-click
+/// on his actual plush body rather than transparent margins around the sprite canvas.
+private struct DabingEntityHitShape: Shape {
+    let mode: DabingPetMode
+    let anglePreference: DabingAnglePreference
 
-    func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-            guard let self, self.isTargetHovered else { return event }
-            DispatchQueue.main.async {
-                self.onRightClick?()
-            }
-            return nil
-        }
-    }
-
-    func stop() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    deinit {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
+    func path(in rect: CGRect) -> Path {
+        let isCurled = (mode == .sleep) || ((mode == .rest || mode == .curious) && anglePreference == .curled)
+        let isSide = (mode == .patrol || mode == .play || mode == .drink || mode == .stretch
+            || ((mode == .rest || mode == .curious) && anglePreference == .side))
+        if isCurled {
+            return Path(ellipseIn: CGRect(
+                x: rect.width * 0.14,
+                y: rect.height * 0.44,
+                width: rect.width * 0.72,
+                height: rect.height * 0.48
+            ))
+        } else if isSide {
+            return Path(ellipseIn: CGRect(
+                x: rect.width * 0.16,
+                y: rect.height * 0.22,
+                width: rect.width * 0.68,
+                height: rect.height * 0.70
+            ))
+        } else {
+            return Path(ellipseIn: CGRect(
+                x: rect.width * 0.23,
+                y: rect.height * 0.18,
+                width: rect.width * 0.54,
+                height: rect.height * 0.74
+            ))
         }
     }
 }
-
-// MARK: - Floating Liquid Glass Dabing Overlay (Clean Desktop + Right-Click Floating Menu)
 
 @MainActor
 struct NativeDabingPetOverlay: View {
     @ObservedObject var controller: NativeDabingPetController
     let isEditingDesktop: Bool
     var isHiddenForLittleForest: Bool = false
+    var isSteppedAsideForApp: Bool = false
     let accent: Color
     let primaryInk: Color
 
-    @StateObject private var rightClickMonitor = DabingRightClickMonitor()
+    @StateObject private var rightClickMonitor = DesktopEntityRightClickMonitor()
     @State private var isDragging = false
     @State private var liveDragDelta: CGSize = .zero
     @State private var lastDragTranslationX: CGFloat = 0
     @State private var lastDragTimestamp: Date = Date()
 
+    private var shouldStepAside: Bool {
+        isSteppedAsideForApp && !controller.isTransitioningForest
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            if controller.profile.visible && !controller.isHiddenForFocus && !isHiddenForLittleForest {
+            if controller.profile.visible && !controller.isHiddenForFocus && (!isHiddenForLittleForest || controller.isTransitioningForest) {
+                let sf = controller.profile.settings.scalePreset.factor
                 let cw = controller.effectiveCanvasWidth
                 let ch = controller.effectiveCanvasHeight
                 let maxFromRight = max(20.0, Double(proxy.size.width - cw - 20))
                 let maxFromBottom = max(86.0, Double(proxy.size.height - ch - 64))
-                let effectiveRight = min(maxFromRight, max(14.0, controller.profile.offsetXFromRight - Double(liveDragDelta.width)))
-                let effectiveBottom = min(maxFromBottom, max(78.0, controller.profile.offsetYFromBottom - Double(liveDragDelta.height)))
+                let effectiveRight: Double = {
+                    if controller.isTransitioningForest, let foot = controller.forestCurrentFootPoint {
+                        return Double(proxy.size.width - foot.x - cw * 0.5)
+                    }
+                    if controller.isUsingFocusPerchPosition, let foot = controller.focusPerchFootPoint {
+                        return Double(proxy.size.width - foot.x - cw * 0.5)
+                    }
+                    return min(maxFromRight, max(14.0, controller.profile.offsetXFromRight - Double(liveDragDelta.width)))
+                }()
+                let effectiveBottom: Double = {
+                    if controller.isTransitioningForest, let foot = controller.forestCurrentFootPoint {
+                        return Double(proxy.size.height - foot.y - 18.0 * sf)
+                    }
+                    if controller.isUsingFocusPerchPosition, let foot = controller.focusPerchFootPoint {
+                        return Double(proxy.size.height - foot.y - 18.0 * sf)
+                    }
+                    return min(maxFromBottom, max(78.0, controller.profile.offsetYFromBottom - Double(liveDragDelta.height)))
+                }()
 
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear
 
-                    if controller.mode == .play, let ball = controller.yarnBall {
+                    if controller.mode == .play && !controller.isTransitioningForest && !shouldStepAside, let ball = controller.yarnBall {
                         StageYarnBallView(ball: ball, scarf: controller.scarfStyle) {
                             controller.throwYarnBall(stageSize: proxy.size)
                         }
@@ -1738,19 +2244,28 @@ struct NativeDabingPetOverlay: View {
                         maxFromRight: maxFromRight,
                         maxFromBottom: maxFromBottom
                     )
-                    .padding(.trailing, CGFloat(effectiveRight))
-                    .padding(.bottom, CGFloat(effectiveBottom))
-                    .opacity(isEditingDesktop ? 0.35 : 1.0)
-                    .allowsHitTesting(!isEditingDesktop)
+                    .offset(x: -CGFloat(effectiveRight) + (shouldStepAside ? 72 : 0), y: -CGFloat(effectiveBottom))
+                    .opacity(shouldStepAside ? 0.0 : (isEditingDesktop ? 0.35 : 1.0))
+                    .animation(nil, value: effectiveRight)
+                    .animation(nil, value: effectiveBottom)
+                    .animation(.easeInOut(duration: 0.24), value: shouldStepAside)
+                    .allowsHitTesting(!isEditingDesktop && !controller.isTransitioningForest && !shouldStepAside)
                 }
                 .coordinateSpace(name: "dabingStage")
                 .onAppear {
                     DabingPetEventBus.shared.attach(controller)
                     rightClickMonitor.onRightClick = { [weak weakController = controller] in
-                        guard let weakController, !isEditingDesktop else { return }
+                        guard let weakController, !isEditingDesktop, !shouldStepAside else { return }
                         weakController.showMenuPopover.toggle()
                     }
                     rightClickMonitor.start()
+                }
+                .onChange(of: shouldStepAside) { _, steppedAside in
+                    if steppedAside {
+                        controller.showMenuPopover = false
+                        controller.isHovered = false
+                        rightClickMonitor.isTargetHovered = false
+                    }
                 }
                 .onDisappear {
                     rightClickMonitor.stop()
@@ -1800,6 +2315,12 @@ struct NativeDabingPetOverlay: View {
 
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                 let displayFlipX: Bool = {
+                    if let forestFlip = controller.forestVisualFlipX {
+                        return forestFlip
+                    }
+                    if let perchFlip = controller.focusPerchFlipX {
+                        return perchFlip
+                    }
                     if isDragging && abs(liveDragDelta.width) > 10 {
                         return liveDragDelta.width < 0
                     }
@@ -1811,10 +2332,13 @@ struct NativeDabingPetOverlay: View {
                     mode: controller.mode,
                     fetchPhase: controller.fetchPhase,
                     focusActive: controller.focusActive,
+                    isPerchedOnFocus: controller.isPerchedOnFocusCard,
                     settings: controller.profile.settings,
                     scarf: controller.scarfStyle,
                     flipX: displayFlipX,
                     isDragging: isDragging,
+                    forestWalkPhase: controller.isTransitioningForest ? (controller.forestWalkPhase ?? 0.0) : nil,
+                    forestDrawScale: controller.isTransitioningForest ? controller.forestDrawScale : nil,
                     dragSwingAngle: controller.dragSwingAngle,
                     landingBounceAge: controller.landingBounceAge,
                     pawSwatAge: controller.pawSwatAge,
@@ -1824,7 +2348,7 @@ struct NativeDabingPetOverlay: View {
                     particles: controller.particles
                 )
                 .frame(width: cw, height: ch)
-                .contentShape(Rectangle())
+                .contentShape(DabingEntityHitShape(mode: controller.mode, anglePreference: controller.profile.settings.anglePreference))
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let pt):
@@ -2312,10 +2836,13 @@ struct DabingSpriteCanvas: View {
     let mode: DabingPetMode
     let fetchPhase: DabingFetchPhase
     let focusActive: Bool
+    var isPerchedOnFocus: Bool = false
     let settings: DabingPetSettings
     let scarf: DabingScarfStyle
     let flipX: Bool
     let isDragging: Bool
+    var forestWalkPhase: Double? = nil
+    var forestDrawScale: CGFloat? = nil
     let dragSwingAngle: Double
     let landingBounceAge: Double?
     let pawSwatAge: Double?
@@ -2383,7 +2910,10 @@ struct DabingSpriteCanvas: View {
                 petCtx.translateBy(x: -cx, y: -groundY)
             }
 
-            if isDragging && settings.enablePhysics {
+            if let walkPhase = forestWalkPhase {
+                let spriteScale = (forestDrawScale ?? (sf * 0.98)) / max(0.01, sf)
+                drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: spriteScale, facingLeft: flipX, isWalking: true, isSprinting: false, explicitWalkCycle: walkPhase)
+            } else if isDragging && settings.enablePhysics {
                 drawDanglingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, swingAngle: dragSwingAngle)
             } else {
                 switch mode {
@@ -2417,13 +2947,17 @@ struct DabingSpriteCanvas: View {
                 case .sleep:
                     drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
                 case .rest, .curious:
-                    switch settings.anglePreference {
-                    case .curled:
+                    if isPerchedOnFocus {
                         drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
-                    case .side:
-                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: false)
-                    case .auto, .front:
-                        drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: false)
+                    } else {
+                        switch settings.anglePreference {
+                        case .curled:
+                            drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
+                        case .side:
+                            drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: false)
+                        case .auto, .front:
+                            drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: false)
+                        }
                     }
                 }
             }
@@ -2960,7 +3494,7 @@ struct DabingSpriteCanvas: View {
         drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
     }
 
-    // MARK: E. Dedicated Puppy Play-Bow Morning Stretch & Big Yawn (when waking up)
+    // MARK: E. Dedicated Puppy Play-Bow Morning Stretch & Big Yawn (Hip-Anchored Kinematic Rig)
 
     private func drawStretchingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool) {
         let prog = min(1.0, max(0.0, actionElapsed / 1.55))
@@ -2971,19 +3505,52 @@ struct DabingSpriteCanvas: View {
         var ctx = rootCtx
         ctx.translateBy(x: x, y: y)
 
+        // Soft ground shadow widens slightly as front paws slide forward
+        let shW = (84 + stretchAmt * 14) * s
         ctx.fill(
-            Path(ellipseIn: CGRect(x: -44 * s, y: 4 * s - 10 * s, width: 88 * s, height: 20 * s)),
+            Path(ellipseIn: CGRect(x: -shW * 0.46, y: 4 * s - 10 * s, width: shW, height: 20 * s)),
             with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
         )
 
         if facingLeft { ctx.scaleBy(x: -1, y: 1) }
 
-        drawFlaredKnitLeg(in: &ctx, x: -25 * s, y: -33 * s - stretchAmt * 6 * s, w: 18 * s, h: 36 * s, angle: 0.08, isBack: true)
-        drawFlaredKnitLeg(in: &ctx, x: -29 * s, y: -32 * s - stretchAmt * 6 * s, w: 19 * s, h: 36 * s, angle: 0.04, isBack: false)
+        // Single hip pivot keeps rear legs, tail, arched torso, front legs, scarf, and head welded together
+        let hipX = (-24 - stretchAmt * 3) * s
+        let hipY = (-32 - stretchAmt * 4.5) * s
+        let bowAngle = 0.16 + Double(stretchAmt) * 0.24
 
-        var tailCtx = ctx
-        tailCtx.translateBy(x: -36 * s, y: -52 * s - stretchAmt * 8 * s)
-        tailCtx.rotate(by: .radians(-0.85 + sin(timeSec * 8) * 0.18))
+        // 1. Far rear leg planted at ground from hip joint
+        drawFlaredKnitLeg(
+            in: &ctx,
+            x: hipX + 4 * s,
+            y: hipY + 1 * s,
+            w: 18 * s,
+            h: (34 + stretchAmt * 4) * s,
+            angle: 0.10 + Double(stretchAmt) * 0.06,
+            isBack: true
+        )
+
+        // 2. Body coordinate space anchored directly at the hip joint
+        var bodyCtx = ctx
+        bodyCtx.translateBy(x: hipX, y: hipY)
+        bodyCtx.rotate(by: .radians(bowAngle))
+
+        // Far front leg attached directly to the front shoulder inside bodyCtx (slides forward cleanly)
+        let farFrontAngle = -bowAngle - 0.74 - Double(stretchAmt) * 0.42
+        drawFlaredKnitLeg(
+            in: &bodyCtx,
+            x: 42 * s,
+            y: 2 * s,
+            w: 17 * s,
+            h: 32 * s,
+            angle: farFrontAngle,
+            isBack: true
+        )
+
+        // Tail anchored right at the rump inside bodyCtx
+        var tailCtx = bodyCtx
+        tailCtx.translateBy(x: -11 * s, y: -11 * s)
+        tailCtx.rotate(by: .radians(-0.78 - Double(stretchAmt) * 0.25 + sin(timeSec * 8) * 0.18))
         var tailPath = Path()
         tailPath.move(to: CGPoint(x: 0, y: -4 * s))
         tailPath.addQuadCurve(to: CGPoint(x: -22 * s, y: -3 * s), control: CGPoint(x: -14 * s, y: -10 * s))
@@ -2997,34 +3564,73 @@ struct DabingSpriteCanvas: View {
         }
         tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
 
-        drawFlaredKnitLeg(in: &ctx, x: 18 * s, y: -18 * s + stretchAmt * 6 * s, w: 17 * s, h: 32 * s, angle: -1.18 - Double(stretchAmt) * 0.28, isBack: true)
-        drawFlaredKnitLeg(in: &ctx, x: 14 * s, y: -17 * s + stretchAmt * 6 * s, w: 18 * s, h: 32 * s, angle: -1.08 - Double(stretchAmt) * 0.28, isBack: false)
-
-        var bodyCtx = ctx
-        bodyCtx.translateBy(x: 0, y: -4 * s)
-        bodyCtx.rotate(by: .radians(0.28 + Double(stretchAmt) * 0.22))
+        // Plump, continuous knitted torso spanning from rump (-13, -14) to chest/neck (+50, -14..+10)
+        let backDip = stretchAmt * 5.5 * s
         var torsoPath = Path()
-        torsoPath.move(to: CGPoint(x: -36 * s, y: -44 * s))
-        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -42 * s), control: CGPoint(x: -10 * s, y: -32 * s))
-        torsoPath.addQuadCurve(to: CGPoint(x: 32 * s, y: -24 * s), control: CGPoint(x: 28 * s, y: -38 * s))
-        torsoPath.addQuadCurve(to: CGPoint(x: 10 * s, y: -16 * s), control: CGPoint(x: 24 * s, y: -16 * s))
-        torsoPath.addQuadCurve(to: CGPoint(x: -30 * s, y: -22 * s), control: CGPoint(x: -12 * s, y: -18 * s))
-        torsoPath.addQuadCurve(to: CGPoint(x: -36 * s, y: -44 * s), control: CGPoint(x: -40 * s, y: -32 * s))
+        torsoPath.move(to: CGPoint(x: -11 * s, y: -14 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 34 * s, y: -16 * s), control: CGPoint(x: 12 * s, y: -7 * s + backDip))
+        torsoPath.addQuadCurve(to: CGPoint(x: 49 * s, y: -10 * s), control: CGPoint(x: 44 * s, y: -17 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 48 * s, y: 9 * s), control: CGPoint(x: 54 * s, y: 0))
+        torsoPath.addQuadCurve(to: CGPoint(x: 24 * s, y: 12 * s), control: CGPoint(x: 39 * s, y: 13 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -7 * s, y: 9 * s), control: CGPoint(x: 8 * s, y: 11 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -11 * s, y: -14 * s), control: CGPoint(x: -18 * s, y: -2 * s))
         torsoPath.closeSubpath()
-        bodyCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -36 * s, y: -48 * s), endPoint: CGPoint(x: 32 * s, y: -16 * s)))
+
+        bodyCtx.fill(
+            torsoPath,
+            with: .linearGradient(
+                Gradient(colors: [greyLight, greyMain, greyDark]),
+                startPoint: CGPoint(x: -14 * s, y: -18 * s),
+                endPoint: CGPoint(x: 52 * s, y: 14 * s)
+            )
+        )
         bodyCtx.drawLayer { layer in
             layer.clip(to: torsoPath)
-            layer.fill(Path(ellipseIn: CGRect(x: -42 * s, y: -52 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
-            layer.fill(Path(ellipseIn: CGRect(x: 12 * s, y: -40 * s, width: 22 * s, height: 24 * s)), with: .color(blueSoft))
-            drawKnitStitches(in: &layer, rect: CGRect(x: -38 * s, y: -48 * s, width: 72 * s, height: 36 * s), step: 5.4 * s, color: knitMark)
+            layer.fill(Path(ellipseIn: CGRect(x: -18 * s, y: -20 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 32 * s, y: -12 * s, width: 24 * s, height: 26 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -16 * s, y: -18 * s, width: 70 * s, height: 34 * s), step: 5.4 * s, color: knitMark)
         }
         bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
 
-        drawTwoTailScarf(in: &bodyCtx, x: 20 * s, y: -36 * s, s: 26 * s, sway: 0.14, longLen: 30 * s, shortLen: 16 * s, strokeW: strokeW)
+        // 3. Near front leg attached at front shoulder inside bodyCtx (in front of torso)
+        let nearFrontAngle = -bowAngle - 0.64 - Double(stretchAmt) * 0.42
+        drawFlaredKnitLeg(
+            in: &bodyCtx,
+            x: 37 * s,
+            y: 3 * s,
+            w: 18 * s,
+            h: 32 * s,
+            angle: nearFrontAngle,
+            isBack: false
+        )
 
-        var headCtx = ctx
-        headCtx.translateBy(x: 26 * s + stretchAmt * 6 * s, y: -40 * s + stretchAmt * 8 * s)
-        headCtx.rotate(by: .radians(-0.14 - Double(yawnOpen) * 0.16))
+        // 4. Near rear leg anchored at hip joint in world space (stays firmly planted on ground)
+        drawFlaredKnitLeg(
+            in: &ctx,
+            x: hipX - 1 * s,
+            y: hipY + 2 * s,
+            w: 19 * s,
+            h: (34 + stretchAmt * 4) * s,
+            angle: 0.05 + Double(stretchAmt) * 0.05,
+            isBack: false
+        )
+
+        // 5. Scarf & Head anchored directly to the torso's neck inside bodyCtx (zero gap!)
+        drawTwoTailScarf(
+            in: &bodyCtx,
+            x: 42 * s,
+            y: -10 * s,
+            s: 27 * s,
+            sway: 0.10 + Double(stretchAmt) * 0.08,
+            longLen: 32 * s,
+            shortLen: 17 * s,
+            strokeW: strokeW,
+            longAngle: -bowAngle * 0.7
+        )
+
+        var headCtx = bodyCtx
+        headCtx.translateBy(x: 47 * s, y: -22 * s)
+        headCtx.rotate(by: .radians(-bowAngle * 0.85 - 0.06 - Double(yawnOpen) * 0.16))
 
         let headRect = CGRect(x: -19 * s, y: -19.5 * s, width: 38 * s, height: 37 * s)
         let headPath = Path(ellipseIn: headRect)
@@ -3047,11 +3653,17 @@ struct DabingSpriteCanvas: View {
             headCtx.fill(Path(ellipseIn: yawnRect), with: .color(Color(red: 0.45, green: 0.18, blue: 0.18)))
             headCtx.fill(Path(ellipseIn: CGRect(x: 18.5 * s, y: 5.5 * s + yh * 0.45, width: 5.8 * s, height: yh * 0.48)), with: .color(tonguePink))
             headCtx.stroke(Path(ellipseIn: yawnRect), with: .color(brown), lineWidth: 1.2 * s)
+        } else {
+            var smile = Path()
+            smile.move(to: CGPoint(x: 23.5 * s, y: 3.5 * s))
+            smile.addQuadCurve(to: CGPoint(x: 22.5 * s, y: 8.5 * s), control: CGPoint(x: 24.5 * s, y: 6.5 * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.5 * s), lineCap: .round))
         }
 
         drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.2 * s, r: 3.2 * s, style: .happy)
         drawKnitEye(in: &headCtx, x: 18.0 * s, y: -8.0 * s, r: 2.4 * s, style: .happy)
-        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 37 * s, rot: 0.35 + Double(stretchAmt) * 0.15, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 37 * s, rot: 0.30 + Double(stretchAmt) * 0.14, dir: -1, strokeW: strokeW)
+        drawHeadAccessory(in: &headCtx, cx: 4 * s, eyeY: -7.0 * s, topY: -19.5 * s, scale: s, isSide: true)
     }
 
     // MARK: 0. Physics-Lifted Dangling Pose (when dragged)
@@ -3251,11 +3863,13 @@ struct DabingSpriteCanvas: View {
 
     // MARK: 2. Authentic Side-Profile Walking / Standing Pose
 
-    private func drawSideWalkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool, isWalking: Bool, isSprinting: Bool = false, carryingBallInMouth: Bool = false) {
+    private func drawSideWalkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool, isWalking: Bool, isSprinting: Bool = false, carryingBallInMouth: Bool = false, explicitWalkCycle: Double? = nil) {
         let cadence = isSprinting ? 17.5 : (carryingBallInMouth ? 13.5 : settings.moveSpeed.walkCadence)
-        let walkCycle = timeSec * cadence
-        let swing = isWalking ? sin(walkCycle) * (isSprinting ? 0.50 : 0.36) : 0.0
-        let jumpZ = isWalking ? CGFloat(abs(sin(walkCycle))) * (isSprinting ? 9.5 : 5.0) : CGFloat(sin(timeSec * 2.0)) * 0.9
+        let walkCycle = explicitWalkCycle ?? (timeSec * cadence)
+        let strideAmp: Double = explicitWalkCycle != nil ? 0.50 : (isSprinting ? 0.50 : 0.36)
+        let stepBounce: CGFloat = explicitWalkCycle != nil ? 7.5 : (isSprinting ? 9.5 : 5.0)
+        let swing = isWalking ? sin(walkCycle) * strideAmp : 0.0
+        let jumpZ = isWalking ? CGFloat(abs(sin(walkCycle))) * stepBounce : CGFloat(sin(timeSec * 2.0)) * 0.9
         let wag = sin(timeSec * (isSprinting ? 18.0 : (isWalking ? 10.5 : 4.2))) * (isSprinting ? 0.38 : (isWalking ? 0.30 : 0.16))
         let scarfSway = sin(timeSec * (isSprinting ? 14.0 : (isWalking ? 8.0 : 2.4))) * (isSprinting ? 0.22 : (isWalking ? 0.11 : 0.04))
         let blink = !isWalking && (timeSec.truncatingRemainder(dividingBy: 4.5) > 4.35)

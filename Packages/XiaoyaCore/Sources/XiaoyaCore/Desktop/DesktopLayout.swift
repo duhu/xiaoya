@@ -550,6 +550,17 @@ public enum DesktopCatalog {
             allowMultiple: false
         ),
         WidgetCatalogEntry(
+            type: "hanzi-helper", name: "问生字", description: "桌面直接语音或打字查汉字标准笔顺、拼音与组词",
+            defaultSize: DesktopWidgetSize(colSpan: 18, rowSpan: 12),
+            minColSpan: 14, maxColSpan: 36, minRowSpan: 10, maxRowSpan: 24,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 14, rowSpan: 10),
+                DesktopWidgetSize(colSpan: 18, rowSpan: 12),
+                DesktopWidgetSize(colSpan: 26, rowSpan: 16)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
             type: "today-tasks", name: "今日任务", description: "勾选完成学习任务或一键进入学习应用",
             defaultSize: DesktopWidgetSize(colSpan: 20, rowSpan: 16),
             minColSpan: 14, maxColSpan: 40, minRowSpan: 10, maxRowSpan: 32,

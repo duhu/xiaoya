@@ -194,7 +194,7 @@ final class HostWindowController: NSWindowController {
     private let assetsLayout: BundledAssetsLayout
     private let installedAppManager = InstalledAppManager()
     private let marketFeedClient = AppMarketFeedClient()
-    private let platformPairingClient = PlatformPairingClient()
+    private let platformPairingClient: PlatformPairingClient
     private let pinVerifier: ParentPinVerifier
     private let launchAgentManager = LaunchAgentServiceManager()
     private let supervisorClient: any SupervisorClientProtocol
@@ -245,6 +245,7 @@ final class HostWindowController: NSWindowController {
     private var platformDesktopSync: PlatformDesktopSync?
     private var platformSyncTask: Task<Void, Never>?
     private var platformAppSyncTask: Task<Void, Never>?
+    private var platformStudySyncTask: Task<Void, Never>?
     private var platformWakeTask: Task<Void, Never>?
     private var parentGrantExpiryTask: Task<Void, Never>?
     private var appInstallInProgress = false
@@ -310,6 +311,9 @@ final class HostWindowController: NSWindowController {
             self.database = try! XiaoyaDatabase.openInMemory()
         }
 
+        self.platformPairingClient = PlatformPairingClient(
+            studyDatabase: persistentDatabaseError == nil ? database : nil
+        )
         self.progressStore = GRDBProgressStore(database: self.database)
         self.documentStore = GRDBAppDocumentStore(database: self.database)
         if let fileStore = try? FileDesktopStore() {
@@ -334,6 +338,9 @@ final class HostWindowController: NSWindowController {
         window.minSize = NSSize(width: 900, height: 600)
         window.collectionBehavior = [.fullScreenNone]
         super.init(window: window)
+        if persistentDatabaseError == nil {
+            XiaoyaOSKernel.shared.growth.attachGrowthStore(GRDBGrowthStore(database: database))
+        }
         window.onInteraction = { [weak self] event in self?.recordDesktopInteraction(event) }
 
         self.kioskController = KioskController(
@@ -534,6 +541,15 @@ final class HostWindowController: NSWindowController {
             documentStore: self.documentStore,
             desktopStore: self.desktopStore,
             platformDesktopSync: platformDesktopSync,
+            platformPairing: platformPairingClient,
+            studyProgressDidChange: { local, confirmedReward in
+                if local {
+                    await MainActor.run { XiaoyaOSKernel.shared.growth.consumeLocalStudyRewards() }
+                }
+                if confirmedReward {
+                    await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+                }
+            },
             wallpaperPicker: { [weak self] in
                 guard let self else { return nil }
                 return try await self.presentWallpaperPicker()
@@ -1011,6 +1027,7 @@ final class HostWindowController: NSWindowController {
                 _ = try self.installedAppManager.uninstall(appId: appId)
                 if wipeData {
                     try? await self.documentStore.deleteAppData(appId: appId)
+                    try? await self.platformPairingClient.clearStudyProgress(appId: appId)
                     let storeId = AppDataStoreIdentity.uuid(forAppId: appId)
                     try? await WKWebsiteDataStore.remove(forIdentifier: storeId)
                 }
@@ -1049,6 +1066,16 @@ final class HostWindowController: NSWindowController {
         }
         platformAppSyncTask?.cancel()
         platformAppSyncTask = Task { await sync.run() }
+        platformStudySyncTask?.cancel()
+        let pairing = platformPairingClient
+        platformStudySyncTask = Task { @MainActor in
+            while !Task.isCancelled {
+                if await pairing.syncPendingStudyProgress() {
+                    await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+                }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
     }
 
     private func applyManagedApp(
@@ -1899,6 +1926,7 @@ final class HostWindowController: NSWindowController {
                 syncLoopTask?.cancel()
                 platformSyncTask?.cancel()
                 platformAppSyncTask?.cancel()
+                platformStudySyncTask?.cancel()
                 platformWakeTask?.cancel()
                 teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
@@ -1945,7 +1973,8 @@ final class HostWindowController: NSWindowController {
                     minutes: growthEvent.minutes,
                     energy: growthEvent.energy,
                     stars: growthEvent.stars,
-                    note: growthEvent.note
+                    note: growthEvent.note,
+                    completionId: growthEvent.completionId
                 )
             }
         }

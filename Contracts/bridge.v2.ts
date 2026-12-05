@@ -338,6 +338,23 @@ export interface BridgeMethodMap {
       recorded: true;
     };
   };
+  "app.studyProgress": {
+    params: {
+      operation: "read" | "save" | "sync";
+      scope?: string | null;
+      entries: Record<string, unknown>[];
+      completionId?: string;
+    };
+    result: {
+      scope: string | null;
+      entries: Record<string, unknown>[];
+      pending: number;
+      saved: boolean;
+      synced: boolean;
+      conflicts: { id: string; steps: number[] }[];
+      rewardReceipts: string[];
+    };
+  };
   "app.getDocument": {
     params: Record<string, never>;
     result: {
@@ -387,6 +404,7 @@ export interface BridgeMethodMap {
       energy?: number;
       stars?: number;
       note?: string;
+      completionId?: string;
     };
     result: {
       accepted: boolean;

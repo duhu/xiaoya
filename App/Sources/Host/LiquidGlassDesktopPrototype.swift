@@ -356,10 +356,15 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject private var osKernel = XiaoyaOSKernel.shared
     private var dabingPet: DabingCompanionService { osKernel.dabing }
     private var littleForestStore: GrowthLedgerService { osKernel.growth }
+    private enum ControlCenterPage { case main, wallpaper, addWidget }
+    private enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
+
     @State private var showLittleForest = false
+    @State private var showFootprints = false
+    @State private var showHanziHelper = false
     @State private var pendingTimerFocusRequest: NativeTimerFocusRequest?
-    @State private var showAddWidgetPopover = false
-    @State private var showWallpaperPopover = false
+    @State private var activeTopMenu: TopBarMenuKind? = nil
+    @State private var controlCenterPage: ControlCenterPage = .main
     @State private var hoveredDockAppId: String?
     @State private var activeDrag: ActiveWidgetDrag?
     @State private var gridCols: Int = 64
@@ -429,27 +434,82 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            let isAppOverlayOpen = showHanziHelper || showFootprints
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
                 isHiddenForLittleForest: showLittleForest,
+                isSteppedAsideForApp: isAppOverlayOpen,
                 accent: effectiveAccent,
                 primaryInk: effectivePrimaryInk
             )
-            .zIndex(60)
+            .allowsHitTesting(!showLittleForest && !isAppOverlayOpen)
+            .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
+
+            if let menu = activeTopMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        closeTopMenus()
+                    }
+                    .zIndex(58)
+
+                inWindowTopMenuPanel(menu)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    .zIndex(59)
+            }
+
+            if showHanziHelper {
+                NativeHanziOverlay(
+                    controller: osKernel.hanzi,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showHanziHelper = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(66)
+            }
+
+            if showFootprints {
+                NativeFootprintsOverlay(
+                    store: littleForestStore,
+                    accent: effectiveAccent,
+                    onOpenLittleForest: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showFootprints = false
+                        }
+                        openLittleForest()
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            showFootprints = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(65)
+            }
 
             if showLittleForest {
                 NativeLittleForestOverlay(
                     store: littleForestStore,
                     dabingPet: dabingPet,
                     accent: effectiveAccent,
-                    onClose: {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            showLittleForest = false
+                    onOpenFootprints: {
+                        closeLittleForest()
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            showFootprints = true
                         }
+                    },
+                    onClose: {
+                        closeLittleForest()
                     }
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 .zIndex(65)
             }
 
@@ -530,45 +590,33 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ViewBuilder
     private var topMenuBar: some View {
         let bar = HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "leaf.fill")
-                    .foregroundStyle(palette.accent)
-                Text("小芽学习桌面")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("·")
-                    .foregroundStyle(.secondary)
-                TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
-                    Text(timeline.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-
-                Circle()
-                    .fill(viewModel.isOnline ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                    .help(viewModel.isOnline ? "在线" : "离线模式")
-
-                if viewModel.pendingSyncCount > 0 {
-                    Text("待同步 \(viewModel.pendingSyncCount)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-
-                if viewModel.isEditing {
-                    Text("· \(gridCols)×\(gridRows)")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(palette.accent)
-                }
+            // Global ⌘K shortcut for 问生字 even while menus are closed
+            Button("") {
+                toggleHanziHelper()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .xiaoyaLiquidGlass(in: Capsule())
+            .keyboardShortcut("k", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+
+            if viewModel.isEditing {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.grid.3x3.topleft.filled")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(effectiveAccent)
+                    Text("编辑桌面 · \(gridCols)×\(gridRows)")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .xiaoyaLiquidGlass(in: Capsule())
+            }
 
             Spacer()
 
             if viewModel.isEditing {
                 Button {
-                    showAddWidgetPopover.toggle()
+                    toggleTopMenu(.addWidget)
                 } label: {
                     Label("添加组件", systemImage: "plus")
                         .font(.system(size: 12.5, weight: .semibold))
@@ -576,96 +624,579 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
-                .popover(isPresented: $showAddWidgetPopover, arrowEdge: .bottom) {
-                    addWidgetPopoverContent
-                }
-            }
+                .xiaoyaLiquidGlass(
+                    in: Capsule(),
+                    tint: activeTopMenu == .addWidget ? effectiveAccent.opacity(0.24) : nil,
+                    interactive: true
+                )
 
-            Button {
-                withAnimation(.snappy(duration: 0.22)) {
-                    showLittleForest.toggle()
-                }
-            } label: {
-                Label("小森林", systemImage: "tree.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.plain)
-            .xiaoyaLiquidGlass(
-                in: Capsule(),
-                tint: showLittleForest ? effectiveAccent.opacity(0.28) : nil,
-                interactive: true
-            )
-            .help(showLittleForest ? "收起小米的小森林" : "打开小米的小森林（坚持足迹与大饼院子）")
-
-            Button {
-                dabingPet.toggleVisible()
-            } label: {
-                Label("大饼", systemImage: "pawprint.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.plain)
-            .xiaoyaLiquidGlass(
-                in: Capsule(),
-                tint: dabingPet.profile.visible ? effectiveAccent.opacity(0.24) : nil,
-                interactive: true
-            )
-            .help(dabingPet.profile.visible ? "收起陪伴宠物大饼" : "叫出陪伴宠物大饼")
-
-            Button {
-                showWallpaperPopover.toggle()
-            } label: {
-                Label("主题与壁纸", systemImage: "paintpalette.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.plain)
-            .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
-            .popover(isPresented: $showWallpaperPopover, arrowEdge: .bottom) {
-                wallpaperPopoverContent
-            }
-
-            if viewModel.canEdit {
                 Button {
                     toggleEditingMode()
                 } label: {
-                    Label(
-                        viewModel.isEditing ? "完成编辑" : "编辑桌面",
-                        systemImage: viewModel.isEditing ? "checkmark" : "slider.horizontal.3"
-                    )
-                    .font(.system(size: 12.5, weight: .semibold))
+                    Label("完成编辑", systemImage: "checkmark")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .xiaoyaLiquidGlass(in: Capsule(), tint: effectiveAccent.opacity(0.32), interactive: true)
+            } else {
+                // 1. 学习工具菜单
+                Button {
+                    toggleTopMenu(.learningTools)
+                } label: {
+                    Label("学习工具", systemImage: "book.pages.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .xiaoyaLiquidGlass(
+                    in: Capsule(),
+                    tint: (showHanziHelper || activeTopMenu == .learningTools) ? effectiveAccent.opacity(0.28) : nil,
+                    interactive: true
+                )
+                .help("学习工具（问生字 · 专注时钟）")
+
+                // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
+                Button {
+                    toggleTopMenu(.growthSpace)
+                } label: {
+                    HStack(spacing: 5) {
+                        Label("成长空间", systemImage: "leaf.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        if littleForestStore.ripeFruitCount > 0 {
+                            Circle()
+                                .fill(Color(red: 0.92, green: 0.48, blue: 0.12))
+                                .frame(width: 6, height: 6)
+                        }
+                    }
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                 }
                 .buttonStyle(.plain)
                 .xiaoyaLiquidGlass(
                     in: Capsule(),
-                    tint: viewModel.isEditing ? palette.accent.opacity(0.32) : nil,
+                    tint: (showLittleForest || showFootprints || activeTopMenu == .growthSpace) ? effectiveAccent.opacity(0.28) : nil,
                     interactive: true
                 )
-            }
+                .help("成长空间（小森林 · 成长足迹 · 陪伴大饼）")
 
-            Button(action: onOpenParent) {
-                Label("家长入口", systemImage: "lock.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
+                // 3. macOS 风格控制中心（系统状态 · 编辑桌面 · 添加组件 · 主题壁纸 · 家长入口）
+                Button {
+                    controlCenterPage = .main
+                    toggleTopMenu(.controlCenter)
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "switch.2")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .frame(width: 34, height: 32)
+                        if !viewModel.isOnline || viewModel.pendingSyncCount > 0 {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 6.5, height: 6.5)
+                                .offset(x: -5, y: 5)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .xiaoyaLiquidGlass(
+                    in: Capsule(),
+                    tint: activeTopMenu == .controlCenter ? effectiveAccent.opacity(0.24) : nil,
+                    interactive: true
+                )
+                .help("控制中心（桌面设置 · 壁纸 · 添加组件 · 家长入口）")
             }
-            .buttonStyle(.plain)
-            .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
         }
         .padding(.horizontal, 18)
 
         if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 14) { bar }
+            GlassEffectContainer(spacing: 12) { bar }
         } else {
             bar
         }
+    }
+
+    private func toggleTopMenu(_ menu: TopBarMenuKind) {
+        withAnimation(.snappy(duration: 0.18)) {
+            if activeTopMenu == menu {
+                activeTopMenu = nil
+                controlCenterPage = .main
+            } else {
+                activeTopMenu = menu
+            }
+        }
+    }
+
+    private func closeTopMenus() {
+        withAnimation(.easeOut(duration: 0.15)) {
+            activeTopMenu = nil
+            controlCenterPage = .main
+        }
+    }
+
+    @ViewBuilder
+    private func menuPanelContent(_ menu: TopBarMenuKind) -> some View {
+        switch menu {
+        case .learningTools:
+            learningToolsPopoverContent
+        case .growthSpace:
+            growthSpacePopoverContent
+        case .controlCenter:
+            controlCenterPopoverContent
+        case .addWidget:
+            addWidgetPopoverContent
+        }
+    }
+
+    private func inWindowTopMenuPanel(_ menu: TopBarMenuKind) -> some View {
+        GeometryReader { proxy in
+            let edgeMargin: CGFloat = 18
+            let preferredWidth: CGFloat = {
+                switch menu {
+                case .learningTools: return 280
+                case .growthSpace: return 286
+                case .controlCenter: return 292
+                case .addWidget: return 286
+                }
+            }()
+            let panelWidth = min(preferredWidth, max(230, proxy.size.width - edgeMargin * 2))
+            let desiredTrailing: CGFloat = {
+                switch menu {
+                case .controlCenter: return edgeMargin
+                case .growthSpace: return 58
+                case .learningTools: return 148
+                case .addWidget: return 104
+                }
+            }()
+            let maxSafeTrailing = max(edgeMargin, proxy.size.width - panelWidth - edgeMargin)
+            let clampedTrailing = min(maxSafeTrailing, max(edgeMargin, desiredTrailing))
+            let maxPanelHeight = max(200, min(520, proxy.size.height - 96))
+
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+
+                    ViewThatFits(in: .vertical) {
+                        menuPanelContent(menu)
+                            .frame(width: panelWidth, alignment: .topLeading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView(.vertical, showsIndicators: false) {
+                            menuPanelContent(menu)
+                                .frame(width: panelWidth, alignment: .topLeading)
+                        }
+                        .scrollIndicators(.hidden)
+                        .frame(width: panelWidth, height: maxPanelHeight, alignment: .top)
+                    }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                    .padding(.top, 56)
+                    .padding(.trailing, clampedTrailing)
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func toggleHanziHelper() {
+        closeTopMenus()
+        if showHanziHelper {
+            withAnimation(.easeInOut(duration: 0.2)) { showHanziHelper = false }
+        } else {
+            if showFootprints {
+                withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
+            }
+            if showLittleForest { closeLittleForest() }
+            withAnimation(.easeOut(duration: 0.24)) { showHanziHelper = true }
+        }
+    }
+
+    private var learningToolsPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("学习工具")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            menuActionRow(
+                title: "问生字 · 学笔顺",
+                subtitle: "离线 9,574 字标准笔顺 · 局域网语音查字",
+                symbol: "character.book.closed.fill",
+                tint: Color(red: 0.043, green: 0.431, blue: 0.310),
+                trailingBadge: "⌘K"
+            ) {
+                closeTopMenus()
+                toggleHanziHelper()
+            }
+
+            let focusRunning = osKernel.focus.screen == .active
+            menuActionRow(
+                title: focusRunning ? "专注进行中" : "快速开始专注",
+                subtitle: focusRunning
+                    ? "正在专注「\(osKernel.focus.focusTag)」"
+                    : "立即开启 \(osKernel.focus.focusMinutes) 分钟专注时钟",
+                symbol: "timer",
+                tint: focusRunning ? Color(red: 0.85, green: 0.47, blue: 0.02) : effectiveAccent,
+                trailingBadge: focusRunning ? "进行中" : nil
+            ) {
+                closeTopMenus()
+                if !focusRunning {
+                    osKernel.focus.start()
+                    viewModel.showNotice("已开始 \(osKernel.focus.focusMinutes) 分钟专注")
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var growthSpacePopoverContent: some View {
+        let tree = littleForestStore.primaryTree
+        let ripe = littleForestStore.ripeFruitCount
+        let bond = dabingPet.bondInfo
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("成长空间")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            menuActionRow(
+                title: "小米的小森林",
+                subtitle: ripe > 0
+                    ? "Lv.\(tree.stage) \(tree.species.name) · \(ripe) 颗熟果可摘"
+                    : "Lv.\(tree.stage) \(tree.species.name) · 共 \(littleForestStore.snapshot.trees.count) 棵树",
+                symbol: "tree.fill",
+                tint: Color(red: 0.043, green: 0.431, blue: 0.310),
+                trailingBadge: ripe > 0 ? "\(ripe)果" : nil
+            ) {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                openLittleForest()
+            }
+
+            menuActionRow(
+                title: "成长足迹",
+                subtitle: "连续 \(littleForestStore.snapshot.streakDays) 天 · 本周点亮 \(littleForestStore.weekActiveDays)/7 朵花",
+                symbol: "star.fill",
+                tint: Color(red: 0.851, green: 0.467, blue: 0.024),
+                trailingBadge: nil
+            ) {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showLittleForest { closeLittleForest() }
+                withAnimation(.easeOut(duration: 0.24)) {
+                    showFootprints = true
+                }
+            }
+
+            Divider()
+                .padding(.vertical, 2)
+
+            HStack(spacing: 10) {
+                Image(systemName: "pawprint.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(effectiveAccent)
+                    .frame(width: 30, height: 30)
+                    .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("陪伴宠物大饼")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Lv.\(bond.level) \(bond.title) · \(dabingPet.mode.displayLabel)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Toggle("", isOn: Binding(
+                    get: { dabingPet.profile.visible },
+                    set: { next in
+                        if next != dabingPet.profile.visible {
+                            dabingPet.toggleVisible()
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var controlCenterPopoverContent: some View {
+        switch controlCenterPage {
+        case .main:
+            controlCenterMainPage
+        case .wallpaper:
+            VStack(alignment: .leading, spacing: 0) {
+                controlCenterSubpageHeader("主题与壁纸")
+                Divider()
+                wallpaperPopoverContent
+            }
+        case .addWidget:
+            VStack(alignment: .leading, spacing: 0) {
+                controlCenterSubpageHeader("添加桌面组件")
+                Divider()
+                addWidgetPopoverContent
+            }
+        }
+    }
+
+    private func controlCenterSubpageHeader(_ title: String) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.snappy(duration: 0.18)) {
+                    controlCenterPage = .main
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("控制中心")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .foregroundStyle(effectiveAccent)
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Text(title)
+                .font(.system(size: 12.5, weight: .bold))
+            Spacer()
+            Color.clear.frame(width: 56, height: 1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var controlCenterMainPage: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // System Connection Status Strip
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(viewModel.isOnline ? Color.green : Color.orange)
+                    .frame(width: 7.5, height: 7.5)
+                Text(viewModel.isOnline ? "系统在线" : "离线模式")
+                    .font(.system(size: 11.5, weight: .semibold))
+                if viewModel.pendingSyncCount > 0 {
+                    Text("· 待同步 \(viewModel.pendingSyncCount)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
+                    Text(timeline.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+            // Row 1: Two macOS Control Center Style Tiles (Edit Desktop & Parent Portal)
+            HStack(spacing: 8) {
+                if viewModel.canEdit {
+                    controlCenterTile(
+                        title: "编辑桌面",
+                        subtitle: "移动与缩放",
+                        symbol: "slider.horizontal.3",
+                        active: viewModel.isEditing
+                    ) {
+                        closeTopMenus()
+                        toggleEditingMode()
+                    }
+                }
+
+                controlCenterTile(
+                    title: "家长入口",
+                    subtitle: "管控与设置",
+                    symbol: "lock.fill",
+                    active: false
+                ) {
+                    closeTopMenus()
+                    onOpenParent()
+                }
+            }
+
+            // Row 2: Add Widget Quick Module
+            if viewModel.canEdit {
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        controlCenterPage = .addWidget
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus.app.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(effectiveAccent)
+                            .frame(width: 30, height: 30)
+                            .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("添加桌面组件")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text("时钟 · 专注 · 小树 · 问生字 · 任务")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(9)
+                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Row 3: Theme & Wallpaper Quick Module
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        controlCenterPage = .wallpaper
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "paintpalette.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(effectiveAccent)
+                        Text("主题与壁纸")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Spacer()
+                        Text("全部设置")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 8) {
+                    ForEach(NativeDesktopWallpaperPalette.all, id: \.id) { item in
+                        let isSelected: Bool = {
+                            guard viewModel.themePrefs.localWallpaperPath == nil else { return false }
+                            if case let .preset(id) = viewModel.layout.wallpaper { return id == item.id }
+                            return false
+                        }()
+                        Button {
+                            updateWallpaperPreset(item.id)
+                        } label: {
+                            VStack(spacing: 4) {
+                                Circle()
+                                    .fill(LinearGradient(colors: [item.colors[0], item.colors[2]], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 24, height: 24)
+                                    .overlay(Circle().stroke(isSelected ? effectiveAccent : Color.white.opacity(0.75), lineWidth: isSelected ? 2.2 : 1))
+                                Text(item.title)
+                                    .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
+                                    .foregroundStyle(isSelected ? effectiveAccent : .secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func controlCenterTile(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(active ? .white : effectiveAccent)
+                    .frame(width: 30, height: 30)
+                    .background(active ? effectiveAccent : effectiveAccent.opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .bold))
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity)
+            .background(active ? effectiveAccent.opacity(0.16) : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func menuActionRow(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        tint: Color,
+        trailingBadge: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 30, height: 30)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if let badge = trailingBadge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(tint.opacity(0.14), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private var wallpaperPopoverContent: some View {
@@ -674,8 +1205,7 @@ struct LiquidGlassDesktopPrototypeView: View {
         let scrim = hasLocalWallpaper ? viewModel.themePrefs.localScrimOpacity : (viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? WallpaperBackdrop.defaultScrimOpacity)
         let blur = hasLocalWallpaper ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? WallpaperBackdrop.defaultBlurRadius)
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("主题与壁纸")
                         .font(.system(size: 13.5, weight: .bold))
@@ -733,7 +1263,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
                 HStack(spacing: 8) {
                     Button {
-                        showWallpaperPopover = false
+                        closeTopMenus()
                         Task { @MainActor in
                             guard let savedURL = await onPickWallpaper() else { return }
                             viewModel.themePrefs.localWallpaperPath = savedURL.path
@@ -913,9 +1443,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 }
             }
             .padding(14)
-        }
-        .frame(width: 288)
-        .frame(maxHeight: 460)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func themeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1172,6 +1700,19 @@ struct LiquidGlassDesktopPrototypeView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(8)
+                } else if widget.type == "my-tree" {
+                    let surface = widget.settings["surface"]?.stringValue ?? "clear"
+                    Button(surface == "glass" ? "玻璃" : "无框") {
+                        let nextSurface = (surface == "glass") ? "clear" : "glass"
+                        updateWidgetSettings(widgetId: widget.id, patch: ["surface": .string(nextSurface)])
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(8)
                 }
 
                 // Bottom-right resize handle
@@ -1260,21 +1801,44 @@ struct LiquidGlassDesktopPrototypeView: View {
                     )
                 },
                 onOpenLittleForest: {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        showLittleForest = true
-                    }
+                    openLittleForest()
                 }
             )
         case "my-tree":
+            let treeSurface = widget.settings["surface"]?.stringValue ?? "clear"
+            let showTreeBadge: Bool = {
+                if case let .bool(v)? = widget.settings["showBadge"] { return v }
+                return true
+            }()
             NativeGlassMyTreeWidget(
                 growth: littleForestStore,
                 dabing: dabingPet,
                 accent: effectiveAccent,
+                surface: treeSurface,
+                showBadge: showTreeBadge,
+                isEditingDesktop: viewModel.isEditing,
                 width: width,
                 height: height,
                 onOpenLittleForest: {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        showLittleForest = true
+                    openLittleForest()
+                },
+                onUpdateSettings: { nextSurface, nextShowBadge in
+                    updateWidgetSettings(
+                        widgetId: widget.id,
+                        patch: [
+                            "surface": .string(nextSurface),
+                            "showBadge": .bool(nextShowBadge),
+                        ]
+                    )
+                }
+            )
+        case "hanzi-helper":
+            NativeGlassHanziWidget(
+                controller: osKernel.hanzi,
+                accent: effectiveAccent,
+                onExpandFullOverlay: {
+                    withAnimation(.easeOut(duration: 0.24)) {
+                        showHanziHelper = true
                     }
                 }
             )
@@ -1320,7 +1884,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                         viewModel.showNotice("请先在「编辑桌面 → 添加组件」放入专注时钟")
                     }
                 },
-                onOpenApp: { appId, taskId in onOpenApp(appId, taskId) }
+                onOpenApp: { appId, taskId in
+                    dabingPet.showMenuPopover = false
+                    onOpenApp(appId, taskId)
+                }
             )
         case "app-summary":
             let appId = widget.settings["appId"]?.stringValue ?? ""
@@ -1332,6 +1899,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 secondaryInk: effectiveSecondaryInk,
                 onAction: { actionId in
                     if actionId == "open-app" {
+                        dabingPet.showMenuPopover = false
                         onOpenApp(appId, nil)
                     } else {
                         viewModel.showNotice("已触发原生卡片动作：\(actionId)")
@@ -1484,12 +2052,22 @@ struct LiquidGlassDesktopPrototypeView: View {
 
             addWidgetRow(
                 title: "我的小树",
-                subtitle: "6 阶段成长进度、喂专注星星或直达全屏小森林（16×10）",
+                subtitle: "无框盆栽小树，与小森林同步成长，右键菜单可喂星与设置",
                 symbol: "tree.fill",
                 disabled: viewModel.hasWidget(type: "my-tree"),
                 disabledBadge: "已添加"
             ) {
                 addBuiltInWidget(type: "my-tree")
+            }
+
+            addWidgetRow(
+                title: "问生字",
+                subtitle: "桌面直接语音或打字查汉字标准笔顺（18×12）",
+                symbol: "character.book.closed.fill",
+                disabled: viewModel.hasWidget(type: "hanzi-helper"),
+                disabledBadge: "已添加"
+            ) {
+                addBuiltInWidget(type: "hanzi-helper")
             }
 
             addWidgetRow(
@@ -1552,7 +2130,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         .padding(14)
-        .frame(width: 286)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func addWidgetRow(
@@ -1624,6 +2202,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
                 VStack(spacing: 4) {
                     Button {
+                        dabingPet.showMenuPopover = false
                         onOpenApp(app.id, nil)
                     } label: {
                         Group {
@@ -1670,14 +2249,31 @@ struct LiquidGlassDesktopPrototypeView: View {
         }
     }
 
+    // MARK: - Little Forest Transition Choreography
+
+    private func openLittleForest() {
+        guard !showLittleForest else { return }
+        dabingPet.beginEnterLittleForest()
+        withAnimation(.easeOut(duration: 0.26)) {
+            showLittleForest = true
+        }
+    }
+
+    private func closeLittleForest() {
+        guard showLittleForest || dabingPet.isTransitioningForest else { return }
+        withAnimation(.easeInOut(duration: 0.24)) {
+            showLittleForest = false
+        }
+        dabingPet.beginExitLittleForest()
+    }
+
     // MARK: - Layout Actions & Persistence
 
     private func toggleEditingMode() {
         let next = !viewModel.isEditing
         viewModel.isEditing = next
         if !next {
-            showAddWidgetPopover = false
-            showWallpaperPopover = false
+            closeTopMenus()
             activeDrag = nil
         }
         onSetEditing(next)
@@ -1769,6 +2365,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 if type == "clock" {
                     settings = ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("glass"), "showSeconds": .bool(false)]
                 } else if type == "my-tree" {
+                    settings = ["surface": .string("clear"), "showBadge": .bool(true)]
+                } else if type == "hanzi-helper" {
                     settings = ["surface": .string("glass")]
                 } else {
                     settings = ["mode": .string("pomodoro"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
@@ -1787,7 +2385,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     gridCols: gridCols,
                     gridRows: gridRows
                 )
-                showAddWidgetPopover = false
+                closeTopMenus()
                 persistLayout(updated)
                 return
             }
@@ -1824,7 +2422,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     gridCols: gridCols,
                     gridRows: gridRows
                 )
-                showAddWidgetPopover = false
+                closeTopMenus()
                 persistLayout(updated)
                 return
             }
@@ -1868,7 +2466,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     gridCols: gridCols,
                     gridRows: gridRows
                 )
-                showAddWidgetPopover = false
+                closeTopMenus()
                 persistLayout(updated)
                 return
             }
@@ -1923,4 +2521,3 @@ struct LiquidGlassDesktopPrototypeView: View {
         onSyncEmbeddedWidgets(visible, slots)
     }
 }
-

@@ -216,6 +216,7 @@ public struct GrowthBridgeEvent: Sendable, Codable, Equatable {
     public let energy: Int
     public let stars: Int
     public let note: String?
+    public let completionId: String?
 
     public init(
         sourceAppId: String,
@@ -223,7 +224,8 @@ public struct GrowthBridgeEvent: Sendable, Codable, Equatable {
         minutes: Int = 0,
         energy: Int = 0,
         stars: Int = 0,
-        note: String? = nil
+        note: String? = nil,
+        completionId: String? = nil
     ) {
         self.sourceAppId = sourceAppId
         self.kind = kind
@@ -231,6 +233,7 @@ public struct GrowthBridgeEvent: Sendable, Codable, Equatable {
         self.energy = energy
         self.stars = stars
         self.note = note
+        self.completionId = completionId
     }
 }
 

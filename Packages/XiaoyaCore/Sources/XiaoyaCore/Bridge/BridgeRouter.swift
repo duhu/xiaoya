@@ -143,6 +143,12 @@ public struct BridgeCallContext: Sendable, Equatable {
     }
 }
 
+public enum StudyProgressOperation: String, Sendable {
+    case read, save, sync
+
+    public static let appIDs: Set<String> = ["homework-2", "vocab-trainer", "chinese-dictation"]
+}
+
 public protocol BridgeServiceDelegate: Sendable {
     func launcherStatusPayload() async -> JSONValue
     func desktopPayload() async -> JSONValue
@@ -164,6 +170,10 @@ public protocol BridgeServiceDelegate: Sendable {
         durationSec: Int
     ) async throws -> String
     func appDocumentPayload(for session: ActiveAppSession) async throws -> JSONValue
+    func updateStudyProgress(
+        for session: ActiveAppSession, operation: StudyProgressOperation, scope: String?, entries: [JSONValue], completionId: String?
+    ) async throws -> JSONValue
+    func syncStudyProgress(for session: ActiveAppSession, scope: String?, entries: [JSONValue]) async throws -> JSONValue
     func saveAppDocument(
         for session: ActiveAppSession,
         document: [String: JSONValue],
@@ -179,10 +189,22 @@ public protocol BridgeServiceDelegate: Sendable {
     func focusStatePayload() async -> JSONValue
 }
 
+private struct BridgeStudyProgressUnavailable: Error {}
+
 public extension BridgeServiceDelegate {
     func saveDesktop(layout: DesktopLayout, dock: DesktopDockConfig?, baseETag: String?) async throws -> JSONValue {
         let saved = try await saveDesktop(layout: layout)
         return .object(["saved": .bool(true), "layout": saved.jsonValue])
+    }
+
+    func updateStudyProgress(
+        for session: ActiveAppSession, operation: StudyProgressOperation, scope: String?, entries: [JSONValue], completionId: String?
+    ) async throws -> JSONValue {
+        throw BridgeStudyProgressUnavailable()
+    }
+
+    func syncStudyProgress(for session: ActiveAppSession, scope: String?, entries: [JSONValue]) async throws -> JSONValue {
+        .object(["scope": .null, "synced": .bool(false)])
     }
 
     func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws {}
@@ -263,6 +285,8 @@ public actor BridgeRouter {
         "learning.finishTask": .init(maxRequests: 2, windowSeconds: 1.0),
         "app.setDesktopActivity": .init(maxRequests: 8, windowSeconds: 1.0),
         "app.getDocument": .init(maxRequests: 5, windowSeconds: 1.0),
+        "app.studyProgress": .init(maxRequests: 20, windowSeconds: 1.0),
+        "app.syncStudyProgress": .init(maxRequests: 6, windowSeconds: 1.0),
         "app.saveDocument": .init(maxRequests: 4, windowSeconds: 1.0),
         "app.publishSummary": .init(maxRequests: 4, windowSeconds: 1.0),
         "pet.emitEvent": .init(maxRequests: 5, windowSeconds: 1.0),
@@ -592,6 +616,8 @@ public actor BridgeRouter {
             request.method == "learning.saveProgress" ||
             request.method == "learning.finishTask" ||
             request.method == "app.saveDocument" ||
+            request.method == "app.syncStudyProgress" ||
+            request.method == "app.studyProgress" ||
             request.method == "app.publishSummary" ||
             request.method == "pet.emitEvent" ||
             request.method == "growth.emit"
@@ -732,6 +758,53 @@ public actor BridgeRouter {
                 )
             } catch {
                 return (.failure(requestId: request.requestId, code: .internalError, message: "Finish failed"), [])
+            }
+
+        case "app.studyProgress":
+            guard session.grantedCapabilities.contains(.appStorageRW),
+                  StudyProgressOperation.appIDs.contains(session.appId) else {
+                return (.failure(requestId: request.requestId, code: .forbidden), [])
+            }
+            guard let rawOperation = request.params["operation"]?.stringValue,
+                  let operation = StudyProgressOperation(rawValue: rawOperation),
+                  case let .array(entries) = request.params["entries"], entries.count <= 40 else {
+                return (.failure(requestId: request.requestId, code: .badRequest), [])
+            }
+            let completionId: String?
+            if let value = request.params["completionId"] {
+                guard operation == .save, let id = value.stringValue,
+                      id.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid completionId"), [])
+                }
+                completionId = id
+            } else {
+                completionId = nil
+            }
+            do {
+                let payload = try await delegate.updateStudyProgress(
+                    for: session, operation: operation, scope: request.params["scope"]?.stringValue,
+                    entries: entries, completionId: completionId
+                )
+                return (.success(requestId: request.requestId, result: payload), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .unavailable, message: "Study progress unavailable"), [])
+            }
+
+        case "app.syncStudyProgress":
+            guard session.grantedCapabilities.contains(.appStorageRW),
+                  StudyProgressOperation.appIDs.contains(session.appId) else {
+                return (.failure(requestId: request.requestId, code: .forbidden), [])
+            }
+            guard case let .array(entries) = request.params["entries"], entries.count <= 40 else {
+                return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid study entries"), [])
+            }
+            do {
+                let payload = try await delegate.syncStudyProgress(
+                    for: session, scope: request.params["scope"]?.stringValue, entries: entries
+                )
+                return (.success(requestId: request.requestId, result: payload), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .unavailable, message: "Study progress unavailable"), [])
             }
 
         case "app.getDocument":
@@ -966,13 +1039,25 @@ public actor BridgeRouter {
             guard minutes > 0 || energy > 0 || stars > 0 else {
                 return (.failure(requestId: request.requestId, code: .badRequest, message: "At least one of minutes, energy, or stars must be positive"), [])
             }
+            let completionId: String?
+            if let value = request.params["completionId"] {
+                guard StudyProgressOperation.appIDs.contains(session.appId),
+                      let key = value.stringValue,
+                      key.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else {
+                    return (.failure(requestId: request.requestId, code: .badRequest, message: "Invalid completionId"), [])
+                }
+                completionId = key
+            } else {
+                completionId = nil
+            }
             let growthEv = GrowthBridgeEvent(
                 sourceAppId: session.appId,
                 kind: kind,
                 minutes: minutes,
                 energy: energy,
                 stars: stars,
-                note: note
+                note: note,
+                completionId: completionId
             )
             return (
                 .success(

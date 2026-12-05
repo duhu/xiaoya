@@ -3,10 +3,17 @@ import Foundation
 public struct PlatformGrowthScope: Codable, Equatable, Hashable, Sendable {
     public let serviceURL: URL
     public let deviceId: String
+    public let studyScope: String?
 
-    public init(serviceURL: URL, deviceId: String) {
+    public init(serviceURL: URL, deviceId: String, studyScope: String? = nil) {
         self.serviceURL = serviceURL
         self.deviceId = deviceId
+        self.studyScope = studyScope
+    }
+
+    var legacyOwnerKey: String { "\(serviceURL.absoluteString)|device|\(deviceId)" }
+    public var ownerKey: String {
+        studyScope.map { "\(serviceURL.absoluteString)|study|\($0)" } ?? legacyOwnerKey
     }
 }
 
