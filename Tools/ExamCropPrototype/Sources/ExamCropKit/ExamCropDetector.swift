@@ -142,8 +142,17 @@ public enum ExamCropDetector {
     }
 
     private static func uprightImage(_ url: URL) throws -> CGImage {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw ExamCropError.invalidImage }
+        // Preview and export outlive the file picker's security scope. Give ImageIO owned data
+        // and decode it before the caller releases access to the selected file.
+        let decodeOptions = [
+            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary
+        guard let data = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions) else {
+            throw ExamCropError.invalidImage
+        }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let value = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
         guard value != 1 else { return image }

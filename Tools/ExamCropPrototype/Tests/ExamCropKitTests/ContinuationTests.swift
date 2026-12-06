@@ -6,6 +6,36 @@ import Testing
 import UniformTypeIdentifiers
 @testable import ExamCropKit
 
+@Test func previewAndExportRetainThePixelsAfterTheSourceIsRemoved() throws {
+    let context = try makeContext(width: 640, height: 480)
+    context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+    context.fill(CGRect(x: 0, y: 240, width: 640, height: 240))
+    context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 640, height: 240))
+
+    let directory = FileManager.default.temporaryDirectory.appending(path: "exam-image-\(UUID())", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = directory.appending(path: "source.jpg")
+    let destination = try #require(CGImageDestinationCreateWithURL(source as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(destination))
+
+    let page = try ExamCropDetector.scan(source)
+    try FileManager.default.removeItem(at: source)
+    let bottomPixel = try pixel(in: page.image, y: 470)
+    #expect(bottomPixel[0] < 10 && bottomPixel[1] < 10 && bottomPixel[2] >= 245)
+
+    let region = ExamRegion(number: 1, bounds: CGRect(x: 0, y: 0.5, width: 1, height: 0.5))
+    let output = try page.export([region], to: directory, basename: "sample")
+    let exported = output.appending(path: "01-第1题.png")
+    let result = try #require(CGImageSourceCreateWithURL(exported as CFURL, nil))
+    let crop = try #require(CGImageSourceCreateImageAtIndex(result, 0, nil))
+    #expect(crop.width == 640 && crop.height == 240)
+    let exportedPixel = try pixel(in: crop, y: 230)
+    #expect(exportedPixel == bottomPixel)
+}
+
 @Test func stacksContinuationWithoutResizingEitherCrop() throws {
     let source = try makeContext(width: 8, height: 8)
     source.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
