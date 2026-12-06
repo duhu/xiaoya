@@ -34,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         !isKioskMode
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        CastSessionManager.shared.shutdownAll()
+    }
+
     private func setupMainMenu(allowDirectQuit: Bool) {
         let mainMenu = NSMenu()
 

@@ -368,6 +368,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State private var showLittleForest = false
     @State private var showFootprints = false
     @State private var showHanziHelper = false
+    @State private var showCastReceiver = false
     @State private var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State private var activeTopMenu: TopBarMenuKind? = nil
     @State private var controlCenterPage: ControlCenterPage = .main
@@ -440,7 +441,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            let isAppOverlayOpen = showHanziHelper || showFootprints || viewModel.isForegroundAppWindowVisible
+            let isAppOverlayOpen = showHanziHelper || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
@@ -482,6 +483,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 .zIndex(66)
+            }
+
+            if showCastReceiver {
+                NativeCastReceiverView(
+                    manager: CastSessionManager.shared,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(XiaoyaMotion.panel) {
+                            showCastReceiver = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                .zIndex(67)
             }
 
             if showFootprints {
@@ -654,8 +669,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
                 }
-                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || activeTopMenu == .learningTools))
-                .help("学习工具（问生字 · 专注时钟）")
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showCastReceiver || activeTopMenu == .learningTools))
+                .help("学习工具（问生字 · 无线投屏 · 专注时钟）")
 
                 // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
                 Button {
@@ -838,6 +853,23 @@ struct LiquidGlassDesktopPrototypeView: View {
                 if !focusRunning {
                     osKernel.focus.start()
                     viewModel.showNotice("已开始 \(osKernel.focus.focusMinutes) 分钟专注")
+                }
+            }
+
+            let castStreaming = CastSessionManager.shared.sessionState.isStreaming
+            menuActionRow(
+                title: "无线投屏接收",
+                subtitle: "iPad AirPlay 镜像 · Android 扫码投屏",
+                symbol: "airplayvideo",
+                tint: castStreaming ? Color.green : Color(red: 0.16, green: 0.44, blue: 0.76),
+                trailingBadge: castStreaming ? "投屏中" : nil
+            ) {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                if showLittleForest { closeLittleForest() }
+                withAnimation(XiaoyaMotion.panel) {
+                    showCastReceiver = true
                 }
             }
         }
