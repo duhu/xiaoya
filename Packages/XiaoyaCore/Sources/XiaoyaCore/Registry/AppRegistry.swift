@@ -114,6 +114,70 @@ public struct DesktopWidgetSpec: Sendable, Codable, Equatable {
     }
 }
 
+public enum AppWindowSizePreset: String, Sendable, Codable, Equatable {
+    case compact
+    case standard
+    case large
+    case maximized
+}
+
+public enum AppWindowTitleBarStyle: String, Sendable, Codable, Equatable {
+    case standard
+    case immersive
+}
+
+public enum AppWindowCloseConfirm: String, Sendable, Codable, Equatable {
+    case never
+    case whenActive
+}
+
+public struct AppWindowSpec: Sendable, Codable, Equatable {
+    public let defaultSize: AppWindowSizePreset
+    public let defaultWidth: Int?
+    public let defaultHeight: Int?
+    public let minWidth: Int
+    public let minHeight: Int
+    public let resizable: Bool
+    public let titleBarStyle: AppWindowTitleBarStyle
+    public let confirmOnClose: AppWindowCloseConfirm
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultSize, defaultWidth, defaultHeight, minWidth, minHeight, resizable, titleBarStyle, confirmOnClose
+    }
+
+    public init(
+        defaultSize: AppWindowSizePreset = .standard,
+        defaultWidth: Int? = nil,
+        defaultHeight: Int? = nil,
+        minWidth: Int = 520,
+        minHeight: Int = 420,
+        resizable: Bool = true,
+        titleBarStyle: AppWindowTitleBarStyle = .standard,
+        confirmOnClose: AppWindowCloseConfirm = .never
+    ) {
+        self.defaultSize = defaultSize
+        self.defaultWidth = defaultWidth
+        self.defaultHeight = defaultHeight
+        self.minWidth = minWidth
+        self.minHeight = minHeight
+        self.resizable = resizable
+        self.titleBarStyle = titleBarStyle
+        self.confirmOnClose = confirmOnClose
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.defaultSize = try container.decodeIfPresent(AppWindowSizePreset.self, forKey: .defaultSize) ?? .standard
+        self.defaultWidth = try container.decodeIfPresent(Int.self, forKey: .defaultWidth)
+        self.defaultHeight = try container.decodeIfPresent(Int.self, forKey: .defaultHeight)
+        self.minWidth = max(360, try container.decodeIfPresent(Int.self, forKey: .minWidth) ?? 520)
+        self.minHeight = max(300, try container.decodeIfPresent(Int.self, forKey: .minHeight) ?? 420)
+        self.resizable = try container.decodeIfPresent(Bool.self, forKey: .resizable) ?? true
+        self.titleBarStyle = try container.decodeIfPresent(AppWindowTitleBarStyle.self, forKey: .titleBarStyle) ?? .standard
+        self.confirmOnClose = try container.decodeIfPresent(AppWindowCloseConfirm.self, forKey: .confirmOnClose) ?? .never
+    }
+}
+
 public struct LearningAppManifest: Sendable, Codable, Equatable {
     public let schemaVersion: Int
     public let id: String
@@ -127,11 +191,12 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
     public let capabilities: Set<Capability>
     public let offline: OfflineSupport
     public let desktopWidget: DesktopWidgetSpec?
+    public let window: AppWindowSpec?
     public let connectOrigins: [String]
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, name, version, minimumHostVersion, type, category, icon, entry, capabilities, offline
-        case desktopWidget, connectOrigins
+        case desktopWidget, window, connectOrigins
     }
 
     public init(
@@ -147,6 +212,7 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         capabilities: Set<Capability>,
         offline: OfflineSupport,
         desktopWidget: DesktopWidgetSpec? = nil,
+        window: AppWindowSpec? = nil,
         connectOrigins: [String] = []
     ) {
         self.schemaVersion = schemaVersion
@@ -161,6 +227,7 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         self.capabilities = capabilities
         self.offline = offline
         self.desktopWidget = desktopWidget
+        self.window = window
         self.connectOrigins = connectOrigins
     }
 
@@ -180,6 +247,7 @@ public struct LearningAppManifest: Sendable, Codable, Equatable {
         self.capabilities = try container.decode(Set<Capability>.self, forKey: .capabilities)
         self.offline = try container.decode(OfflineSupport.self, forKey: .offline)
         self.desktopWidget = try container.decodeIfPresent(DesktopWidgetSpec.self, forKey: .desktopWidget)
+        self.window = try container.decodeIfPresent(AppWindowSpec.self, forKey: .window)
         self.connectOrigins = try container.decodeIfPresent([String].self, forKey: .connectOrigins) ?? []
     }
 

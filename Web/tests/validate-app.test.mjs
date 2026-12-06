@@ -46,6 +46,31 @@ test("all real bundled apps in Web/apps pass compliance validator", () => {
   }
 });
 
+test("validator accepts app window settings and rejects invalid fields", (t) => {
+  const appDir = mkdtempSync(join(tmpdir(), "xiaoya-val-window-"));
+  t.after(() => rmSync(appDir, { recursive: true, force: true }));
+  const window = {
+    defaultSize: "compact", defaultWidth: 700, defaultHeight: 510,
+    minWidth: 360, minHeight: 300, resizable: false,
+    titleBarStyle: "immersive", confirmOnClose: "whenActive",
+  };
+
+  makeMinimalValidApp(appDir, { window });
+  const valid = validateAppDirectory(appDir);
+  assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+
+  makeMinimalValidApp(appDir, {
+    window: { ...window, defaultWidth: 2401, resizable: "false", unknown: true },
+  });
+  const invalid = validateAppDirectory(appDir);
+  assert.equal(invalid.ok, false);
+  const errors = invalid.errors.filter((entry) => entry.code === "INVALID_WINDOW_SPEC");
+  assert.equal(errors.length, 3);
+  for (const field of ["defaultWidth", "resizable", "unknown"]) {
+    assert.ok(errors.some((entry) => entry.message.includes(field)));
+  }
+});
+
 test("validator catches inline scripts, inline events, CDN links, bad origins, unknown keys, and symlink escapes", () => {
   const work = mkdtempSync(join(tmpdir(), "xiaoya-val-"));
   const appDir = join(work, "sample-app");

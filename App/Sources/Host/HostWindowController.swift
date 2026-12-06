@@ -215,19 +215,18 @@ final class HostWindowController: NSWindowController {
     private var lastParentNotice: String?
 
     private let contentHost = NSView()
-    private let appToolbar = NSView()
-    private let appToolbarModel = NativeAppToolbarModel()
-    private var appToolbarHostingView: NSHostingView<NativeAppToolbarView>?
+    private let simulatedAppWindow = SimulatedAppWindowHostView(frame: .zero)
     private let webContainerArea = NSView()
     private let desktopFocusOverlay = DesktopFocusOverlayView(frame: .zero)
     private let bootOverlay = NSTextField(labelWithString: "正在启动小芽学习桌面…")
 
-    private var toolbarHeightConstraint: NSLayoutConstraint!
     private var homeContainer: MountedWebContainer?
     private var glassDesktopViewModel: NativeDesktopViewModel?
     private var glassPreviewHostingView: NSHostingView<LiquidGlassDesktopPrototypeView>?
     private var appContainer: MountedWebContainer?
     private var appContainerEpoch: UInt64?
+    private var activeAppWindowSession: ActiveAppSession?
+    private var isAppWindowMinimized: Bool = false
     private var embeddedContainers: [String: MountedWebContainer] = [:]
     private var embeddedHostViews: [String: EmbeddedWidgetHostView] = [:]
     private var embeddedEpochs: [String: UInt64] = [:]
@@ -444,17 +443,6 @@ final class HostWindowController: NSWindowController {
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         window.contentView = contentHost
 
-        appToolbar.translatesAutoresizingMaskIntoConstraints = false
-        let toolbarHosting = NSHostingView(
-            rootView: NativeAppToolbarView(
-                model: appToolbarModel,
-                onBackHome: { [weak self] in self?.handleBackHome() },
-                onOpenParent: { [weak self] in self?.handleParentButton() }
-            )
-        )
-        appToolbarHostingView = toolbarHosting
-        mountFill(toolbarHosting, inside: appToolbar)
-
         webContainerArea.translatesAutoresizingMaskIntoConstraints = false
         webContainerArea.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(
@@ -467,19 +455,26 @@ final class HostWindowController: NSWindowController {
         bootOverlay.alignment = .center
         bootOverlay.translatesAutoresizingMaskIntoConstraints = false
 
-        contentHost.addSubview(appToolbar)
+        simulatedAppWindow.translatesAutoresizingMaskIntoConstraints = true
+        simulatedAppWindow.isHidden = true
+        simulatedAppWindow.model.canMinimize = isGlassPreview
+        simulatedAppWindow.onCloseRequested = { [weak self] in
+            self?.handleCloseAppWindow()
+        }
+        simulatedAppWindow.onMinimizeRequested = { [weak self] in
+            self?.handleMinimizeAppWindow()
+        }
+        simulatedAppWindow.onReloadRequested = { [weak self] in
+            self?.handleReloadAppWindow()
+        }
+
         contentHost.addSubview(webContainerArea)
         contentHost.addSubview(bootOverlay)
         mountFill(desktopFocusOverlay, inside: webContainerArea)
+        webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
 
-        toolbarHeightConstraint = appToolbar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            appToolbar.topAnchor.constraint(equalTo: contentHost.topAnchor),
-            appToolbar.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
-            appToolbar.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
-            toolbarHeightConstraint,
-
-            webContainerArea.topAnchor.constraint(equalTo: appToolbar.bottomAnchor),
+            webContainerArea.topAnchor.constraint(equalTo: contentHost.topAnchor),
             webContainerArea.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
             webContainerArea.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
             webContainerArea.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
@@ -611,7 +606,7 @@ final class HostWindowController: NSWindowController {
             embeddedAppIds.removeValue(forKey: widgetId)
             if expandedWidgetId == widgetId {
                 expandedWidgetId = nil
-                toolbarHeightConstraint.constant = 0
+                hideSimulatedAppWindow(clearSession: true)
                 setHomeSurfaceHidden(false)
             }
         }
@@ -1261,7 +1256,7 @@ final class HostWindowController: NSWindowController {
         hostView.layer?.masksToBounds = true
         hostView.setGlassBackdropEnabled(true, cornerRadius: CGFloat(frame.cornerRadius))
         let hasUsableSize = frame.width >= 24 && frame.height >= 24
-        let isForegroundAppBlocking = (appContainer != nil) || (expandedWidgetId != nil)
+        let isForegroundAppBlocking = isForegroundAppWindowVisible
         let hidden = !visible || !hasUsableSize || isForegroundAppBlocking
         hostView.isHidden = hidden
         hostView.setHoverRevealEnabled(!hidden)
@@ -1288,7 +1283,7 @@ final class HostWindowController: NSWindowController {
     private func applyDesktopFocus(target: DesktopFocusTarget?, revision: UInt64) {
         guard revision > latestDesktopFocusRevision else { return }
         latestDesktopFocusRevision = revision
-        let onDesktop = isHomeSurfaceVisible && expandedWidgetId == nil && appContainer == nil
+        let onDesktop = isHomeSurfaceVisible && !isForegroundAppWindowVisible
         guard onDesktop, let target, embeddedHostViews[target.widgetId]?.isHidden == false else {
             desktopFocusOverlay.show(aperture: nil, cornerRadius: 0, animated: onDesktop)
             return
@@ -1349,7 +1344,7 @@ final class HostWindowController: NSWindowController {
             switch effect {
             case .mountNativeBootScreen:
                 removeRecoveryScreen()
-                toolbarHeightConstraint.constant = 0
+                hideSimulatedAppWindow(clearSession: true)
                 bootOverlay.isHidden = false
                 bootOverlay.stringValue = "正在启动小芽学习桌面…"
 
@@ -1359,7 +1354,7 @@ final class HostWindowController: NSWindowController {
                 homeContainer = nil
                 glassPreviewHostingView?.removeFromSuperview()
                 glassPreviewHostingView = nil
-                toolbarHeightConstraint.constant = 0
+                hideSimulatedAppWindow(clearSession: true)
                 if isGlassPreview {
                     let vm = glassDesktopViewModel ?? NativeDesktopViewModel(
                         apps: discoveredApps,
@@ -1492,10 +1487,30 @@ final class HostWindowController: NSWindowController {
                     }
                 )
                 appContainer = container
-                setHomeSurfaceHidden(true)
-                appToolbarModel.title = registry.app(id: session.appId)?.manifest.name ?? session.appId
-                toolbarHeightConstraint.constant = 48
-                mountFill(container.webView, inside: webContainerArea)
+                activeAppWindowSession = session
+                isAppWindowMinimized = false
+                glassDesktopViewModel?.activeAppWindowId = session.appId
+                glassDesktopViewModel?.isAppWindowMinimized = false
+                if !isGlassPreview {
+                    setHomeSurfaceHidden(true)
+                }
+                let discovered = discoveredApps.first { $0.id == session.appId }
+                simulatedAppWindow.configure(
+                    appId: session.appId,
+                    title: registered?.manifest.name ?? session.appId,
+                    iconURL: discovered?.iconFileURL,
+                    spec: registered?.manifest.window,
+                    stageBounds: webContainerArea.bounds
+                )
+                simulatedAppWindow.mountContentView(container.webView)
+                simulatedAppWindow.alphaValue = 0
+                simulatedAppWindow.isHidden = false
+                webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    simulatedAppWindow.animator().alphaValue = 1
+                }
                 loadWebView(container.webView, url: resolvedTarget.loadURL, authCookie: resolvedTarget.authCookie)
 
             case let .mountEmbeddedAppWebView(widgetId, session, entryURL, frame, visible):
@@ -1561,24 +1576,38 @@ final class HostWindowController: NSWindowController {
                 guard let container = embeddedContainers[widgetId],
                       let hostView = embeddedHostViews[widgetId] else { break }
                 expandedWidgetId = widgetId
-                setHomeSurfaceHidden(true)
+                activeAppWindowSession = session
+                isAppWindowMinimized = false
+                glassDesktopViewModel?.activeAppWindowId = session.appId
+                glassDesktopViewModel?.isAppWindowMinimized = false
+                if !isGlassPreview {
+                    setHomeSurfaceHidden(true)
+                }
                 for (otherId, otherHost) in embeddedHostViews where otherId != widgetId {
                     otherHost.isHidden = true
                     otherHost.setHoverRevealEnabled(false)
                 }
-                appToolbarModel.title = registry.app(id: session.appId)?.manifest.name ?? session.appId
-                toolbarHeightConstraint.constant = 48
-                contentHost.layoutSubtreeIfNeeded()
+                let registered = registry.app(id: session.appId)
+                let discovered = discoveredApps.first { $0.id == session.appId }
+                simulatedAppWindow.configure(
+                    appId: session.appId,
+                    title: registered?.manifest.name ?? session.appId,
+                    iconURL: discovered?.iconFileURL,
+                    spec: registered?.manifest.window,
+                    stageBounds: webContainerArea.bounds
+                )
                 hostView.setHoverRevealEnabled(false)
                 hostView.setGlassBackdropEnabled(false, cornerRadius: 0)
                 hostView.isHidden = false
+                simulatedAppWindow.mountContentView(hostView)
+                simulatedAppWindow.alphaValue = 0
+                simulatedAppWindow.isHidden = false
+                webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.24
+                    ctx.duration = 0.22
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    hostView.animator().frame = webContainerArea.bounds
-                    hostView.layer?.cornerRadius = 0
+                    simulatedAppWindow.animator().alphaValue = 1
                 }
-                hostView.autoresizingMask = [.width, .height]
                 container.webView.evaluateJavaScript(
                     HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0),
                     completionHandler: nil
@@ -1586,12 +1615,13 @@ final class HostWindowController: NSWindowController {
 
             case let .demoteFullscreenAppToEmbeddedWidget(widgetId, _):
                 expandedWidgetId = nil
-                toolbarHeightConstraint.constant = 0
-                contentHost.layoutSubtreeIfNeeded()
+                hideSimulatedAppWindow(clearSession: true)
                 setHomeSurfaceHidden(false)
                 if let hostView = embeddedHostViews[widgetId], let frame = embeddedFrames[widgetId] {
                     let targetRect = nsRect(for: frame)
                     let radius = CGFloat(frame.cornerRadius)
+                    hostView.removeFromSuperview()
+                    webContainerArea.addSubview(hostView, positioned: .below, relativeTo: desktopFocusOverlay)
                     hostView.autoresizingMask = []
                     hostView.setGlassBackdropEnabled(true, cornerRadius: radius)
                     hostView.isHidden = !lastEmbeddedVisible
@@ -1657,8 +1687,7 @@ final class HostWindowController: NSWindowController {
                     appContainer = nil
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
-                    toolbarHeightConstraint.constant = 0
-                    contentHost.layoutSubtreeIfNeeded()
+                    hideSimulatedAppWindow(clearSession: true)
                     setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                     glassDesktopViewModel?.requestEmbeddedSync()
@@ -1689,8 +1718,7 @@ final class HostWindowController: NSWindowController {
                     appContainer = nil
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
-                    toolbarHeightConstraint.constant = 0
-                    contentHost.layoutSubtreeIfNeeded()
+                    hideSimulatedAppWindow(clearSession: true)
                     setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                     glassDesktopViewModel?.requestEmbeddedSync()
@@ -1708,8 +1736,7 @@ final class HostWindowController: NSWindowController {
                     }
                     if expandedWidgetId == widgetId {
                         expandedWidgetId = nil
-                        toolbarHeightConstraint.constant = 0
-                        contentHost.layoutSubtreeIfNeeded()
+                        hideSimulatedAppWindow(clearSession: true)
                         setHomeSurfaceHidden(false)
                         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                         glassDesktopViewModel?.requestEmbeddedSync()
@@ -1949,7 +1976,7 @@ final class HostWindowController: NSWindowController {
                 teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
                 activeAppTracker.setActiveAppId(nil)
-                toolbarHeightConstraint.constant = 0
+                hideSimulatedAppWindow(clearSession: true)
                 mountRecoveryScreen(failure: failure)
 
             case let .reportDiagnostic(code, message):
@@ -2061,8 +2088,114 @@ final class HostWindowController: NSWindowController {
         activeSheetWindow = nil
     }
 
+    private var isForegroundAppWindowVisible: Bool {
+        (appContainer != nil && !isAppWindowMinimized) || (expandedWidgetId != nil)
+    }
+
+    private func hideSimulatedAppWindow(clearSession: Bool) {
+        simulatedAppWindow.isHidden = true
+        simulatedAppWindow.alphaValue = 1
+        if clearSession {
+            simulatedAppWindow.clearMountedContent()
+            activeAppWindowSession = nil
+            isAppWindowMinimized = false
+            glassDesktopViewModel?.activeAppWindowId = nil
+            glassDesktopViewModel?.isAppWindowMinimized = false
+        }
+    }
+
+    private func handleCloseAppWindow() {
+        if expandedWidgetId != nil {
+            handleBackHome()
+            return
+        }
+        if let appId = activeAppWindowSession?.appId,
+           let reg = registry.app(id: appId),
+           reg.manifest.window?.confirmOnClose == .whenActive {
+            let buttons = isGlassPreview ? ["先收起到程序坞", "关掉应用", "继续使用"] : ["关掉应用", "继续使用"]
+            let response = presentAlert(
+                title: "确定关掉「\(reg.manifest.name)」吗？",
+                message: isGlassPreview ? "如果想先回桌面，可以收起应用，让它继续运行。" : "也可以继续使用应用。",
+                style: .informational,
+                buttons: buttons
+            )
+            if isGlassPreview && response == .alertFirstButtonReturn {
+                handleMinimizeAppWindow()
+                return
+            }
+            let closeResponse: NSApplication.ModalResponse = isGlassPreview ? .alertSecondButtonReturn : .alertFirstButtonReturn
+            guard response == closeResponse else { return }
+        }
+        handleBackHome()
+    }
+
+    private func handleMinimizeAppWindow() {
+        guard isGlassPreview else { return }
+        if expandedWidgetId != nil {
+            handleBackHome()
+            return
+        }
+        guard appContainer != nil, !isAppWindowMinimized else { return }
+        isAppWindowMinimized = true
+        glassDesktopViewModel?.isAppWindowMinimized = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            simulatedAppWindow.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isAppWindowMinimized else { return }
+                self.simulatedAppWindow.isHidden = true
+                self.simulatedAppWindow.alphaValue = 1
+            }
+        })
+        dispatchAppWindowEvent("window.minimized")
+        setHomeSurfaceHidden(false)
+        setAllEmbeddedContainersVisible(lastEmbeddedVisible)
+        glassDesktopViewModel?.requestEmbeddedSync()
+    }
+
+    private func restoreMinimizedAppWindow() {
+        guard appContainer != nil, isAppWindowMinimized else { return }
+        isAppWindowMinimized = false
+        glassDesktopViewModel?.isAppWindowMinimized = false
+        setAllEmbeddedContainersVisible(false)
+        if !isGlassPreview {
+            setHomeSurfaceHidden(true)
+        }
+        simulatedAppWindow.handleStageBoundsChanged(webContainerArea.bounds)
+        simulatedAppWindow.alphaValue = 0
+        simulatedAppWindow.isHidden = false
+        webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            simulatedAppWindow.animator().alphaValue = 1
+        }
+        dispatchAppWindowEvent("window.restored")
+    }
+
+    private func dispatchAppWindowEvent(_ type: String) {
+        guard let webView = appContainer?.webView, let session = activeAppWindowSession else { return }
+        BridgeGateway.dispatchHostEvent(to: webView, payload: [
+            "type": type,
+            "appSessionId": session.appSessionId.uuidString,
+        ])
+    }
+
+    private func handleReloadAppWindow() {
+        if let widgetId = expandedWidgetId, let container = embeddedContainers[widgetId] {
+            container.webView.reload()
+            return
+        }
+        appContainer?.webView.reload()
+    }
+
     @objc private func handleWebContainerAreaFrameChanged() {
-        guard appContainer == nil, expandedWidgetId == nil else { return }
+        if !simulatedAppWindow.isHidden {
+            simulatedAppWindow.handleStageBoundsChanged(webContainerArea.bounds)
+        }
+        guard !isForegroundAppWindowVisible else { return }
         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
     }
 
@@ -2093,6 +2226,10 @@ final class HostWindowController: NSWindowController {
             viewModel: viewModel,
             onOpenApp: { [weak self] appId, taskId in
                 guard let self, let app = self.registry.app(id: appId) else { return }
+                if self.activeAppWindowSession?.appId == appId && self.isAppWindowMinimized && taskId == nil {
+                    self.restoreMinimizedAppWindow()
+                    return
+                }
                 Task { @MainActor in
                     let res = await self.coordinator.handle(.openAppRequested(app: app, taskId: taskId))
                     self.apply(effects: res)

@@ -26,6 +26,7 @@ const ALLOWED_MANIFEST_KEYS = new Set([
   "capabilities",
   "offline",
   "desktopWidget",
+  "window",
   "connectOrigins",
 ]);
 
@@ -200,6 +201,43 @@ function checkRelativeFileExists(appDir, rootReal, relPath, fieldName, issues) {
       file: "manifest.json",
       message: `${fieldName} 指向的路径 "${relPath}" 越出应用根目录。`,
     });
+  }
+}
+
+function validateWindowSpec(window, issues) {
+  const addError = (message) => {
+    issues.errors.push({ code: "INVALID_WINDOW_SPEC", file: "manifest.json", message });
+  };
+  if (!window || typeof window !== "object" || Array.isArray(window)) {
+    addError("window 必须为对象。");
+    return;
+  }
+
+  const dimensions = new Map([
+    ["defaultWidth", [360, 2400]],
+    ["defaultHeight", [300, 1600]],
+    ["minWidth", [360, 1400]],
+    ["minHeight", [300, 1000]],
+  ]);
+  const choices = new Map([
+    ["defaultSize", ["compact", "standard", "large", "maximized"]],
+    ["titleBarStyle", ["standard", "immersive"]],
+    ["confirmOnClose", ["never", "whenActive"]],
+  ]);
+  for (const [key, value] of Object.entries(window)) {
+    if (dimensions.has(key)) {
+      const [min, max] = dimensions.get(key);
+      if (!Number.isInteger(value) || value < min || value > max) {
+        addError(`window.${key} 必须为 ${min}..${max} 之间的整数。`);
+      }
+    } else if (choices.has(key)) {
+      const allowed = choices.get(key);
+      if (!allowed.includes(value)) addError(`window.${key} 必须为 ${allowed.join("、")} 之一。`);
+    } else if (key === "resizable") {
+      if (typeof value !== "boolean") addError("window.resizable 必须为布尔值。");
+    } else {
+      addError(`window 不允许未知字段 "${key}"。`);
+    }
   }
 }
 
@@ -488,6 +526,8 @@ function validateManifest(appDir, rootReal, issues) {
       }
     }
   }
+
+  if ("window" in manifest) validateWindowSpec(manifest.window, issues);
 
   if ("connectOrigins" in manifest) {
     if (!Array.isArray(manifest.connectOrigins)) {

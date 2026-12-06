@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Xiaoya Motion System (Unified Reusable Tokens & Interactive Button Styles)
 
-/// 小芽学习桌面统一动效令牌。
+/// 小芽学习桌面统一动效令牌（参考 docs/小芽动效与交互规范.md）。
 enum XiaoyaMotion {
     /// 悬停态、背景/描边高亮、图标微动（克制干脆、无多余抖动）
     static let micro: Animation = .spring(response: 0.20, dampingFraction: 0.82)
@@ -11,8 +11,14 @@ enum XiaoyaMotion {
     /// 按压回弹（轻度果冻触感，儿童友好）
     static let press: Animation = .spring(response: 0.16, dampingFraction: 0.68)
 
+    /// 顶部浮层菜单、控制中心子页、Popover 进出场
+    static let panel: Animation = .spring(response: 0.26, dampingFraction: 0.84)
+
     /// Dock 图标弹起、糖果窗控、大饼情绪反馈等趣味微动效
     static let playful: Animation = .spring(response: 0.30, dampingFraction: 0.64)
+
+    /// 壁纸/主题色柔和渐变
+    static let ambient: Animation = .easeInOut(duration: 0.42)
 
     /// 减弱动态效果（Reduce Motion）时的安全降级动画
     static let reduced: Animation = .easeOut(duration: 0.12)
@@ -73,7 +79,241 @@ extension View {
     }
 }
 
-// MARK: - Compact Chip / Icon / Swatch ButtonStyle
+// MARK: - 1. Top Bar Glass Pill ButtonStyle
+
+/// 顶部栏胶囊按钮样式（如「学习工具」「成长空间」「控制中心」「添加组件」「完成编辑」）。
+/// 提供悬停提亮 + 柔和描边 + 轻抬 + 按压回弹 + 激活态染色 + 手型光标。
+struct XiaoyaTopBarPillButtonStyle: ButtonStyle {
+    let accent: Color
+    var isActive: Bool = false
+    var baseTint: Color? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        TopBarPillBody(
+            configuration: configuration,
+            accent: accent,
+            isActive: isActive,
+            baseTint: baseTint
+        )
+    }
+
+    private struct TopBarPillBody: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.isEnabled) private var isEnabled
+
+        let configuration: Configuration
+        let accent: Color
+        let isActive: Bool
+        let baseTint: Color?
+
+        @State private var isHovered = false
+
+        private var resolvedTint: Color? {
+            if let baseTint {
+                return configuration.isPressed
+                    ? baseTint.opacity(1.2)
+                    : (isHovered ? baseTint.opacity(1.1) : baseTint)
+            }
+            if isActive {
+                return accent.opacity(configuration.isPressed ? 0.34 : (isHovered ? 0.32 : 0.26))
+            }
+            if configuration.isPressed {
+                return accent.opacity(0.22)
+            }
+            if isHovered {
+                return accent.opacity(0.14)
+            }
+            return nil
+        }
+
+        private var scale: CGFloat {
+            guard !reduceMotion, isEnabled else { return 1.0 }
+            if configuration.isPressed { return 0.955 }
+            if isHovered { return 1.035 }
+            return 1.0
+        }
+
+        private var yOffset: CGFloat {
+            guard !reduceMotion, isEnabled else { return 0 }
+            if configuration.isPressed { return 0.5 }
+            if isHovered { return -0.8 }
+            return 0
+        }
+
+        var body: some View {
+            configuration.label
+                .contentShape(Capsule())
+                .xiaoyaLiquidGlass(in: Capsule(), tint: resolvedTint, interactive: true)
+                .overlay(
+                    Capsule()
+                        .fill(Color.white.opacity(isHovered && !configuration.isPressed ? 0.16 : 0.0))
+                        .allowsHitTesting(false)
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isActive
+                                ? accent.opacity(isHovered ? 0.65 : 0.50)
+                                : (isHovered ? Color.white.opacity(0.75) : Color.clear),
+                            lineWidth: isActive ? 1.25 : 1.0
+                        )
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: (isActive ? accent : Color.black).opacity(isHovered ? 0.16 : (isActive ? 0.10 : 0.0)),
+                    radius: isHovered ? 9 : 4,
+                    y: isHovered ? 3 : 1
+                )
+                .scaleEffect(scale)
+                .offset(y: yOffset)
+                .opacity(isEnabled ? 1.0 : 0.48)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isActive)
+                .xiaoyaPointerHover(enabled: isEnabled) { hovering in
+                    isHovered = hovering
+                }
+        }
+    }
+}
+
+// MARK: - 2. Floating Menu Action Row ButtonStyle
+
+/// 浮层菜单行按钮样式（如学习工具项、成长空间项、控制中心入口行、添加组件行）。
+struct XiaoyaMenuRowButtonStyle: ButtonStyle {
+    let accent: Color
+    var cornerRadius: CGFloat = 11
+    var baseFillOpacity: Double = 0.045
+
+    func makeBody(configuration: Configuration) -> some View {
+        MenuRowBody(
+            configuration: configuration,
+            accent: accent,
+            cornerRadius: cornerRadius,
+            baseFillOpacity: baseFillOpacity
+        )
+    }
+
+    private struct MenuRowBody: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.isEnabled) private var isEnabled
+
+        let configuration: Configuration
+        let accent: Color
+        let cornerRadius: CGFloat
+        let baseFillOpacity: Double
+
+        @State private var isHovered = false
+
+        private var shape: RoundedRectangle {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        }
+
+        private var backgroundColor: Color {
+            guard isEnabled else { return Color.primary.opacity(baseFillOpacity) }
+            if configuration.isPressed { return accent.opacity(0.19) }
+            if isHovered { return accent.opacity(0.12) }
+            return Color.primary.opacity(baseFillOpacity)
+        }
+
+        private var borderColor: Color {
+            guard isEnabled else { return .clear }
+            if configuration.isPressed { return accent.opacity(0.36) }
+            if isHovered { return accent.opacity(0.24) }
+            return .clear
+        }
+
+        var body: some View {
+            configuration.label
+                .background(backgroundColor, in: shape)
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+                .contentShape(shape)
+                .scaleEffect(!reduceMotion && isEnabled ? (configuration.isPressed ? 0.978 : (isHovered ? 1.01 : 1.0)) : 1.0)
+                .offset(x: !reduceMotion && isEnabled && isHovered && !configuration.isPressed ? 1.5 : 0)
+                .opacity(isEnabled ? 1.0 : 0.52)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .xiaoyaPointerHover(enabled: isEnabled) { hovering in
+                    isHovered = hovering
+                }
+        }
+    }
+}
+
+// MARK: - 3. Interactive Tile / Card ButtonStyle
+
+/// 控制中心磁贴与卡片按钮样式（如「编辑桌面」「家长入口」「预设壁纸卡片」）。
+struct XiaoyaInteractiveTileButtonStyle: ButtonStyle {
+    let accent: Color
+    var isActive: Bool = false
+    var cornerRadius: CGFloat = 13
+
+    func makeBody(configuration: Configuration) -> some View {
+        TileBody(
+            configuration: configuration,
+            accent: accent,
+            isActive: isActive,
+            cornerRadius: cornerRadius
+        )
+    }
+
+    private struct TileBody: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.isEnabled) private var isEnabled
+
+        let configuration: Configuration
+        let accent: Color
+        let isActive: Bool
+        let cornerRadius: CGFloat
+
+        @State private var isHovered = false
+
+        private var shape: RoundedRectangle {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        }
+
+        private var fillColor: Color {
+            if isActive {
+                return accent.opacity(configuration.isPressed ? 0.28 : (isHovered ? 0.24 : 0.18))
+            }
+            if configuration.isPressed {
+                return accent.opacity(0.16)
+            }
+            if isHovered {
+                return accent.opacity(0.11)
+            }
+            return Color.primary.opacity(0.055)
+        }
+
+        var body: some View {
+            configuration.label
+                .background(fillColor, in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        isActive
+                            ? accent.opacity(0.75)
+                            : (isHovered ? accent.opacity(0.30) : Color.clear),
+                        lineWidth: isActive ? 1.4 : 1.0
+                    )
+                )
+                .contentShape(shape)
+                .shadow(
+                    color: (isActive ? accent : Color.black).opacity(isHovered ? 0.12 : 0),
+                    radius: isHovered ? 7 : 0,
+                    y: isHovered ? 2.5 : 0
+                )
+                .scaleEffect(!reduceMotion && isEnabled ? (configuration.isPressed ? 0.965 : (isHovered ? 1.022 : 1.0)) : 1.0)
+                .opacity(isEnabled ? 1.0 : 0.50)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .xiaoyaPointerHover(enabled: isEnabled) { hovering in
+                    isHovered = hovering
+                }
+        }
+    }
+}
+
+// MARK: - 4. Compact Chip / Icon / Swatch ButtonStyle
 
 /// 紧凑型按钮样式（如主题选项胶囊、颜色圆点、窗口刷新按钮、返回按钮）。
 struct XiaoyaChipButtonStyle<S: InsettableShape>: ButtonStyle {

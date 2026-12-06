@@ -224,75 +224,583 @@ enum NativeGlassFactory {
     }
 }
 
-// MARK: - Native Liquid Glass App Toolbar (Fullscreen App Chrome)
+// MARK: - Child-Friendly macOS Simulated App Window (Cute Candy Controls + Drag + Resize + Minimize)
 
 @MainActor
-final class NativeAppToolbarModel: ObservableObject {
+final class SimulatedAppWindowModel: ObservableObject {
+    @Published var appId: String = ""
     @Published var title: String = ""
+    @Published var iconURL: URL? = nil
+    @Published var isMaximized: Bool = false
+    @Published var isImmersive: Bool = false
+    @Published var isResizable: Bool = true
+    @Published var canMinimize = true
+}
+
+private struct CuteCandyWindowButton: View {
+    let color: Color
+    let symbol: String
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [color.opacity(0.92), color],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 22, height: 22)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(0.65), lineWidth: 1.1)
+                    )
+                    .overlay(
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.42), .clear],
+                                    startPoint: .top,
+                                    endPoint: .center
+                                )
+                            )
+                            .padding(2)
+                    )
+                    .shadow(color: color.opacity(isHovered ? 0.45 : 0.24), radius: isHovered ? 5 : 2.5, y: 1.5)
+
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 30, height: 30)
+            .contentShape(Circle())
+            .scaleEffect(isPressed ? 0.88 : (isHovered ? 1.12 : 1.0))
+            .animation(XiaoyaMotion.playful, value: isHovered)
+            .animation(XiaoyaMotion.press, value: isPressed)
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover { hovering in
+            isHovered = hovering
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
+        .help(helpText)
+    }
 }
 
 @MainActor
-struct NativeAppToolbarView: View {
-    @ObservedObject var model: NativeAppToolbarModel
-    let onBackHome: () -> Void
-    let onOpenParent: () -> Void
+struct NativeAppWindowTitleBarView: View {
+    @ObservedObject var model: SimulatedAppWindowModel
+    let onClose: () -> Void
+    let onMinimize: () -> Void
+    let onToggleMaximize: () -> Void
+    let onReload: () -> Void
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
+        if model.isImmersive {
+            HStack(spacing: 4) {
+                candyButtons
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .xiaoyaLiquidGlass(in: Capsule())
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        } else {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
 
-            toolbarRow
-                .padding(.horizontal, 14)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.09))
-                .frame(height: 1)
+                HStack(spacing: 10) {
+                    candyButtons
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 7) {
+                        if let iconURL = model.iconURL, let img = NSImage(contentsOf: iconURL) {
+                            Image(nsImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 19, height: 19)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        Text(model.title)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.primary.opacity(0.88))
+                            .lineLimit(1)
+                    }
+                    .allowsHitTesting(false)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 6) {
+                        Button(action: onReload) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(XiaoyaChipButtonStyle(accent: .accentColor, shape: Circle(), hoverScale: 1.08))
+                        .help("重新加载页面")
+                    }
+                    .frame(width: 98, alignment: .trailing)
+                }
+                .padding(.horizontal, 12)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 1)
+            }
         }
     }
 
-    @ViewBuilder
-    private var toolbarRow: some View {
-        let content = HStack(spacing: 12) {
-            Button(action: onBackHome) {
-                Label("返回首页", systemImage: "chevron.left")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 6)
-            }
-            .buttonStyle(.plain)
-            .xiaoyaLiquidGlass(
-                in: Capsule(),
-                tint: Color(red: 0.14, green: 0.48, blue: 0.35).opacity(0.24),
-                interactive: true
+    private var candyButtons: some View {
+        HStack(spacing: 4) {
+            CuteCandyWindowButton(
+                color: Color(red: 0.98, green: 0.42, blue: 0.40),
+                symbol: "xmark",
+                helpText: "关掉应用",
+                action: onClose
             )
+            CuteCandyWindowButton(
+                color: Color(red: 0.98, green: 0.73, blue: 0.22),
+                symbol: "minus",
+                helpText: model.canMinimize ? "收起到程序坞（继续运行）" : "仅原生桌面支持收起到程序坞",
+                action: onMinimize
+            )
+            .disabled(!model.canMinimize)
+            .opacity(model.canMinimize ? 1 : 0.45)
+            CuteCandyWindowButton(
+                color: Color(red: 0.17, green: 0.77, blue: 0.48),
+                symbol: model.isMaximized
+                    ? "arrow.down.right.and.arrow.up.left"
+                    : "arrow.up.left.and.arrow.down.right",
+                helpText: model.isMaximized ? "还原舒适窗口" : "变大铺满",
+                action: onToggleMaximize
+            )
+        }
+    }
+}
 
-            Spacer()
+private enum SimulatedAppWindowFrameStore {
+    private static let key = "xiaoya.simulatedAppWindowFrames.v1"
 
-            Text(model.title)
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .xiaoyaLiquidGlass(in: Capsule())
+    struct SavedRect: Codable {
+        let x: Double
+        let y: Double
+        let width: Double
+        let height: Double
+    }
 
-            Spacer()
+    static func load(appId: String) -> NSRect? {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let map = try? JSONDecoder().decode([String: SavedRect].self, from: data),
+              let saved = map[appId] else {
+            return nil
+        }
+        return NSRect(x: saved.x, y: saved.y, width: saved.width, height: saved.height)
+    }
 
-            Button(action: onOpenParent) {
-                Label("家长入口", systemImage: "lock.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 6)
+    static func save(appId: String, rect: NSRect) {
+        guard !appId.isEmpty else { return }
+        var map: [String: SavedRect] = {
+            guard let data = UserDefaults.standard.data(forKey: key),
+                  let decoded = try? JSONDecoder().decode([String: SavedRect].self, from: data) else {
+                return [:]
             }
-            .buttonStyle(.plain)
-            .xiaoyaLiquidGlass(in: Capsule(), interactive: true)
+            return decoded
+        }()
+        map[appId] = SavedRect(
+            x: Double(rect.origin.x),
+            y: Double(rect.origin.y),
+            width: Double(rect.size.width),
+            height: Double(rect.size.height)
+        )
+        if let encoded = try? JSONEncoder().encode(map) {
+            UserDefaults.standard.set(encoded, forKey: key)
         }
+    }
+}
 
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 14) { content }
-        } else {
-            content
+@MainActor
+private final class WindowDragStripView: NSView {
+    var onDragBegan: ((NSPoint) -> Void)?
+    var onDragChanged: ((NSPoint) -> Void)?
+    var onDragEnded: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+            return
         }
+        onDragBegan?(event.locationInWindow)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onDragChanged?(event.locationInWindow)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onDragEnded?()
+    }
+}
+
+@MainActor
+private final class WindowResizeGripView: NSView {
+    var onResizeBegan: ((NSPoint) -> Void)?
+    var onResizeChanged: ((NSPoint) -> Void)?
+    var onResizeEnded: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        NSColor.labelColor.withAlphaComponent(0.26).setStroke()
+        let path = NSBezierPath()
+        path.lineWidth = 1.6
+        path.lineCapStyle = .round
+        path.move(to: NSPoint(x: bounds.width - 5, y: 9))
+        path.line(to: NSPoint(x: bounds.width - 9, y: 5))
+        path.move(to: NSPoint(x: bounds.width - 5, y: 14))
+        path.line(to: NSPoint(x: bounds.width - 14, y: 5))
+        path.stroke()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onResizeBegan?(event.locationInWindow)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onResizeChanged?(event.locationInWindow)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onResizeEnded?()
+    }
+}
+
+/// Simulates a child-friendly macOS floating app window inside the XiaoyaLauncher desktop stage.
+@MainActor
+final class SimulatedAppWindowHostView: NSView {
+    static let titleBarHeight: CGFloat = 44
+    static let dockClearance: CGFloat = 86
+
+    let model = SimulatedAppWindowModel()
+    private let chromeClipView = NSView()
+    private let titleBarContainer = NSView()
+    private let dragStrip = WindowDragStripView()
+    private let resizeGrip = WindowResizeGripView()
+    private let contentSlot = NSView()
+    private var titleBarHostingView: NSHostingView<NativeAppWindowTitleBarView>!
+
+    private var minWindowSize = NSSize(width: 520, height: 420)
+    private var savedFloatingFrame: NSRect?
+    private var dragStartPointInWindow: NSPoint = .zero
+    private var dragStartFrame: NSRect = .zero
+    private var resizeStartPointInWindow: NSPoint = .zero
+    private var resizeStartFrame: NSRect = .zero
+
+    var onCloseRequested: (() -> Void)?
+    var onMinimizeRequested: (() -> Void)?
+    var onReloadRequested: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.24
+        layer?.shadowRadius = 24
+        layer?.shadowOffset = CGSize(width: 0, height: -10)
+
+        chromeClipView.wantsLayer = true
+        chromeClipView.layer?.masksToBounds = true
+        chromeClipView.layer?.cornerRadius = 22
+        chromeClipView.layer?.borderWidth = 1
+        chromeClipView.layer?.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        chromeClipView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        chromeClipView.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(chromeClipView)
+
+        contentSlot.translatesAutoresizingMaskIntoConstraints = true
+        chromeClipView.addSubview(contentSlot)
+
+        titleBarContainer.translatesAutoresizingMaskIntoConstraints = true
+        chromeClipView.addSubview(titleBarContainer)
+
+        titleBarHostingView = NSHostingView(
+            rootView: NativeAppWindowTitleBarView(
+                model: model,
+                onClose: { [weak self] in self?.onCloseRequested?() },
+                onMinimize: { [weak self] in self?.onMinimizeRequested?() },
+                onToggleMaximize: { [weak self] in self?.toggleMaximize(animated: true) },
+                onReload: { [weak self] in self?.onReloadRequested?() }
+            )
+        )
+        titleBarHostingView.translatesAutoresizingMaskIntoConstraints = true
+        titleBarContainer.addSubview(titleBarHostingView)
+
+        dragStrip.translatesAutoresizingMaskIntoConstraints = true
+        dragStrip.onDragBegan = { [weak self] pt in
+            guard let self, !self.model.isMaximized else { return }
+            self.dragStartPointInWindow = pt
+            self.dragStartFrame = self.frame
+        }
+        dragStrip.onDragChanged = { [weak self] pt in
+            guard let self, !self.model.isMaximized, let parent = self.superview else { return }
+            let dx = pt.x - self.dragStartPointInWindow.x
+            let dy = pt.y - self.dragStartPointInWindow.y
+            var next = self.dragStartFrame.offsetBy(dx: dx, dy: dy)
+            next = self.clampedFloatingFrame(next, in: parent.bounds)
+            self.frame = next
+            self.savedFloatingFrame = next
+        }
+        dragStrip.onDragEnded = { [weak self] in
+            guard let self, !self.model.isMaximized else { return }
+            SimulatedAppWindowFrameStore.save(appId: self.model.appId, rect: self.frame)
+        }
+        dragStrip.onDoubleClick = { [weak self] in
+            self?.toggleMaximize(animated: true)
+        }
+        titleBarContainer.addSubview(dragStrip)
+
+        resizeGrip.translatesAutoresizingMaskIntoConstraints = true
+        resizeGrip.onResizeBegan = { [weak self] pt in
+            guard let self, self.model.isResizable, !self.model.isMaximized else { return }
+            self.resizeStartPointInWindow = pt
+            self.resizeStartFrame = self.frame
+        }
+        resizeGrip.onResizeChanged = { [weak self] pt in
+            guard let self, self.model.isResizable, !self.model.isMaximized, let parent = self.superview else { return }
+            let dx = pt.x - self.resizeStartPointInWindow.x
+            let dy = pt.y - self.resizeStartPointInWindow.y
+            let newW = max(self.minWindowSize.width, min(parent.bounds.width - 24, self.resizeStartFrame.width + dx))
+            let rawH = self.resizeStartFrame.height - dy
+            let maxH = max(self.minWindowSize.height, parent.bounds.height - 24)
+            let newH = max(self.minWindowSize.height, min(maxH, rawH))
+            let newY = self.resizeStartFrame.maxY - newH
+            let next = self.clampedFloatingFrame(
+                NSRect(x: self.resizeStartFrame.origin.x, y: newY, width: newW, height: newH),
+                in: parent.bounds
+            )
+            self.frame = next
+            self.savedFloatingFrame = next
+        }
+        resizeGrip.onResizeEnded = { [weak self] in
+            guard let self, !self.model.isMaximized else { return }
+            SimulatedAppWindowFrameStore.save(appId: self.model.appId, rect: self.frame)
+        }
+        chromeClipView.addSubview(resizeGrip)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func configure(
+        appId: String,
+        title: String,
+        iconURL: URL?,
+        spec: AppWindowSpec?,
+        stageBounds: NSRect
+    ) {
+        model.appId = appId
+        model.title = title
+        model.iconURL = iconURL
+        model.isImmersive = (spec?.titleBarStyle == .immersive)
+        model.isResizable = spec?.resizable ?? true
+        minWindowSize = NSSize(
+            width: CGFloat(spec?.minWidth ?? 520),
+            height: CGFloat(spec?.minHeight ?? 420)
+        )
+
+        let startMaximized = (spec?.defaultSize == .maximized)
+        let floatingRect = resolvedInitialFloatingFrame(appId: appId, spec: spec, stageBounds: stageBounds)
+        savedFloatingFrame = floatingRect
+        model.isMaximized = startMaximized
+        frame = startMaximized ? maximizedFrame(in: stageBounds) : floatingRect
+        applyChromeAppearance()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    func mountContentView(_ contentView: NSView) {
+        for sub in contentSlot.subviews {
+            sub.removeFromSuperview()
+        }
+        contentView.translatesAutoresizingMaskIntoConstraints = true
+        contentView.autoresizingMask = [.width, .height]
+        contentView.frame = contentSlot.bounds
+        contentSlot.addSubview(contentView)
+    }
+
+    func clearMountedContent() {
+        for sub in contentSlot.subviews {
+            sub.removeFromSuperview()
+        }
+    }
+
+    func toggleMaximize(animated: Bool) {
+        guard let parent = superview else { return }
+        if !model.isMaximized {
+            savedFloatingFrame = frame
+            SimulatedAppWindowFrameStore.save(appId: model.appId, rect: frame)
+            model.isMaximized = true
+        } else {
+            model.isMaximized = false
+        }
+        let target = model.isMaximized
+            ? maximizedFrame(in: parent.bounds)
+            : clampedFloatingFrame(savedFloatingFrame ?? defaultFloatingFrame(spec: nil, stageBounds: parent.bounds), in: parent.bounds)
+        applyChromeAppearance()
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                self.animator().frame = target
+            }
+        } else {
+            frame = target
+        }
+    }
+
+    func handleStageBoundsChanged(_ stageBounds: NSRect) {
+        guard stageBounds.width > 100, stageBounds.height > 100 else { return }
+        if model.isMaximized {
+            frame = maximizedFrame(in: stageBounds)
+        } else {
+            let clamped = clampedFloatingFrame(frame, in: stageBounds)
+            frame = clamped
+            savedFloatingFrame = clamped
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        chromeClipView.frame = bounds
+        if model.isImmersive {
+            contentSlot.frame = chromeClipView.bounds
+            let pillW: CGFloat = 116
+            let pillH: CGFloat = 38
+            titleBarContainer.frame = NSRect(
+                x: 12,
+                y: chromeClipView.bounds.height - pillH - 12,
+                width: pillW,
+                height: pillH
+            )
+            titleBarHostingView.frame = titleBarContainer.bounds
+            dragStrip.isHidden = true
+        } else {
+            let barH = Self.titleBarHeight
+            titleBarContainer.frame = NSRect(
+                x: 0,
+                y: chromeClipView.bounds.height - barH,
+                width: chromeClipView.bounds.width,
+                height: barH
+            )
+            titleBarHostingView.frame = titleBarContainer.bounds
+            let leftClearance: CGFloat = 114
+            let rightClearance: CGFloat = 52
+            dragStrip.isHidden = false
+            dragStrip.frame = NSRect(
+                x: leftClearance,
+                y: 0,
+                width: max(0, titleBarContainer.bounds.width - leftClearance - rightClearance),
+                height: barH
+            )
+            contentSlot.frame = NSRect(
+                x: 0,
+                y: 0,
+                width: chromeClipView.bounds.width,
+                height: max(0, chromeClipView.bounds.height - barH)
+            )
+        }
+        for sub in contentSlot.subviews {
+            sub.frame = contentSlot.bounds
+        }
+        let gripSize: CGFloat = 20
+        resizeGrip.isHidden = !model.isResizable || model.isMaximized
+        resizeGrip.frame = NSRect(
+            x: chromeClipView.bounds.width - gripSize,
+            y: 0,
+            width: gripSize,
+            height: gripSize
+        )
+    }
+
+    private func applyChromeAppearance() {
+        let radius: CGFloat = model.isMaximized ? 0 : 22
+        chromeClipView.layer?.cornerRadius = radius
+        chromeClipView.layer?.borderWidth = model.isMaximized ? 0 : 1
+        layer?.shadowOpacity = model.isMaximized ? 0 : 0.24
+        resizeGrip.isHidden = !model.isResizable || model.isMaximized
+    }
+
+    private func maximizedFrame(in stageBounds: NSRect) -> NSRect {
+        stageBounds
+    }
+
+    private func resolvedInitialFloatingFrame(appId: String, spec: AppWindowSpec?, stageBounds: NSRect) -> NSRect {
+        if let saved = SimulatedAppWindowFrameStore.load(appId: appId) {
+            return clampedFloatingFrame(saved, in: stageBounds)
+        }
+        return clampedFloatingFrame(defaultFloatingFrame(spec: spec, stageBounds: stageBounds), in: stageBounds)
+    }
+
+    private func defaultFloatingFrame(spec: AppWindowSpec?, stageBounds: NSRect) -> NSRect {
+        let usableH = max(minWindowSize.height, stageBounds.height - Self.dockClearance - 24)
+        let usableW = max(minWindowSize.width, stageBounds.width - 48)
+        let preset: NSSize = switch spec?.defaultSize ?? .standard {
+        case .compact: NSSize(width: 640, height: 500)
+        case .large, .maximized: NSSize(width: stageBounds.width * 0.88, height: usableH * 0.94)
+        case .standard: NSSize(width: stageBounds.width * 0.78, height: usableH * 0.88)
+        }
+        let targetW = min(usableW, max(minWindowSize.width, spec?.defaultWidth.map { CGFloat($0) } ?? preset.width))
+        let targetH = min(usableH, max(minWindowSize.height, spec?.defaultHeight.map { CGFloat($0) } ?? preset.height))
+        let x = floor((stageBounds.width - targetW) / 2)
+        let y = floor(Self.dockClearance + max(10, (stageBounds.height - Self.dockClearance - targetH) / 2))
+        return NSRect(x: x, y: y, width: targetW, height: targetH)
+    }
+
+    private func clampedFloatingFrame(_ rect: NSRect, in stageBounds: NSRect) -> NSRect {
+        guard stageBounds.width > 100, stageBounds.height > 100 else { return rect }
+        let maxW = stageBounds.width - 20
+        let maxH = stageBounds.height - 26
+        let w = min(maxW, max(minWindowSize.width, rect.width))
+        let h = min(maxH, max(minWindowSize.height, rect.height))
+        let minX: CGFloat = 10
+        let maxX = max(minX, stageBounds.width - w - 10)
+        let minY: CGFloat = 16
+        let maxY = max(minY, stageBounds.height - h - 10)
+        return NSRect(
+            x: min(maxX, max(minX, rect.origin.x)),
+            y: min(maxY, max(minY, rect.origin.y)),
+            width: w,
+            height: h
+        )
     }
 }

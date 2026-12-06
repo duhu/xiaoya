@@ -135,6 +135,33 @@
         "defaultRowSpan": { "type": "integer", "minimum": 2, "maximum": 8, "default": 4 }
       }
     },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional simulated macOS app window configuration.",
+      "properties": {
+        "defaultSize": {
+          "type": "string",
+          "enum": ["compact", "standard", "large", "maximized"],
+          "default": "standard"
+        },
+        "defaultWidth": { "type": "integer", "minimum": 360, "maximum": 2400 },
+        "defaultHeight": { "type": "integer", "minimum": 300, "maximum": 1600 },
+        "minWidth": { "type": "integer", "minimum": 360, "maximum": 1400, "default": 520 },
+        "minHeight": { "type": "integer", "minimum": 300, "maximum": 1000, "default": 420 },
+        "resizable": { "type": "boolean", "default": true },
+        "titleBarStyle": {
+          "type": "string",
+          "enum": ["standard", "immersive"],
+          "default": "standard"
+        },
+        "confirmOnClose": {
+          "type": "string",
+          "enum": ["never", "whenActive"],
+          "default": "never"
+        }
+      }
+    },
     "connectOrigins": {
       "type": "array",
       "uniqueItems": true,

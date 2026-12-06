@@ -41,6 +41,12 @@ final class NativeDesktopViewModel: ObservableObject {
     @Published var statusNotice: String?
     @Published var isErrorNotice = false
     @Published var syncGeneration = 0
+    @Published var activeAppWindowId: String? = nil
+    @Published var isAppWindowMinimized = false
+
+    var isForegroundAppWindowVisible: Bool {
+        activeAppWindowId != nil && !isAppWindowMinimized
+    }
 
     let wallpapersDirectory: URL?
     let stagedWallpapersDirectory: URL?
@@ -434,7 +440,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            let isAppOverlayOpen = showHanziHelper || showFootprints
+            let isAppOverlayOpen = showHanziHelper || showFootprints || viewModel.isForegroundAppWindowVisible
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
@@ -456,7 +462,11 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .zIndex(58)
 
                 inWindowTopMenuPanel(menu)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    .transition(
+                        .opacity
+                            .combined(with: .scale(scale: 0.95, anchor: .topTrailing))
+                            .combined(with: .offset(y: -6))
+                    )
                     .zIndex(59)
             }
 
@@ -623,12 +633,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
                 }
-                .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(
-                    in: Capsule(),
-                    tint: activeTopMenu == .addWidget ? effectiveAccent.opacity(0.24) : nil,
-                    interactive: true
-                )
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: activeTopMenu == .addWidget))
 
                 Button {
                     toggleEditingMode()
@@ -638,8 +643,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                 }
-                .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(in: Capsule(), tint: effectiveAccent.opacity(0.32), interactive: true)
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: true, baseTint: effectiveAccent.opacity(0.32)))
             } else {
                 // 1. 学习工具菜单
                 Button {
@@ -650,12 +654,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
                 }
-                .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(
-                    in: Capsule(),
-                    tint: (showHanziHelper || activeTopMenu == .learningTools) ? effectiveAccent.opacity(0.28) : nil,
-                    interactive: true
-                )
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || activeTopMenu == .learningTools))
                 .help("学习工具（问生字 · 专注时钟）")
 
                 // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
@@ -674,12 +673,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                 }
-                .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(
-                    in: Capsule(),
-                    tint: (showLittleForest || showFootprints || activeTopMenu == .growthSpace) ? effectiveAccent.opacity(0.28) : nil,
-                    interactive: true
-                )
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showLittleForest || showFootprints || activeTopMenu == .growthSpace))
                 .help("成长空间（小森林 · 成长足迹 · 陪伴大饼）")
 
                 // 3. macOS 风格控制中心（系统状态 · 编辑桌面 · 添加组件 · 主题壁纸 · 家长入口）
@@ -699,12 +693,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
-                .xiaoyaLiquidGlass(
-                    in: Capsule(),
-                    tint: activeTopMenu == .controlCenter ? effectiveAccent.opacity(0.24) : nil,
-                    interactive: true
-                )
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: activeTopMenu == .controlCenter))
                 .help("控制中心（桌面设置 · 壁纸 · 添加组件 · 家长入口）")
             }
         }
@@ -718,7 +707,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private func toggleTopMenu(_ menu: TopBarMenuKind) {
-        withAnimation(.snappy(duration: 0.18)) {
+        withAnimation(XiaoyaMotion.panel) {
             if activeTopMenu == menu {
                 activeTopMenu = nil
                 controlCenterPage = .main
@@ -729,7 +718,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private func closeTopMenus() {
-        withAnimation(.easeOut(duration: 0.15)) {
+        withAnimation(XiaoyaMotion.micro) {
             activeTopMenu = nil
             controlCenterPage = .main
         }
@@ -960,7 +949,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     private func controlCenterSubpageHeader(_ title: String) -> some View {
         HStack(spacing: 6) {
             Button {
-                withAnimation(.snappy(duration: 0.18)) {
+                withAnimation(XiaoyaMotion.panel) {
                     controlCenterPage = .main
                 }
             } label: {
@@ -971,8 +960,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .foregroundStyle(effectiveAccent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(XiaoyaChipButtonStyle(accent: effectiveAccent, shape: Capsule(), showBackground: false, hoverScale: 1.04))
             Spacer()
             Text(title)
                 .font(.system(size: 12.5, weight: .bold))
@@ -1036,7 +1027,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             // Row 2: Add Widget Quick Module
             if viewModel.canEdit {
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) {
+                    withAnimation(XiaoyaMotion.panel) {
                         controlCenterPage = .addWidget
                     }
                 } label: {
@@ -1059,16 +1050,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(9)
-                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(XiaoyaMenuRowButtonStyle(accent: effectiveAccent, cornerRadius: 13, baseFillOpacity: 0.055))
             }
 
             // Row 3: Theme & Wallpaper Quick Module
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) {
+                    withAnimation(XiaoyaMotion.panel) {
                         controlCenterPage = .wallpaper
                     }
                 } label: {
@@ -1086,9 +1075,17 @@ struct LiquidGlassDesktopPrototypeView: View {
                             .font(.system(size: 10.5, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(
+                    XiaoyaChipButtonStyle(
+                        accent: effectiveAccent,
+                        shape: RoundedRectangle(cornerRadius: 8, style: .continuous),
+                        showBackground: false,
+                        hoverScale: 1.015
+                    )
+                )
 
                 HStack(spacing: 8) {
                     ForEach(NativeDesktopWallpaperPalette.all, id: \.id) { item in
@@ -1110,9 +1107,18 @@ struct LiquidGlassDesktopPrototypeView: View {
                                     .foregroundStyle(isSelected ? effectiveAccent : .secondary)
                                     .lineLimit(1)
                             }
+                            .padding(.vertical, 4)
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(
+                            XiaoyaChipButtonStyle(
+                                accent: effectiveAccent,
+                                isSelected: isSelected,
+                                shape: RoundedRectangle(cornerRadius: 9, style: .continuous),
+                                showBackground: false,
+                                hoverScale: 1.06
+                            )
+                        )
                     }
                 }
             }
@@ -1149,10 +1155,8 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
             .padding(9)
             .frame(maxWidth: .infinity)
-            .background(active ? effectiveAccent.opacity(0.16) : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: effectiveAccent, isActive: active, cornerRadius: 13))
     }
 
     private func menuActionRow(
@@ -1191,12 +1195,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .background(tint.opacity(0.14), in: Capsule())
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(XiaoyaMenuRowButtonStyle(accent: tint, cornerRadius: 11))
     }
 
     private var wallpaperPopoverContent: some View {
@@ -1210,13 +1212,17 @@ struct LiquidGlassDesktopPrototypeView: View {
                     Text("主题与壁纸")
                         .font(.system(size: 13.5, weight: .bold))
                     Spacer()
-                    Button("恢复默认") {
+                    Button {
                         viewModel.themePrefs = NativeDesktopThemePreferences()
                         viewModel.showNotice("已恢复默认主题")
+                    } label: {
+                        Text("恢复默认")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(effectiveAccent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(effectiveAccent)
+                    .buttonStyle(XiaoyaChipButtonStyle(accent: effectiveAccent, shape: Capsule(), showBackground: false, hoverScale: 1.04))
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -1248,16 +1254,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 7)
-                            .background(
-                                isSelected ? effectiveAccent.opacity(0.22) : Color.primary.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(isSelected ? effectiveAccent : Color.clear, lineWidth: 1.5)
-                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: effectiveAccent, isActive: isSelected, cornerRadius: 10))
                     }
                 }
 
@@ -1274,9 +1272,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
-                            .background(effectiveAccent.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: effectiveAccent, isActive: true, cornerRadius: 10))
 
                     if hasLocalWallpaper {
                         Button {
@@ -1285,10 +1282,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                             Image(systemName: "trash")
                                 .font(.system(size: 12, weight: .semibold))
                                 .frame(width: 32, height: 30)
-                                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .foregroundStyle(.red)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: .red, isActive: false, cornerRadius: 10))
                         .help("移除本地壁纸")
                     }
                 }
@@ -1383,12 +1379,16 @@ struct LiquidGlassDesktopPrototypeView: View {
                             .font(.system(size: 12, weight: .semibold))
                         Spacer()
                         if viewModel.themePrefs.accentMode == "custom" {
-                            Button("跟随壁纸") {
+                            Button {
                                 viewModel.themePrefs.accentMode = "auto"
+                            } label: {
+                                Text("跟随壁纸")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
                             }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .buttonStyle(XiaoyaChipButtonStyle(accent: effectiveAccent, shape: Capsule(), showBackground: false, hoverScale: 1.04))
                         }
                     }
                     HStack(spacing: 8) {
@@ -1405,7 +1405,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                                         Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.2 : 1)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(XiaoyaChipButtonStyle(accent: effectiveAccent, isSelected: active, shape: Circle(), showBackground: false, hoverScale: 1.12))
                             .help(swatch.name)
                         }
                         Spacer()
@@ -1447,18 +1447,13 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private func themeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                selected ? effectiveAccent.opacity(0.22) : Color.primary.opacity(0.07),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(selected ? effectiveAccent : Color.clear, lineWidth: 1.2)
-            )
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+        }
+        .buttonStyle(XiaoyaChipButtonStyle(accent: effectiveAccent, isSelected: selected, shape: Capsule()))
     }
 
     private var gridStage: some View {
@@ -2220,12 +2215,11 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .foregroundStyle(palette.accent)
                 }
             }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(XiaoyaMenuRowButtonStyle(accent: palette.accent, cornerRadius: 10, baseFillOpacity: 0.0))
         .disabled(disabled)
-        .opacity(disabled ? 0.55 : 1)
     }
 
     @ViewBuilder
@@ -2235,6 +2229,8 @@ struct LiquidGlassDesktopPrototypeView: View {
             ForEach(dockItems) { app in
                 let isHovered = hoveredDockAppId == app.id
                 let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
+                let isRunningWindow = viewModel.activeAppWindowId == app.id
+                let isMinimizedWindow = isRunningWindow && viewModel.isAppWindowMinimized
 
                 VStack(spacing: 4) {
                     Button {
@@ -2255,18 +2251,22 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .frame(width: 50, height: 50)
                     }
                     .buttonStyle(.plain)
-                    .help(app.manifest.name)
+                    .help(isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name)
                     .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
                     .scaleEffect(isHovered ? 1.12 : 1.0)
                     .offset(y: isHovered ? -4 : 0)
-                    .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isHovered)
-                    .onHover { inside in
+                    .animation(XiaoyaMotion.playful, value: isHovered)
+                    .xiaoyaPointerHover { inside in
                         hoveredDockAppId = inside ? app.id : (hoveredDockAppId == app.id ? nil : hoveredDockAppId)
                     }
 
                     Circle()
-                        .fill(isMountedOnDesktop ? palette.accent : Color.clear)
-                        .frame(width: 4.5, height: 4.5)
+                        .fill(
+                            isMinimizedWindow
+                                ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                                : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : Color.clear)
+                        )
+                        .frame(width: isRunningWindow ? 5.5 : 4.5, height: isRunningWindow ? 5.5 : 4.5)
                 }
             }
         }
