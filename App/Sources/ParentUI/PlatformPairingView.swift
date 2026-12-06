@@ -11,6 +11,7 @@ struct PlatformPairingView: View {
     @State private var status: PlatformPairingStatus = .unpaired
     @State private var errorText: String?
     @State private var working = false
+    @State private var showLocalHTTPConfirmation = false
 
     private let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
     private let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
@@ -113,6 +114,12 @@ struct PlatformPairingView: View {
             }
         }
         .task { await refresh() }
+        .alert("通过局域网 HTTP 登录？", isPresented: $showLocalHTTPConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("允许并登录") { login(allowsLocalHTTP: true) }
+        } message: {
+            Text("密码和设备凭证将以明文发送到 \(address)。请确认这是你信任的局域网后台。")
+        }
     }
 
     private func fieldLabel(_ title: String) -> some View {
@@ -177,19 +184,34 @@ struct PlatformPairingView: View {
 
     private func submit() {
         guard canSubmit else { return }
+        do {
+            _ = try PlatformPairingClient.serviceURL(address)
+            login()
+        } catch PlatformPairingError.localHTTPConfirmationRequired {
+            showLocalHTTPConfirmation = true
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func login(allowsLocalHTTP: Bool = false) {
+        guard canSubmit else { return }
         working = true
         errorText = nil
+        let submittedAddress = address
+        let submittedUsername = username
         let submittedPassword = password
         password = ""
         Task {
             defer { working = false }
             do {
                 let result = try await client.login(
-                    address: address.trimmingCharacters(in: .whitespacesAndNewlines),
-                    username: username,
+                    address: submittedAddress,
+                    username: submittedUsername,
                     password: submittedPassword,
                     deviceName: String((Host.current().localizedName ?? "小芽桌面").prefix(80)),
-                    launcherVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+                    launcherVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+                    allowsLocalHTTP: allowsLocalHTTP
                 )
                 apply(result)
             } catch {

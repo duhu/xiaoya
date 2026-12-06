@@ -532,9 +532,11 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func handleGrowthScopeChanged(_ scope: PlatformGrowthScope?) {
         growth.growthScope = scope
+        models.updateScope(scope)
         if let scope {
             growth.adoptLegacyDeviceQueue(for: scope)
             Task {
+                await refreshModelRegistry()
                 await flushPendingGrowthEvents()
                 await hydrateGrowthFromPlatform()
                 await reportFocusStateToPlatform()
@@ -542,6 +544,22 @@ final class XiaoyaOSKernel: ObservableObject {
         } else {
             growth.consumeLocalStudyRewards()
         }
+    }
+
+    func refreshModelRegistry() async {
+        await models.refresh(using: platformSync)
+    }
+
+    func transcribeSpeech(_ audio: Data) async throws -> PlatformDesktopSync.SpeechTranscription {
+        guard let platformSync else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        return try await platformSync.transcribeSpeech(audio)
+    }
+
+    func suggestedHanziWords(character: String, pinyin: String, candidates: [String]) async -> [String] {
+        guard let platformSync else { return [] }
+        return (try? await platformSync.suggestedHanziWords(character: character, pinyin: pinyin, candidates: candidates)) ?? []
     }
 
     func handleRemoteCommand(_ payload: PlatformRemoteCommandPayload) {

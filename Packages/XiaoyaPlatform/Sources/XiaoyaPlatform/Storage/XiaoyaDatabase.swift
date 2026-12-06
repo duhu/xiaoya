@@ -162,6 +162,18 @@ public final class XiaoyaDatabase: Sendable {
                 );
                 """)
         }
+        migrator.registerMigration("v4_hanzi_lookup_outbox") { db in
+            try db.execute(sql: """
+                CREATE TABLE hanzi_lookup_outbox (
+                    sequence INTEGER PRIMARY KEY,
+                    owner_key TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    payload BLOB NOT NULL,
+                    UNIQUE (owner_key, event_id)
+                );
+                CREATE INDEX hanzi_lookup_outbox_owner ON hanzi_lookup_outbox (owner_key, sequence);
+                """)
+        }
         return migrator
     }
 }

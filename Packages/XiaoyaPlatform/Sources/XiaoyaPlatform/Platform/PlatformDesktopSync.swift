@@ -620,6 +620,54 @@ public actor PlatformDesktopSync {
         return data
     }
 
+    public func fetchModelRegistry(scope: PlatformGrowthScope) async throws -> Data? {
+        guard let binding = activeBinding, binding.growthScope == scope else { return nil }
+        var request = binding.request(path: "models")
+        request.timeoutInterval = 3
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
+            throw PlatformPairingError.invalidResponse
+        }
+        return activeBinding == binding ? data : nil
+    }
+
+    public struct SpeechTranscription: Decodable, Sendable {
+        public let text: String
+        public let durationMs: Int
+    }
+
+    public func transcribeSpeech(_ audio: Data) async throws -> SpeechTranscription {
+        guard let binding = activeBinding else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先登录小芽家庭账号。")
+        }
+        var request = binding.request(path: "models/speech/transcriptions")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 25
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        request.httpBody = audio
+        let result = try await load(SpeechTranscription.self, request: request)
+        guard activeBinding == binding else { throw CancellationError() }
+        return result
+    }
+
+    public func suggestedHanziWords(character: String, pinyin: String, candidates: [String]) async throws -> [String] {
+        struct Query: Encodable {
+            let character: String
+            let pinyin: String
+            let candidates: [String]
+        }
+        struct Response: Decodable { let words: [String] }
+        guard let binding = activeBinding else { return [] }
+        var request = binding.request(path: "hanzi/words")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Query(character: character, pinyin: pinyin, candidates: candidates))
+        let result = try await load(Response.self, request: request)
+        guard activeBinding == binding else { throw CancellationError() }
+        return result.words
+    }
+
     public func reportFocusState(_ payload: PlatformDeviceFocusStatePayload) async {
         guard let binding = activeBinding else { return }
         var request = binding.request(path: "focus-state")

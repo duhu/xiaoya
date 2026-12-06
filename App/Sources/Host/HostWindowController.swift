@@ -1056,6 +1056,7 @@ final class HostWindowController: NSWindowController {
 
     private func startPlatformAppSync() {
         guard persistentDatabaseError == nil, !startInRecoveryMode else { return }
+        XiaoyaOSKernel.shared.hanzi.attachPairing(platformPairingClient)
         let sync = PlatformAppSync(pairing: platformPairingClient, hostVersion: installedAppManager.hostVersion) { [weak self] deployment, package in
             await self?.applyManagedApp(deployment, package: package)
         }
@@ -1068,6 +1069,7 @@ final class HostWindowController: NSWindowController {
                 if await pairing.syncPendingStudyProgress() {
                     await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
                 }
+                await pairing.syncPendingHanziLookups()
                 try? await Task.sleep(for: .seconds(8))
             }
         }

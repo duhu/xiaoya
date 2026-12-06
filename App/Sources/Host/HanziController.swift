@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import SwiftUI
+import XiaoyaPlatform
 
 // MARK: - Shared OS Hanzi Controller (Offline Stroke Lookup + LAN MLX Whisper ASR)
 
@@ -9,9 +10,6 @@ import SwiftUI
 final class HanziController: ObservableObject {
     private static let recentCharsKey = "xiaoya.hanzi.recentChars.v1"
 
-    var mlxServerURL: String {
-        XiaoyaOSKernel.shared.models.activeSpeechASRURL()
-    }
     @Published var queryInput: String = ""
     @Published var lastResult: HanziLookupResult? = nil
     @Published var selectedIndex: Int = 0
@@ -22,32 +20,69 @@ final class HanziController: ObservableObject {
     @Published var isCancelZone: Bool = false
     @Published var micLevel: CGFloat = 0
     @Published var recentChars: [String] = []
+    @Published private var modelWords: (character: String, pinyin: String, words: [String])?
 
-    private var recorder: AVAudioRecorder?
+    private enum CaptureDisposition { case held, submit, cancel }
+
+    private var capture: HanziAudioCapture?
+    private var captureDisposition: CaptureDisposition = .held
     private var holdToken: UUID?
-    private var meterTask: Task<Void, Never>?
     private var lookupTask: Task<Void, Never>?
+    private var pairing: PlatformPairingClient?
 
     init() {
         self.recentChars = UserDefaults.standard.stringArray(forKey: Self.recentCharsKey) ?? ["蝶", "温", "暖", "永"]
     }
 
+    func attachPairing(_ client: PlatformPairingClient) {
+        pairing = client
+    }
+
     var currentChar: HanziCharData? {
         guard let chars = lastResult?.chars, chars.indices.contains(selectedIndex) else { return nil }
-        return chars[selectedIndex]
+        var item = chars[selectedIndex]
+        if let modelWords, modelWords.character == item.char, modelWords.pinyin == item.pinyin {
+            var displayed: [String] = []
+            for word in modelWords.words + item.words where !displayed.contains(word) {
+                displayed.append(word)
+                if displayed.count == 4 { break }
+            }
+            item.words = displayed
+        }
+        return item
+    }
+
+    func improveCurrentWords() async {
+        guard let character = currentChar, !character.pinyin.isEmpty else { return }
+        if modelWords?.character == character.char && modelWords?.pinyin == character.pinyin { return }
+        let related = HanziStrokeDatabase.shared.relatedWords(
+            character: character.char, pinyin: character.pinyin, limit: 44
+        )
+        var candidates = character.words
+        candidates.append(contentsOf: related.filter { !character.words.contains($0) })
+        guard !candidates.isEmpty else { return }
+        let suggested = await XiaoyaOSKernel.shared.suggestedHanziWords(
+            character: character.char, pinyin: character.pinyin, candidates: candidates
+        )
+        guard !Task.isCancelled, let current = currentChar,
+              current.char == character.char, current.pinyin == character.pinyin else { return }
+        let verified = suggested.filter { candidates.contains($0) }
+        guard !verified.isEmpty else { return }
+        modelWords = (current.char, current.pinyin, verified)
     }
 
     func lookupText(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        endHoldToTalk(forceCancel: true)
         lookupTask?.cancel()
         isBusy = false
         let res = HanziQueryEngine.lookup(rawQuery: trimmed)
-        applyResult(res)
+        applyResult(res, source: .text)
     }
 
     func beginHoldToTalk() {
-        guard !isBusy, holdToken == nil else { return }
+        guard !isBusy, holdToken == nil, capture == nil else { return }
         let token = UUID()
         holdToken = token
         isCancelZone = false
@@ -57,24 +92,25 @@ final class HanziController: ObservableObject {
             let status = AVCaptureDevice.authorizationStatus(for: .audio)
             if status == .notDetermined {
                 let granted = await AVCaptureDevice.requestAccess(for: .audio)
-                if self.holdToken == token { self.finishRecording(submit: false) }
+                if self.holdToken == token { self.holdToken = nil }
+                guard self.holdToken == nil else { return }
                 self.isStatusError = !granted
-                self.statusText = granted ? "麦克风权限已开启，现在可以按住说话啦" : "请在系统设置中允许访问麦克风"
+                self.statusText = granted ? "麦克风权限已开启，现在可以按住说话啦"
+                    : HanziAudioCapture.Failure.permission.localizedDescription
                 return
             }
             guard self.holdToken == token else { return }
             guard status == .authorized else {
-                self.finishRecording(submit: false)
                 self.isStatusError = true
-                self.statusText = "未获得麦克风权限，请到系统设置 → 隐私与安全性开启"
+                self.statusText = HanziAudioCapture.Failure.permission.localizedDescription
                 return
             }
-            self.startAudioRecorder()
+            self.startCapture(token: token)
         }
     }
 
     func updateHoldCancelZone(_ cancel: Bool) {
-        guard isRecording else { return }
+        guard holdToken != nil, capture != nil else { return }
         if isCancelZone != cancel {
             isCancelZone = cancel
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
@@ -82,86 +118,83 @@ final class HanziController: ObservableObject {
     }
 
     func endHoldToTalk(forceCancel: Bool = false) {
-        guard holdToken != nil else { return }
+        guard holdToken != nil || (forceCancel && capture != nil) else { return }
         let cancelled = forceCancel || isCancelZone
-        finishRecording(submit: !cancelled)
-        if cancelled {
-            isStatusError = false
-            statusText = "已取消提问，按住按钮可重新说"
-        }
-    }
-
-    private func startAudioRecorder() {
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("xiaoya-hanzi-\(UUID().uuidString).wav")
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsFloatKey: false,
-        ]
-        do {
-            let rec = try AVAudioRecorder(url: fileURL, settings: settings)
-            rec.isMeteringEnabled = true
-            guard rec.record(forDuration: 12) else {
-                throw NSError(domain: "HanziVoice", code: -3, userInfo: [NSLocalizedDescriptionKey: "录音启动失败"])
-            }
-            recorder = rec
-            isRecording = true
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            meterTask?.cancel()
-            meterTask = Task { @MainActor [weak self] in
-                for _ in 0..<240 {
-                    guard let self, let active = self.recorder, !Task.isCancelled else { return }
-                    active.updateMeters()
-                    let lv = min(1.0, max(0.0, (CGFloat(active.averagePower(forChannel: 0)) + 50.0) / 40.0))
-                    self.micLevel = self.micLevel * 0.45 + lv * 0.55
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                self?.endHoldToTalk()
-            }
-        } catch {
-            finishRecording(submit: false)
-            try? FileManager.default.removeItem(at: fileURL)
-            isStatusError = true
-            statusText = "无法启动录音：\(error.localizedDescription)"
-        }
-    }
-
-    private func finishRecording(submit: Bool) {
         holdToken = nil
         isCancelZone = false
         isRecording = false
         micLevel = 0
-        meterTask?.cancel()
-        meterTask = nil
-        guard let active = recorder else { return }
-        recorder = nil
-        active.stop()
-        let url = active.url
-        defer { try? FileManager.default.removeItem(at: url) }
+        guard let capture else { return }
+        captureDisposition = cancelled ? .cancel : .submit
+        isBusy = !cancelled
+        isStatusError = false
+        if cancelled {
+            statusText = "已取消提问，按住按钮可重新说"
+        } else {
+            statusText = "正在结束录音…"
+        }
+        capture.stop()
+    }
 
-        guard submit else { return }
-        guard let data = try? Data(contentsOf: url), data.count > 6400 else {
+    private func startCapture(token: UUID) {
+        do {
+            let next = try HanziAudioCapture()
+            try next.start { [weak self] level in
+                guard let self, self.holdToken == token else { return }
+                if !self.isRecording {
+                    self.isRecording = true
+                    self.statusText = "正在录音，松手后查笔顺"
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                }
+                self.micLevel = self.micLevel * 0.45 + CGFloat(level) * 0.55
+            } completion: { [weak self] result in
+                self?.captureFinished(result)
+            }
+            capture = next
+            captureDisposition = .held
+            isStatusError = false
+            statusText = "正在准备录音…"
+        } catch {
             isStatusError = true
-            statusText = "录音太短啦，按住按钮说慢一点再试试"
+            statusText = HanziAudioCapture.Failure.unavailable.localizedDescription
+        }
+    }
+
+    private func captureFinished(_ result: Result<Data, HanziAudioCapture.Failure>) {
+        let cancelled = captureDisposition == .cancel || isCancelZone
+        capture = nil
+        isCancelZone = false
+        isRecording = false
+        micLevel = 0
+        if captureDisposition == .submit { isBusy = false }
+        if cancelled {
+            if captureDisposition == .held { statusText = "已取消提问，按住按钮可重新说" }
             return
         }
-        submitVoiceAudio(data)
+
+        switch result {
+        case let .success(data) where data.count > 6400:
+            submitVoiceAudio(data)
+        case .success:
+            isStatusError = true
+            statusText = "录音太短啦，按住按钮说慢一点再试试"
+        case let .failure(error):
+            isStatusError = true
+            statusText = error.localizedDescription
+        }
     }
 
     private func submitVoiceAudio(_ wavData: Data) {
         lookupTask?.cancel()
         isBusy = true
         isStatusError = false
-        statusText = "正在调用局域网语音模型识别…"
-        let baseURL = mlxServerURL
+        statusText = "正在调用语音模型识别…"
 
         lookupTask = Task { @MainActor [weak self] in
             do {
-                let (transcript, asrMs) = try await Self.transcribeWithLANModel(audioData: wavData, mlxBaseURL: baseURL)
+                let result = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData)
                 guard let self, !Task.isCancelled else { return }
+                let transcript = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !transcript.isEmpty else {
                     self.isBusy = false
                     self.isStatusError = true
@@ -169,46 +202,19 @@ final class HanziController: ObservableObject {
                     return
                 }
                 self.queryInput = transcript
-                let res = HanziQueryEngine.lookup(rawQuery: transcript, transcript: transcript, asrMs: asrMs)
+                let res = HanziQueryEngine.lookup(rawQuery: transcript, transcript: transcript, asrMs: result.durationMs)
                 self.isBusy = false
-                self.applyResult(res)
+                self.applyResult(res, source: .voice)
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.isBusy = false
                 self.isStatusError = true
-                self.statusText = "局域网语音服务连接失败（\(baseURL)）：\(error.localizedDescription)"
+                self.statusText = "语音识别失败，可先输入汉字查笔顺。\(error.localizedDescription)"
             }
         }
     }
 
-    private static func transcribeWithLANModel(audioData: Data, mlxBaseURL: String) async throws -> (text: String, ms: Int) {
-        let trimmed = mlxBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(trimmed)/v1/audio/transcriptions") else {
-            throw NSError(domain: "HanziVoice", code: -1, userInfo: [NSLocalizedDescriptionKey: "局域网模型地址格式无效"])
-        }
-        let started = Date()
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 20
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: String] = [
-            "audioBase64": audioData.base64EncodedString(),
-            "language": "zh",
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw NSError(domain: "HanziVoice", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "语音服务返回错误 (\(http.statusCode))"])
-        }
-        let ms = Int(Date().timeIntervalSince(started) * 1000)
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let text = obj["text"] as? String else {
-            throw NSError(domain: "HanziVoice", code: -2, userInfo: [NSLocalizedDescriptionKey: "语音识别返回格式异常"])
-        }
-        return (text.trimmingCharacters(in: .whitespacesAndNewlines), ms)
-    }
-
-    private func applyResult(_ res: HanziLookupResult) {
+    private func applyResult(_ res: HanziLookupResult, source: HanziLookupSource) {
         if !res.ok || res.chars.isEmpty {
             isStatusError = true
             statusText = res.error ?? "没查到这个字，试试直接输入汉字或拼音"
@@ -227,6 +233,16 @@ final class HanziController: ObservableObject {
             if next.count > 8 { next = Array(next.prefix(8)) }
             recentChars = next
             UserDefaults.standard.set(next, forKey: Self.recentCharsKey)
+            if let pairing {
+                let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+                Task {
+                    do {
+                        try await pairing.recordHanziLookup(character: primary, source: source, lookedUpAtMs: timestamp)
+                    } catch {
+                        NSLog("[XiaoyaLauncher] Unable to queue Hanzi lookup")
+                    }
+                }
+            }
         }
     }
 }

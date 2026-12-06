@@ -42,8 +42,8 @@ targets:
       path: App/Resources/Info.plist
       properties:
         CFBundleIconFile: AppIcon.icns
-        CFBundleShortVersionString: "1.0.2"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.0.3"
+        CFBundleVersion: "4"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。"
@@ -61,12 +61,15 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_ENTITLEMENTS: App/Resources/XiaoyaLauncher.entitlements
     postCompileScripts:
-      - name: Embed XiaoyaSupervisor and LaunchAgent Plist
+      - name: Embed launcher helpers and supervisor LaunchAgent
         inputFiles:
           - $(BUILT_PRODUCTS_DIR)/XiaoyaSupervisor
+          - $(BUILT_PRODUCTS_DIR)/XiaoyaAudioCapture
+          - $(SRCROOT)/AudioCapture/Resources/XiaoyaAudioCapture.entitlements
           - $(SRCROOT)/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/XiaoyaSupervisor
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/XiaoyaAudioCapture
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist
         script: |
           set -eu
@@ -85,6 +88,15 @@ targets:
             codesign --force --sign "$SIGN_ID" --identifier "cn.pang.xiaoya.supervisor" --options runtime \
               "${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaSupervisor"
           fi
+          CAPTURE="${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/XiaoyaAudioCapture"
+          cp -f "${BUILT_PRODUCTS_DIR}/XiaoyaAudioCapture" "$CAPTURE"
+          chmod 755 "$CAPTURE"
+          set -- --force --sign "$SIGN_ID" --identifier "cn.pang.xiaoya.audio-capture" --options runtime \
+            --entitlements "${SRCROOT}/AudioCapture/Resources/XiaoyaAudioCapture.entitlements"
+          if [ "$SIGN_ID" = "-" ]; then
+            set -- "$@" --timestamp=none
+          fi
+          codesign "$@" "$CAPTURE"
           cp -f "${SRCROOT}/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist" \
             "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist"
     dependencies:
@@ -94,6 +106,25 @@ targets:
         product: XiaoyaPlatform
       - target: XiaoyaSupervisor
         embed: false
+      - target: XiaoyaAudioCapture
+        embed: false
+
+  XiaoyaAudioCapture:
+    type: tool
+    platform: macOS
+    sources:
+      - path: AudioCapture/Sources
+    info:
+      path: AudioCapture/Resources/Info.plist
+      properties:
+        NSMicrophoneUsageDescription: "小芽学习桌面仅在你使用「问生字」的语音功能时录音。"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.audio-capture
+        PRODUCT_NAME: XiaoyaAudioCapture
+        ENABLE_HARDENED_RUNTIME: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        CODE_SIGN_ENTITLEMENTS: AudioCapture/Resources/XiaoyaAudioCapture.entitlements
 
   XiaoyaSupervisor:
     type: tool

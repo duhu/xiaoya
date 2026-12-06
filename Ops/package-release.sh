@@ -110,8 +110,11 @@ fi
 echo "==> [3/5] 校验 Universal 架构与签名完整性"
 LAUNCHER_ARCHS="$(lipo -archs "$BUILT_APP/Contents/MacOS/XiaoyaLauncher")"
 SUPERVISOR_ARCHS="$(lipo -archs "$BUILT_APP/Contents/MacOS/XiaoyaSupervisor")"
+AUDIO_CAPTURE="$BUILT_APP/Contents/MacOS/XiaoyaAudioCapture"
+CAPTURE_ARCHS="$(lipo -archs "$AUDIO_CAPTURE")"
 echo "  XiaoyaLauncher 架构: $LAUNCHER_ARCHS"
 echo "  XiaoyaSupervisor 架构: $SUPERVISOR_ARCHS"
+echo "  XiaoyaAudioCapture 架构: $CAPTURE_ARCHS"
 case "$LAUNCHER_ARCHS" in
   *arm64*x86_64*|*x86_64*arm64*) ;;
   *) echo "错误：XiaoyaLauncher 非 Universal 架构 ($LAUNCHER_ARCHS)" >&2; exit 1 ;;
@@ -119,6 +122,10 @@ esac
 case "$SUPERVISOR_ARCHS" in
   *arm64*x86_64*|*x86_64*arm64*) ;;
   *) echo "错误：XiaoyaSupervisor 非 Universal 架构 ($SUPERVISOR_ARCHS)" >&2; exit 1 ;;
+esac
+case "$CAPTURE_ARCHS" in
+  *arm64*x86_64*|*x86_64*arm64*) ;;
+  *) echo "错误：XiaoyaAudioCapture 非 Universal 架构 ($CAPTURE_ARCHS)" >&2; exit 1 ;;
 esac
 
 /usr/bin/codesign --verify --deep --strict "$BUILT_APP"
@@ -131,6 +138,11 @@ for required_ent in com.apple.security.device.camera com.apple.security.device.a
     exit 1
   fi
 done
+CAPTURE_ENTITLEMENTS="$(/usr/bin/codesign -d --entitlements :- "$AUDIO_CAPTURE" 2>/dev/null || true)"
+if ! printf '%s' "$CAPTURE_ENTITLEMENTS" | python3 -c 'import plistlib, sys; d = plistlib.loads(sys.stdin.buffer.read()); sys.exit(0 if d.get("com.apple.security.device.audio-input") is True else 1)'; then
+  echo "错误：XiaoyaAudioCapture 缺少麦克风权限 entitlement" >&2
+  exit 1
+fi
 echo "  媒体采集 entitlements (camera + audio-input) 校验通过！"
 
 for required_usage in NSCameraUsageDescription NSMicrophoneUsageDescription; do

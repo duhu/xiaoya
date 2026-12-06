@@ -205,6 +205,35 @@ final class HanziStrokeDatabase: @unchecked Sendable {
         return parts.count == word.count ? parts : nil
     }
 
+    func relatedWords(character: String, pinyin: String, limit: Int) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db = ensureOpenLocked() else { return [] }
+        var stmt: OpaquePointer?
+        let sql = """
+        SELECT p.word, p.syllables FROM phrase_pinyin p
+        LEFT JOIN chars c
+          ON c.ch = CASE WHEN substr(p.word,1,1)=?1 THEN substr(p.word,2,1) ELSE substr(p.word,1,1) END
+        WHERE length(p.word)=2 AND instr(p.word,?1)>0 AND instr(' ' || p.syllables || ' ', ' ' || ?2 || ' ')>0
+        ORDER BY substr(p.word,1,1)<>?1, coalesce(c.stroke_count,40), p.word
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: character)
+        bindText(stmt, index: 2, value: pinyin)
+
+        var words: [String] = []
+        while words.count < limit, sqlite3_step(stmt) == SQLITE_ROW {
+            guard let word = columnString(stmt, index: 0), Set(word).count == 2,
+                  let raw = columnString(stmt, index: 1) else { continue }
+            let syllables = raw.split(separator: " ")
+            guard syllables.count == word.count,
+                  zip(word, syllables).contains(where: { String($0.0) == character && $0.1 == pinyin }) else { continue }
+            words.append(word)
+        }
+        return words
+    }
+
     func snapTargetToWord(target: String, word: String) -> String {
         guard !target.isEmpty, !word.isEmpty else { return target }
         if word.contains(target) { return target }
@@ -285,6 +314,15 @@ final class HanziStrokeDatabase: @unchecked Sendable {
 // MARK: - Natural Language Query Parser
 
 enum HanziQueryEngine {
+    static func wordMatchesReading(_ word: String, for item: HanziCharData) -> Bool? {
+        guard !item.pinyin.isEmpty,
+              let syllables = HanziStrokeDatabase.shared.phraseSyllables(word) else { return nil }
+        let readings = zip(word, syllables).compactMap { character, syllable in
+            String(character) == item.char ? syllable : nil
+        }
+        return !readings.isEmpty && readings.allSatisfy { $0 == item.pinyin }
+    }
+
     private static let noisePhrases: [String] = [
         "请问一下", "请问", "帮我查一下", "帮我看看", "告诉我",
         "小芽小芽", "小芽", "小米", "不会写", "怎么写", "咋写",
@@ -402,7 +440,7 @@ enum HanziQueryEngine {
             if !contextWord.isEmpty && item.words.contains(contextWord) {
                 item.words = [contextWord] + item.words.filter { $0 != contextWord }
             }
-            item.words = Array(item.words.prefix(4))
+            item.words = Array(item.words.filter { wordMatchesReading($0, for: item) != false }.prefix(4))
             items.append(item)
         }
 

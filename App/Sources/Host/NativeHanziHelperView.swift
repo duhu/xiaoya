@@ -175,6 +175,9 @@ struct NativeHanziOverlay: View {
         .task(id: playbackNonce) {
             await runStrokeAnimation()
         }
+        .task(id: controller.currentChar.map { $0.char + ":" + $0.pinyin }) {
+            await controller.improveCurrentWords()
+        }
         .onChange(of: controller.currentChar?.char) { _, _ in
             replay(from: nil)
         }
@@ -194,14 +197,9 @@ struct NativeHanziOverlay: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(greenDeep)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("问生字 · 学笔顺")
-                        .font(.system(size: 17.5, weight: .bold))
-                        .foregroundStyle(ink)
-                    Text("离线 9,574 字国家标准笔顺 · 语音走局域网模型")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(greenDeep.opacity(0.9))
-                }
+                Text("问生字 · 学笔顺")
+                    .font(.system(size: 17.5, weight: .bold))
+                    .foregroundStyle(ink)
             }
 
             Spacer(minLength: 10)
@@ -386,7 +384,7 @@ struct NativeHanziOverlay: View {
 
                 if let item = controller.currentChar {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("常用组词")
+                        Text("小学常用组词")
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(muted)
                         if item.words.isEmpty {
@@ -661,6 +659,14 @@ struct NativeGlassHanziWidget: View {
                         }
                     }
 
+                    if controller.isStatusError {
+                        Text(controller.statusText)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color(red: 0.78, green: 0.35, blue: 0.12))
+                            .lineLimit(3)
+                            .help(controller.statusText)
+                    }
+
                     Spacer(minLength: 0)
 
                     HStack(spacing: 5) {
@@ -701,6 +707,9 @@ struct NativeGlassHanziWidget: View {
         }
         .onChange(of: controller.currentChar?.char) { _, _ in
             playbackNonce &+= 1
+        }
+        .onDisappear {
+            controller.endHoldToTalk(forceCancel: true)
         }
     }
 

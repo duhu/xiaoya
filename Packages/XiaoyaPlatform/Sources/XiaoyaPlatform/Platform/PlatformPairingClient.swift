@@ -20,6 +20,7 @@ public enum PlatformPairingStatus: Equatable, Sendable {
 
 public enum PlatformPairingError: LocalizedError, Equatable {
     case invalidAddress
+    case localHTTPConfirmationRequired
     case invalidLogin
     case alreadyPaired
     case busy
@@ -29,7 +30,8 @@ public enum PlatformPairingError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidAddress: "请输入有效的服务地址。开发机可以使用回环 HTTP 地址。"
+        case .invalidAddress: "请输入 HTTPS 服务地址，或使用 HTTP 的本机或局域网 IPv4 地址。"
+        case .localHTTPConfirmationRequired: "请先确认允许通过 HTTP 连接此局域网后台。"
         case .invalidLogin: "请输入家庭账号和密码。"
         case .alreadyPaired: "这台桌面已经登录，请先退出。"
         case .busy: "家庭账号操作正在进行，请稍候。"
@@ -139,6 +141,8 @@ public actor PlatformPairingClient {
     private let request: Request
     private let studyCacheDirectory: URL?
     private let studyStore: GRDBStudyProgressStore?
+    private let hanziStore: GRDBHanziLookupStore?
+    private var hanziSyncInFlight = false
     private var studySyncInFlight: Set<String> = []
     private var studyCacheGenerations: [String: Int] = [:]
     private var inFlight = false
@@ -146,6 +150,7 @@ public actor PlatformPairingClient {
 
     public init(studyDatabase: XiaoyaDatabase? = nil) {
         studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
+        hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         persistence = DeviceCredentialFile(directory: support.appending(path: "XiaoyaLauncher/FamilyDevice"))
         studyCacheDirectory = support.appending(path: "XiaoyaLauncher/StudyProgress")
@@ -171,6 +176,7 @@ public actor PlatformPairingClient {
         self.persistence = persistence
         self.studyCacheDirectory = studyCacheDirectory
         self.studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
+        self.hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
         self.request = request
     }
 
@@ -207,13 +213,14 @@ public actor PlatformPairingClient {
     }
 
     public func login(
-        address: String, username: String, password: String, deviceName: String, launcherVersion: String
+        address: String, username: String, password: String, deviceName: String, launcherVersion: String,
+        allowsLocalHTTP: Bool = false
     ) async throws -> PlatformPairingStatus {
         guard !inFlight else { throw PlatformPairingError.busy }
         inFlight = true
         defer { inFlight = false }
 
-        let url = try Self.serviceURL(address)
+        let url = try Self.serviceURL(address, allowsLocalHTTP: allowsLocalHTTP)
         let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !username.isEmpty, !password.isEmpty else { throw PlatformPairingError.invalidLogin }
 
@@ -420,6 +427,48 @@ public actor PlatformPairingClient {
         return rewardsConfirmed
     }
 
+    public func recordHanziLookup(character: String, source: HanziLookupSource, lookedUpAtMs: Int64) async throws {
+        guard let hanziStore, let binding = try deviceBinding() else { return }
+        try hanziStore.enqueue(
+            HanziLookupEvent(eventId: UUID().uuidString.lowercased(), character: character,
+                             source: source, lookedUpAtMs: lookedUpAtMs),
+            owner: binding.growthScope.ownerKey
+        )
+        await syncPendingHanziLookups()
+    }
+
+    public func syncPendingHanziLookups() async {
+        guard !hanziSyncInFlight, let hanziStore, let binding = try? deviceBinding() else { return }
+        hanziSyncInFlight = true
+        defer { hanziSyncInFlight = false }
+
+        struct Receipt: Decodable {
+            let acceptedEventIds: [String]
+        }
+        let owner = binding.growthScope.ownerKey
+        do {
+            while !Task.isCancelled, try deviceBinding() == binding {
+                let pending = try hanziStore.pending(owner: owner)
+                guard !pending.isEmpty else { return }
+                var upload = binding.request(path: "hanzi/lookups")
+                upload.httpMethod = "POST"
+                upload.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                upload.httpBody = try JSONEncoder().encode(["lookups": pending])
+                let (data, response) = try await request(upload)
+                guard try deviceBinding() == binding else { return }
+                guard response.statusCode == 200 else {
+                    if Self.responseError(data).needsNewPairing { try invalidateBinding(binding) }
+                    return
+                }
+                let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+                guard Set(receipt.acceptedEventIds) == Set(pending.map(\.eventId)) else { return }
+                try hanziStore.acknowledge(receipt.acceptedEventIds, owner: owner)
+            }
+        } catch {
+            // The persistent queue will be retried when the connection is available.
+        }
+    }
+
     public func clearStudyProgress(appId: String) throws {
         guard StudyProgressOperation.appIDs.contains(appId) else { return }
         let file = try studyCacheFile(appId)
@@ -531,7 +580,7 @@ public actor PlatformPairingClient {
         sendBindingUpdate(Self.deviceBinding(binding))
     }
 
-    private static func serviceURL(_ address: String) throws -> URL {
+    public static func serviceURL(_ address: String, allowsLocalHTTP: Bool = false) throws -> URL {
         guard var components = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = components.scheme?.lowercased(),
               let host = components.host?.lowercased(),
@@ -539,7 +588,7 @@ public actor PlatformPairingClient {
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil,
               components.path.isEmpty || components.path == "/",
-              scheme == "https" || (scheme == "http" && ["127.0.0.1", "localhost"].contains(host)) else {
+              scheme == "https" || scheme == "http" else {
             throw PlatformPairingError.invalidAddress
         }
         components.scheme = scheme
@@ -549,7 +598,26 @@ public actor PlatformPairingClient {
             throw PlatformPairingError.invalidAddress
         }
         guard let url = components.url else { throw PlatformPairingError.invalidAddress }
+        if scheme == "http" && host != "127.0.0.1" && host != "localhost" {
+            guard isPrivateIPv4(host) else { throw PlatformPairingError.invalidAddress }
+            guard allowsLocalHTTP else { throw PlatformPairingError.localHTTPConfirmationRequired }
+        }
         return url
+    }
+
+    private static func isPrivateIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        let octets = parts.compactMap { part -> UInt8? in
+            guard let octet = UInt8(part), String(octet) == part else { return nil }
+            return octet
+        }
+        guard octets.count == 4 else { return false }
+
+        switch (octets[0], octets[1]) {
+        case (10, _), (172, 16...31), (192, 168): return true
+        default: return false
+        }
     }
 
     private static func newCredential() throws -> String {

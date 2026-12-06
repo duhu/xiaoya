@@ -155,15 +155,87 @@ struct PlatformPairingTests {
         #expect(uploaded.objectValue?["pending"] == .number(0))
     }
 
-    @Test("The pairing client refuses HTTP beyond loopback")
-    func refusesNonLocalHTTP() async {
+    @Test("Confirmation cannot enable HTTP for non-private hosts or noncanonical IPv4 addresses", arguments: [
+        "http://example.invalid", "http://bam.home", "http://8.8.8.8", "http://172.32.0.1", "http://100.64.0.1",
+        "http://192.168.031.248", "http://192.168.31.256", "http://3232243704", "http://[::ffff:192.168.31.248]"
+    ])
+    func refusesNonLocalHTTP(address: String) async {
         let fixture = PairingFixture()
         let client = PlatformPairingClient(persistence: MemoryPairingStore()) { try await fixture.response(to: $0) }
         await #expect(throws: PlatformPairingError.invalidAddress) {
             try await client.login(
-                address: "http://example.invalid", username: "parent", password: "fixture-password", deviceName: "联调桌面", launcherVersion: "1.0"
+                address: address, username: "parent", password: "fixture-password", deviceName: "联调桌面",
+                launcherVersion: "1.0", allowsLocalHTTP: true
             )
         }
         #expect(await fixture.claims.isEmpty)
+    }
+
+    @Test("Private IPv4 HTTP requires confirmation before pairing and survives restarting the client")
+    func pairsOverConfirmedLocalHTTP() async throws {
+        let address = "http://192.168.31.248:18087"
+        let url = try #require(URL(string: address))
+        let persistence = MemoryPairingStore()
+        let identity = PlatformDeviceIdentity(deviceId: "dev_lan", deviceName: "局域网桌面", pairedAt: "2026-12-06T00:00:00Z",
+                                              studyScope: nil)
+        let request: PlatformPairingClient.Request = { request in
+            let endpoint = try #require(request.url)
+            #expect(endpoint.host == url.host)
+            #expect(endpoint.port == url.port)
+            let isLogin = request.httpMethod == "POST"
+            #expect(endpoint.path == (isLogin ? "/api/v1/device/login" : "/api/v1/device/session"))
+            let response = try #require(HTTPURLResponse(url: endpoint, statusCode: isLogin ? 201 : 200,
+                                                          httpVersion: nil, headerFields: nil))
+            return (try JSONEncoder().encode(identity), response)
+        }
+        let client = PlatformPairingClient(persistence: persistence, request: request)
+        await #expect(throws: PlatformPairingError.localHTTPConfirmationRequired) {
+            try await client.login(address: address, username: "parent", password: "fixture-password",
+                                   deviceName: identity.deviceName, launcherVersion: "1.0")
+        }
+        #expect(persistence.load() == nil)
+
+        let signedIn = try await client.login(address: address, username: "parent", password: "fixture-password",
+                                              deviceName: identity.deviceName, launcherVersion: "1.0", allowsLocalHTTP: true)
+        #expect(signedIn == .paired(identity, url))
+        let restarted = PlatformPairingClient(persistence: persistence, request: request)
+        #expect(try await restarted.status() == .paired(identity, url))
+    }
+
+    @Test("A Hanzi lookup queued offline survives a client restart")
+    func durableHanziOutbox() async throws {
+        let database = try XiaoyaDatabase.openInMemory()
+        let persistence = MemoryPairingStore()
+        let identity = ["deviceId": "dev_sample", "deviceName": "测试桌面",
+                        "pairedAt": "2026-12-05T00:00:00Z", "studyScope": "test-family"]
+        let address = "http://127.0.0.1:8087"
+        let client = PlatformPairingClient(persistence: persistence, studyDatabase: database) { request in
+            guard let url = request.url, url.path.hasSuffix("/login") else {
+                throw URLError(.notConnectedToInternet)
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+            return (try JSONEncoder().encode(identity), response)
+        }
+        _ = try await client.login(address: address, username: "parent", password: "test-only",
+                                   deviceName: "测试桌面", launcherVersion: "1.0.1")
+        try await client.recordHanziLookup(character: "橙", source: .voice, lookedUpAtMs: 1_760_000_000_000)
+
+        let binding = try await client.deviceBinding()
+        let owner = try #require(binding?.growthScope.ownerKey)
+        let outbox = GRDBHanziLookupStore(database: database)
+        let pending = try #require(try outbox.pending(owner: owner).first)
+        let restarted = PlatformPairingClient(persistence: persistence, studyDatabase: database) { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/v1/device/hanzi/lookups")
+            let body = try #require(request.httpBody)
+            let lookups = try JSONDecoder().decode([String: [HanziLookupEvent]].self, from: body)
+            #expect(lookups["lookups"]?.first?.eventId == pending.eventId)
+            #expect(lookups["lookups"]?.first?.character == "橙")
+            #expect(lookups["lookups"]?.first?.source == .voice)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (try JSONEncoder().encode(["acceptedEventIds": [pending.eventId]]), response)
+        }
+        await restarted.syncPendingHanziLookups()
+        #expect(try outbox.pending(owner: owner).isEmpty)
     }
 }
