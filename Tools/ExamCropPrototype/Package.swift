@@ -10,6 +10,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ExamCropKit"),
-        .executableTarget(name: "ExamCropPrototype", dependencies: ["ExamCropKit"])
+        .executableTarget(name: "ExamCropPrototype", dependencies: ["ExamCropKit"]),
+        .testTarget(name: "ExamCropKitTests", dependencies: ["ExamCropKit"])
     ]
 )

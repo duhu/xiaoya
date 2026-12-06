@@ -11,12 +11,14 @@ public struct ExamRegion: Identifiable, Codable, Sendable {
     public let id: UUID
     public var number: Int
     public var bounds: CGRect
+    public var continuationBounds: CGRect?
     public var needsReview: Bool
 
-    public init(number: Int, bounds: CGRect, needsReview: Bool = false) {
+    public init(number: Int, bounds: CGRect, continuationBounds: CGRect? = nil, needsReview: Bool = false) {
         id = UUID()
         self.number = number
         self.bounds = bounds
+        self.continuationBounds = continuationBounds
         self.needsReview = needsReview
     }
 }
@@ -27,9 +29,29 @@ public struct ExamCropPage: Sendable {
     public let elapsed: TimeInterval
 
     public func crop(_ region: ExamRegion) -> CGImage? {
+        guard let first = crop(bounds: region.bounds) else { return nil }
+        guard let continuation = region.continuationBounds else { return first }
+        guard let second = crop(bounds: continuation) else { return nil }
+
+        let width = max(first.width, second.width)
+        let gap = min(24, max(8, width / 50))
+        let height = first.height + gap + second.height
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(canvas)
+        context.draw(first, in: CGRect(x: 0, y: second.height + gap, width: first.width, height: first.height))
+        context.draw(second, in: CGRect(x: 0, y: 0, width: second.width, height: second.height))
+        return context.makeImage()
+    }
+
+    private func crop(bounds: CGRect) -> CGImage? {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)
-        let bounds = region.bounds
         let pixels = CGRect(x: bounds.minX * w, y: bounds.minY * h,
                             width: bounds.width * w, height: bounds.height * h).integral
         let clipped = pixels.intersection(CGRect(x: 0, y: 0, width: w, height: h))
@@ -85,6 +107,12 @@ public enum ExamCropDetector {
             text.range(of: #"^第\s*\d+\s*关|^[一二三四五六七八九十]+[、．]"#,
                        options: .regularExpression) != nil
         }
+
+        var subquestion: Bool {
+            text.range(of: #"^\s*[（(]\s*\d+\s*[）)]"#, options: .regularExpression) != nil
+        }
+
+        var bodyText: Bool { rect.width >= 0.095 && text.count >= 4 }
     }
 
     private struct Column {
@@ -162,7 +190,7 @@ public enum ExamCropDetector {
     }
 
     private static func columns(for lines: [Line]) -> [Column] {
-        let body = lines.filter { $0.rect.width >= 0.095 && $0.text.count >= 4 && $0.rect.midY > 0.10 }
+        let body = lines.filter { $0.bodyText && $0.rect.midY > 0.10 }
         var best: (split: CGFloat, score: CGFloat)?
         for index in 36...66 {
             let x = CGFloat(index) / 100
@@ -188,11 +216,18 @@ public enum ExamCropDetector {
         var result: [Anchor] = []
         for (index, column) in columns.enumerated() {
             let candidates = column.lines.filter { $0.numbered != nil && $0.rect.midY < 0.96 }
+                .sorted { $0.rect.minY < $1.rect.minY }
             let left = candidates.map(\.rect.minX).min() ?? column.left
-            for line in candidates.sorted(by: { $0.rect.minY < $1.rect.minY }) {
-                guard let number = line.numbered, line.rect.minX <= left + 0.065,
-                      !result.contains(where: { $0.number == number }) else { continue }
-                result.append(Anchor(number: number, column: index, line: line, recovered: false))
+            for (position, line) in candidates.enumerated() {
+                guard let number = line.numbered, !result.contains(where: { $0.number == number }) else { continue }
+                let aligned = line.rect.minX <= left + 0.065
+                // A slanted column can push its first question farther right than the later ones.
+                let next = candidates[safe: position + 1]
+                let fitsSlantedMargin = position == 0 && line.rect.minX <= left + 0.095
+                    && next?.numbered == number + 1
+                    && next.map { $0.rect.minX <= left + 0.065 && abs($0.rect.minX - line.rect.minX) <= 0.04 } == true
+                guard aligned || fitsSlantedMargin else { continue }
+                result.append(Anchor(number: number, column: index, line: line, recovered: !aligned))
             }
         }
         return result
@@ -231,7 +266,13 @@ public enum ExamCropDetector {
     }
 
     private static func regions(in columns: [Column], anchors: [Anchor]) -> [ExamRegion] {
-        anchors.enumerated().map { index, anchor in
+        let body = columns.flatMap(\.lines).filter(\.bodyText)
+        let pageTop = anchors.first?.line.rect.minY ?? 0
+        let pageBottom = body.map(\.rect.maxY).max() ?? 1
+        let pageHeight = pageBottom - pageTop
+        var precedingContinuation: CGRect?
+
+        return anchors.enumerated().map { index, anchor in
             let column = columns[anchor.column]
             let next = anchors[safe: index + 1]
             let sameColumnNext = next?.column == anchor.column ? next : nil
@@ -244,7 +285,7 @@ public enum ExamCropDetector {
             if anchor.recovered { lead = 0.018 }
             else if headingJustAbove || !firstInColumn { lead = 0.004 }
             else { lead = 0.028 }
-            let top = max(0, anchor.line.rect.minY - lead)
+            let top = max(0, anchor.line.rect.minY - lead, precedingContinuation?.maxY ?? 0)
             let endLimit = sameColumnNext.map { $0.line.rect.minY - 0.008 } ?? 0.97
             let section = column.lines.filter {
                 $0.section && $0.rect.minY > anchor.line.rect.maxY + 0.025 && $0.rect.minY < endLimit
@@ -259,21 +300,56 @@ public enum ExamCropDetector {
             if let section {
                 bottom = max(baselineEnd + 0.004, section - 0.005)
             } else if sameColumnNext != nil {
-                bottom = endLimit
+                bottom = max(endLimit, baselineEnd + 0.003)
             } else {
                 bottom = min(0.99, baselineEnd + 0.019)
             }
-            let leftmost = min(anchor.line.rect.minX, lines.map(\.rect.minX).min() ?? 1)
-            let rightmost = lines.map(\.rect.maxX).max() ?? anchor.line.rect.maxX
-            let inset = min(0.010, max(0.002, leftmost - column.left - 0.006))
-            let left = max(column.left + inset, leftmost - 0.019)
-            let right = min(column.right, max(rightmost + 0.013, left + 0.09))
-            let box = CGRect(x: left, y: top, width: right - left, height: max(0.025, bottom - top))
+            let box = bounds(in: column, lines: lines + [anchor.line], top: top, bottom: bottom)
+            let continuation: CGRect?
+            if section == nil, sameColumnNext == nil, pageHeight > 0.25,
+               let tail = lines.filter(\.bodyText).max(by: { $0.rect.maxY < $1.rect.maxY }),
+               tail.rect.maxY >= pageTop + pageHeight * 0.74,
+               let followingColumn = columns[safe: anchor.column + 1] {
+                continuation = continuationBounds(in: followingColumn, after: anchor, tail: tail,
+                                                  before: next, pageTop: pageTop, pageHeight: pageHeight)
+            } else {
+                continuation = nil
+            }
+            precedingContinuation = continuation
             let jumps = next.map { $0.number != anchor.number + 1 } ?? false
             let crossesGutter = column.right < 1 && lines.contains { $0.rect.maxX > column.right + 0.012 }
-            return ExamRegion(number: anchor.number, bounds: box,
-                              needsReview: anchor.recovered || jumps || crossesGutter)
+            let overlapsNext = sameColumnNext.map { baselineEnd > $0.line.rect.minY + 0.012 } ?? false
+            return ExamRegion(number: anchor.number, bounds: box, continuationBounds: continuation,
+                              needsReview: anchor.recovered || jumps || crossesGutter || overlapsNext || continuation != nil)
         }
+    }
+
+    private static func continuationBounds(
+        in column: Column, after anchor: Anchor, tail: Line, before next: Anchor?,
+        pageTop: CGFloat, pageHeight: CGFloat
+    ) -> CGRect? {
+        if let next, next.number != anchor.number + 1 { return nil }
+        let limit = next.map { $0.line.rect.minY - 0.002 } ?? 0.98
+        let prefix = column.lines.filter { $0.rect.midY < limit }
+        guard !prefix.contains(where: { $0.section || $0.numbered != nil }) else { return nil }
+        let body = prefix.filter { $0.bodyText || $0.subquestion }
+        guard body.count >= 2,
+              let first = body.map(\.rect.minY).min(), first <= pageTop + pageHeight * 0.20,
+              let last = body.map(\.rect.maxY).max(), last - first >= 0.045 else { return nil }
+
+        let tailEnd = tail.text.trimmingCharacters(in: .whitespacesAndNewlines).last
+        let wrapsSentence = next != nil && tailEnd.map { !"。！？；：.!?;:".contains($0) } == true
+        guard body.contains(where: \.subquestion) || wrapsSentence else { return nil }
+        return bounds(in: column, lines: body, top: max(0, first - 0.012), bottom: min(limit, last + 0.012))
+    }
+
+    private static func bounds(in column: Column, lines: [Line], top: CGFloat, bottom: CGFloat) -> CGRect {
+        let leftmost = lines.map(\.rect.minX).min() ?? column.left
+        let rightmost = lines.map(\.rect.maxX).max() ?? column.right
+        let inset = min(0.010, max(0.002, leftmost - column.left - 0.006))
+        let left = max(column.left + inset, leftmost - 0.019)
+        let right = min(column.right, max(rightmost + 0.013, left + 0.09))
+        return CGRect(x: left, y: top, width: right - left, height: max(0.025, bottom - top))
     }
 }
 

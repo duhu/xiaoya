@@ -101,8 +101,16 @@ public struct ExamCropView: View {
                     .frame(width: size.width, height: size.height)
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
                 ForEach($regions) { $region in
-                    ExamCropFrame(region: $region, canvas: size, isSelected: selected == region.id) {
+                    let isSelected = selected == region.id
+                    ExamCropFrame(bounds: $region.bounds, title: "第 \(region.number) 题",
+                                  needsReview: region.needsReview, canvas: size, isSelected: isSelected) {
                         selected = region.id
+                    }
+                    if let continuation = Binding($region.continuationBounds) {
+                        ExamCropFrame(bounds: continuation, title: "第 \(region.number) 题续题",
+                                      needsReview: region.needsReview, canvas: size, isSelected: isSelected) {
+                            selected = region.id
+                        }
                     }
                 }
             }
@@ -131,35 +139,45 @@ public struct ExamCropView: View {
             .foregroundStyle(.secondary)
 
             List(regions, selection: $selected) { region in
-                Label("第 \(region.number) 题", systemImage: region.needsReview ? "exclamationmark.circle" : "viewfinder")
-                    .tag(region.id)
+                Label {
+                    Text(region.continuationBounds == nil ? "第 \(region.number) 题" : "第 \(region.number) 题 · 跨栏")
+                } icon: {
+                    Image(systemName: region.needsReview ? "exclamationmark.circle" : "viewfinder")
+                }
+                .tag(region.id)
             }
             .listStyle(.plain)
             .frame(minHeight: 82, idealHeight: 140)
 
-            if let index = regions.firstIndex(where: { $0.id == selected }), let preview = page.crop(regions[index]) {
+            if let index = regions.firstIndex(where: { $0.id == selected }) {
                 let region = regions[index]
                 Divider()
                 Stepper("题号 \(region.number)", value: $regions[index].number, in: 1...999)
                     .controlSize(.small)
-                Image(decorative: preview, scale: 1)
-                    .resizable().scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 260)
+                if let preview = page.crop(region) {
+                    Image(decorative: preview, scale: 1)
+                        .resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 260)
+                }
                 HStack {
                     if region.needsReview {
-                        Button("确认此框") {
+                        Button("确认题框") {
                             if let index = regions.firstIndex(where: { $0.id == region.id }) {
                                 regions[index].needsReview = false
                             }
                         }
                     }
                     Spacer()
-                    Button("移除此框", systemImage: "trash") {
+                    Button("移除此题", systemImage: "trash") {
                         regions.removeAll { $0.id == region.id }
                         selected = regions.first?.id
                     }
                     .labelStyle(.iconOnly)
-                    .help("移除此框")
+                    .help("移除此题")
+                }
+                .controlSize(.small)
+                Button(region.continuationBounds == nil ? "添加续题框" : "移除续题框") {
+                    updateContinuation(for: region)
                 }
                 .controlSize(.small)
             }
@@ -202,6 +220,17 @@ public struct ExamCropView: View {
         selected = region.id
     }
 
+    private func updateContinuation(for region: ExamRegion) {
+        guard let index = regions.firstIndex(where: { $0.id == region.id }) else { return }
+        if regions[index].continuationBounds != nil {
+            regions[index].continuationBounds = nil
+        } else {
+            let x = region.bounds.midX < 0.5 ? 0.54 : 0.10
+            regions[index].continuationBounds = CGRect(x: x, y: 0.08, width: 0.36, height: 0.25)
+            regions[index].needsReview = true
+        }
+    }
+
     private func export() {
         guard let page, let file else { return }
         let panel = NSOpenPanel()
@@ -228,17 +257,18 @@ public struct ExamCropView: View {
 }
 
 private struct ExamCropFrame: View {
-    @Binding var region: ExamRegion
+    @Binding var bounds: CGRect
+    let title: String
+    let needsReview: Bool
     let canvas: CGSize
     let isSelected: Bool
     let choose: () -> Void
     @State private var dragStart: CGRect?
 
     var body: some View {
-        let bounds = region.bounds
         let width = bounds.width * canvas.width
         let height = bounds.height * canvas.height
-        let color = region.needsReview ? Color.orange : Color.accentColor
+        let color = needsReview ? Color.orange : Color.accentColor
         Rectangle()
             .fill(color.opacity(isSelected ? 0.13 : 0.045))
             .overlay(Rectangle().strokeBorder(color, lineWidth: isSelected ? 2 : 1))
@@ -246,7 +276,7 @@ private struct ExamCropFrame: View {
             .gesture(drag())
             .onTapGesture(perform: choose)
             .overlay(alignment: .topLeading) {
-                Text("第 \(region.number) 题")
+                Text(title)
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .foregroundStyle(.white)
@@ -278,7 +308,7 @@ private struct ExamCropFrame: View {
             .onChanged { value in
                 if dragStart == nil {
                     choose()
-                    dragStart = region.bounds
+                    dragStart = bounds
                 }
                 guard let start = dragStart else { return }
                 let x = value.translation.width / canvas.width
@@ -287,14 +317,14 @@ private struct ExamCropFrame: View {
                 case true?:
                     let left = min(start.maxX - 0.035, max(0, start.minX + x))
                     let top = min(start.maxY - 0.035, max(0, start.minY + y))
-                    region.bounds = CGRect(x: left, y: top, width: start.maxX - left, height: start.maxY - top)
+                    bounds = CGRect(x: left, y: top, width: start.maxX - left, height: start.maxY - top)
                 case false?:
                     let right = min(1, max(start.minX + 0.035, start.maxX + x))
                     let bottom = min(1, max(start.minY + 0.035, start.maxY + y))
-                    region.bounds = CGRect(x: start.minX, y: start.minY, width: right - start.minX, height: bottom - start.minY)
+                    bounds = CGRect(x: start.minX, y: start.minY, width: right - start.minX, height: bottom - start.minY)
                 case nil:
-                    region.bounds.origin.x = min(1 - start.width, max(0, start.minX + x))
-                    region.bounds.origin.y = min(1 - start.height, max(0, start.minY + y))
+                    bounds.origin.x = min(1 - start.width, max(0, start.minX + x))
+                    bounds.origin.y = min(1 - start.height, max(0, start.minY + y))
                 }
             }
             .onEnded { _ in dragStart = nil }

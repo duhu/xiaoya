@@ -36,7 +36,8 @@ struct ExamCropPrototypeApp: App {
             let output = try page.export(page.regions, to: folder, basename: "exam")
             print("image=\(page.image.width)x\(page.image.height) elapsed=\(page.elapsed)")
             for region in page.regions {
-                print("question=\(region.number) review=\(region.needsReview) rect=\(region.bounds)")
+                let continuation = region.continuationBounds.map { " continuation=\($0)" } ?? ""
+                print("question=\(region.number) review=\(region.needsReview) rect=\(region.bounds)\(continuation)")
             }
             print(output.path)
             exit(page.regions.isEmpty ? 1 : 0)
