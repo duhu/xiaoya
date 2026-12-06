@@ -668,6 +668,41 @@ public actor PlatformDesktopSync {
         return result.words
     }
 
+    private struct FocusObservationAvailability: Decodable {
+        let ready: Bool
+    }
+
+    public struct FocusObservation: Decodable, Sendable {
+        public enum State: String, Decodable, Sendable {
+            case focus, distracted, interrupted, unclear
+        }
+
+        public let state: State
+        public let observation: String
+        public let confidence: Double
+    }
+
+    public func prepareFocusObservation(for scope: PlatformGrowthScope) async throws {
+        guard let binding = activeBinding, binding.growthScope == scope else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先登录小芽家庭账号。")
+        }
+        let result = try await load(FocusObservationAvailability.self, request: binding.request(path: "focus-observation"))
+        guard activeBinding == binding else { throw CancellationError() }
+        guard result.ready else { throw PlatformPairingError.invalidResponse }
+    }
+
+    public func observeFocusFrame(_ jpeg: Data, for scope: PlatformGrowthScope) async throws -> FocusObservation {
+        guard let binding = activeBinding, binding.growthScope == scope else { throw CancellationError() }
+        var request = binding.request(path: "focus-observation")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        request.httpBody = jpeg
+        let result = try await load(FocusObservation.self, request: request)
+        guard activeBinding == binding else { throw CancellationError() }
+        return result
+    }
+
     public func reportFocusState(_ payload: PlatformDeviceFocusStatePayload) async {
         guard let binding = activeBinding else { return }
         var request = binding.request(path: "focus-state")

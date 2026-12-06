@@ -353,6 +353,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
+    let onOpenExamCrop: () -> Void
     let onSaveLayout: (DesktopLayout) -> Void
     let onSetEditing: (Bool) -> Void
     let onPickWallpaper: () async -> URL?
@@ -452,6 +453,12 @@ struct LiquidGlassDesktopPrototypeView: View {
             )
             .allowsHitTesting(!showLittleForest && !isAppOverlayOpen)
             .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
+
+            FocusCompanionPreviewCard(companion: osKernel.focus.companion)
+                .padding(.trailing, 20)
+                .padding(.bottom, 84)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .zIndex(55)
 
             if let menu = activeTopMenu {
                 Color.black.opacity(0.001)
@@ -670,7 +677,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showCastReceiver || activeTopMenu == .learningTools))
-                .help("学习工具（问生字 · 无线投屏 · 专注时钟）")
+                .help("学习工具（问生字 · 无线投屏 · 专注时钟 · 试卷逐题切图）")
 
                 // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
                 Button {
@@ -854,6 +861,17 @@ struct LiquidGlassDesktopPrototypeView: View {
                     osKernel.focus.start()
                     viewModel.showNotice("已开始 \(osKernel.focus.focusMinutes) 分钟专注")
                 }
+            }
+
+            menuActionRow(
+                title: "试卷逐题切图",
+                subtitle: "从试卷照片切出每道题",
+                symbol: "doc.viewfinder",
+                tint: effectiveAccent,
+                trailingBadge: nil
+            ) {
+                closeTopMenus()
+                onOpenExamCrop()
             }
 
             let castStreaming = CastSessionManager.shared.sessionState.isStreaming

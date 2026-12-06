@@ -112,6 +112,8 @@ LAUNCHER_ARCHS="$(lipo -archs "$BUILT_APP/Contents/MacOS/XiaoyaLauncher")"
 SUPERVISOR_ARCHS="$(lipo -archs "$BUILT_APP/Contents/MacOS/XiaoyaSupervisor")"
 AUDIO_CAPTURE="$BUILT_APP/Contents/MacOS/XiaoyaAudioCapture"
 CAPTURE_ARCHS="$(lipo -archs "$AUDIO_CAPTURE")"
+EXAM_CROP_APP="$BUILT_APP/Contents/Helpers/XiaoyaExamCrop.app"
+EXAM_CROP_ARCHS="$(lipo -archs "$EXAM_CROP_APP/Contents/MacOS/XiaoyaExamCrop")"
 echo "  XiaoyaLauncher 架构: $LAUNCHER_ARCHS"
 echo "  XiaoyaSupervisor 架构: $SUPERVISOR_ARCHS"
 echo "  XiaoyaAudioCapture 架构: $CAPTURE_ARCHS"
@@ -126,6 +128,10 @@ esac
 case "$CAPTURE_ARCHS" in
   *arm64*x86_64*|*x86_64*arm64*) ;;
   *) echo "错误：XiaoyaAudioCapture 非 Universal 架构 ($CAPTURE_ARCHS)" >&2; exit 1 ;;
+esac
+case "$EXAM_CROP_ARCHS" in
+  *arm64*x86_64*|*x86_64*arm64*) ;;
+  *) echo "错误：试卷逐题切图组件非 Universal 架构 ($EXAM_CROP_ARCHS)" >&2; exit 1 ;;
 esac
 
 /usr/bin/codesign --verify --deep --strict "$BUILT_APP"
@@ -144,6 +150,11 @@ if ! printf '%s' "$CAPTURE_ENTITLEMENTS" | python3 -c 'import plistlib, sys; d =
   exit 1
 fi
 echo "  媒体采集 entitlements (camera + audio-input) 校验通过！"
+if ! /usr/bin/codesign -d --entitlements :- "$EXAM_CROP_APP" 2>/dev/null | \
+    python3 -c 'import plistlib, sys; d = plistlib.loads(sys.stdin.buffer.read()); sys.exit(0 if all(d.get(k) is True for k in ("com.apple.security.app-sandbox", "com.apple.security.files.user-selected.read-write")) else 1)'; then
+  echo "错误：试卷逐题切图组件缺少沙盒或用户选择文件权限" >&2
+  exit 1
+fi
 
 for required_usage in NSCameraUsageDescription NSMicrophoneUsageDescription; do
   if ! /usr/libexec/PlistBuddy -c "Print :$required_usage" "$BUILT_APP/Contents/Info.plist" >/dev/null 2>&1; then

@@ -146,7 +146,13 @@ final class FocusSessionService: ObservableObject {
     static let bucketMs: Double = 60_000.0
     static let minBucketMs: Double = 25_000.0
 
-    @Published var screen: FocusSessionScreen = .setup
+    let companion = FocusCompanion()
+
+    @Published var screen: FocusSessionScreen = .setup {
+        didSet {
+            if oldValue == .active, screen != .active { companion.stop() }
+        }
+    }
     @Published var focusMinutes: Int = 25
     @Published var focusTag: String = "专注学习"
     @Published var soundEnabled: Bool = false
@@ -191,6 +197,7 @@ final class FocusSessionService: ObservableObject {
     }
 
     func start(goal: String? = nil, minutes: Int? = nil) {
+        companion.stop()
         if let goal {
             let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -515,6 +522,7 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func attachPlatformSync(_ sync: PlatformDesktopSync) {
         self.platformSync = sync
+        focus.companion.attach(sync)
         growthRetryTask?.cancel()
         growthRetryTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -531,6 +539,7 @@ final class XiaoyaOSKernel: ObservableObject {
     }
 
     func handleGrowthScopeChanged(_ scope: PlatformGrowthScope?) {
+        focus.companion.updateScope(scope)
         growth.growthScope = scope
         models.updateScope(scope)
         if let scope {

@@ -9,6 +9,8 @@ options:
 packages:
   XiaoyaLauncherWorkspace:
     path: .
+  ExamCropPrototype:
+    path: Tools/ExamCropPrototype
 
 settings:
   base:
@@ -99,6 +101,19 @@ targets:
           codesign "$@" "$CAPTURE"
           cp -f "${SRCROOT}/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist" \
             "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist"
+      - name: Embed sandboxed exam crop tool
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/XiaoyaExamCrop.app
+          - $(BUILT_PRODUCTS_DIR)/XiaoyaExamCrop.app/Contents/MacOS/XiaoyaExamCrop
+          - $(BUILT_PRODUCTS_DIR)/XiaoyaExamCrop.app/Contents/Info.plist
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/XiaoyaExamCrop.app
+        script: |
+          set -eu
+          HELPERS="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
+          mkdir -p "$HELPERS"
+          rm -rf "$HELPERS/XiaoyaExamCrop.app"
+          ditto "${BUILT_PRODUCTS_DIR}/XiaoyaExamCrop.app" "$HELPERS/XiaoyaExamCrop.app"
     dependencies:
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore
@@ -108,6 +123,27 @@ targets:
         embed: false
       - target: XiaoyaAudioCapture
         embed: false
+      - target: XiaoyaExamCrop
+        embed: false
+
+  XiaoyaExamCrop:
+    type: application
+    platform: macOS
+    sources:
+      - path: Tools/ExamCropPrototype/Sources/ExamCropPrototype
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.exam-crop
+        PRODUCT_NAME: XiaoyaExamCrop
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 试卷逐题切图
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: Tools/ExamCropPrototype/XiaoyaExamCrop.entitlements
+    dependencies:
+      - package: ExamCropPrototype
+        product: ExamCropKit
 
   XiaoyaAudioCapture:
     type: tool

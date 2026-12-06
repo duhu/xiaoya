@@ -630,6 +630,7 @@ struct NativeTimerFocusRequest: Equatable, Sendable {
 @MainActor
 struct NativeGlassTimerWidget: View {
     @ObservedObject var focusService: FocusSessionService
+    @ObservedObject private var companion: FocusCompanion
     let accent: Color
     let initialMode: String
     let initialMinutes: Int
@@ -646,6 +647,7 @@ struct NativeGlassTimerWidget: View {
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
     @State private var showGoalPopover = false
+    @State private var showCompanionPopover = false
     @State private var isEditingCustomMinutes = false
     @State private var isStartButtonHovered = false
     @State private var didSeedInitialPreferences = false
@@ -669,6 +671,7 @@ struct NativeGlassTimerWidget: View {
         onOpenLittleForest: (() -> Void)? = nil
     ) {
         self.focusService = focusService
+        self.companion = focusService.companion
         self.accent = accent
         self.initialMode = initialMode
         let clamped = max(1, min(120, initialMinutes))
@@ -1393,6 +1396,8 @@ struct NativeGlassTimerWidget: View {
                             .background(FocusClockState.focus.pillBackground.opacity(0.85), in: Capsule())
                     }
 
+                    companionButton(showTitle: width >= 320)
+
                     Text(timeline.date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(FocusClockPalette.muted)
@@ -1472,6 +1477,49 @@ struct NativeGlassTimerWidget: View {
                 activeControlDock(isOvertime: isOvertime, compact: isCompact)
             }
             .padding(isCompact ? 11 : 14)
+        }
+    }
+
+    private func companionButton(showTitle: Bool) -> some View {
+        Button {
+            showCompanionPopover.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: companion.isEnabled ? "camera.fill" : "camera")
+                if showTitle { Text("伴学观察") }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(companion.isEnabled ? FocusClockState.focus.textColor : FocusClockPalette.muted)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                companion.isEnabled ? FocusClockState.focus.pillBackground : Color.white.opacity(0.4),
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(companion.isEnabled ? "伴学观察已开启" : "伴学观察")
+        .help(companion.status.isEmpty ? "伴学观察" : companion.status)
+        .popover(isPresented: $showCompanionPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("伴学观察").font(.headline)
+                Text("开启后，相机会间隔取样，由小芽后台的本地视觉模型在内存中分析画面。计时状态由你手动切换。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !companion.status.isEmpty {
+                    Text(companion.status).font(.callout)
+                }
+                Button(companion.isEnabled ? "停止观察" : "开启观察") {
+                    if companion.isEnabled {
+                        companion.stop()
+                    } else if focusService.screen == .active {
+                        companion.start()
+                    }
+                }
+            }
+            .padding(14)
+            .frame(width: 244)
         }
     }
 

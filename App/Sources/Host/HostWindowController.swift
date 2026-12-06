@@ -248,6 +248,7 @@ final class HostWindowController: NSWindowController {
     private var platformWakeTask: Task<Void, Never>?
     private var parentGrantExpiryTask: Task<Void, Never>?
     private var appInstallInProgress = false
+    private let examCropTool = ExamCropTool()
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
         let adminStore = resolveAdminPolicyStore(arguments: arguments)
@@ -415,6 +416,10 @@ final class HostWindowController: NSWindowController {
         }
         #endif
         return AdminPolicyStore()
+    }
+
+    func closeLearningTools() {
+        examCropTool.stop()
     }
 
     private static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {
@@ -2239,6 +2244,12 @@ final class HostWindowController: NSWindowController {
             },
             onOpenParent: { [weak self] in
                 self?.handleParentButton()
+            },
+            onOpenExamCrop: { [weak self, weak viewModel] in
+                guard let self else { return }
+                examCropTool.open(inKiosk: isKioskMode) { message in
+                    viewModel?.showNotice(message, isError: true)
+                }
             },
             onSaveLayout: { [weak self] layout in
                 guard let self else { return }
