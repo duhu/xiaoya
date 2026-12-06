@@ -539,6 +539,28 @@ public enum DesktopCatalog {
             allowMultiple: false
         ),
         WidgetCatalogEntry(
+            type: "dial-countdown", name: "旋钮倒计时", description: "转动表盘设定 1–60 分钟，按中央开始或暂停",
+            defaultSize: DesktopWidgetSize(colSpan: 16, rowSpan: 16),
+            minColSpan: 12, maxColSpan: 28, minRowSpan: 12, maxRowSpan: 28,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 12, rowSpan: 12),
+                DesktopWidgetSize(colSpan: 16, rowSpan: 16),
+                DesktopWidgetSize(colSpan: 22, rowSpan: 22)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
+            type: "qt-timer", name: "拟物双盘计时器", description: "左侧认表教学模拟钟 + 右侧 60 分钟可视扇形旋钮倒计时",
+            defaultSize: DesktopWidgetSize(colSpan: 24, rowSpan: 15),
+            minColSpan: 18, maxColSpan: 40, minRowSpan: 11, maxRowSpan: 26,
+            allowedSizes: [
+                DesktopWidgetSize(colSpan: 20, rowSpan: 13),
+                DesktopWidgetSize(colSpan: 24, rowSpan: 15),
+                DesktopWidgetSize(colSpan: 30, rowSpan: 19)
+            ],
+            allowMultiple: false
+        ),
+        WidgetCatalogEntry(
             type: "my-tree", name: "我的小树", description: "展示当前小树 6 阶段成长进度、喂专注星星或进入全屏小森林",
             defaultSize: DesktopWidgetSize(colSpan: 16, rowSpan: 10),
             minColSpan: 12, maxColSpan: 32, minRowSpan: 8, maxRowSpan: 24,

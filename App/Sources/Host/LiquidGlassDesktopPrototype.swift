@@ -1804,6 +1804,22 @@ struct LiquidGlassDesktopPrototypeView: View {
                     openLittleForest()
                 }
             )
+        case "dial-countdown":
+            NativeDialCountdownWidget(width: width, height: height)
+        case "qt-timer":
+            let alarmEnabled: Bool = {
+                if case let .bool(v)? = widget.settings["alarmEnabled"] { return v }
+                return true
+            }()
+            NativeQTTimerWidget(
+                accent: effectiveAccent,
+                initialAlarmEnabled: alarmEnabled,
+                width: width,
+                height: height,
+                onPersistAlarmEnabled: { nextEnabled in
+                    updateWidgetSettings(widgetId: widget.id, patch: ["alarmEnabled": .bool(nextEnabled)])
+                }
+            )
         case "my-tree":
             let treeSurface = widget.settings["surface"]?.stringValue ?? "clear"
             let showTreeBadge: Bool = {
@@ -2048,6 +2064,26 @@ struct LiquidGlassDesktopPrototypeView: View {
                 disabledBadge: "已添加"
             ) {
                 addBuiltInWidget(type: "timer")
+            }
+
+            addWidgetRow(
+                title: "旋钮倒计时",
+                subtitle: "拖转设定 1–60 分钟，按中央开始或暂停",
+                symbol: "dial.medium.fill",
+                disabled: viewModel.hasWidget(type: "dial-countdown"),
+                disabledBadge: "已添加"
+            ) {
+                addBuiltInWidget(type: "dial-countdown")
+            }
+
+            addWidgetRow(
+                title: "拟物双盘计时器",
+                subtitle: "左侧认表教学模拟钟 + 右侧 60 分钟可视扇形旋钮倒计时（24×15）",
+                symbol: "clock.badge.checkmark.fill",
+                disabled: viewModel.hasWidget(type: "qt-timer"),
+                disabledBadge: "已添加"
+            ) {
+                addBuiltInWidget(type: "qt-timer")
             }
 
             addWidgetRow(
@@ -2368,6 +2404,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                     settings = ["surface": .string("clear"), "showBadge": .bool(true)]
                 } else if type == "hanzi-helper" {
                     settings = ["surface": .string("glass")]
+                } else if type == "dial-countdown" {
+                    settings = [:]
+                } else if type == "qt-timer" {
+                    settings = ["alarmEnabled": .bool(true)]
                 } else {
                     settings = ["mode": .string("pomodoro"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
                 }
