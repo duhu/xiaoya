@@ -27,6 +27,13 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>小芽学习桌面使用局域网同步学习进度，并接收同一网络上手机和平板的投屏。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+		<string>_raop._tcp</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>小芽学习桌面仅在已授权的受控学习应用（如语音问生字）请求时使用麦克风。</string>
 	<key>XiaoyaAllowAdHocRelease</key>

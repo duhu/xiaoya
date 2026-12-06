@@ -283,12 +283,6 @@ struct NativeCastReceiverView: View {
                     }
                     .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: accent, isActive: true, cornerRadius: 11))
                 }
-            } else {
-                installGuidanceBox(
-                    title: "首次使用需安装开源 AirPlay 引擎（UxPlay）",
-                    command: manager.airPlayAvailability.installCommand ?? "brew install uxplay gstreamer",
-                    tip: "安装完成后点「重新检测」，小芽即会自动以独立隔离进程广播「小芽学习屏」。"
-                )
             }
         }
         .padding(24)

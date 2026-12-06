@@ -47,6 +47,10 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。"
+        NSLocalNetworkUsageDescription: "小芽学习桌面使用局域网同步学习进度，并接收同一网络上手机和平板的投屏。"
+        NSBonjourServices:
+          - _airplay._tcp
+          - _raop._tcp
         NSMicrophoneUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如语音问生字）请求时使用麦克风。"
         XiaoyaRequiredTeamIdentifier: "$(XIAOYA_REQUIRED_TEAM_ID)"
         XiaoyaAllowAdHocRelease: "$(XIAOYA_ALLOW_ADHOC_RELEASE)"

@@ -3,16 +3,18 @@ import Foundation
 // MARK: - Binary Locator Utility
 
 enum CastExternalBinaryLocator {
+    static func bundledURL(executableName: String) -> URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(executableName)")
+    }
+
     /// 按 随包 Helpers → Apple Silicon Homebrew → Intel Homebrew → 系统 PATH 顺序查找外部引擎。
     static func find(executableName: String) -> String? {
-        var candidates: [String] = []
-        if let bundleHelpers = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Helpers/\(executableName)").path as String? {
-            candidates.append(bundleHelpers)
-        }
-        candidates.append("/opt/homebrew/bin/\(executableName)")
-        candidates.append("/usr/local/bin/\(executableName)")
-        candidates.append("/usr/bin/\(executableName)")
+        let candidates = [
+            bundledURL(executableName: executableName).path,
+            "/opt/homebrew/bin/\(executableName)",
+            "/usr/local/bin/\(executableName)",
+            "/usr/bin/\(executableName)"
+        ]
 
         let fm = FileManager.default
         for path in candidates where fm.isExecutableFile(atPath: path) {
@@ -46,14 +48,14 @@ final class AirPlayCastProvider: CastProviderProtocol {
                 isInstalled: true,
                 binaryPath: bin,
                 installCommand: nil,
-                summary: "AirPlay 接收引擎已就绪（\(bin)）"
+                summary: "AirPlay 接收引擎已就绪"
             )
         }
         return CastEngineAvailability(
             isInstalled: false,
             binaryPath: nil,
-            installCommand: "brew install uxplay gstreamer",
-            summary: "尚未安装 UxPlay 引擎，安装后 iPad 即可免 App 直接屏幕镜像"
+            installCommand: nil,
+            summary: "请使用内置 AirPlay 接收引擎的小芽安装包"
         )
     }
 
@@ -61,15 +63,37 @@ final class AirPlayCastProvider: CastProviderProtocol {
         guard process == nil else { return }
         let availability = checkAvailability()
         guard let binaryPath = availability.binaryPath else {
-            onStateChanged?(.error("请先在终端安装 UxPlay：brew install uxplay gstreamer"))
+            onStateChanged?(.error(availability.summary))
             return
         }
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
-        // -n: AirPlay display name, -nh: don't append hostname, -nc: keep window cleanly manageable
-        proc.arguments = ["-n", receiverName, "-nh", "-nc"]
-
+        var arguments = ["-n", receiverName, "-nh", "-nc"]
+        if binaryPath == CastExternalBinaryLocator.bundledURL(executableName: "uxplay").path {
+            arguments += ["-rc", "/dev/null", "-m", receiverDeviceID()]
+            let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
+            var environment = ProcessInfo.processInfo.environment
+            environment["GST_PLUGIN_SYSTEM_PATH_1_0"] = contents.appendingPathComponent(
+                "Frameworks/AirPlay/plugins"
+            ).path
+            environment["GST_PLUGIN_PATH_1_0"] = ""
+            environment["GST_PLUGIN_SCANNER_1_0"] = contents.appendingPathComponent(
+                "Helpers/gst-plugin-scanner"
+            ).path
+            #if arch(arm64)
+            let architecture = "arm64"
+            #else
+            let architecture = "x86_64"
+            #endif
+            if let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                environment["GST_REGISTRY_1_0"] = cache.appendingPathComponent(
+                    "XiaoyaLauncher/AirPlay/registry-\(architecture).bin"
+                ).path
+            }
+            proc.environment = environment
+        }
+        proc.arguments = arguments
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
@@ -90,7 +114,11 @@ final class AirPlayCastProvider: CastProviderProtocol {
                 self.outputPipe?.fileHandleForReading.readabilityHandler = nil
                 self.outputPipe = nil
                 self.process = nil
-                self.onStateChanged?(.idle)
+                if terminated.terminationStatus == 0 {
+                    self.onStateChanged?(.idle)
+                } else {
+                    self.onStateChanged?(.error("AirPlay 接收引擎已退出（\(terminated.terminationStatus)）"))
+                }
             }
         }
 
@@ -113,6 +141,20 @@ final class AirPlayCastProvider: CastProviderProtocol {
         }
         process = nil
         onStateChanged?(.idle)
+    }
+
+    private func receiverDeviceID() -> String {
+        let defaults = UserDefaults.standard
+        let key = "AirPlayReceiverDeviceID"
+        if let deviceID = defaults.string(forKey: key) {
+            return deviceID
+        }
+        let bytes = UUID().uuid
+        let deviceID = String(
+            format: "02:%02X:%02X:%02X:%02X:%02X", bytes.0, bytes.1, bytes.2, bytes.3, bytes.4
+        )
+        defaults.set(deviceID, forKey: key)
+        return deviceID
     }
 
     private func parseUxPlayOutput(_ text: String) {

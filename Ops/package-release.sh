@@ -12,6 +12,7 @@ set -eu
 #   --team-id "<TeamID>"   写入 Info.plist 的 XiaoyaRequiredTeamIdentifier
 #   --skip-web-build       跳过前端重建（仅在刚构建同步过 Web 时使用）
 #   --out "<dir>"          自定义输出目录（默认 build/release）
+#   --airplay-runtime <dir>  随包加入构建好的 Universal AirPlay 运行库
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SIGN_IDENTITY="-"
@@ -19,6 +20,7 @@ TEAM_ID=""
 SKIP_WEB_BUILD=0
 OUT_DIR="$ROOT/build/release"
 DERIVED_DATA="$ROOT/build/DerivedData-Release"
+AIRPLAY_RUNTIME=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -38,8 +40,12 @@ while [ "$#" -gt 0 ]; do
       OUT_DIR="${2:-}"
       shift 2
       ;;
+    --airplay-runtime)
+      AIRPLAY_RUNTIME="${2:?请指定 AirPlay 运行库目录}"
+      shift 2
+      ;;
     -h|--help)
-      sed -n '4,16p' "$0"
+      sed -n '4,15p' "$0"
       exit 0
       ;;
     *)
@@ -52,6 +58,20 @@ done
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/App/Resources/Info.plist" 2>/dev/null || echo '1.0')"
 BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ROOT/App/Resources/Info.plist" 2>/dev/null || echo '1')"
 PACKAGE_NAME="XiaoyaLauncher-${VERSION}-universal"
+if [ -n "$AIRPLAY_RUNTIME" ]; then
+  for helper in uxplay gst-plugin-scanner; do
+    if [ ! -x "$AIRPLAY_RUNTIME/Helpers/$helper" ]; then
+      echo "错误：AirPlay 运行库缺少 $helper" >&2
+      exit 1
+    fi
+  done
+  test -d "$AIRPLAY_RUNTIME/Frameworks/AirPlay/plugins"
+  test -d "$AIRPLAY_RUNTIME/Resources/AirPlay-Licenses"
+  PACKAGE_NAME="${PACKAGE_NAME}-airplay"
+  AIRPLAY_INSTALL_NOTE="- iPhone / iPad 投屏所需的 AirPlay 接收引擎已内置。打开小芽的无线投屏接收窗口并启动 AirPlay 广播，手机在同一 Wi-Fi 的「屏幕镜像」中选择「小芽学习屏」。"
+else
+  AIRPLAY_INSTALL_NOTE=""
+fi
 
 echo "==> [1/5] 准备与校验内置 Web 资源"
 if [ "$SKIP_WEB_BUILD" -eq 0 ]; then
@@ -128,6 +148,33 @@ rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/tools"
 
 ditto "$BUILT_APP" "$STAGE_DIR/XiaoyaLauncher.app"
+if [ -n "$AIRPLAY_RUNTIME" ]; then
+  CONTENTS="$STAGE_DIR/XiaoyaLauncher.app/Contents"
+  ditto "$AIRPLAY_RUNTIME" "$CONTENTS"
+  if [ "$SIGN_IDENTITY" = "-" ]; then
+    SIGN_TIMESTAMP="--timestamp=none"
+    set --
+  else
+    SIGN_TIMESTAMP="--timestamp"
+    set -- --options runtime
+  fi
+  for binary in "$CONTENTS/Helpers/uxplay" "$CONTENTS/Helpers/gst-plugin-scanner" \
+      "$CONTENTS/Frameworks/AirPlay/"*.dylib "$CONTENTS/Frameworks/AirPlay/plugins/"*.dylib; do
+    case "$(lipo -archs "$binary")" in
+      *arm64*x86_64*|*x86_64*arm64*) ;;
+      *) echo "错误：AirPlay 组件非 Universal 架构 ($binary)" >&2; exit 1 ;;
+    esac
+    /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$SIGN_TIMESTAMP" "$@" "$binary"
+  done
+  STAGED_ENTITLEMENTS="$(mktemp "$OUT_DIR/.airplay-entitlements.XXXXXX")"
+  trap 'rm -f "$STAGED_ENTITLEMENTS"' EXIT
+  printf '%s' "$ENTITLEMENTS_XML" > "$STAGED_ENTITLEMENTS"
+  /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$SIGN_TIMESTAMP" --options runtime \
+    --entitlements "$STAGED_ENTITLEMENTS" "$STAGE_DIR/XiaoyaLauncher.app"
+  rm "$STAGED_ENTITLEMENTS"
+  trap - EXIT
+  /usr/bin/codesign --verify --deep --strict "$STAGE_DIR/XiaoyaLauncher.app"
+fi
 cp "$ROOT/Ops/install-admin.sh" "$STAGE_DIR/tools/install-admin.sh"
 cp "$ROOT/Ops/set-parent-pin.sh" "$STAGE_DIR/tools/set-parent-pin.sh"
 cp "$ROOT/Ops/uninstall-admin.sh" "$STAGE_DIR/tools/uninstall-admin.sh"
@@ -251,6 +298,7 @@ cat > "$STAGE_DIR/安装与使用说明.txt" <<EOF
 五、离线与局域网说明
 - 学习桌面、大饼宠物、口算小达人、课本演示等均 100% 离线随包运行。
 - 如使用「小米成长」连接局域网后端，请在应用设置中填入局域网地址并在 policy.json 中放行对应 Origin。
+$AIRPLAY_INSTALL_NOTE
 
 六、回滚与卸载
 - 升级安装会自动备份旧版至 /Applications/XiaoyaLauncher.previous.app。
