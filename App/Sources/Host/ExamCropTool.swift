@@ -11,17 +11,35 @@ final class ExamCropTool {
     private var isLaunching = false
     private var isShuttingDown = false
 
-    func open(inKiosk: Bool, onFailure: @escaping (String) -> Void) {
+    func open(
+        inKiosk: Bool,
+        examExtractCredentials: (url: URL, authorization: String)? = nil,
+        initialFile: URL? = nil,
+        onFailure: @escaping (String) -> Void
+    ) {
         guard !isLaunching, !isShuttingDown else { return }
+        let url = Bundle.main.bundleURL.appending(path: "Contents/Helpers/XiaoyaExamCrop.app", directoryHint: .isDirectory)
+
         if let application, !application.isTerminated {
-            if !application.activate(options: [.activateAllWindows]) {
+            if let initialFile {
+                let openConfig = NSWorkspace.OpenConfiguration()
+                openConfig.activates = true
+                openConfig.addsToRecentItems = false
+                Task { @MainActor [self] in
+                    do {
+                        _ = try await NSWorkspace.shared.open([initialFile], withApplicationAt: url, configuration: openConfig)
+                    } catch {
+                        self.logger.error("Unable to forward cast image to exam crop: \(error.localizedDescription, privacy: .public)")
+                        onFailure("无法将投屏图片发送到试卷切图，请重试。")
+                    }
+                }
+            } else if !application.activate(options: [.activateAllWindows]) {
                 onFailure("暂时无法切换到试卷逐题切图，请重试。")
             }
             return
         }
         clearApplication()
 
-        let url = Bundle.main.bundleURL.appending(path: "Contents/Helpers/XiaoyaExamCrop.app", directoryHint: .isDirectory)
         guard let tool = Bundle(url: url), tool.bundleIdentifier == bundleIdentifier,
               let executable = tool.executableURL, FileManager.default.isExecutableFile(atPath: executable.path) else {
             onFailure("此安装包缺少试卷逐题切图组件。")
@@ -34,6 +52,12 @@ final class ExamCropTool {
         configuration.addsToRecentItems = false
         configuration.arguments = ["--xiaoya-host-pid=\(ProcessInfo.processInfo.processIdentifier)"]
         if inKiosk { configuration.arguments.append("--xiaoya-kiosk") }
+        if let creds = examExtractCredentials {
+            configuration.environment = [
+                "XIAOYA_EXAM_EXTRACT_URL": creds.url.absoluteString,
+                "XIAOYA_EXAM_EXTRACT_AUTH": creds.authorization,
+            ]
+        }
         isLaunching = true
         Task { [self] in
             defer { isLaunching = false }
@@ -44,7 +68,12 @@ final class ExamCropTool {
                 return
             }
             do {
-                let opened = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                let opened: NSRunningApplication
+                if let initialFile {
+                    opened = try await NSWorkspace.shared.open([initialFile], withApplicationAt: url, configuration: configuration)
+                } else {
+                    opened = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                }
                 if isShuttingDown {
                     opened.terminate()
                     return
@@ -72,6 +101,35 @@ final class ExamCropTool {
                 if !isShuttingDown { onFailure("试卷逐题切图暂时无法打开，请重试。") }
             }
         }
+    }
+
+    func openWithCastImage(
+        _ image: NSImage,
+        inKiosk: Bool,
+        examExtractCredentials: (url: URL, authorization: String)? = nil,
+        onFailure: @escaping (String) -> Void
+    ) {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            onFailure("无法编码当前投屏画面，请重试。")
+            return
+        }
+        let handoffDir = FileManager.default.temporaryDirectory.appending(path: "xiaoya-cast-exam", directoryHint: .isDirectory)
+        do {
+            try FileManager.default.createDirectory(at: handoffDir, withIntermediateDirectories: true)
+            let stamp = Int(Date().timeIntervalSince1970 * 1000)
+            let fileURL = handoffDir.appending(path: "投屏试卷-\(stamp).png")
+            try png.write(to: fileURL, options: .atomic)
+            open(inKiosk: inKiosk, examExtractCredentials: examExtractCredentials, initialFile: fileURL, onFailure: onFailure)
+        } catch {
+            onFailure("无法暂存投屏图片：\(error.localizedDescription)")
+        }
+    }
+
+    func closeWindow() {
+        application?.terminate()
+        clearApplication()
     }
 
     func stop() {

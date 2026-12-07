@@ -82,8 +82,20 @@ extension HostWindowController {
             },
             onOpenExamCrop: { [weak self, weak viewModel] in
                 guard let self else { return }
-                examCropTool.open(inKiosk: isKioskMode) { message in
-                    viewModel?.showNotice(message, isError: true)
+                Task { @MainActor in
+                    let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
+                    self.examCropTool.open(inKiosk: self.isKioskMode, examExtractCredentials: creds) { message in
+                        viewModel?.showNotice(message, isError: true)
+                    }
+                }
+            },
+            onSendCastImageToExamCrop: { [weak self, weak viewModel] image in
+                guard let self else { return }
+                Task { @MainActor in
+                    let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
+                    self.examCropTool.openWithCastImage(image, inKiosk: self.isKioskMode, examExtractCredentials: creds) { message in
+                        viewModel?.showNotice(message, isError: true)
+                    }
                 }
             },
             onNativeDockCommand: { [weak self, weak viewModel] command in

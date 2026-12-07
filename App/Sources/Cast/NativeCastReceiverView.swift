@@ -7,6 +7,7 @@ import SwiftUI
 struct NativeCastReceiverView: View {
     @ObservedObject var manager: CastSessionManager
     let accent: Color
+    var onSendToExamCrop: ((NSImage) -> Void)? = nil
     let onClose: () -> Void
 
     @State private var isMaximized = false
@@ -429,6 +430,18 @@ struct NativeCastReceiverView: View {
                                 .padding(.vertical, 6)
                         }
                         .buttonStyle(XiaoyaChipButtonStyle(accent: accent, shape: Capsule()))
+
+                        if let onSendToExamCrop {
+                            Button {
+                                onSendToExamCrop(image)
+                            } label: {
+                                Label("送到试卷切图", systemImage: "sparkles.rectangle.stack")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(XiaoyaChipButtonStyle(accent: accent, isSelected: true, shape: Capsule()))
+                        }
 
                         Button {
                             manager.copyCurrentFrameToClipboard()

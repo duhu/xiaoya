@@ -15,12 +15,12 @@ struct ExamCropPrototypeApp: App {
     }
 
     var body: some Scene {
-        Window("试卷逐题切图", id: "exam-crop") {
+        Window("试卷拍切工作台", id: "exam-crop") {
             ExamCropView(initialFile: initialFile, revealExportsInFinder: !delegate.isKiosk)
                 .windowMinimizeBehavior(delegate.isKiosk ? .disabled : .automatic)
                 .windowFullScreenBehavior(delegate.isKiosk ? .disabled : .automatic)
         }
-        .defaultSize(width: 1120, height: 760)
+        .defaultSize(width: 1340, height: 800)
     }
 
     private static func scan(_ arguments: [String]) -> Never {
@@ -79,6 +79,10 @@ final class ExamCropAppDelegate: NSObject, NSApplicationDelegate {
             guard runningApp.isTerminated else { return }
             Task { @MainActor in NSApp.terminate(nil) }
         }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        ExamExternalFileInbox.shared.enqueue(urls)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

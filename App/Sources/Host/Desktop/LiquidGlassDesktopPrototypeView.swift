@@ -28,6 +28,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
     let onOpenExamCrop: () -> Void
+    let onSendCastImageToExamCrop: (NSImage) -> Void
     let onNativeDockCommand: (NativeDockCommand) -> Void
     let onSaveLayout: (DesktopLayout) -> Void
     let onSetEditing: (Bool) -> Void
@@ -171,6 +172,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                 NativeCastReceiverView(
                     manager: CastSessionManager.shared,
                     accent: effectiveAccent,
+                    onSendToExamCrop: { image in
+                        onSendCastImageToExamCrop(image)
+                    },
                     onClose: {
                         withAnimation(XiaoyaMotion.panel) {
                             showCastReceiver = false

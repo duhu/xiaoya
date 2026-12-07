@@ -161,3 +161,202 @@ private func pixel(in image: CGImage, y: Int) throws -> [UInt8] {
     let data = try #require(context.data)
     return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: 4))
 }
+
+@Test func retainsResetQuestionNumbersAcrossMajorSections() throws {
+    let context = try makeContext(width: 900, height: 1200)
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 900, height: 1200))
+    context.setFillColor(gray: 0, alpha: 1)
+    let font = CTFontCreateWithName("Helvetica" as CFString, 28, nil)
+    let textAttributes = [NSAttributedString.Key(kCTFontAttributeName as String): font]
+    let lines: [(Int, Int, String)] = [
+        (60, 120, "Part A Multiple Choice"),
+        (70, 210, "1. Choose the correct answer."),
+        (90, 270, "A. Apple   B. Banana   C. Orange"),
+        (70, 390, "2. Find the value of 1.5 plus 2.5."),
+        (90, 450, "Show your work clearly below."),
+        (60, 620, "Part B Short Answers"),
+        (70, 720, "1) Write one complete sentence."),
+        (90, 780, "Use clear handwriting on the line."),
+        (70, 920, "2) Explain your reasoning step by step."),
+        (90, 980, "Check the final result carefully."),
+    ]
+    for (x, y, text) in lines {
+        context.textPosition = CGPoint(x: x, y: 1200 - y)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: textAttributes))
+        CTLineDraw(line, context)
+    }
+    let file = FileManager.default.temporaryDirectory.appending(path: "exam-sections-\(UUID()).png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(destination))
+
+    let page = try ExamCropDetector.scan(file)
+    #expect(page.regions.map(\.number) == [1, 2, 1, 2])
+}
+
+@Test func expandsQuestionBoundsToIncludeAdjacentDiagramWithoutText() throws {
+    let context = try makeContext(width: 960, height: 900)
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 960, height: 900))
+    context.setFillColor(gray: 0, alpha: 1)
+    let font = CTFontCreateWithName("Helvetica" as CFString, 28, nil)
+    let textAttributes = [NSAttributedString.Key(kCTFontAttributeName as String): font]
+    let lines: [(Int, Int, String)] = [
+        (65, 160, "1. Find the area."),
+        (85, 220, "See the figure."),
+        (65, 560, "2. Solve the equation below."),
+        (85, 620, "Write down each step."),
+    ]
+    for (x, y, text) in lines {
+        context.textPosition = CGPoint(x: x, y: 900 - y)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: textAttributes))
+        CTLineDraw(line, context)
+    }
+    // Draw a large geometry triangle + box on the far right of question 1 (x: 620..880, no text!)
+    context.setStrokeColor(gray: 0.1, alpha: 1)
+    context.setLineWidth(5)
+    context.stroke(CGRect(x: 620, y: 900 - 380, width: 260, height: 220))
+    context.move(to: CGPoint(x: 620, y: 900 - 380))
+    context.addLine(to: CGPoint(x: 880, y: 900 - 160))
+    context.strokePath()
+
+    let file = FileManager.default.temporaryDirectory.appending(path: "exam-diagram-\(UUID()).png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(destination))
+
+    let page = try ExamCropDetector.scan(file)
+    #expect(page.regions.map(\.number) == [1, 2])
+    let q1 = try #require(page.regions.first)
+    // Right edge must expand past 0.88 (845px / 960px) to include the right-side geometry diagram
+    #expect(q1.bounds.maxX >= 0.88)
+}
+
+@Test func enhancesDimLowContrastExamPhotoForOCR() throws {
+    let context = try makeContext(width: 900, height: 800)
+    // Simulate a dim, shadowy phone photo (gray paper 0.48, dark gray ink 0.18)
+    context.setFillColor(gray: 0.48, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 900, height: 800))
+    context.setFillColor(gray: 0.16, alpha: 1)
+    let font = CTFontCreateWithName("Helvetica" as CFString, 30, nil)
+    let textAttributes: [NSAttributedString.Key: Any] = [
+        NSAttributedString.Key(kCTFontAttributeName as String): font,
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.16, alpha: 1),
+    ]
+    let lines: [(Int, Int, String)] = [
+        (70, 180, "1. Read the passage carefully."),
+        (90, 240, "Answer the questions below."),
+        (70, 480, "2. Write a short conclusion."),
+        (90, 540, "Check spelling and grammar."),
+    ]
+    for (x, y, text) in lines {
+        context.textPosition = CGPoint(x: x, y: 800 - y)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: textAttributes))
+        CTLineDraw(line, context)
+    }
+    let img = try #require(context.makeImage())
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, img, nil)
+    try #require(CGImageDestinationFinalize(destination))
+
+    let page = try ExamCropDetector.scan(data: data as Data)
+    #expect(page.regions.map(\.number) == [1, 2])
+}
+
+@Test func cloudCutEndpointDerivationAndDocumentDecoding() throws {
+    let extractURL = try #require(URL(string: "http://127.0.0.1:8087/api/v1/device/models/exam/extract"))
+    let cutURL = try #require(ExamVLMExtractor.cutEndpointURL(from: extractURL))
+    #expect(cutURL.absoluteString == "http://127.0.0.1:8087/api/v1/device/models/exam/cut")
+
+    let unrelated = try #require(URL(string: "http://127.0.0.1:8087/api/v1/device/models"))
+    #expect(ExamVLMExtractor.cutEndpointURL(from: unrelated) == nil)
+
+    let json = """
+    {
+      "modelName": "阿里云教育 OCR",
+      "modelId": "RecognizeEduPaperCut",
+      "durationMs": 847,
+      "regions": [
+        {
+          "number": 1,
+          "bounds": {"x1": 0.02, "y1": 0.14, "x2": 0.40, "y2": 0.30},
+          "continuationBounds": null
+        },
+        {
+          "number": 2,
+          "bounds": {"x1": 0.03, "y1": 0.72, "x2": 0.45, "y2": 0.94},
+          "continuationBounds": {"x1": 0.50, "y1": 0.10, "x2": 0.95, "y2": 0.28}
+        }
+      ]
+    }
+    """
+    let decoded = try JSONDecoder().decode(ExamCloudCutDocument.self, from: Data(json.utf8))
+    #expect(decoded.modelName == "阿里云教育 OCR")
+    #expect(decoded.durationMs == 847)
+    let regions = decoded.examRegions
+    #expect(regions.count == 2)
+    #expect(regions[0].number == 1)
+    #expect(abs(regions[0].bounds.minX - 0.02) < 0.0001)
+    #expect(abs(regions[0].bounds.width - 0.38) < 0.0001)
+    #expect(regions[0].continuationBounds == nil)
+    #expect(regions[1].number == 2)
+    let cont = try #require(regions[1].continuationBounds)
+    #expect(abs(cont.minX - 0.50) < 0.0001)
+    #expect(abs(cont.height - 0.18) < 0.0001)
+}
+
+@Test func singleRegionFigureRemapAndMultiPageCombinedExport() throws {
+    // 1. Verify region-local figure box remaps accurately into full-page coordinates
+    let regionRect = CGRect(x: 0.10, y: 0.20, width: 0.40, height: 0.30)
+    let localFig = ExamNormalizedBox(x1: 0.25, y1: 0.50, x2: 0.75, y2: 1.00)
+    let mapped = ExamVLMExtractor.remapRegionBox(localFig, inside: regionRect)
+    #expect(abs(mapped.x1 - 0.20) < 0.0001)
+    #expect(abs(mapped.y1 - 0.35) < 0.0001)
+    #expect(abs(mapped.x2 - 0.40) < 0.0001)
+    #expect(abs(mapped.y2 - 0.50) < 0.0001)
+
+    // 2. Verify QR code generation works natively
+    let qr = ExamCastNetworkHelper.makeQRCodeImage(from: "http://10.0.0.2:19821/scan", size: 160)
+    #expect(qr != nil)
+
+    // 3. Verify combined multi-page Markdown & A4 PDF export
+    let ctx = try makeContext(width: 200, height: 200)
+    ctx.setFillColor(red: 0.2, green: 0.6, blue: 0.4, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+    let img = try #require(ctx.makeImage())
+    let page1 = ExamCropPage(image: img, regions: [], elapsed: 0.1)
+    let page2 = ExamCropPage(image: img, regions: [], elapsed: 0.1)
+
+    let doc1 = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 500, passages: [],
+        questions: [ExamExtractedQuestion(id: "q1", section: "一", sectionTitle: "计算", number: "1", type: "计算题", stem: "7-5=____", figureBoxes: [mapped])]
+    )
+    let doc2 = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 500, passages: [],
+        questions: [ExamExtractedQuestion(id: "q2", section: "二", sectionTitle: "应用", number: "5", type: "应用题", stem: "____+____=____")]
+    )
+
+    let tmpDir = FileManager.default.temporaryDirectory.appending(path: "exam-multi-\(UUID())", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    let sheets = [
+        ExamDocumentExporter.ExportSheetInput(title: "正面", page: page1, document: doc1),
+        ExamDocumentExporter.ExportSheetInput(title: "反面", page: page2, document: doc2),
+    ]
+    let mdBundle = try ExamDocumentExporter.exportCombinedMarkdownBundle(sheets: sheets, to: tmpDir, basename: "单元卷")
+    let mdText = try String(contentsOf: mdBundle.appending(path: "单元卷-净题整理.md"), encoding: .utf8)
+    #expect(mdText.contains("第 1 页 · 正面"))
+    #expect(mdText.contains("第 2 页 · 反面"))
+    #expect(mdText.contains("7-5=____"))
+    #expect(mdText.contains("____+____=____"))
+    #expect(FileManager.default.fileExists(atPath: mdBundle.appending(path: "figures/fig-01.png").path))
+
+    let pdfURL = try ExamDocumentExporter.exportCombinedPrintableA4PDF(sheets: sheets, to: tmpDir, basename: "单元卷")
+    let pdfSize = try FileManager.default.attributesOfItem(atPath: pdfURL.path)[.size] as? Int ?? 0
+    #expect(pdfSize > 1000)
+}

@@ -642,6 +642,16 @@ public actor PlatformDesktopSync {
         return activeBinding == binding ? data : nil
     }
 
+    /// Returns the authenticated platform endpoint for helper tools (passed via process environment, never argv).
+    public func helperExamExtractCredentials() -> (url: URL, authorization: String)? {
+        guard let binding = activeBinding else { return nil }
+        let req = binding.request(path: "models/exam/extract")
+        guard let url = req.url, let auth = req.value(forHTTPHeaderField: "Authorization"), !auth.isEmpty else {
+            return nil
+        }
+        return (url, auth)
+    }
+
     public struct SpeechTranscription: Decodable, Sendable {
         public let text: String
         public let durationMs: Int
