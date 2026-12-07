@@ -680,6 +680,12 @@ public actor PlatformDesktopSync {
         public let state: State
         public let observation: String
         public let confidence: Double
+
+        public init(state: State, observation: String, confidence: Double) {
+            self.state = state
+            self.observation = observation
+            self.confidence = confidence
+        }
     }
 
     public func prepareFocusObservation(for scope: PlatformGrowthScope) async throws {

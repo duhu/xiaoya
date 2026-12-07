@@ -11,13 +11,19 @@ final class FocusCompanion: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var previewSession: AVCaptureSession?
 
-    private var platform: PlatformDesktopSync?
-    private var scope: PlatformGrowthScope?
-    private var camera: FocusCompanionCamera?
-    private var observationTask: Task<Void, Never>?
+    private let machine: FocusCompanionStateMachine
     private var sleepObservers: Set<AnyCancellable> = []
 
     init() {
+        self.machine = FocusCompanionStateMachine {
+            FocusCompanionCamera()
+        }
+        self.machine.onChange = { [weak self] in
+            guard let self else { return }
+            self.isEnabled = self.machine.isEnabled
+            self.status = self.machine.status
+            self.previewSession = (self.machine.activeCamera as? FocusCompanionCamera)?.session
+        }
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
@@ -30,117 +36,24 @@ final class FocusCompanion: ObservableObject {
     }
 
     func attach(_ platform: PlatformDesktopSync) {
-        stop()
-        self.platform = platform
+        machine.attach(platform)
     }
 
     func updateScope(_ scope: PlatformGrowthScope?) {
-        guard self.scope != scope else { return }
-        stop()
-        self.scope = scope
+        machine.updateScope(scope)
     }
 
     func start() {
-        guard !isEnabled else { return }
-        guard let platform, let scope else {
-            status = "请先登录小芽家庭账号。"
-            return
-        }
-        let camera = FocusCompanionCamera()
-        self.camera = camera
-        isEnabled = true
-        status = "正在检查本地视觉模型…"
-        observationTask = Task { [weak self] in
-            defer { camera.stop() }
-            do {
-                try await platform.prepareFocusObservation(for: scope)
-                try Task.checkCancellation()
-                self?.status = "正在启动相机…"
-                try await camera.start()
-                try Task.checkCancellation()
-                self?.previewSession = camera.session
-                self?.status = "正在观察…"
-
-                var missedFrames = 0
-                while self != nil && !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(5))
-                    guard let frame = await camera.takeFrame() else {
-                        missedFrames += 1
-                        if missedFrames == 3 { throw FocusCompanionCamera.Failure.noFrame }
-                        continue
-                    }
-                    missedFrames = 0
-                    try Task.checkCancellation()
-                    do {
-                        let result = try await platform.observeFocusFrame(frame, for: scope)
-                        try Task.checkCancellation()
-                        self?.status = Self.hint(for: result)
-                    } catch {
-                        try Task.checkCancellation()
-                        guard Self.isRecoverable(error) else { throw error }
-                        self?.status = "暂未收到观察结果，正在重试…"
-                    }
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.stop()
-                if case PlatformPairingError.rejected(let code, let message) = error {
-                    self?.status = code == "NOT_FOUND" ? "请更新小芽后台以使用伴学观察。" : message
-                } else if let error = error as? FocusCompanionCamera.Failure {
-                    self?.status = error.localizedDescription
-                } else if !(error is CancellationError) {
-                    self?.status = "暂未收到观察结果，请检查后台连接后重试。"
-                }
-            }
-        }
+        machine.start()
     }
 
     func stop() {
-        observationTask?.cancel()
-        observationTask = nil
-        previewSession = nil
-        camera?.stop()
-        camera = nil
-        isEnabled = false
-        status = ""
-    }
-
-    private static func isRecoverable(_ error: any Error) -> Bool {
-        if error is URLError || error is DecodingError { return true }
-        switch error as? PlatformPairingError {
-        case .invalidResponse, .rejected(code: "FOCUS_VISION_UNAVAILABLE", message: _),
-             .rejected(code: "DATABASE_UNAVAILABLE", message: _):
-            return true
-        default:
-            return false
-        }
-    }
-
-    private static func hint(for result: PlatformDesktopSync.FocusObservation) -> String {
-        guard result.confidence >= 0.55, result.state != .unclear else { return "暂未看清画面" }
-        switch result.state {
-        case .focus: return result.observation
-        case .distracted: return "可能分心 · \(result.observation)"
-        case .interrupted: return "可能需要暂停 · \(result.observation)"
-        case .unclear: return "暂未看清画面"
-        }
+        machine.stop()
     }
 }
 
 /// Like the iPad companion camera, retains only the latest reduced JPEG in memory.
-private final class FocusCompanionCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    enum Failure: LocalizedError {
-        case denied, unavailable, noFrame
-
-        var errorDescription: String? {
-            switch self {
-            case .denied: return "请在系统设置中允许小芽使用相机。"
-            case .unavailable: return "当前相机无法启动。"
-            case .noFrame: return "相机暂未收到画面。"
-            }
-        }
-    }
-
+private final class FocusCompanionCamera: NSObject, FocusCompanionCameraDriver, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "cn.pang.xiaoya.focus-companion.camera")
     let session = AVCaptureSession()
     private let context = CIContext()
@@ -149,7 +62,7 @@ private final class FocusCompanionCamera: NSObject, AVCaptureVideoDataOutputSamp
     private var stopped = false
 
     func start() async throws {
-        guard await AVCaptureDevice.requestAccess(for: .video) else { throw Failure.denied }
+        guard await AVCaptureDevice.requestAccess(for: .video) else { throw FocusCompanionCameraFailure.denied }
         try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
@@ -157,7 +70,7 @@ private final class FocusCompanionCamera: NSObject, AVCaptureVideoDataOutputSamp
                     guard !self.stopped else { throw CancellationError() }
                     try self.configure()
                     self.session.startRunning()
-                    guard self.session.isRunning else { throw Failure.unavailable }
+                    guard self.session.isRunning else { throw FocusCompanionCameraFailure.unavailable }
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -187,13 +100,13 @@ private final class FocusCompanionCamera: NSObject, AVCaptureVideoDataOutputSamp
 
     private func configure() throws {
         guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device) else { throw Failure.unavailable }
+              let input = try? AVCaptureDeviceInput(device: device) else { throw FocusCompanionCameraFailure.unavailable }
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        guard session.canAddInput(input), session.canAddOutput(output) else { throw Failure.unavailable }
+        guard session.canAddInput(input), session.canAddOutput(output) else { throw FocusCompanionCameraFailure.unavailable }
         if session.canSetSessionPreset(.vga640x480) { session.sessionPreset = .vga640x480 }
         session.addInput(input)
         session.addOutput(output)
