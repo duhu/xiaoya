@@ -1,5 +1,4 @@
 import CoreGraphics
-import CoreImage
 import CoreML
 import Foundation
 import ImageIO
@@ -24,32 +23,67 @@ public struct ExamRegion: Identifiable, Codable, Sendable {
 }
 
 public struct ExamCropPage: Sendable {
-    public let image: CGImage
+    /// The oriented source image, decoded only when explicitly requested.
+    public var image: CGImage { (try? exportImage()) ?? previewImage }
+    public var imageSize: CGSize { source?.imageSize ?? CGSize(width: previewImage.width, height: previewImage.height) }
+    public let previewImage: CGImage
     public let regions: [ExamRegion]
     public let elapsed: TimeInterval
+    private let source: ExamCropSource?
+
+    init(image: CGImage, regions: [ExamRegion], elapsed: TimeInterval, source: ExamCropSource? = nil) {
+        previewImage = image
+        self.regions = regions
+        self.elapsed = elapsed
+        self.source = source
+    }
 
     public func crop(_ region: ExamRegion) -> CGImage? {
-        guard let first = crop(bounds: region.bounds) else { return nil }
-        guard let continuation = region.continuationBounds else { return first }
-        guard let second = crop(bounds: continuation) else { return nil }
+        guard let original = try? exportImage() else { return nil }
+        return Self.crop(region, from: original)
+    }
 
-        let width = max(first.width, second.width)
-        let gap = min(24, max(8, width / 50))
-        let height = first.height + gap + second.height
-        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+    func preview(_ region: ExamRegion) -> CGImage? {
+        Self.crop(region, from: previewImage, maxPreviewSize: 640)
+    }
+
+    private func exportImage() throws -> CGImage {
+        try source?.decode() ?? previewImage
+    }
+
+    private static func crop(_ region: ExamRegion, from image: CGImage, maxPreviewSize: Int? = nil) -> CGImage? {
+        guard let first = crop(bounds: region.bounds, from: image) else { return nil }
+        let second = region.continuationBounds.flatMap { crop(bounds: $0, from: image) }
+        if region.continuationBounds != nil && second == nil { return nil }
+
+        let width = max(first.width, second?.width ?? 0)
+        let gap = second == nil ? 0 : min(24, max(8, width / 50))
+        let bottomHeight = (second?.height ?? 0) + gap
+        let height = first.height + bottomHeight
+        let scale = maxPreviewSize.map { min(1, CGFloat($0) / CGFloat(max(width, height))) } ?? 1
+        if second == nil && scale == 1 { return first }
+
+        let outputWidth = max(1, Int((CGFloat(width) * scale).rounded()))
+        let outputHeight = max(1, Int((CGFloat(height) * scale).rounded()))
+        guard outputWidth * outputHeight <= ExamCropSource.maxPixels else { return nil }
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+              let context = CGContext(data: nil, width: outputWidth, height: outputHeight, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
 
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(canvas)
-        context.draw(first, in: CGRect(x: 0, y: second.height + gap, width: first.width, height: first.height))
-        context.draw(second, in: CGRect(x: 0, y: 0, width: second.width, height: second.height))
+        if second != nil {
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight))
+        }
+        context.scaleBy(x: CGFloat(outputWidth) / CGFloat(width), y: CGFloat(outputHeight) / CGFloat(height))
+        if let second {
+            context.draw(second, in: CGRect(x: 0, y: 0, width: second.width, height: second.height))
+        }
+        context.draw(first, in: CGRect(x: 0, y: bottomHeight, width: first.width, height: first.height))
         return context.makeImage()
     }
 
-    private func crop(bounds: CGRect) -> CGImage? {
+    private static func crop(bounds: CGRect, from image: CGImage) -> CGImage? {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)
         let pixels = CGRect(x: bounds.minX * w, y: bounds.minY * h,
@@ -59,6 +93,7 @@ public struct ExamCropPage: Sendable {
     }
 
     public func export(_ regions: [ExamRegion], to folder: URL, basename: String) throws -> URL {
+        let original = try exportImage()
         let files = FileManager.default
         let preferred = folder.appending(path: "\(basename)-逐题", directoryHint: .isDirectory)
         let target = files.fileExists(atPath: preferred.path)
@@ -68,11 +103,13 @@ public struct ExamCropPage: Sendable {
         for (index, region) in regions.enumerated() {
             let name = String(format: "%02d-第%d题.png", index + 1, region.number)
             let url = target.appending(path: name)
-            guard let image = crop(region),
-                  let sink = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-            else { throw ExamCropError.exportFailed(name) }
-            CGImageDestinationAddImage(sink, image, nil)
-            guard CGImageDestinationFinalize(sink) else { throw ExamCropError.exportFailed(name) }
+            try autoreleasepool {
+                guard let image = Self.crop(region, from: original),
+                      let sink = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+                else { throw ExamCropError.exportFailed(name) }
+                CGImageDestinationAddImage(sink, image, nil)
+                guard CGImageDestinationFinalize(sink) else { throw ExamCropError.exportFailed(name) }
+            }
         }
         return target
     }
@@ -80,13 +117,66 @@ public struct ExamCropPage: Sendable {
 
 public enum ExamCropError: LocalizedError {
     case invalidImage
+    case imageTooLarge
     case exportFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidImage: return "无法打开这张图片。请选择一张试卷照片。"
+        case .imageTooLarge: return "图片太大。请选择不超过 64 MiB、6000 万像素且任一边不超过 12000 像素的试卷照片。"
         case .exportFailed(let name): return "无法导出 \(name)。"
         }
+    }
+}
+
+/// Retains bounded encoded bytes so preview and export can outlive file-picker access.
+struct ExamCropSource: Sendable {
+    static let maxPixels = 60_000_000
+    private static let maxEdge = 12_000
+    private static let maxBytes = 64 * 1024 * 1024
+
+    private let data: Data
+    private let longestEdge: Int
+    private let orientation: Int
+    let imageSize: CGSize
+
+    init(_ url: URL) throws {
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > Self.maxBytes {
+            throw ExamCropError.imageTooLarge
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { throw ExamCropError.invalidImage }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: Self.maxBytes + 1) else { throw ExamCropError.invalidImage }
+        guard data.count <= Self.maxBytes else { throw ExamCropError.imageTooLarge }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else { throw ExamCropError.invalidImage }
+        guard width <= Self.maxEdge, height <= Self.maxEdge, width * height <= Self.maxPixels else {
+            throw ExamCropError.imageTooLarge
+        }
+        self.data = data
+        longestEdge = max(width, height)
+        orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        imageSize = (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
+    func decode(maxEdge: Int? = nil) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw ExamCropError.invalidImage }
+        let targetEdge = min(maxEdge ?? longestEdge, longestEdge)
+        var options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+        let image: CGImage?
+        if targetEdge == longestEdge && orientation == 1 {
+            image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
+        } else {
+            options[kCGImageSourceCreateThumbnailFromImageAlways] = true
+            options[kCGImageSourceCreateThumbnailWithTransform] = true
+            options[kCGImageSourceThumbnailMaxPixelSize] = targetEdge
+            image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        guard let image else { throw ExamCropError.invalidImage }
+        return image
     }
 }
 
@@ -130,7 +220,8 @@ public enum ExamCropDetector {
 
     public static func scan(_ file: URL) throws -> ExamCropPage {
         let start = ContinuousClock.now
-        let image = try uprightImage(file)
+        let source = try ExamCropSource(file)
+        let image = try source.decode(maxEdge: 2_400)
         let full = try recognize(image)
         let columns = columns(for: full)
         var anchors = anchors(in: columns)
@@ -138,29 +229,7 @@ public enum ExamCropDetector {
         let regions = regions(in: columns, anchors: anchors)
         let duration = start.duration(to: .now).components
         let elapsed = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
-        return ExamCropPage(image: image, regions: regions, elapsed: elapsed)
-    }
-
-    private static func uprightImage(_ url: URL) throws -> CGImage {
-        // Preview and export outlive the file picker's security scope. Give ImageIO owned data
-        // and decode it before the caller releases access to the selected file.
-        let decodeOptions = [
-            kCGImageSourceShouldCache: true,
-            kCGImageSourceShouldCacheImmediately: true
-        ] as CFDictionary
-        guard let data = try? Data(contentsOf: url),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions) else {
-            throw ExamCropError.invalidImage
-        }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let value = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
-        guard value != 1 else { return image }
-        let oriented = CIImage(cgImage: image).oriented(forExifOrientation: value)
-        guard let output = CIContext().createCGImage(oriented, from: oriented.extent) else {
-            throw ExamCropError.invalidImage
-        }
-        return output
+        return ExamCropPage(image: image, regions: regions, elapsed: elapsed, source: source)
     }
 
     private static func recognize(_ image: CGImage, within region: CGRect? = nil) throws -> [Line] {

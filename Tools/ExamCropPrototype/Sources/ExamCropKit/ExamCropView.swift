@@ -12,6 +12,7 @@ public struct ExamCropView: View {
     @State private var file: URL?
     @State private var isPicking = false
     @State private var isScanning = false
+    @State private var isExporting = false
     @State private var message = ""
 
     public init(initialFile: URL? = nil, revealExportsInFinder: Bool = true) {
@@ -59,14 +60,16 @@ public struct ExamCropView: View {
             }
             Spacer()
             if isScanning { ProgressView().controlSize(.small) }
+            if isExporting { ProgressView().controlSize(.small).accessibilityLabel("正在导出 PNG") }
             Button("打开照片", systemImage: "folder") { isPicking = true }
+                .disabled(isScanning || isExporting)
             Button("重新识别", systemImage: "arrow.clockwise") {
                 if let file { scan(file) }
             }
-            .disabled(file == nil || isScanning)
+            .disabled(file == nil || isScanning || isExporting)
             Button("导出 PNG", systemImage: "square.and.arrow.up", action: export)
                 .buttonStyle(.borderedProminent)
-                .disabled(regions.isEmpty || isScanning)
+                .disabled(regions.isEmpty || isScanning || isExporting)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 13)
@@ -93,10 +96,11 @@ public struct ExamCropView: View {
     private func canvas(_ page: ExamCropPage) -> some View {
         GeometryReader { geometry in
             let available = CGSize(width: max(1, geometry.size.width - 32), height: max(1, geometry.size.height - 32))
-            let scale = min(available.width / CGFloat(page.image.width), available.height / CGFloat(page.image.height))
-            let size = CGSize(width: CGFloat(page.image.width) * scale, height: CGFloat(page.image.height) * scale)
+            let image = page.previewImage
+            let scale = min(available.width / CGFloat(image.width), available.height / CGFloat(image.height))
+            let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
             ZStack(alignment: .topLeading) {
-                Image(decorative: page.image, scale: 1)
+                Image(decorative: image, scale: 1)
                     .resizable()
                     .frame(width: size.width, height: size.height)
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
@@ -154,7 +158,7 @@ public struct ExamCropView: View {
                 Divider()
                 Stepper("题号 \(region.number)", value: $regions[index].number, in: 1...999)
                     .controlSize(.small)
-                if let preview = page.crop(region) {
+                if let preview = page.preview(region) {
                     Image(decorative: preview, scale: 1)
                         .resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 260)
@@ -190,7 +194,7 @@ public struct ExamCropView: View {
     }
 
     private func scan(_ url: URL) {
-        guard !isScanning else { return }
+        guard !isScanning, !isExporting else { return }
         isScanning = true
         message = ""
         Task {
@@ -232,25 +236,33 @@ public struct ExamCropView: View {
     }
 
     private func export() {
-        guard let page, let file else { return }
+        guard let page, let file, !isScanning, !isExporting else { return }
+        isExporting = true
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.prompt = "导出到此处"
         panel.begin { result in
-            guard result == .OK, let directory = panel.url else { return }
-            let accessed = directory.startAccessingSecurityScopedResource()
-            defer { if accessed { directory.stopAccessingSecurityScopedResource() } }
-            do {
-                let ordered = regions.sorted { $0.number < $1.number }
-                let target = try page.export(ordered, to: directory, basename: file.deletingPathExtension().lastPathComponent)
-                message = "已导出 \(regions.count) 张 PNG 到「\(target.lastPathComponent)」。"
-                if revealExportsInFinder {
-                    NSWorkspace.shared.activateFileViewerSelecting([target])
+            guard result == .OK, let directory = panel.url else {
+                isExporting = false
+                return
+            }
+            let ordered = regions.sorted { $0.number < $1.number }
+            let basename = file.deletingPathExtension().lastPathComponent
+            Task {
+                defer { isExporting = false }
+                do {
+                    let target = try await Task.detached(priority: .userInitiated) {
+                        let accessed = directory.startAccessingSecurityScopedResource()
+                        defer { if accessed { directory.stopAccessingSecurityScopedResource() } }
+                        return try page.export(ordered, to: directory, basename: basename)
+                    }.value
+                    message = "已导出 \(ordered.count) 张 PNG 到「\(target.lastPathComponent)」。"
+                    if revealExportsInFinder { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+                } catch {
+                    message = error.localizedDescription
                 }
-            } catch {
-                message = error.localizedDescription
             }
         }
     }

@@ -78,6 +78,10 @@ if [ "$SKIP_WEB_BUILD" -eq 0 ]; then
   npm --prefix "$ROOT/Web" run build
   "$ROOT/Ops/sync-web-assets.sh" --from-web-build
 fi
+if [ -d "$ROOT/App/Resources/BundledWeb/Apps" ]; then
+  echo "错误：检测到残留目录 App/Resources/BundledWeb/Apps，请先运行 ./Ops/sync-web-assets.sh 清理后再打包。" >&2
+  exit 1
+fi
 node "$ROOT/Ops/validate-app.mjs" --built
 
 echo "==> [2/5] 构建 Release Universal (arm64 + x86_64) XiaoyaLauncher.app"

@@ -349,6 +349,7 @@ final class HostWindowController: NSWindowController {
             onSuspend: { [weak self] reason in
                 Task { @MainActor in
                     guard let self else { return }
+                    if reason == .screenLocked { XiaoyaOSKernel.shared.focus.companion.stop() }
                     let effects = await self.coordinator.handle(.sessionSuspended(reason: reason))
                     self.apply(effects: effects)
                 }

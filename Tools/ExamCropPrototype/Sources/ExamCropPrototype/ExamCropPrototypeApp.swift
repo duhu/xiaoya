@@ -34,7 +34,7 @@ struct ExamCropPrototypeApp: App {
             let folder = URL(fileURLWithPath: arguments[2], isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let output = try page.export(page.regions, to: folder, basename: "exam")
-            print("image=\(page.image.width)x\(page.image.height) elapsed=\(page.elapsed)")
+            print("image=\(Int(page.imageSize.width))x\(Int(page.imageSize.height)) elapsed=\(page.elapsed)")
             for region in page.regions {
                 let continuation = region.continuationBounds.map { " continuation=\($0)" } ?? ""
                 print("question=\(region.number) review=\(region.needsReview) rect=\(region.bounds)\(continuation)")
@@ -51,6 +51,8 @@ struct ExamCropPrototypeApp: App {
 @MainActor
 final class ExamCropAppDelegate: NSObject, NSApplicationDelegate {
     let isKiosk = CommandLine.arguments.contains("--xiaoya-kiosk")
+    private var owner: NSRunningApplication?
+    private var ownerTermination: NSKeyValueObservation?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard isKiosk else { return }
@@ -58,6 +60,31 @@ final class ExamCropAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.presentationOptions = [
             .hideDock, .hideMenuBar, .disableProcessSwitching, .disableForceQuit, .disableHideApplication
         ]
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let prefix = "--xiaoya-host-pid="
+        guard let argument = CommandLine.arguments.first(where: { $0.hasPrefix(prefix) }) else { return }
+        guard let pid = pid_t(argument.dropFirst(prefix.count)), pid > 0,
+              let host = NSRunningApplication(processIdentifier: pid),
+              let hostBundleURL = host.bundleURL,
+              hostBundleURL.appending(path: "Contents/Helpers/XiaoyaExamCrop.app", directoryHint: .isDirectory)
+                .resolvingSymlinksInPath() == Bundle.main.bundleURL.resolvingSymlinksInPath() else {
+            NSApp.terminate(nil)
+            return
+        }
+
+        owner = host
+        ownerTermination = host.observe(\.isTerminated, options: [.initial, .new]) { runningApp, _ in
+            guard runningApp.isTerminated else { return }
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ownerTermination?.invalidate()
+        ownerTermination = nil
+        owner = nil
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -55,6 +55,52 @@ import UniformTypeIdentifiers
     #expect(try pixel(in: joined, y: 14) == [0, 0, 255, 255])
 }
 
+@Test func downsampledPreviewKeepsUprightFullResolutionExport() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "exam-large-\(UUID())", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appending(path: "portrait.jpg")
+    let context = try makeContext(width: 800, height: 3_200)
+    let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()),
+                               [kCGImagePropertyOrientation: 6] as CFDictionary)
+    try #require(CGImageDestinationFinalize(destination))
+
+    let page = try ExamCropDetector.scan(file)
+    try FileManager.default.removeItem(at: file)
+    #expect(page.imageSize == CGSize(width: 3_200, height: 800))
+    #expect(page.previewImage.width == 2_400)
+    #expect(page.previewImage.height == 600)
+
+    let region = ExamRegion(number: 1, bounds: CGRect(x: 0, y: 0, width: 1, height: 0.5),
+                            continuationBounds: CGRect(x: 0, y: 0.5, width: 1, height: 0.5))
+    let preview = try #require(page.preview(region))
+    #expect(preview.width == 640)
+    #expect(preview.height < 640)
+    let output = try page.export([region], to: directory, basename: "portrait")
+    let exported = output.appending(path: "01-第1题.png")
+    let source = try #require(CGImageSourceCreateWithURL(exported as CFURL, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(image.width == 3_200)
+    #expect(image.height == 824)
+}
+
+@Test func rejectsOversizedImageDimensionsBeforeScanning() throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "exam-too-wide-\(UUID()).png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let context = try makeContext(width: 12_001, height: 8)
+    let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(destination))
+
+    do {
+        _ = try ExamCropDetector.scan(file)
+        Issue.record("Expected an oversized image error")
+    } catch ExamCropError.imageTooLarge {
+        // ImageIO provides dimensions without decoding the oversized image.
+    }
+}
+
 @Test func linksRightColumnPrefixToThePreviousQuestion() throws {
     let context = try makeContext(width: 1000, height: 1300)
     context.setFillColor(gray: 1, alpha: 1)
