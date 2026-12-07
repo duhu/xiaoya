@@ -312,6 +312,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
     private let backend: any LearningBackendProtocol
     private let syncCoordinator: OutboxSyncCoordinator
     private let wallpaperPicker: @Sendable () async throws -> PickedWallpaperAsset?
+    private let nativeDockHandler: @Sendable (NativeDockCommand) async throws -> JSONValue
     private let petStateProvider: @Sendable () async -> JSONValue
     private let growthSummaryProvider: @Sendable () async -> JSONValue
     private let focusStateProvider: @Sendable () async -> JSONValue
@@ -328,6 +329,9 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         platformPairing: PlatformPairingClient? = nil,
         studyProgressDidChange: @escaping @Sendable (Bool, Bool) async -> Void = { _, _ in },
         wallpaperPicker: @escaping @Sendable () async throws -> PickedWallpaperAsset? = { nil },
+        nativeDockHandler: @escaping @Sendable (NativeDockCommand) async throws -> JSONValue = { _ in
+            .object(["available": .bool(false)])
+        },
         petStateProvider: @escaping @Sendable () async -> JSONValue = {
             .object([
                 "visible": .bool(true),
@@ -371,6 +375,7 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
         self.backend = backend
         self.syncCoordinator = syncCoordinator ?? OutboxSyncCoordinator(store: store, backend: backend)
         self.wallpaperPicker = wallpaperPicker
+        self.nativeDockHandler = nativeDockHandler
         self.petStateProvider = petStateProvider
         self.growthSummaryProvider = growthSummaryProvider
         self.focusStateProvider = focusStateProvider
@@ -502,6 +507,20 @@ public actor LauncherBridgeService: BridgeServiceDelegate {
 
     public func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws {
         try await platformDesktopSync?.setEditing(editing, baseETag: baseETag)
+    }
+
+    public func performNativeDockCommand(_ command: NativeDockCommand) async throws -> JSONValue {
+        switch command {
+        case .add, .remove, .enableWindowTracking:
+            guard await allowsDesktopEditing() else { throw DesktopPreferenceError.editingDisabled }
+        case .list, .open:
+            break
+        }
+        return try await nativeDockHandler(command)
+    }
+
+    public func allowsDesktopEditing() async -> Bool {
+        await platformDesktopSync?.presentation().canEdit != false
     }
 
     public func pickWallpaper() async throws -> PickedWallpaperAsset? {

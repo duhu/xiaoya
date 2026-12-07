@@ -321,4 +321,46 @@ struct DesktopAndDocumentPlatformTests {
             Issue.record("Expected unlockedScarves array in petSync")
         }
     }
+
+    @Test("LauncherBridgeService routes nativeDock commands and defaults to unavailable")
+    func launcherBridgeServiceRoutesNativeDockCommands() async throws {
+        let db = try XiaoyaDatabase.openInMemory()
+        let progressStore = GRDBProgressStore(database: db)
+        let documentStore = GRDBAppDocumentStore(database: db)
+        let backend = MockLearningBackend(health: .online, tasks: [])
+
+        let defaultService = LauncherBridgeService(
+            registry: AppRegistry(),
+            store: progressStore,
+            backend: backend,
+            documentStore: documentStore
+        )
+        let defaultResult = try await defaultService.performNativeDockCommand(.list)
+        #expect(defaultResult == .object(["available": .bool(false)]))
+        #expect(await defaultService.allowsDesktopEditing())
+
+        actor CommandRecorder {
+            private(set) var commands: [NativeDockCommand] = []
+            func record(_ command: NativeDockCommand) { commands.append(command) }
+        }
+        let recorder = CommandRecorder()
+        let service = LauncherBridgeService(
+            registry: AppRegistry(),
+            store: progressStore,
+            backend: backend,
+            documentStore: documentStore,
+            nativeDockHandler: { command in
+                await recorder.record(command)
+                return .object(["available": .bool(true)])
+            }
+        )
+
+        let id = UUID()
+        let expected: [NativeDockCommand] = [.list, .add, .open(id), .remove(id), .enableWindowTracking]
+        for cmd in expected {
+            let reply = try await service.performNativeDockCommand(cmd)
+            #expect(reply == .object(["available": .bool(true)]))
+        }
+        #expect(await recorder.commands == expected)
+    }
 }

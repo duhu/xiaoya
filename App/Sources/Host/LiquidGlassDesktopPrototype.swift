@@ -20,6 +20,19 @@ struct NativeTaskItem: Identifiable, Equatable, Sendable {
     let appId: String?
 }
 
+private struct DockTooltipTarget {
+    let title: String
+    let anchor: Anchor<CGRect>
+}
+
+private struct DockTooltipTargets: PreferenceKey {
+    static var defaultValue: [String: DockTooltipTarget] { [:] }
+
+    static func reduce(value: inout [String: DockTooltipTarget], nextValue: () -> [String: DockTooltipTarget]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 @MainActor
 final class NativeDesktopViewModel: ObservableObject {
     static let cellSize: CGFloat = 16
@@ -75,7 +88,7 @@ final class NativeDesktopViewModel: ObservableObject {
         } else {
             self.isManaged = false
         }
-        if case let .bool(editable)? = obj["canEdit"] {
+        if case let .bool(editable)? = obj["allowDesktopEditing"] ?? obj["canEdit"] {
             self.canEdit = editable
         } else {
             self.canEdit = true
@@ -351,9 +364,11 @@ private struct ActiveWidgetDrag {
 @MainActor
 struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
+    @ObservedObject var nativeDock: NativeDockApplications
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
     let onOpenExamCrop: () -> Void
+    let onNativeDockCommand: (NativeDockCommand) -> Void
     let onSaveLayout: (DesktopLayout) -> Void
     let onSetEditing: (Bool) -> Void
     let onPickWallpaper: () async -> URL?
@@ -2274,49 +2289,48 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     @ViewBuilder
     private var bottomDock: some View {
-        let dockItems = viewModel.dockApps
+        let canChangeDock = viewModel.canEdit && viewModel.isEditing
         let dockContent = HStack(spacing: 12) {
-            ForEach(dockItems) { app in
-                let isHovered = hoveredDockAppId == app.id
+            ForEach(viewModel.dockApps) { app in
                 let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
                 let isRunningWindow = viewModel.activeAppWindowId == app.id
                 let isMinimizedWindow = isRunningWindow && viewModel.isAppWindowMinimized
+                let title = isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name
+                let dotColor = isMinimizedWindow ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                    : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)
 
-                VStack(spacing: 4) {
-                    Button {
-                        dabingPet.showMenuPopover = false
-                        onOpenApp(app.id, nil)
-                    } label: {
-                        Group {
-                            if let iconURL = app.iconFileURL, let img = NSImage(contentsOf: iconURL) {
-                                Image(nsImage: img)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 34, height: 34)
-                            } else {
-                                Image(systemName: "app.fill")
-                                    .font(.system(size: 26))
-                            }
-                        }
-                        .frame(width: 50, height: 50)
+                dockTile(id: app.id, title: title, dotColor: dotColor, isRunning: isRunningWindow) {
+                    onOpenApp(app.id, nil)
+                } icon: {
+                    if let iconURL = app.iconFileURL, let img = NSImage(contentsOf: iconURL) {
+                        Image(nsImage: img).resizable().scaledToFit().frame(width: 34, height: 34)
+                    } else {
+                        Image(systemName: "app.fill").font(.system(size: 26))
                     }
-                    .buttonStyle(.plain)
-                    .help(isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name)
-                    .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
-                    .scaleEffect(isHovered ? 1.12 : 1.0)
-                    .offset(y: isHovered ? -4 : 0)
-                    .animation(XiaoyaMotion.playful, value: isHovered)
-                    .xiaoyaPointerHover { inside in
-                        hoveredDockAppId = inside ? app.id : (hoveredDockAppId == app.id ? nil : hoveredDockAppId)
-                    }
+                }
+            }
 
-                    Circle()
-                        .fill(
-                            isMinimizedWindow
-                                ? Color(red: 0.98, green: 0.73, blue: 0.22)
-                                : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : Color.clear)
-                        )
-                        .frame(width: isRunningWindow ? 5.5 : 4.5, height: isRunningWindow ? 5.5 : 4.5)
+            ForEach(nativeDock.shortcuts) { shortcut in
+                let isRunning = nativeDock.activeShortcutID == shortcut.id
+                dockTile(id: "native-\(shortcut.id)", title: shortcut.name,
+                         dotColor: isRunning ? effectiveAccent : .clear, isRunning: isRunning) {
+                    onNativeDockCommand(.open(shortcut.id))
+                } icon: {
+                    Image(nsImage: nativeDock.icon(for: shortcut)).resizable().scaledToFit().frame(width: 34, height: 34)
+                }
+                .contextMenu {
+                    if canChangeDock {
+                        Button("从 Dock 移除", role: .destructive) { onNativeDockCommand(.remove(shortcut.id)) }
+                        Button("启用关闭窗口后返回小芽") { onNativeDockCommand(.enableWindowTracking) }
+                    }
+                }
+            }
+
+            if canChangeDock {
+                dockTile(id: "native-dock-add", title: "添加本机应用") {
+                    onNativeDockCommand(.add)
+                } icon: {
+                    Image(systemName: "plus").font(.system(size: 22, weight: .semibold))
                 }
             }
         }
@@ -2324,14 +2338,77 @@ struct LiquidGlassDesktopPrototypeView: View {
         .padding(.top, 10)
         .padding(.bottom, 6)
 
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 18) {
-                dockContent
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        let fittingDock = ViewThatFits(in: .horizontal) {
+            dockContent.fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal) { dockContent }
+                .frame(height: 76)
+                .scrollIndicators(.hidden)
+        }
+        Group {
+            if #available(macOS 26.0, *) {
+                GlassEffectContainer(spacing: 18) {
+                    fittingDock
+                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                }
+            } else {
+                fittingDock
+                    .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
-        } else {
-            dockContent
-                .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .overlayPreferenceValue(DockTooltipTargets.self) { targets in
+            GeometryReader { geometry in
+                ZStack {
+                    if let id = hoveredDockAppId, let target = targets[id] {
+                        let bounds = geometry[target.anchor]
+                        Text(target.title)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(red: 0.09, green: 0.15, blue: 0.12).opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                            .fixedSize()
+                            .position(x: bounds.midX, y: bounds.minY - 19)
+                            .id(id)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.16), value: hoveredDockAppId)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func dockTile<Icon: View>(
+        id: String, title: String, dotColor: Color = .clear, isRunning: Bool = false,
+        action: @escaping () -> Void, @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        let isHovered = hoveredDockAppId == id
+        return VStack(spacing: 4) {
+            Button {
+                dabingPet.showMenuPopover = false
+                action()
+            } label: {
+                icon().frame(width: 50, height: 50)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous), interactive: true)
+            .scaleEffect(isHovered ? 1.12 : 1.0)
+            .offset(y: isHovered ? -4 : 0)
+            .animation(XiaoyaMotion.playful, value: isHovered)
+            .xiaoyaPointerHover { inside in
+                hoveredDockAppId = inside ? id : (hoveredDockAppId == id ? nil : hoveredDockAppId)
+            }
+            .anchorPreference(key: DockTooltipTargets.self, value: .bounds) { anchor in
+                [id: DockTooltipTarget(title: title, anchor: anchor)]
+            }
+            .onDisappear {
+                if hoveredDockAppId == id { hoveredDockAppId = nil }
+            }
+
+            Circle().fill(dotColor).frame(width: isRunning ? 5.5 : 4.5, height: isRunning ? 5.5 : 4.5)
         }
     }
 

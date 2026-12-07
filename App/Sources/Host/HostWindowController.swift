@@ -249,6 +249,8 @@ final class HostWindowController: NSWindowController {
     private var parentGrantExpiryTask: Task<Void, Never>?
     private var appInstallInProgress = false
     private let examCropTool = ExamCropTool()
+    private let nativeDock = NativeDockApplications()
+    private var nativeDockReturnPending = false
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
         let adminStore = resolveAdminPolicyStore(arguments: arguments)
@@ -359,6 +361,7 @@ final class HostWindowController: NSWindowController {
                     guard let self else { return }
                     let effects = await self.coordinator.handle(.sessionResumed)
                     self.apply(effects: effects)
+                    if self.nativeDockReturnPending { self.returnFromNativeDockApp() }
                 }
             }
         )
@@ -421,6 +424,7 @@ final class HostWindowController: NSWindowController {
 
     func closeLearningTools() {
         examCropTool.stop()
+        nativeDock.stopTracking()
     }
 
     private static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {
@@ -554,6 +558,10 @@ final class HostWindowController: NSWindowController {
             wallpaperPicker: { [weak self] in
                 guard let self else { return nil }
                 return try await self.presentWallpaperPicker()
+            },
+            nativeDockHandler: { [weak self] command in
+                guard let self else { return .object(["available": .bool(false)]) }
+                return try await self.performNativeDockCommand(command)
             },
             petStateProvider: {
                 await MainActor.run {
@@ -2229,9 +2237,63 @@ final class HostWindowController: NSWindowController {
         vm.applyLoadedPayload(payload)
     }
 
+    private func performNativeDockCommand(_ command: NativeDockCommand) async throws -> JSONValue {
+        switch command {
+        case .list:
+            return nativeDock.payload()
+        case .open(let id):
+            guard isHomeSurfaceVisible else { throw DesktopPreferenceError.invalid }
+            try await nativeDock.open(id) { [weak self] in self?.returnFromNativeDockApp() }
+            if isForegroundAppWindowVisible { handleMinimizeAppWindow() }
+        case .add:
+            try checkNativeDockEditContext()
+            guard let window else { throw DesktopPreferenceError.invalid }
+            let urls = await nativeDock.chooseApplications(in: window)
+            guard !urls.isEmpty else { return nativeDock.payload() }
+            guard await bridgeService.allowsDesktopEditing() else { throw DesktopPreferenceError.editingDisabled }
+            try checkNativeDockEditContext()
+            return nativeDock.payload(notice: try nativeDock.add(urls))
+        case .remove(let id):
+            try checkNativeDockEditContext()
+            try nativeDock.remove(id)
+        case .enableWindowTracking:
+            try checkNativeDockEditContext()
+            nativeDock.requestWindowTracking()
+            return nativeDock.payload(notice: "关窗返回需要「隐私与安全性 → 辅助功能」允许小芽")
+        }
+        return nativeDock.payload()
+    }
+
+    private func checkNativeDockEditContext() throws {
+        guard isHomeSurfaceVisible, kioskController.canRestoreForeground else {
+            throw DesktopPreferenceError.editingDisabled
+        }
+        if isGlassPreview {
+            guard let viewModel = glassDesktopViewModel, viewModel.canEdit, viewModel.isEditing else {
+                throw DesktopPreferenceError.editingDisabled
+            }
+        }
+    }
+
+    private func returnFromNativeDockApp() {
+        nativeDockReturnPending = !kioskController.canRestoreForeground
+        guard !nativeDockReturnPending, let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        guard !NSApp.isActive else { return }
+        NSApp.activate()
+        if !NSApp.isActive {
+            // Launch Services can activate the existing desktop while the third-party app is still running.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.allowsRunningApplicationSubstitution = false
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration, completionHandler: nil)
+        }
+    }
+
     private func makeGlassPreviewRootView(viewModel: NativeDesktopViewModel) -> LiquidGlassDesktopPrototypeView {
         LiquidGlassDesktopPrototypeView(
             viewModel: viewModel,
+            nativeDock: nativeDock,
             onOpenApp: { [weak self] appId, taskId in
                 guard let self, let app = self.registry.app(id: appId) else { return }
                 if self.activeAppWindowSession?.appId == appId && self.isAppWindowMinimized && taskId == nil {
@@ -2250,6 +2312,17 @@ final class HostWindowController: NSWindowController {
                 guard let self else { return }
                 examCropTool.open(inKiosk: isKioskMode) { message in
                     viewModel?.showNotice(message, isError: true)
+                }
+            },
+            onNativeDockCommand: { [weak self, weak viewModel] command in
+                Task { @MainActor in
+                    guard let self else { return }
+                    do {
+                        let result = try await self.bridgeService.performNativeDockCommand(command)
+                        if let notice = result.objectValue?["notice"]?.stringValue { viewModel?.showNotice(notice) }
+                    } catch {
+                        viewModel?.showNotice(error.localizedDescription, isError: true)
+                    }
                 }
             },
             onSaveLayout: { [weak self] layout in

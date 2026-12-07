@@ -34,6 +34,8 @@ final class KioskController {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var appObservers: [NSObjectProtocol] = []
 
+    var canRestoreForeground: Bool { isSessionActive && !isScreenLocked }
+
     init(
         isKioskMode: Bool,
         primaryWindow: NSWindow,

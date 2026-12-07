@@ -149,12 +149,21 @@ public enum StudyProgressOperation: String, Sendable {
     public static let appIDs: Set<String> = ["homework-2", "vocab-trainer", "chinese-dictation"]
 }
 
+public enum NativeDockCommand: Equatable, Sendable {
+    case list
+    case add
+    case remove(UUID)
+    case open(UUID)
+    case enableWindowTracking
+}
+
 public protocol BridgeServiceDelegate: Sendable {
     func launcherStatusPayload() async -> JSONValue
     func desktopPayload() async -> JSONValue
     func saveDesktop(layout: DesktopLayout) async throws -> DesktopLayout
     func saveDesktop(layout: DesktopLayout, dock: DesktopDockConfig?, baseETag: String?) async throws -> JSONValue
     func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws
+    func performNativeDockCommand(_ command: NativeDockCommand) async throws -> JSONValue
     func pickWallpaper() async throws -> PickedWallpaperAsset?
     func discardStagedWallpapers(assetIds: [String]?) async -> Int
     func toggleTask(taskId: String, completed: Bool) async throws -> String
@@ -208,6 +217,10 @@ public extension BridgeServiceDelegate {
     }
 
     func setDesktopEditing(_ editing: Bool, baseETag: String?) async throws {}
+
+    func performNativeDockCommand(_ command: NativeDockCommand) async throws -> JSONValue {
+        .object(["available": .bool(false)])
+    }
 
     func petStatePayload() async -> JSONValue {
         .object([
@@ -271,6 +284,7 @@ public actor BridgeRouter {
     private static let rateRules: [String: RateLimitRule] = [
         "launcher.getStatus": .init(maxRequests: 5, windowSeconds: 1.0),
         "launcher.openApp": .init(maxRequests: 2, windowSeconds: 1.0),
+        "launcher.nativeDock": .init(maxRequests: 6, windowSeconds: 1.0),
         "launcher.requestParentUnlock": .init(maxRequests: 1, windowSeconds: 2.0),
         "launcher.getDesktop": .init(maxRequests: 5, windowSeconds: 1.0),
         "launcher.saveDesktop": .init(maxRequests: 2, windowSeconds: 1.0),
@@ -418,6 +432,29 @@ public actor BridgeRouter {
             let taskId = request.params["taskId"]?.stringValue
             let effects = await coordinator.handle(.openAppRequested(app: app, taskId: taskId))
             return (.success(requestId: request.requestId, result: .object(["accepted": .bool(true)])), effects)
+
+        case "launcher.nativeDock":
+            let command: NativeDockCommand
+            switch request.params["action"]?.stringValue {
+            case "list": command = .list
+            case "add": command = .add
+            case "enableWindowTracking": command = .enableWindowTracking
+            case let action? where action == "open" || action == "remove":
+                guard let value = request.params["id"]?.stringValue, let id = UUID(uuidString: value) else {
+                    return (.failure(requestId: request.requestId, code: .badRequest), [])
+                }
+                command = action == "open" ? .open(id) : .remove(id)
+            default:
+                return (.failure(requestId: request.requestId, code: .badRequest), [])
+            }
+            do {
+                let result = try await delegate.performNativeDockCommand(command)
+                return (.success(requestId: request.requestId, result: result), [])
+            } catch let error as DesktopPreferenceError {
+                return (.failure(requestId: request.requestId, code: error.bridgeCode, message: error.localizedDescription), [])
+            } catch {
+                return (.failure(requestId: request.requestId, code: .unavailable, message: error.localizedDescription), [])
+            }
 
         case "launcher.requestParentUnlock":
             let effects = await coordinator.handle(.parentUnlockRequested)

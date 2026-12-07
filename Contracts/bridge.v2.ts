@@ -256,6 +256,19 @@ export interface BridgeMethodMap {
     params: { appId: string; taskId?: string };
     result: { accepted: true };
   };
+  "launcher.nativeDock": {
+    params:
+      | { action: "list" | "add" | "enableWindowTracking" }
+      | { action: "open" | "remove"; id: string };
+    result:
+      | { available: false }
+      | {
+          available: true;
+          canTrackWindows: boolean;
+          apps: { id: string; name: string; iconDataUrl?: string }[];
+          notice?: string;
+        };
+  };
   "launcher.requestParentUnlock": {
     params: Record<string, never>;
     result: { presented: true };

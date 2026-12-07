@@ -8,6 +8,13 @@ actor StubBridgeDelegate: BridgeServiceDelegate {
     let documentStore: InMemoryAppDocumentStore
     var pickedWallpaper: PickedWallpaperAsset?
     private(set) var completionCount = 0
+    private(set) var openedNativeShortcuts: [UUID] = []
+    private(set) var nativeDockCommands: [NativeDockCommand] = []
+    var nativeDockError: Error?
+
+    func setNativeDockError(_ error: Error?) {
+        nativeDockError = error
+    }
 
     init(
         store: InMemoryProgressStore,
@@ -44,6 +51,13 @@ actor StubBridgeDelegate: BridgeServiceDelegate {
 
     func pickWallpaper() async throws -> PickedWallpaperAsset? {
         pickedWallpaper
+    }
+
+    func performNativeDockCommand(_ command: NativeDockCommand) async throws -> JSONValue {
+        nativeDockCommands.append(command)
+        if let nativeDockError { throw nativeDockError }
+        if case .open(let id) = command { openedNativeShortcuts.append(id) }
+        return .object(["available": .bool(true)])
     }
 
     func discardStagedWallpapers(assetIds: [String]?) async -> Int {
@@ -194,6 +208,90 @@ struct BridgeRouterTests {
 
     private enum TestFixtureError: Error {
         case toolDidNotOpen
+    }
+
+    @Test("Only the active launcher home can open a saved native Dock shortcut")
+    func nativeDockBridgeRequiresHomeAndShortcutID() async throws {
+        let fixture = await makeFixture()
+        let home = BridgeCallContext(
+            containerKind: .launcherHome, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.launcherScheme, originHost: XiaoyaCoreInfo.launcherHost,
+            epoch: fixture.homeEpoch, payloadByteCount: 64
+        )
+        let id = UUID()
+        let open = BridgeRequest(requestId: "native", method: "launcher.nativeDock",
+                                 params: ["action": .string("open"), "id": .string(id.uuidString)])
+        _ = await fixture.router.route(request: .init(requestId: "ready", method: "launcher.ready"), context: home)
+        let invalid = await fixture.router.route(
+            request: .init(requestId: "invalid-native", method: "launcher.nativeDock",
+                           params: ["action": .string("open"), "id": .string("file:///Applications/App.app")]), context: home
+        )
+        #expect(invalid.reply.error?.code == .badRequest)
+        let accepted = await fixture.router.route(request: open, context: home)
+        #expect(accepted.reply.ok)
+
+        let controlledApp = try await openTool(router: fixture.router, homeEpoch: fixture.homeEpoch)
+        let rejected = await fixture.router.route(request: open, context: controlledApp)
+        #expect(!rejected.reply.ok)
+        #expect(await fixture.delegate.openedNativeShortcuts == [id])
+    }
+
+    @Test("launcher.nativeDock validates all actions and maps delegate errors")
+    func nativeDockBridgeValidatesActionsAndMapsErrors() async throws {
+        let fixture = await makeFixture()
+        let home = BridgeCallContext(
+            containerKind: .launcherHome, isMainFrame: true,
+            originScheme: XiaoyaCoreInfo.launcherScheme, originHost: XiaoyaCoreInfo.launcherHost,
+            epoch: fixture.homeEpoch, payloadByteCount: 64
+        )
+        _ = await fixture.router.route(request: .init(requestId: "ready", method: "launcher.ready"), context: home)
+
+        let removeId = UUID()
+        let unknown = await fixture.router.route(
+            request: .init(requestId: "nd-unknown", method: "launcher.nativeDock", params: ["action": .string("launch")]),
+            context: home
+        )
+        #expect(unknown.reply.error?.code == .badRequest)
+
+        let badRemove = await fixture.router.route(
+            request: .init(requestId: "nd-bad-rm", method: "launcher.nativeDock", params: ["action": .string("remove"), "id": .string("not-a-uuid")]),
+            context: home
+        )
+        #expect(badRemove.reply.error?.code == .badRequest)
+
+        let list = await fixture.router.route(
+            request: .init(requestId: "nd-list", method: "launcher.nativeDock", params: ["action": .string("list")]),
+            context: home
+        )
+        let add = await fixture.router.route(
+            request: .init(requestId: "nd-add", method: "launcher.nativeDock", params: ["action": .string("add")]),
+            context: home
+        )
+        let remove = await fixture.router.route(
+            request: .init(requestId: "nd-rm", method: "launcher.nativeDock", params: ["action": .string("remove"), "id": .string(removeId.uuidString)]),
+            context: home
+        )
+        let track = await fixture.router.route(
+            request: .init(requestId: "nd-track", method: "launcher.nativeDock", params: ["action": .string("enableWindowTracking")]),
+            context: home
+        )
+        #expect(list.reply.ok && add.reply.ok && remove.reply.ok && track.reply.ok)
+        #expect(await fixture.delegate.nativeDockCommands == [.list, .add, .remove(removeId), .enableWindowTracking])
+
+        fixture.clock.advance(by: 1.5)
+        await fixture.delegate.setNativeDockError(DesktopPreferenceError.editingDisabled)
+        let forbidden = await fixture.router.route(
+            request: .init(requestId: "nd-forbid", method: "launcher.nativeDock", params: ["action": .string("add")]),
+            context: home
+        )
+        #expect(forbidden.reply.error?.code == .forbidden)
+
+        await fixture.delegate.setNativeDockError(TestFixtureError.toolDidNotOpen)
+        let unavailable = await fixture.router.route(
+            request: .init(requestId: "nd-unavail", method: "launcher.nativeDock", params: ["action": .string("list")]),
+            context: home
+        )
+        #expect(unavailable.reply.error?.code == .unavailable)
     }
 
     @Test("Returning from the parent console refreshes the active home session")

@@ -75,6 +75,8 @@ const desktopStageEl = document.getElementById("desktop-stage");
 const desktopCanvasEl = document.getElementById("desktop-canvas-wrap");
 const desktopGridEl = document.getElementById("desktop-grid");
 const dockEl = document.getElementById("dock");
+const dockWrapEl = document.getElementById("dock-wrap");
+const dockTooltipEl = document.getElementById("dock-tooltip");
 const wallpaperImgEl = document.getElementById("wallpaper-img");
 const recoveryBannerEl = document.getElementById("recovery-banner");
 const recoveryBannerTextEl = document.getElementById("recovery-banner-text");
@@ -129,6 +131,7 @@ const state = {
   liveSyncInFlight: false,
   liveSyncPending: false,
   dockConfig: loadDockConfig(),
+  nativeDock: { available: false, apps: [] },
   gridBounds: null,
 };
 
@@ -780,14 +783,27 @@ function resetActiveDockConfig() {
   return true;
 }
 
+async function nativeDockCommand(action, id) {
+  try {
+    state.nativeDock = await callBridge("launcher.nativeDock", id ? { action, id } : { action });
+    if (state.nativeDock.notice) showToast(state.nativeDock.notice);
+    renderDock();
+  } catch (error) {
+    if (action !== "list") showToast(error.message || "本机应用操作失败");
+  }
+}
+
 function renderDock() {
   dockEl.textContent = "";
   dockEl.classList.remove("dock-size-compact", "dock-size-normal", "dock-size-large");
   dockEl.classList.add(`dock-size-${state.dockConfig.size}`);
 
   const visibleApps = resolveDockApps(state.apps, state.dockConfig);
-  dockEl.classList.toggle("hidden", visibleApps.length === 0);
-  document.body.classList.toggle("no-dock", visibleApps.length === 0);
+  const nativeApps = state.nativeDock.apps || [];
+  const canAdd = state.nativeDock.available && state.isEditing && state.allowDesktopEditing;
+  const isEmpty = visibleApps.length + nativeApps.length === 0 && !canAdd;
+  dockEl.classList.toggle("hidden", isEmpty);
+  document.body.classList.toggle("no-dock", isEmpty);
 
   for (const app of visibleApps) {
     const btn = document.createElement("button");
@@ -799,10 +815,7 @@ function renderDock() {
     img.src = app.iconUrl;
     img.alt = app.name;
     img.draggable = false;
-    const tip = document.createElement("span");
-    tip.className = "dock-tooltip";
-    tip.textContent = app.name;
-    btn.append(img, tip);
+    btn.append(img);
     btn.addEventListener("click", () => {
       animate(btn, { y: [0, -12, 0] }, { type: "spring", stiffness: 520, damping: 20 });
       openApp(app.id);
@@ -810,7 +823,56 @@ function renderDock() {
     dockEl.appendChild(btn);
   }
 
+  for (const app of nativeApps) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "dock-item";
+    btn.dataset.nativeDockId = app.id;
+    btn.setAttribute("aria-label", app.name);
+    if (app.iconDataUrl) {
+      const image = document.createElement("img");
+      image.src = app.iconDataUrl;
+      image.alt = "";
+      image.draggable = false;
+      btn.append(image);
+    } else {
+      btn.append(makeIcon(Maximize2, 22));
+    }
+    btn.addEventListener("click", () => nativeDockCommand("open", app.id));
+    dockEl.appendChild(btn);
+  }
+
+  if (canAdd) {
+    const plus = document.createElement("button");
+    plus.type = "button";
+    plus.className = "dock-item";
+    plus.setAttribute("aria-label", "添加本机应用");
+    plus.append(makeIcon(Plus, 24));
+    plus.addEventListener("click", () => nativeDockCommand("add"));
+    dockEl.appendChild(plus);
+  }
+  dockEl.classList.toggle("dock-scroll", dockEl.scrollWidth > dockEl.clientWidth + 1);
+  showDockTooltip(dockEl.querySelector(".dock-item:hover"));
 }
+
+function showDockTooltip(button) {
+  const title = button?.getAttribute("aria-label");
+  if (title) {
+    dockTooltipEl.textContent = title;
+    const dock = dockWrapEl.getBoundingClientRect();
+    const tile = button.getBoundingClientRect();
+    const center = tile.left + tile.width / 2 - dock.left;
+    const inset = Math.min(dockTooltipEl.offsetWidth / 2 + 8, dock.width / 2);
+    dockTooltipEl.style.left = `${Math.max(inset, Math.min(dock.width - inset, center))}px`;
+  }
+  dockTooltipEl.classList.toggle("visible", Boolean(title));
+}
+
+dockEl.addEventListener("pointerover", (event) => {
+  if (event.pointerType !== "touch") showDockTooltip(event.target.closest(".dock-item"));
+});
+dockEl.addEventListener("pointerleave", () => showDockTooltip(null));
+dockEl.addEventListener("scroll", () => showDockTooltip(dockEl.querySelector(".dock-item:hover")));
 
 function renderDockConfigPopover(focusAppId, focusAction) {
   for (const btn of dockSizeSegEl.querySelectorAll("[data-dock-size]")) {
@@ -1360,6 +1422,19 @@ desktopStageEl.addEventListener("contextmenu", (e) => {
 dockEl.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   e.stopPropagation();
+  const nativeBtn = e.target.closest("[data-native-dock-id]");
+  if (nativeBtn) {
+    const id = nativeBtn.dataset.nativeDockId;
+    const items = [{ label: "打开本机应用", icon: Maximize2, action: () => nativeDockCommand("open", id) }];
+    if (state.isEditing && state.allowDesktopEditing) {
+      items.push({ label: "从 Dock 移除", icon: Trash2, danger: true, action: () => nativeDockCommand("remove", id) });
+      if (!state.nativeDock.canTrackWindows) {
+        items.push({ label: "启用关闭窗口后返回小芽", icon: SlidersHorizontal, action: () => nativeDockCommand("enableWindowTracking") });
+      }
+    }
+    showContextMenu(e.clientX, e.clientY, items);
+    return;
+  }
   const appBtn = e.target.closest("[data-dock-app-id]");
   if (appBtn) {
     const appId = appBtn.dataset.dockAppId;
@@ -1973,6 +2048,7 @@ async function boot() {
   try {
     await callBridge("launcher.ready", {});
     await loadDesktopConfig();
+    await nativeDockCommand("list");
     await refreshStatus();
   } catch (err) {
     showToast(`初始化失败：${err.code ?? err.message}`);
