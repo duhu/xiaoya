@@ -1,0 +1,364 @@
+import AppKit
+import Combine
+import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
+
+extension LiquidGlassDesktopPrototypeView {
+    @ViewBuilder
+    var topMenuBar: some View {
+        let bar = HStack(spacing: 10) {
+            // Global ⌘K shortcut for 问生字 even while menus are closed
+            Button("") {
+                toggleHanziHelper()
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+
+            if viewModel.isEditing {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.grid.3x3.topleft.filled")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(effectiveAccent)
+                    Text("编辑桌面 · \(gridCols)×\(gridRows)")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
+                .xiaoyaLiquidGlass(in: Capsule())
+            }
+
+            Spacer()
+
+            if viewModel.isEditing {
+                Button {
+                    toggleTopMenu(.addWidget)
+                } label: {
+                    Label("添加组件", systemImage: "plus")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: activeTopMenu == .addWidget))
+
+                Button {
+                    toggleEditingMode()
+                } label: {
+                    Label("完成编辑", systemImage: "checkmark")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: true, baseTint: effectiveAccent.opacity(0.32)))
+            } else {
+                // 1. 学习工具菜单
+                Button {
+                    toggleTopMenu(.learningTools)
+                } label: {
+                    Label("学习工具", systemImage: "book.pages.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showCastReceiver || activeTopMenu == .learningTools))
+                .help("学习工具（问生字 · 无线投屏 · 专注时钟 · 试卷逐题切图）")
+
+                // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
+                Button {
+                    toggleTopMenu(.growthSpace)
+                } label: {
+                    HStack(spacing: 5) {
+                        Label("成长空间", systemImage: "leaf.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        if littleForestStore.ripeFruitCount > 0 {
+                            Circle()
+                                .fill(Color(red: 0.92, green: 0.48, blue: 0.12))
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showLittleForest || showFootprints || activeTopMenu == .growthSpace))
+                .help("成长空间（小森林 · 成长足迹 · 陪伴大饼）")
+
+                // 3. macOS 风格控制中心（系统状态 · 编辑桌面 · 添加组件 · 主题壁纸 · 家长入口）
+                Button {
+                    controlCenterPage = .main
+                    toggleTopMenu(.controlCenter)
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "switch.2")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .frame(width: 34, height: 32)
+                        if !viewModel.isOnline || viewModel.pendingSyncCount > 0 {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 6.5, height: 6.5)
+                                .offset(x: -5, y: 5)
+                        }
+                    }
+                }
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: activeTopMenu == .controlCenter))
+                .help("控制中心（桌面设置 · 壁纸 · 添加组件 · 家长入口）")
+            }
+        }
+        .padding(.horizontal, 18)
+
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 12) { bar }
+        } else {
+            bar
+        }
+    }
+
+    func toggleTopMenu(_ menu: TopBarMenuKind) {
+        withAnimation(XiaoyaMotion.panel) {
+            if activeTopMenu == menu {
+                activeTopMenu = nil
+                controlCenterPage = .main
+            } else {
+                activeTopMenu = menu
+            }
+        }
+    }
+
+    func closeTopMenus() {
+        withAnimation(XiaoyaMotion.micro) {
+            activeTopMenu = nil
+            controlCenterPage = .main
+        }
+    }
+
+    @ViewBuilder
+    func menuPanelContent(_ menu: TopBarMenuKind) -> some View {
+        switch menu {
+        case .learningTools:
+            learningToolsPopoverContent
+        case .growthSpace:
+            growthSpacePopoverContent
+        case .controlCenter:
+            controlCenterPopoverContent
+        case .addWidget:
+            addWidgetPopoverContent
+        }
+    }
+
+    func inWindowTopMenuPanel(_ menu: TopBarMenuKind) -> some View {
+        GeometryReader { proxy in
+            let edgeMargin: CGFloat = 18
+            let preferredWidth: CGFloat = {
+                switch menu {
+                case .learningTools: return 280
+                case .growthSpace: return 286
+                case .controlCenter: return 292
+                case .addWidget: return 286
+                }
+            }()
+            let panelWidth = min(preferredWidth, max(230, proxy.size.width - edgeMargin * 2))
+            let desiredTrailing: CGFloat = {
+                switch menu {
+                case .controlCenter: return edgeMargin
+                case .growthSpace: return 58
+                case .learningTools: return 148
+                case .addWidget: return 104
+                }
+            }()
+            let maxSafeTrailing = max(edgeMargin, proxy.size.width - panelWidth - edgeMargin)
+            let clampedTrailing = min(maxSafeTrailing, max(edgeMargin, desiredTrailing))
+            let maxPanelHeight = max(200, min(520, proxy.size.height - 96))
+
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+
+                    ViewThatFits(in: .vertical) {
+                        menuPanelContent(menu)
+                            .frame(width: panelWidth, alignment: .topLeading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView(.vertical, showsIndicators: false) {
+                            menuPanelContent(menu)
+                                .frame(width: panelWidth, alignment: .topLeading)
+                        }
+                        .scrollIndicators(.hidden)
+                        .frame(width: panelWidth, height: maxPanelHeight, alignment: .top)
+                    }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                    .padding(.top, 56)
+                    .padding(.trailing, clampedTrailing)
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    func toggleHanziHelper() {
+        closeTopMenus()
+        if showHanziHelper {
+            withAnimation(.easeInOut(duration: 0.2)) { showHanziHelper = false }
+        } else {
+            if showFootprints {
+                withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
+            }
+            if showLittleForest { closeLittleForest() }
+            withAnimation(.easeOut(duration: 0.24)) { showHanziHelper = true }
+        }
+    }
+
+    var learningToolsPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("学习工具")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            menuActionRow(
+                title: "问生字 · 学笔顺",
+                subtitle: "离线 9,574 字标准笔顺 · 局域网语音查字",
+                symbol: "character.book.closed.fill",
+                tint: Color(red: 0.043, green: 0.431, blue: 0.310),
+                trailingBadge: "⌘K"
+            ) {
+                closeTopMenus()
+                toggleHanziHelper()
+            }
+
+            let focusRunning = osKernel.focus.screen == .active
+            menuActionRow(
+                title: focusRunning ? "专注进行中" : "快速开始专注",
+                subtitle: focusRunning
+                    ? "正在专注「\(osKernel.focus.focusTag)」"
+                    : "立即开启 \(osKernel.focus.focusMinutes) 分钟专注时钟",
+                symbol: "timer",
+                tint: focusRunning ? Color(red: 0.85, green: 0.47, blue: 0.02) : effectiveAccent,
+                trailingBadge: focusRunning ? "进行中" : nil
+            ) {
+                closeTopMenus()
+                if !focusRunning {
+                    osKernel.focus.start()
+                    viewModel.showNotice("已开始 \(osKernel.focus.focusMinutes) 分钟专注")
+                }
+            }
+
+            menuActionRow(
+                title: "试卷逐题切图",
+                subtitle: "从试卷照片切出每道题",
+                symbol: "doc.viewfinder",
+                tint: effectiveAccent,
+                trailingBadge: nil
+            ) {
+                closeTopMenus()
+                onOpenExamCrop()
+            }
+
+            let castStreaming = CastSessionManager.shared.sessionState.isStreaming
+            menuActionRow(
+                title: "无线投屏接收",
+                subtitle: "iPad AirPlay 镜像 · Android 扫码投屏",
+                symbol: "airplayvideo",
+                tint: castStreaming ? Color.green : Color(red: 0.16, green: 0.44, blue: 0.76),
+                trailingBadge: castStreaming ? "投屏中" : nil
+            ) {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                if showLittleForest { closeLittleForest() }
+                withAnimation(XiaoyaMotion.panel) {
+                    showCastReceiver = true
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+    }
+
+    var growthSpacePopoverContent: some View {
+        let tree = littleForestStore.primaryTree
+        let ripe = littleForestStore.ripeFruitCount
+        let bond = dabingPet.bondInfo
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("成长空间")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            menuActionRow(
+                title: "小米的小森林",
+                subtitle: ripe > 0
+                    ? "Lv.\(tree.stage) \(tree.species.name) · \(ripe) 颗熟果可摘"
+                    : "Lv.\(tree.stage) \(tree.species.name) · 共 \(littleForestStore.snapshot.trees.count) 棵树",
+                symbol: "tree.fill",
+                tint: Color(red: 0.043, green: 0.431, blue: 0.310),
+                trailingBadge: ripe > 0 ? "\(ripe)果" : nil
+            ) {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                openLittleForest()
+            }
+
+            menuActionRow(
+                title: "成长足迹",
+                subtitle: "连续 \(littleForestStore.snapshot.streakDays) 天 · 本周点亮 \(littleForestStore.weekActiveDays)/7 朵花",
+                symbol: "star.fill",
+                tint: Color(red: 0.851, green: 0.467, blue: 0.024),
+                trailingBadge: nil
+            ) {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showLittleForest { closeLittleForest() }
+                withAnimation(.easeOut(duration: 0.24)) {
+                    showFootprints = true
+                }
+            }
+
+            Divider()
+                .padding(.vertical, 2)
+
+            HStack(spacing: 10) {
+                Image(systemName: "pawprint.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(effectiveAccent)
+                    .frame(width: 30, height: 30)
+                    .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("陪伴宠物大饼")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Lv.\(bond.level) \(bond.title) · \(dabingPet.mode.displayLabel)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Toggle("", isOn: Binding(
+                    get: { dabingPet.profile.visible },
+                    set: { next in
+                        if next != dabingPet.profile.visible {
+                            dabingPet.toggleVisible()
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

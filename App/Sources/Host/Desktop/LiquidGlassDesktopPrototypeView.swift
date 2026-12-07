@@ -1,0 +1,295 @@
+import AppKit
+import Combine
+import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
+
+struct ActiveWidgetDrag {
+    enum Mode {
+        case move
+        case resize
+    }
+
+    let widgetId: String
+    let mode: Mode
+    let previewCol: Int
+    let previewRow: Int
+    let previewColSpan: Int
+    let previewRowSpan: Int
+    let translation: CGSize
+    let isValid: Bool
+}
+
+@MainActor
+struct LiquidGlassDesktopPrototypeView: View {
+    @ObservedObject var viewModel: NativeDesktopViewModel
+    @ObservedObject var nativeDock: NativeDockApplications
+    let onOpenApp: (String, String?) -> Void
+    let onOpenParent: () -> Void
+    let onOpenExamCrop: () -> Void
+    let onNativeDockCommand: (NativeDockCommand) -> Void
+    let onSaveLayout: (DesktopLayout) -> Void
+    let onSetEditing: (Bool) -> Void
+    let onPickWallpaper: () async -> URL?
+    let onToggleTask: (String, Bool) -> Void
+    let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
+
+    @ObservedObject var osKernel = XiaoyaOSKernel.shared
+    var dabingPet: DabingCompanionService { osKernel.dabing }
+    var littleForestStore: GrowthLedgerService { osKernel.growth }
+    enum ControlCenterPage { case main, wallpaper, addWidget }
+    enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
+
+    @State var showLittleForest = false
+    @State var showFootprints = false
+    @State var showHanziHelper = false
+    @State var showCastReceiver = false
+    @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
+    @State var activeTopMenu: TopBarMenuKind? = nil
+    @State var controlCenterPage: ControlCenterPage = .main
+    @State var hoveredDockAppId: String?
+    @State var activeDrag: ActiveWidgetDrag?
+    @State var gridCols: Int = 64
+    @State var gridRows: Int = 40
+    @State var stageFrameInRoot: CGRect = .zero
+    @State var lastSyncedVisible: Bool?
+    @State var lastSyncedSlots: [NativeEmbeddedSlotRequest] = []
+
+    let cellSize = NativeDesktopViewModel.cellSize
+
+    var palette: NativeDesktopWallpaperPalette {
+        NativeDesktopWallpaperPalette.resolve(for: viewModel.layout.wallpaper)
+    }
+
+    var effectiveAccent: Color {
+        if viewModel.themePrefs.accentMode == "custom",
+           let custom = Color(xiaoyaHex: viewModel.themePrefs.customAccentHex) {
+            return custom
+        }
+        return palette.accent
+    }
+
+    var effectivePrimaryInk: Color {
+        switch viewModel.themePrefs.textToneMode {
+        case "light": return Color.white.opacity(0.92)
+        case "dark": return Color(red: 0.11, green: 0.22, blue: 0.19)
+        case "custom": return Color(xiaoyaHex: viewModel.themePrefs.customTextHex) ?? palette.primaryInk
+        default: return viewModel.themePrefs.glassTone == "dark" ? Color.white.opacity(0.92) : palette.primaryInk
+        }
+    }
+
+    var effectiveSecondaryInk: Color {
+        effectivePrimaryInk.opacity(0.64)
+    }
+
+    var effectiveGlassTint: Color {
+        switch viewModel.themePrefs.glassTone {
+        case "clear": return Color.white.opacity(0.08)
+        case "dark": return Color.black.opacity(0.28)
+        default: return Color.white.opacity(0.22)
+        }
+    }
+
+    var activeCustomWallpaperImage: NSImage? {
+        if let path = viewModel.themePrefs.localWallpaperPath,
+           let img = NSImage(contentsOfFile: path) {
+            return img
+        }
+        return viewModel.customWallpaperImage()
+    }
+
+    var body: some View {
+        ZStack {
+            VStack(spacing: 12) {
+                topMenuBar
+                    .padding(.top, 12)
+                    .zIndex(30)
+
+                gridStage
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 18)
+                    .clipped()
+
+                bottomDock
+                    .padding(.bottom, 14)
+                    .zIndex(30)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            let isAppOverlayOpen = showHanziHelper || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
+            NativeDabingPetOverlay(
+                controller: dabingPet,
+                isEditingDesktop: viewModel.isEditing,
+                isHiddenForLittleForest: showLittleForest,
+                isSteppedAsideForApp: isAppOverlayOpen,
+                accent: effectiveAccent,
+                primaryInk: effectivePrimaryInk
+            )
+            .allowsHitTesting(!showLittleForest && !isAppOverlayOpen)
+            .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
+
+            FocusCompanionPreviewCard(companion: osKernel.focus.companion)
+                .padding(.trailing, 20)
+                .padding(.bottom, 84)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .zIndex(55)
+
+            if let menu = activeTopMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        closeTopMenus()
+                    }
+                    .zIndex(58)
+
+                inWindowTopMenuPanel(menu)
+                    .transition(
+                        .opacity
+                            .combined(with: .scale(scale: 0.95, anchor: .topTrailing))
+                            .combined(with: .offset(y: -6))
+                    )
+                    .zIndex(59)
+            }
+
+            if showHanziHelper {
+                NativeHanziOverlay(
+                    controller: osKernel.hanzi,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showHanziHelper = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(66)
+            }
+
+            if showCastReceiver {
+                NativeCastReceiverView(
+                    manager: CastSessionManager.shared,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(XiaoyaMotion.panel) {
+                            showCastReceiver = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                .zIndex(67)
+            }
+
+            if showFootprints {
+                NativeFootprintsOverlay(
+                    store: littleForestStore,
+                    accent: effectiveAccent,
+                    onOpenLittleForest: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showFootprints = false
+                        }
+                        openLittleForest()
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            showFootprints = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(65)
+            }
+
+            if showLittleForest {
+                NativeLittleForestOverlay(
+                    store: littleForestStore,
+                    dabingPet: dabingPet,
+                    accent: effectiveAccent,
+                    onOpenFootprints: {
+                        closeLittleForest()
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            showFootprints = true
+                        }
+                    },
+                    onClose: {
+                        closeLittleForest()
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(65)
+            }
+
+            if let notice = viewModel.statusNotice {
+                VStack {
+                    Spacer()
+                    Text(notice)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(viewModel.isErrorNotice ? .red : effectivePrimaryInk)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .xiaoyaLiquidGlass(in: Capsule())
+                        .padding(.bottom, 92)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .animation(.easeInOut(duration: 0.2), value: viewModel.statusNotice)
+                .zIndex(70)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(wallpaperLayer)
+        .clipped()
+        .coordinateSpace(name: "desktopRoot")
+        .environment(\.xiaoyaGlassTint, effectiveGlassTint)
+        .foregroundStyle(effectivePrimaryInk)
+        .tint(effectiveAccent)
+        .onAppear {
+            DabingPetEventBus.shared.attach(dabingPet)
+        }
+        .onChange(of: viewModel.layout.widgets) { _, _ in
+            syncEmbeddedSlotsIfNeeded()
+        }
+        .onChange(of: viewModel.isEditing) { _, _ in
+            syncEmbeddedSlotsIfNeeded()
+        }
+        .onChange(of: stageFrameInRoot) { _, _ in
+            syncEmbeddedSlotsIfNeeded()
+        }
+        .onChange(of: viewModel.syncGeneration) { _, _ in
+            syncEmbeddedSlotsIfNeeded(force: true)
+        }
+    }
+
+    @ViewBuilder
+    var wallpaperLayer: some View {
+        GeometryReader { proxy in
+            if let customImage = activeCustomWallpaperImage {
+                let hasLocal = viewModel.themePrefs.localWallpaperPath != nil
+                let blur = hasLocal ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? 0)
+                let scrim = hasLocal ? viewModel.themePrefs.localScrimOpacity : (viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? 0.16)
+                Image(nsImage: customImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+                    .blur(radius: CGFloat(blur))
+                    .overlay(
+                        Color.black.opacity(scrim)
+                    )
+            } else {
+                MeshGradient(
+                    width: 3,
+                    height: 3,
+                    points: [
+                        [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                        [0.0, 0.5], [0.52, 0.48], [1.0, 0.5],
+                        [0.0, 1.0], [0.5, 1.0], [1.0, 1.0],
+                    ],
+                    colors: palette.colors
+                )
+                .animation(.easeInOut(duration: 0.45), value: palette.id)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
