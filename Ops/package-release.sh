@@ -115,7 +115,7 @@ if [ "$SIGN_IDENTITY" = "-" ]; then
   SIGN_REQUIRED="NO"
 fi
 
-xcodebuild \
+set -- xcodebuild \
   -project "$ROOT/XiaoyaLauncher.xcodeproj" \
   -scheme XiaoyaLauncher \
   -configuration Release \
@@ -125,9 +125,11 @@ xcodebuild \
   CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
   CODE_SIGNING_REQUIRED="$SIGN_REQUIRED" \
   XIAOYA_ALLOW_ADHOC_RELEASE="$ALLOW_ADHOC" \
-  XIAOYA_REQUIRED_TEAM_ID="$TEAM_ID" \
-  XIAOYA_UPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY" \
-  build
+  XIAOYA_REQUIRED_TEAM_ID="$TEAM_ID"
+if [ -n "$UPDATE_PUBLIC_KEY" ]; then
+  set -- "$@" XIAOYA_UPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY"
+fi
+"$@" build
 
 BUILT_APP="$DERIVED_DATA/Build/Products/Release/XiaoyaLauncher.app"
 if [ ! -d "$BUILT_APP" ]; then
