@@ -15,6 +15,8 @@ extension LiquidGlassDesktopPrototypeView {
             let offsetX = floor((proxy.size.width - canvasWidth) / 2)
             let offsetY = floor((proxy.size.height - canvasHeight) / 2)
 
+            let renderedWidgets = viewModel.projectedWidgets(cols: cols, rows: rows)
+
             ZStack(alignment: .topLeading) {
                 if viewModel.isEditing {
                     dotGridOverlay(cols: cols, rows: rows)
@@ -23,7 +25,7 @@ extension LiquidGlassDesktopPrototypeView {
                 }
 
                 if let drag = activeDrag {
-                    alignmentGuidesOverlay(drag: drag, cols: cols, rows: rows)
+                    alignmentGuidesOverlay(drag: drag, widgets: renderedWidgets, cols: cols, rows: rows)
                         .frame(width: canvasWidth, height: canvasHeight)
                         .allowsHitTesting(false)
                         .zIndex(40)
@@ -57,8 +59,8 @@ extension LiquidGlassDesktopPrototypeView {
                         .allowsHitTesting(false)
                 }
 
-                ForEach(viewModel.layout.widgets, id: \.id) { widget in
-                    widgetCell(widget: widget, cols: cols, rows: rows)
+                ForEach(renderedWidgets, id: \.id) { widget in
+                    widgetCell(widget: widget, allWidgets: renderedWidgets, cols: cols, rows: rows)
                 }
             }
             .frame(width: canvasWidth, height: canvasHeight, alignment: .topLeading)
@@ -76,7 +78,7 @@ extension LiquidGlassDesktopPrototypeView {
         }
     }
 
-    func alignmentGuidesOverlay(drag: ActiveWidgetDrag, cols: Int, rows: Int) -> some View {
+    func alignmentGuidesOverlay(drag: ActiveWidgetDrag, widgets: [DesktopWidgetInstance], cols: Int, rows: Int) -> some View {
         let dragLeft = Double(drag.previewCol)
         let dragRight = Double(drag.previewCol + drag.previewColSpan)
         let dragCenterX = dragLeft + Double(drag.previewColSpan) / 2.0
@@ -98,7 +100,7 @@ extension LiquidGlassDesktopPrototypeView {
         }
 
         // Other widgets edge & center alignment guides
-        for other in viewModel.layout.widgets where other.id != drag.widgetId {
+        for other in widgets where other.id != drag.widgetId {
             let oLeft = Double(other.col)
             let oRight = Double(other.col + other.colSpan)
             let oCenterX = oLeft + Double(other.colSpan) / 2.0
@@ -167,7 +169,7 @@ extension LiquidGlassDesktopPrototypeView {
     }
 
     @ViewBuilder
-    func widgetCell(widget: DesktopWidgetInstance, cols: Int, rows: Int) -> some View {
+    func widgetCell(widget: DesktopWidgetInstance, allWidgets: [DesktopWidgetInstance], cols: Int, rows: Int) -> some View {
         let isBeingDragged = activeDrag?.widgetId == widget.id
         let isResizing = isBeingDragged && activeDrag?.mode == .resize
         let isMoving = isBeingDragged && activeDrag?.mode == .move
@@ -192,7 +194,7 @@ extension LiquidGlassDesktopPrototypeView {
 
                 Color.clear
                     .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .gesture(moveGesture(for: widget, cols: cols, rows: rows))
+                    .gesture(moveGesture(for: widget, allWidgets: allWidgets, cols: cols, rows: rows))
 
                 // Top-left delete button
                 Button {
@@ -272,7 +274,7 @@ extension LiquidGlassDesktopPrototypeView {
                             .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
                             .shadow(color: .black.opacity(0.16), radius: 4, y: 1)
                             .padding(8)
-                            .gesture(resizeGesture(for: widget, cols: cols, rows: rows))
+                            .gesture(resizeGesture(for: widget, allWidgets: allWidgets, cols: cols, rows: rows))
                     }
                 }
             }
@@ -488,7 +490,7 @@ extension LiquidGlassDesktopPrototypeView {
         }
     }
 
-    func moveGesture(for widget: DesktopWidgetInstance, cols: Int, rows: Int) -> some Gesture {
+    func moveGesture(for widget: DesktopWidgetInstance, allWidgets: [DesktopWidgetInstance], cols: Int, rows: Int) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("gridCanvas"))
             .onChanged { value in
                 let deltaCol = Int(round(value.translation.width / cellSize))
@@ -503,7 +505,7 @@ extension LiquidGlassDesktopPrototypeView {
                     colSpan: widget.colSpan,
                     rowSpan: widget.rowSpan,
                     ignoring: widget.id,
-                    in: viewModel.layout.widgets
+                    in: allWidgets
                 )
                 activeDrag = ActiveWidgetDrag(
                     widgetId: widget.id,
@@ -535,7 +537,7 @@ extension LiquidGlassDesktopPrototypeView {
             }
     }
 
-    func resizeGesture(for widget: DesktopWidgetInstance, cols: Int, rows: Int) -> some Gesture {
+    func resizeGesture(for widget: DesktopWidgetInstance, allWidgets: [DesktopWidgetInstance], cols: Int, rows: Int) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("gridCanvas"))
             .onChanged { value in
                 let bounds = NativeDesktopViewModel.sizeBounds(for: widget, apps: viewModel.apps)
@@ -551,7 +553,7 @@ extension LiquidGlassDesktopPrototypeView {
                     colSpan: targetColSpan,
                     rowSpan: targetRowSpan,
                     ignoring: widget.id,
-                    in: viewModel.layout.widgets
+                    in: allWidgets
                 )
                 activeDrag = ActiveWidgetDrag(
                     widgetId: widget.id,

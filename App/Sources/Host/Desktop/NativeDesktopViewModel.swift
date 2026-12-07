@@ -310,6 +310,25 @@ final class NativeDesktopViewModel: ObservableObject {
         )
     }
 
+    func projectedWidgets(cols: Int, rows: Int) -> [DesktopWidgetInstance] {
+        DesktopLayoutProjector.project(layout: layout, toColumns: cols, rows: rows)
+    }
+
+    func preservingReferenceGrid(
+        widgets: [DesktopWidgetInstance]? = nil,
+        wallpaper: DesktopWallpaper? = nil,
+        wallpaperBackdrop: WallpaperBackdrop? = nil
+    ) -> DesktopLayout {
+        DesktopLayout(
+            schemaVersion: layout.schemaVersion,
+            columns: layout.columns,
+            rows: layout.rows,
+            wallpaper: wallpaper ?? layout.wallpaper,
+            wallpaperBackdrop: wallpaperBackdrop ?? layout.wallpaperBackdrop ?? WallpaperBackdrop(),
+            widgets: widgets ?? layout.widgets
+        )
+    }
+
     func normalizedForSave(
         widgets: [DesktopWidgetInstance],
         wallpaper: DesktopWallpaper? = nil,

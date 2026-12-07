@@ -175,23 +175,15 @@ extension LiquidGlassDesktopPrototypeView {
 
     func updateWallpaperPreset(_ presetId: String) {
         viewModel.themePrefs.localWallpaperPath = nil
-        let updated = viewModel.normalizedForSave(
-            widgets: viewModel.layout.widgets,
-            wallpaper: .preset(id: presetId),
-            gridCols: gridCols,
-            gridRows: gridRows
-        )
+        let updated = viewModel.preservingReferenceGrid(wallpaper: .preset(id: presetId))
         persistLayout(updated)
     }
 
     func updateWallpaperBackdrop(scrimOpacity: Double, blurRadius: Double) {
         let clampedScrim = min(WallpaperBackdrop.maxScrimOpacity, max(0, scrimOpacity))
         let clampedBlur = min(WallpaperBackdrop.maxBlurRadius, max(0, blurRadius))
-        let updated = viewModel.normalizedForSave(
-            widgets: viewModel.layout.widgets,
-            wallpaperBackdrop: WallpaperBackdrop(scrimOpacity: clampedScrim, blurRadius: clampedBlur),
-            gridCols: gridCols,
-            gridRows: gridRows
+        let updated = viewModel.preservingReferenceGrid(
+            wallpaperBackdrop: WallpaperBackdrop(scrimOpacity: clampedScrim, blurRadius: clampedBlur)
         )
         persistLayout(updated)
     }
@@ -213,12 +205,13 @@ extension LiquidGlassDesktopPrototypeView {
                 settings: merged
             )
         }
-        let updated = viewModel.normalizedForSave(widgets: nextWidgets, gridCols: gridCols, gridRows: gridRows)
+        let updated = viewModel.preservingReferenceGrid(widgets: nextWidgets)
         persistLayout(updated)
     }
 
     func commitWidgetMutation(widgetId: String, col: Int, row: Int, colSpan: Int, rowSpan: Int) {
-        let nextWidgets = viewModel.layout.widgets.map { w -> DesktopWidgetInstance in
+        let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
+        let nextWidgets = projected.map { w -> DesktopWidgetInstance in
             guard w.id == widgetId else { return w }
             return DesktopWidgetInstance(
                 id: w.id,
@@ -236,7 +229,7 @@ extension LiquidGlassDesktopPrototypeView {
 
     func removeWidget(id: String) {
         let nextWidgets = viewModel.layout.widgets.filter { $0.id != id }
-        let updated = viewModel.normalizedForSave(widgets: nextWidgets, gridCols: gridCols, gridRows: gridRows)
+        let updated = viewModel.preservingReferenceGrid(widgets: nextWidgets)
         persistLayout(updated)
     }
 
@@ -247,13 +240,14 @@ extension LiquidGlassDesktopPrototypeView {
             entry.defaultSize,
             DesktopWidgetSize(colSpan: entry.minColSpan, rowSpan: entry.minRowSpan),
         ]
+        let currentWidgets = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         for size in sizesToTry {
             if let slot = NativeDesktopViewModel.findOpenSlot(
                 colSpan: size.colSpan,
                 rowSpan: size.rowSpan,
                 gridCols: gridCols,
                 gridRows: gridRows,
-                existing: viewModel.layout.widgets
+                existing: currentWidgets
             ) {
                 let settings: [String: JSONValue]
                 if type == "clock" {
@@ -279,7 +273,7 @@ extension LiquidGlassDesktopPrototypeView {
                     settings: settings
                 )
                 let updated = viewModel.normalizedForSave(
-                    widgets: viewModel.layout.widgets + [instance],
+                    widgets: currentWidgets + [instance],
                     gridCols: gridCols,
                     gridRows: gridRows
                 )
@@ -298,13 +292,14 @@ extension LiquidGlassDesktopPrototypeView {
             entry.defaultSize,
             DesktopWidgetSize(colSpan: entry.minColSpan, rowSpan: entry.minRowSpan),
         ]
+        let currentWidgets = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         for size in sizesToTry {
             if let slot = NativeDesktopViewModel.findOpenSlot(
                 colSpan: size.colSpan,
                 rowSpan: size.rowSpan,
                 gridCols: gridCols,
                 gridRows: gridRows,
-                existing: viewModel.layout.widgets
+                existing: currentWidgets
             ) {
                 let instance = DesktopWidgetInstance(
                     id: "widget-card-\(UUID().uuidString.prefix(8).lowercased())",
@@ -316,7 +311,7 @@ extension LiquidGlassDesktopPrototypeView {
                     settings: ["appId": .string(app.id), "surface": .string("glass")]
                 )
                 let updated = viewModel.normalizedForSave(
-                    widgets: viewModel.layout.widgets + [instance],
+                    widgets: currentWidgets + [instance],
                     gridCols: gridCols,
                     gridRows: gridRows
                 )
@@ -342,13 +337,14 @@ extension LiquidGlassDesktopPrototypeView {
             DesktopWidgetSize(colSpan: defaultW, rowSpan: defaultH),
             DesktopWidgetSize(colSpan: minW, rowSpan: minH),
         ]
+        let currentWidgets = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         for size in sizesToTry {
             if let slot = NativeDesktopViewModel.findOpenSlot(
                 colSpan: size.colSpan,
                 rowSpan: size.rowSpan,
                 gridCols: gridCols,
                 gridRows: gridRows,
-                existing: viewModel.layout.widgets
+                existing: currentWidgets
             ) {
                 let instance = DesktopWidgetInstance(
                     id: "widget-live-\(UUID().uuidString.prefix(8).lowercased())",
@@ -360,7 +356,7 @@ extension LiquidGlassDesktopPrototypeView {
                     settings: ["appId": .string(app.id), "surface": .string("glass")]
                 )
                 let updated = viewModel.normalizedForSave(
-                    widgets: viewModel.layout.widgets + [instance],
+                    widgets: currentWidgets + [instance],
                     gridCols: gridCols,
                     gridRows: gridRows
                 )
@@ -399,7 +395,8 @@ extension LiquidGlassDesktopPrototypeView {
     func syncEmbeddedSlotsIfNeeded(force: Bool = false) {
         guard stageFrameInRoot.width > 0, stageFrameInRoot.height > 0 else { return }
         let visible = !viewModel.isEditing
-        let slots: [NativeEmbeddedSlotRequest] = viewModel.layout.widgets.compactMap { widget in
+        let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
+        let slots: [NativeEmbeddedSlotRequest] = projected.compactMap { widget in
             guard widget.type == "live-app",
                   let appId = widget.settings["appId"]?.stringValue else { return nil }
             let frame = EmbeddedWidgetFrame(
