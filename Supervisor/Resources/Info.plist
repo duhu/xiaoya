@@ -20,5 +20,7 @@
 	<string>$(XIAOYA_ALLOW_ADHOC_RELEASE)</string>
 	<key>XiaoyaRequiredTeamIdentifier</key>
 	<string>$(XIAOYA_REQUIRED_TEAM_ID)</string>
+	<key>XiaoyaUpdatePublicKey</key>
+	<string>$(XIAOYA_UPDATE_PUBLIC_KEY)</string>
 </dict>
 </plist>

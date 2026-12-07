@@ -94,9 +94,9 @@ extension LiquidGlassDesktopPrototypeView {
 
                 controlCenterTile(
                     title: "家长入口",
-                    subtitle: "管控与设置",
+                    subtitle: updateController.availableVersionSummary.map { "有新版本 \($0)" } ?? "管控与设置",
                     symbol: "lock.fill",
-                    active: false
+                    active: updateController.hasAvailableUpdate
                 ) {
                     closeTopMenus()
                     onOpenParent()

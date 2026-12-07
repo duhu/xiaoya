@@ -93,7 +93,12 @@ extension LiquidGlassDesktopPrototypeView {
                         Image(systemName: "switch.2")
                             .font(.system(size: 13.5, weight: .semibold))
                             .frame(width: 34, height: 32)
-                        if !viewModel.isOnline || viewModel.pendingSyncCount > 0 {
+                        if updateController.hasAvailableUpdate {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 7, height: 7)
+                                .offset(x: -5, y: 5)
+                        } else if !viewModel.isOnline || viewModel.pendingSyncCount > 0 {
                             Circle()
                                 .fill(Color.orange)
                                 .frame(width: 6.5, height: 6.5)

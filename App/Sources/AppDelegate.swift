@@ -16,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             launchConfig: launchConfig,
             onAuthorizeTermination: { [weak self] in
                 self?.allowAuthorizedTermination = true
+            },
+            onKioskModeChanged: { [weak self] enabled in
+                self?.isKioskMode = enabled
+                self?.setupMainMenu(allowDirectQuit: !enabled)
             }
         )
         self.hostController = controller

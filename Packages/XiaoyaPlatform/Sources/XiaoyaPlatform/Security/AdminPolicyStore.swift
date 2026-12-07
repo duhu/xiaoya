@@ -52,26 +52,71 @@ public struct ResolvedPolicyResult: Sendable {
     }
 }
 
+public enum ParentAuthSource: String, Sendable, Equatable {
+    case admin
+    case user
+    case none
+}
+
+public struct UserLaunchPreferences: Codable, Sendable, Equatable {
+    public var kioskEnabledByDefault: Bool
+
+    public init(kioskEnabledByDefault: Bool) {
+        self.kioskEnabledByDefault = kioskEnabledByDefault
+    }
+}
+
 /// Reads administrator-managed policy and parent PIN verification material from a
-/// child-read-only directory (default: `/Library/Application Support/XiaoyaLauncher/`).
+/// child-read-only directory (default: `/Library/Application Support/XiaoyaLauncher/`),
+/// with optional user-space fallback (`~/Library/Application Support/XiaoyaLauncher/`)
+/// for drag-installed single/family Mac setups without terminal scripts.
 public struct AdminPolicyStore: Sendable {
     public static let defaultAdminDirectory = URL(
         fileURLWithPath: "/Library/Application Support/XiaoyaLauncher",
         isDirectory: true
     )
 
-    public let adminDirectory: URL
+    public static var defaultUserDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+    }
 
-    public init(adminDirectory: URL = AdminPolicyStore.defaultAdminDirectory) {
+    public let adminDirectory: URL
+    public let userDirectory: URL?
+
+    public init(
+        adminDirectory: URL = AdminPolicyStore.defaultAdminDirectory,
+        userDirectory: URL? = nil
+    ) {
         self.adminDirectory = adminDirectory
+        if let userDirectory {
+            self.userDirectory = userDirectory
+        } else if adminDirectory.standardizedFileURL == Self.defaultAdminDirectory.standardizedFileURL {
+            self.userDirectory = Self.defaultUserDirectory
+        } else {
+            self.userDirectory = nil
+        }
     }
 
     public var policyFileURL: URL {
         adminDirectory.appendingPathComponent("policy.json")
     }
 
+    public var hasAdminPolicyFile: Bool {
+        FileManager.default.fileExists(atPath: policyFileURL.path)
+    }
+
     public var parentAuthFileURL: URL {
         adminDirectory.appendingPathComponent("parent-auth.json")
+    }
+
+    public var userParentAuthFileURL: URL? {
+        userDirectory?.appendingPathComponent("parent-auth.json")
+    }
+
+    public var userLaunchPreferencesFileURL: URL? {
+        userDirectory?.appendingPathComponent("launch-preferences.json")
     }
 
     public var maintenanceOverrideFileURL: URL {
@@ -115,9 +160,63 @@ public struct AdminPolicyStore: Sendable {
         )
     }
 
+    public func loadParentAuthState() -> (record: ParentAuthRecord?, source: ParentAuthSource) {
+        if let adminRecord = decodeValidParentAuthRecord(at: parentAuthFileURL) {
+            return (adminRecord, .admin)
+        }
+        if let userURL = userParentAuthFileURL, let userRecord = decodeValidParentAuthRecord(at: userURL) {
+            return (userRecord, .user)
+        }
+        return (nil, .none)
+    }
+
     public func loadParentAuthRecord() -> ParentAuthRecord? {
+        loadParentAuthState().record
+    }
+
+    public func saveUserParentAuthRecord(_ record: ParentAuthRecord) throws {
+        guard let dir = userDirectory, let target = userParentAuthFileURL else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var data = try encoder.encode(record)
+        data.append(0x0A)
+        let temp = dir.appendingPathComponent(".parent-auth.\(UUID().uuidString).tmp")
+        try data.write(to: temp, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+        _ = try FileManager.default.replaceItemAt(target, withItemAt: temp)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+    }
+
+    public func loadUserLaunchPreferences() -> UserLaunchPreferences? {
+        guard let url = userLaunchPreferencesFileURL,
+              let data = try? Data(contentsOf: url) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(UserLaunchPreferences.self, from: data)
+    }
+
+    public func saveUserLaunchPreferences(_ preferences: UserLaunchPreferences) throws {
+        guard let dir = userDirectory, let target = userLaunchPreferencesFileURL else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var data = try encoder.encode(preferences)
+        data.append(0x0A)
+        let temp = dir.appendingPathComponent(".launch-prefs.\(UUID().uuidString).tmp")
+        try data.write(to: temp, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+        _ = try FileManager.default.replaceItemAt(target, withItemAt: temp)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+    }
+
+    private func decodeValidParentAuthRecord(at url: URL) -> ParentAuthRecord? {
         guard
-            let data = try? Data(contentsOf: parentAuthFileURL),
+            let data = try? Data(contentsOf: url),
             let record = try? JSONDecoder().decode(ParentAuthRecord.self, from: data),
             record.version == 1,
             record.algorithm == ParentAuthRecord.expectedAlgorithm,

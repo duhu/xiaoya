@@ -464,6 +464,7 @@ extension HostWindowController {
                     break
                 }
                 dismissActiveSheet()
+                let authState = adminStore.loadParentAuthState()
                 let vm = ParentCenterViewModel(
                     grant: grant,
                     managedApps: buildManagedAppRows(),
@@ -473,6 +474,12 @@ extension HostWindowController {
                     installedAppsFolderURL: installedAppManager.installedAppsRoot,
                     feedClient: marketFeedClient,
                     platformPairingClient: platformPairingClient,
+                    updateController: updateController,
+                    pinSource: authState.source,
+                    isAdminPolicyLocked: adminStore.hasAdminPolicyFile,
+                    kioskEnabledByDefault: adminStore.hasAdminPolicyFile
+                        ? effectivePolicy.kioskEnabledByDefault
+                        : (adminStore.loadUserLaunchPreferences()?.kioskEnabledByDefault ?? isKioskMode),
                     onInstallOrUpdateLocal: { [weak self] in
                         self?.handleInstallOrUpdateLocalApp(grant: grant)
                     },
@@ -549,6 +556,21 @@ extension HostWindowController {
                     },
                     onOpenLoginSettings: { [weak self] in
                         self?.launchAgentManager.openLoginItemsSettings()
+                    },
+                    onChangeUserPin: { [weak self] newPin in
+                        guard let self else { return }
+                        try self.saveUserPin(newPin)
+                    },
+                    onToggleKioskDefault: { [weak self] enabled in
+                        guard let self else { return }
+                        try self.applyUserKioskPreference(enabled)
+                    },
+                    onPrepareInstallExit: { [weak self] in
+                        guard let self else { return }
+                        self.dismissActiveSheet()
+                        self.kioskController.deactivateAndRestore()
+                        self.closeLearningTools()
+                        self.onAuthorizeTermination()
                     },
                     onResumeLearning: { [weak self] in
                         guard let self else { return }

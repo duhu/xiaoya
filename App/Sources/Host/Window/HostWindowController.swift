@@ -13,17 +13,20 @@ final class HostWindowController: NSWindowController {
         let isGlassPreview: Bool
         let isSupervised: Bool
         let startInRecoveryMode: Bool
+        let needsInitialSetup: Bool
         let adminStore: AdminPolicyStore
         let assetsLayout: BundledAssetsLayout
         let loadedRegistry: LoadedRegistryBundle?
     }
 
-    let isKioskMode: Bool
+    var isKioskMode: Bool
     let isDevFeaturesEnabled: Bool
     let isGlassPreview: Bool
     let isSupervised: Bool
     let startInRecoveryMode: Bool
+    var needsInitialSetup: Bool
     let onAuthorizeTermination: () -> Void
+    let onKioskModeChanged: (Bool) -> Void
     let coordinator = AppSessionCoordinator()
     let activeAppTracker = ActiveAppTracker()
     let database: XiaoyaDatabase
@@ -38,6 +41,7 @@ final class HostWindowController: NSWindowController {
     let installedAppManager = InstalledAppManager()
     let marketFeedClient = AppMarketFeedClient()
     let platformPairingClient: PlatformPairingClient
+    let updateController: LauncherUpdateController
     let pinVerifier: ParentPinVerifier
     let launchAgentManager = LaunchAgentServiceManager()
     let supervisorClient: any SupervisorClientProtocol
@@ -111,12 +115,19 @@ final class HostWindowController: NSWindowController {
             if #available(macOS 26.0, *) { return true }
             return false
         }()
+        let hasConfiguredPin = adminStore.loadParentAuthRecord() != nil
+        let userKioskPref = adminStore.hasAdminPolicyFile ? nil : adminStore.loadUserLaunchPreferences()?.kioskEnabledByDefault
+
         #if DEBUG
+        let needsInitialSetup = arguments.contains("--onboarding")
         let isKioskMode = arguments.contains("--kiosk")
         let isDevFeaturesEnabled = !isKioskMode
         let isGlassPreview = !forceWebHome && (arguments.contains("--glass-preview") || defaultNativeGlass)
         #else
-        let isKioskMode = arguments.contains("--kiosk") || (loaded?.policy.kioskEnabledByDefault ?? true)
+        let needsInitialSetup = !arguments.contains("--kiosk") && !hasConfiguredPin
+        let isKioskMode = needsInitialSetup
+            ? false
+            : (arguments.contains("--kiosk") || (userKioskPref ?? loaded?.policy.kioskEnabledByDefault ?? true))
         let isDevFeaturesEnabled = false
         let isGlassPreview = !forceWebHome && defaultNativeGlass
         #endif
@@ -127,6 +138,7 @@ final class HostWindowController: NSWindowController {
             isGlassPreview: isGlassPreview,
             isSupervised: arguments.contains("--supervised"),
             startInRecoveryMode: arguments.contains("--recovery"),
+            needsInitialSetup: needsInitialSetup,
             adminStore: adminStore,
             assetsLayout: layout,
             loadedRegistry: loaded
@@ -135,14 +147,17 @@ final class HostWindowController: NSWindowController {
 
     init(
         launchConfig: LaunchConfiguration,
-        onAuthorizeTermination: @escaping () -> Void = {}
+        onAuthorizeTermination: @escaping () -> Void = {},
+        onKioskModeChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         self.isKioskMode = launchConfig.isKioskMode
         self.isDevFeaturesEnabled = launchConfig.isDevFeaturesEnabled
         self.isGlassPreview = launchConfig.isGlassPreview
         self.isSupervised = launchConfig.isSupervised
         self.startInRecoveryMode = launchConfig.startInRecoveryMode
+        self.needsInitialSetup = launchConfig.needsInitialSetup
         self.onAuthorizeTermination = onAuthorizeTermination
+        self.onKioskModeChanged = onKioskModeChanged
         self.adminStore = launchConfig.adminStore
         self.assetsLayout = launchConfig.assetsLayout
         self.supervisorClient = SupervisorXPCClient()
@@ -159,6 +174,7 @@ final class HostWindowController: NSWindowController {
         self.platformPairingClient = PlatformPairingClient(
             studyDatabase: persistentDatabaseError == nil ? database : nil
         )
+        self.updateController = LauncherUpdateController(pairingClient: self.platformPairingClient)
         self.progressStore = GRDBProgressStore(database: self.database)
         self.documentStore = GRDBAppDocumentStore(database: self.database)
         if let fileStore = try? FileDesktopStore() {
@@ -225,6 +241,7 @@ final class HostWindowController: NSWindowController {
         startBackgroundSyncLoop()
         startPlatformDesktopSync()
         startPlatformAppSync()
+        updateController.startBackgroundChecks()
 
         Task { @MainActor in
             if let dbErr = persistentDatabaseError {
@@ -251,7 +268,36 @@ final class HostWindowController: NSWindowController {
             }
             let effects = await coordinator.handle(.appDidFinishLaunching)
             apply(effects: effects)
+            if needsInitialSetup {
+                presentInitialSetupSheet()
+            }
         }
+    }
+
+    func presentInitialSetupSheet() {
+        let vc = InitialSetupSheetController { [weak self] pin, kioskEnabled in
+            guard let self else { return }
+            try self.saveUserPin(pin)
+            try self.applyUserKioskPreference(kioskEnabled)
+            self.needsInitialSetup = false
+            self.dismissActiveSheet()
+            self.glassDesktopViewModel?.showNotice("首次设置已完成，随时可从右上角控制中心进入家长设置")
+        }
+        presentSheet(vc)
+    }
+
+    func saveUserPin(_ pin: String) throws {
+        guard let record = ParentPinVerifier.makeRecord(pin: pin) else {
+            throw CocoaError(.validationInvalidDate)
+        }
+        try adminStore.saveUserParentAuthRecord(record)
+    }
+
+    func applyUserKioskPreference(_ enabled: Bool) throws {
+        try adminStore.saveUserLaunchPreferences(UserLaunchPreferences(kioskEnabledByDefault: enabled))
+        isKioskMode = enabled
+        kioskController.setKioskMode(enabled)
+        onKioskModeChanged(enabled)
     }
 
     static func resolveAdminPolicyStore(arguments: [String]) -> AdminPolicyStore {
@@ -268,6 +314,7 @@ final class HostWindowController: NSWindowController {
     func closeLearningTools() {
         examCropTool.stop()
         nativeDock.stopTracking()
+        updateController.stopBackgroundChecks()
     }
 
     static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {

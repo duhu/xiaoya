@@ -339,43 +339,50 @@ test("CLI install-app.mjs rejects traversal/invalid appIds and preserves rollbac
 // ---------------------------------------------------------------------------
 // Finding #8: Release uninstall .command passes --uninstall and propagates status
 // ---------------------------------------------------------------------------
-test("package-release.sh uninstall command template passes --uninstall and propagates exit status", () => {
+test("package-release.sh builds drag-and-drop DMG and release-sign.mjs signs & verifies Ed25519 manifests", () => {
   const pkgScript = readFileSync(join(REPO_ROOT, "Ops", "package-release.sh"), "utf8");
-  const match = pkgScript.match(/cat > "\$STAGE_DIR\/卸载小芽学习桌面\.command" <<'EOF'\n([\s\S]*?)\nEOF/);
-  assert.ok(match, "uninstall .command template must exist in package-release.sh");
-  const cmdBody = match[1];
-  assert.ok(cmdBody.includes('uninstall-admin.sh" --uninstall'));
+  assert.ok(pkgScript.includes('ln -s /Applications "$STAGE_DIR/Applications"'), "DMG must include Applications drag-and-drop symlink");
+  assert.ok(pkgScript.includes("Ops/release-sign.mjs"), "package-release.sh must generate launcher-release.json via release-sign.mjs");
+  assert.ok(!pkgScript.includes("点我一键安装并设置家长PIN.command"), "DMG should no longer require terminal .command installer scripts");
 
-  const work = mkdtempSync(join(tmpdir(), "xiaoya-uninstall-cmd-"));
+  const signScript = join(REPO_ROOT, "Ops", "release-sign.mjs");
+  const work = mkdtempSync(join(tmpdir(), "xiaoya-release-sign-"));
   try {
-    const toolsDir = join(work, "tools");
-    const binDir = join(work, "bin");
-    mkdirSync(toolsDir, { recursive: true });
-    mkdirSync(binDir, { recursive: true });
+    const keyPath = join(work, "release.pem");
+    const zipPath = join(work, "XiaoyaLauncher-1.0.4-universal.zip");
+    const manifestPath = join(work, "launcher-release.json");
+    writeFileSync(zipPath, Buffer.from("synthetic-universal-zip-payload"));
 
-    const cmdFile = join(work, "uninstall.command");
-    writeFileSync(cmdFile, cmdBody);
-    chmodSync(cmdFile, 0o755);
+    const keygen = spawnSync(process.execPath, [signScript, "keygen", "--out", keyPath], { encoding: "utf8" });
+    assert.equal(keygen.status, 0, keygen.stderr);
+    const pubMatch = keygen.stdout.match(/XIAOYA_UPDATE_PUBLIC_KEY=([A-Za-z0-9+/=]+)/);
+    assert.ok(pubMatch, "keygen must output base64 public key");
+    const pubKey = pubMatch[1];
 
-    const argsLog = join(work, "args.log");
-    // Stub sudo that executes its arguments directly
-    writeFileSync(join(binDir, "sudo"), "#!/bin/sh\nexec \"$@\"\n");
-    chmodSync(join(binDir, "sudo"), 0o755);
-
-    // Stub uninstall-admin.sh that logs args and returns configurable status
-    writeFileSync(
-      join(toolsDir, "uninstall-admin.sh"),
-      `#!/bin/sh\nprintf '%s' "$*" > "${argsLog}"\nexit "\${STUB_EXIT:-0}"\n`
+    const signed = spawnSync(
+      process.execPath,
+      [signScript, "sign", "--zip", zipPath, "--version", "1.0.4", "--build", "5", "--key", keyPath, "--out", manifestPath],
+      { encoding: "utf8" }
     );
-    chmodSync(join(toolsDir, "uninstall-admin.sh"), 0o755);
+    assert.equal(signed.status, 0, signed.stderr);
 
-    const envBase = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
-    const okRun = spawnSync("/bin/sh", [cmdFile], { env: { ...envBase, STUB_EXIT: "0" }, encoding: "utf8" });
-    assert.equal(okRun.status, 0);
-    assert.equal(readFileSync(argsLog, "utf8"), "--uninstall");
+    const verified = spawnSync(
+      process.execPath,
+      [signScript, "verify", "--manifest", manifestPath, "--pubkey", pubKey],
+      { encoding: "utf8" }
+    );
+    assert.equal(verified.status, 0, verified.stderr);
 
-    const failRun = spawnSync("/bin/sh", [cmdFile], { env: { ...envBase, STUB_EXIT: "7" }, encoding: "utf8" });
-    assert.equal(failRun.status, 7);
+    // Tampering with byteSize must break Ed25519 verification
+    const tampered = JSON.parse(readFileSync(manifestPath, "utf8"));
+    tampered.byteSize += 1;
+    writeFileSync(manifestPath, JSON.stringify(tampered));
+    const badVerify = spawnSync(
+      process.execPath,
+      [signScript, "verify", "--manifest", manifestPath, "--pubkey", pubKey],
+      { encoding: "utf8" }
+    );
+    assert.notEqual(badVerify.status, 0);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

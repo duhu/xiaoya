@@ -24,6 +24,7 @@ struct ActiveWidgetDrag {
 struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     @ObservedObject var nativeDock: NativeDockApplications
+    @ObservedObject var updateController: LauncherUpdateController
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
     let onOpenExamCrop: () -> Void

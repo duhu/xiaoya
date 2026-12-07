@@ -69,6 +69,7 @@ extension HostWindowController {
         LiquidGlassDesktopPrototypeView(
             viewModel: viewModel,
             nativeDock: nativeDock,
+            updateController: updateController,
             onOpenApp: { [weak self] appId, taskId in
                 guard let self, let app = self.registry.app(id: appId) else { return }
                 if self.activeAppWindowSession?.appId == appId && self.isAppWindowMinimized && taskId == nil {

@@ -1,0 +1,690 @@
+import CryptoKit
+import Foundation
+
+public struct LauncherReleaseManifest: Codable, Equatable, Sendable {
+    public let available: Bool
+    public let version: String
+    public let build: Int
+    public let minimumMacOS: String?
+    public let mandatory: Bool?
+    public let releaseNotes: String?
+    public let sha256: String
+    public let byteSize: Int64
+    public let ed25519Signature: String?
+    public let downloadPath: String
+    public let publishedAt: String?
+
+    public init(
+        available: Bool = true,
+        version: String,
+        build: Int,
+        minimumMacOS: String? = nil,
+        mandatory: Bool? = false,
+        releaseNotes: String? = nil,
+        sha256: String,
+        byteSize: Int64,
+        ed25519Signature: String? = nil,
+        downloadPath: String,
+        publishedAt: String? = nil
+    ) {
+        self.available = available
+        self.version = version
+        self.build = build
+        self.minimumMacOS = minimumMacOS
+        self.mandatory = mandatory
+        self.releaseNotes = releaseNotes
+        self.sha256 = sha256
+        self.byteSize = byteSize
+        self.ed25519Signature = ed25519Signature
+        self.downloadPath = downloadPath
+        self.publishedAt = publishedAt
+    }
+}
+
+public enum LauncherUpdateTrustLevel: String, Equatable, Sendable {
+    case ed25519Verified
+    case sha256OnlyUnpinned
+}
+
+public enum LauncherUpdateCheckResult: Equatable, Sendable {
+    case notPaired
+    case upToDate
+    case available(LauncherReleaseManifest, trustLevel: LauncherUpdateTrustLevel)
+}
+
+public struct StagedLauncherUpdate: Equatable, Sendable {
+    public let manifest: LauncherReleaseManifest
+    public let stagingDirectory: URL
+    public let appBundleURL: URL
+    public let trustLevel: LauncherUpdateTrustLevel
+}
+
+public enum LauncherUpdateError: LocalizedError, Equatable, Sendable {
+    case notPaired
+    case invalidManifest(String)
+    case missingSignature
+    case invalidSignature
+    case unsupportedMacOS(required: String)
+    case downloadFailed(String)
+    case sizeMismatch(expected: Int64, actual: Int64)
+    case checksumMismatch
+    case extractionFailed(String)
+    case invalidBundle(String)
+    case codeSignatureInvalid(String)
+    case installFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notPaired:
+            return "请先登录小芽家庭账号后再检查更新。"
+        case let .invalidManifest(reason):
+            return "更新清单无效：\(reason)"
+        case .missingSignature:
+            return "更新包缺少 Ed25519 发布签名，已拒绝安装。"
+        case .invalidSignature:
+            return "更新包 Ed25519 签名校验失败，已拒绝安装。"
+        case let .unsupportedMacOS(required):
+            return "新版本需要 macOS \(required) 或更高版本。"
+        case let .downloadFailed(reason):
+            return "下载更新包失败：\(reason)"
+        case let .sizeMismatch(expected, actual):
+            return "更新包大小不匹配（预期 \(expected) 字节，实际 \(actual) 字节）。"
+        case .checksumMismatch:
+            return "更新包 SHA-256 校验失败，文件可能已损坏。"
+        case let .extractionFailed(reason):
+            return "解压更新包失败：\(reason)"
+        case let .invalidBundle(reason):
+            return "更新包内容校验未通过：\(reason)"
+        case let .codeSignatureInvalid(reason):
+            return "更新包代码签名校验未通过：\(reason)"
+        case let .installFailed(reason):
+            return "安装更新失败：\(reason)"
+        }
+    }
+}
+
+public enum LauncherVersionComparator {
+    public static func numericComponents(of version: String) -> [Int] {
+        let core = version.split(separator: "-", maxSplits: 1).first.map(String.init) ?? version
+        return core.split(separator: ".").map { Int($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+    }
+
+    public static func compareVersions(_ lhs: String, _ rhs: String) -> Int {
+        let a = numericComponents(of: lhs)
+        let b = numericComponents(of: rhs)
+        let count = max(a.count, b.count)
+        for idx in 0..<count {
+            let av = idx < a.count ? a[idx] : 0
+            let bv = idx < b.count ? b[idx] : 0
+            if av != bv { return av < bv ? -1 : 1 }
+        }
+        return 0
+    }
+
+    public static func isNewer(
+        candidateVersion: String,
+        candidateBuild: Int,
+        thanCurrentVersion currentVersion: String,
+        currentBuild: Int
+    ) -> Bool {
+        let cmp = compareVersions(candidateVersion, currentVersion)
+        if cmp != 0 { return cmp > 0 }
+        return candidateBuild > currentBuild
+    }
+
+    public static func meetsMinimumOS(_ minimum: String?, current: OperatingSystemVersion) -> Bool {
+        guard let minimum, !minimum.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return true
+        }
+        let currentStr = "\(current.majorVersion).\(current.minorVersion).\(current.patchVersion)"
+        return compareVersions(currentStr, minimum) >= 0
+    }
+}
+
+public enum LauncherUpdateSignatureVerifier {
+    public static func canonicalPayload(
+        version: String,
+        build: Int,
+        sha256: String,
+        byteSize: Int64
+    ) -> Data {
+        let text = "xiaoya-launcher-release-v1\n\(version)\n\(build)\n\(sha256.lowercased())\n\(byteSize)\n"
+        return Data(text.utf8)
+    }
+
+    public static func verify(
+        manifest: LauncherReleaseManifest,
+        pinnedPublicKeyBase64: String?
+    ) throws -> LauncherUpdateTrustLevel {
+        let trimmedKey = pinnedPublicKeyBase64?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedKey.isEmpty {
+            return .sha256OnlyUnpinned
+        }
+        guard let rawKey = Data(base64Encoded: trimmedKey),
+              let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: rawKey) else {
+            throw LauncherUpdateError.invalidSignature
+        }
+        guard let sigB64 = manifest.ed25519Signature?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !sigB64.isEmpty else {
+            throw LauncherUpdateError.missingSignature
+        }
+        guard let signature = Data(base64Encoded: sigB64) else {
+            throw LauncherUpdateError.invalidSignature
+        }
+        let payload = canonicalPayload(
+            version: manifest.version,
+            build: manifest.build,
+            sha256: manifest.sha256,
+            byteSize: manifest.byteSize
+        )
+        guard publicKey.isValidSignature(signature, for: payload) else {
+            throw LauncherUpdateError.invalidSignature
+        }
+        return .ed25519Verified
+    }
+}
+
+public actor LauncherUpdateClient {
+    public typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+    public typealias FileDownloader = @Sendable (URLRequest, @escaping @Sendable (Double) -> Void) async throws -> (URL, HTTPURLResponse)
+    public typealias CodeSignValidator = @Sendable (URL, String?) throws -> Void
+
+    private static let maxPackageBytes: Int64 = 512 * 1024 * 1024
+
+    private let pairing: PlatformPairingClient
+    private let stagingRoot: URL
+    private let dataLoader: DataLoader
+    private let fileDownloader: FileDownloader
+    private let codeSignValidator: CodeSignValidator
+
+    public init(
+        pairing: PlatformPairingClient,
+        stagingRoot: URL? = nil,
+        dataLoader: DataLoader? = nil,
+        fileDownloader: FileDownloader? = nil,
+        codeSignValidator: CodeSignValidator? = nil
+    ) {
+        self.pairing = pairing
+        if let stagingRoot {
+            self.stagingRoot = stagingRoot
+        } else {
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.stagingRoot = caches.appendingPathComponent("XiaoyaLauncher/Updates", isDirectory: true)
+        }
+        self.dataLoader = dataLoader ?? Self.defaultDataLoader
+        self.fileDownloader = fileDownloader ?? Self.defaultFileDownloader
+        self.codeSignValidator = codeSignValidator ?? Self.defaultCodeSignValidator
+    }
+
+    public func checkForUpdate(
+        currentVersion: String,
+        currentBuild: Int,
+        arch: String = LauncherUpdateClient.currentArchitecture(),
+        currentOSVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        pinnedPublicKeyBase64: String? = nil
+    ) async throws -> LauncherUpdateCheckResult {
+        guard let binding = try await pairing.deviceBinding() else {
+            return .notPaired
+        }
+        var request = binding.request(path: "launcher-release")
+        if let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = [
+                URLQueryItem(name: "currentVersion", value: currentVersion),
+                URLQueryItem(name: "currentBuild", value: String(currentBuild)),
+                URLQueryItem(name: "arch", value: arch),
+            ]
+            request.url = components.url
+        }
+        request.timeoutInterval = 15
+
+        let (data, response) = try await dataLoader(request)
+        if response.statusCode == 204 || response.statusCode == 404 {
+            return .upToDate
+        }
+        guard (200...299).contains(response.statusCode) else {
+            throw LauncherUpdateError.downloadFailed("HTTP \(response.statusCode)")
+        }
+        if data.isEmpty {
+            return .upToDate
+        }
+
+        // Handle minimal {"available": false} payloads cleanly without requiring all fields.
+        struct AvailabilityProbe: Decodable { let available: Bool? }
+        if let probe = try? JSONDecoder().decode(AvailabilityProbe.self, from: data), probe.available == false {
+            return .upToDate
+        }
+
+        let manifest: LauncherReleaseManifest
+        do {
+            manifest = try JSONDecoder().decode(LauncherReleaseManifest.self, from: data)
+        } catch {
+            throw LauncherUpdateError.invalidManifest(error.localizedDescription)
+        }
+
+        guard manifest.available else { return .upToDate }
+        try validateManifestFields(manifest, currentOSVersion: currentOSVersion)
+        guard LauncherVersionComparator.isNewer(
+            candidateVersion: manifest.version,
+            candidateBuild: manifest.build,
+            thanCurrentVersion: currentVersion,
+            currentBuild: currentBuild
+        ) else {
+            return .upToDate
+        }
+
+        let trustLevel = try LauncherUpdateSignatureVerifier.verify(
+            manifest: manifest,
+            pinnedPublicKeyBase64: pinnedPublicKeyBase64
+        )
+        return .available(manifest, trustLevel: trustLevel)
+    }
+
+    public func downloadAndStage(
+        manifest: LauncherReleaseManifest,
+        expectedBundleIdentifier: String,
+        currentVersion: String,
+        currentBuild: Int,
+        requiredTeamIdentifier: String? = nil,
+        pinnedPublicKeyBase64: String? = nil,
+        onProgress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> StagedLauncherUpdate {
+        guard let binding = try await pairing.deviceBinding() else {
+            throw LauncherUpdateError.notPaired
+        }
+        try validateManifestFields(manifest, currentOSVersion: ProcessInfo.processInfo.operatingSystemVersion)
+        guard LauncherVersionComparator.isNewer(
+            candidateVersion: manifest.version,
+            candidateBuild: manifest.build,
+            thanCurrentVersion: currentVersion,
+            currentBuild: currentBuild
+        ) else {
+            throw LauncherUpdateError.invalidManifest("目标版本不高于当前版本。")
+        }
+        let trustLevel = try LauncherUpdateSignatureVerifier.verify(
+            manifest: manifest,
+            pinnedPublicKeyBase64: pinnedPublicKeyBase64
+        )
+
+        let cleanPath = try sanitizeRelativeDevicePath(manifest.downloadPath)
+        var request = binding.request(path: cleanPath)
+        request.timeoutInterval = 300
+
+        let (tempFileURL, response) = try await fileDownloader(request, onProgress)
+        defer { try? FileManager.default.removeItem(at: tempFileURL) }
+
+        guard (200...299).contains(response.statusCode) else {
+            throw LauncherUpdateError.downloadFailed("HTTP \(response.statusCode)")
+        }
+
+        let (actualSize, actualSHA) = try computeSizeAndSHA256(of: tempFileURL)
+        guard actualSize == manifest.byteSize else {
+            throw LauncherUpdateError.sizeMismatch(expected: manifest.byteSize, actual: actualSize)
+        }
+        guard actualSHA.lowercased() == manifest.sha256.lowercased() else {
+            throw LauncherUpdateError.checksumMismatch
+        }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        cleanupStaleStagingDirectories()
+
+        let workDir = stagingRoot.appendingPathComponent("stage-\(UUID().uuidString)", isDirectory: true)
+        let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+        do {
+            try runTool("/usr/bin/ditto", arguments: ["-x", "-k", tempFileURL.path, extractDir.path])
+            let appURL = try locateSingleAppBundle(in: extractDir)
+            try validateExtractedAppBundle(
+                at: appURL,
+                expectedBundleIdentifier: expectedBundleIdentifier,
+                expectedVersion: manifest.version,
+                expectedBuild: manifest.build
+            )
+            // Strip quarantine attribute before verification/install.
+            _ = try? runTool("/usr/bin/xattr", arguments: ["-dr", "com.apple.quarantine", appURL.path])
+            try codeSignValidator(appURL, requiredTeamIdentifier)
+            return StagedLauncherUpdate(
+                manifest: manifest,
+                stagingDirectory: workDir,
+                appBundleURL: appURL,
+                trustLevel: trustLevel
+            )
+        } catch {
+            try? fm.removeItem(at: workDir)
+            throw error
+        }
+    }
+
+    public func cleanupStaleStagingDirectories() {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for entry in entries where entry.lastPathComponent.hasPrefix("stage-") {
+            try? fm.removeItem(at: entry)
+        }
+    }
+
+    private func validateManifestFields(
+        _ manifest: LauncherReleaseManifest,
+        currentOSVersion: OperatingSystemVersion
+    ) throws {
+        guard !manifest.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LauncherUpdateError.invalidManifest("版本号为空。")
+        }
+        guard manifest.build > 0 else {
+            throw LauncherUpdateError.invalidManifest("构建号无效。")
+        }
+        guard manifest.byteSize > 0, manifest.byteSize <= Self.maxPackageBytes else {
+            throw LauncherUpdateError.invalidManifest("更新包大小超出允许范围。")
+        }
+        let hex = manifest.sha256.lowercased()
+        guard hex.count == 64, hex.allSatisfy({ $0.isHexDigit }) else {
+            throw LauncherUpdateError.invalidManifest("SHA-256 格式无效。")
+        }
+        _ = try sanitizeRelativeDevicePath(manifest.downloadPath)
+        guard LauncherVersionComparator.meetsMinimumOS(manifest.minimumMacOS, current: currentOSVersion) else {
+            throw LauncherUpdateError.unsupportedMacOS(required: manifest.minimumMacOS ?? "15.0")
+        }
+    }
+
+    private func sanitizeRelativeDevicePath(_ rawPath: String) throws -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("://"),
+              !trimmed.hasPrefix("/"),
+              !trimmed.contains(".."),
+              !trimmed.contains("\\") else {
+            throw LauncherUpdateError.invalidManifest("downloadPath 非法。")
+        }
+        return trimmed
+    }
+
+    private func computeSizeAndSHA256(of fileURL: URL) throws -> (Int64, String) {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        var total: Int64 = 0
+        while true {
+            let chunk = try handle.read(upToCount: 256 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            total += Int64(chunk.count)
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return (total, digest)
+    }
+
+    private func locateSingleAppBundle(in root: URL) throws -> URL {
+        let fm = FileManager.default
+        let topEntries = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        var found: [URL] = []
+        for entry in topEntries {
+            if entry.pathExtension.caseInsensitiveCompare("app") == .orderedSame {
+                found.append(entry)
+            } else if (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                let nested = (try? fm.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                found.append(contentsOf: nested.filter { $0.pathExtension.caseInsensitiveCompare("app") == .orderedSame })
+            }
+        }
+        guard found.count == 1, let appURL = found.first else {
+            throw LauncherUpdateError.invalidBundle("压缩包内必须且只能包含一个 XiaoyaLauncher.app。")
+        }
+        return appURL
+    }
+
+    private func validateExtractedAppBundle(
+        at appURL: URL,
+        expectedBundleIdentifier: String,
+        expectedVersion: String,
+        expectedBuild: Int
+    ) throws {
+        guard let bundle = Bundle(url: appURL),
+              bundle.bundleIdentifier == expectedBundleIdentifier else {
+            throw LauncherUpdateError.invalidBundle("应用 Bundle Identifier 不匹配。")
+        }
+        guard let executable = bundle.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw LauncherUpdateError.invalidBundle("缺少可执行文件。")
+        }
+        let bundleVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let bundleBuild = Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+        guard bundleVersion == expectedVersion, bundleBuild == expectedBuild else {
+            throw LauncherUpdateError.invalidBundle("包内版本 (\(bundleVersion) / \(bundleBuild)) 与清单 (\(expectedVersion) / \(expectedBuild)) 不一致。")
+        }
+    }
+
+    private func runTool(_ launchPath: String, arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.arguments = arguments
+        let stderr = Pipe()
+        process.standardError = stderr
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let detail = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(process.terminationStatus)"
+            throw LauncherUpdateError.extractionFailed(detail)
+        }
+    }
+
+    public static func currentArchitecture() -> String {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x86_64"
+        #else
+        return "universal"
+        #endif
+    }
+
+    private static func defaultDataLoader(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw LauncherUpdateError.downloadFailed("响应格式异常")
+        }
+        return (data, http)
+    }
+
+    private static func defaultFileDownloader(
+        _ request: URLRequest,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (URL, HTTPURLResponse) {
+        final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+            let onProgress: @Sendable (Double) -> Void
+            let continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>
+            private var settled = false
+            private let lock = NSLock()
+
+            init(
+                onProgress: @escaping @Sendable (Double) -> Void,
+                continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>
+            ) {
+                self.onProgress = onProgress
+                self.continuation = continuation
+            }
+
+            private func finish(_ result: Result<(URL, HTTPURLResponse), Error>) {
+                let shouldResume = lock.withLock { () -> Bool in
+                    guard !settled else { return false }
+                    settled = true
+                    return true
+                }
+                guard shouldResume else { return }
+                continuation.resume(with: result)
+            }
+
+            func urlSession(
+                _ session: URLSession,
+                downloadTask: URLSessionDownloadTask,
+                didWriteData bytesWritten: Int64,
+                totalBytesWritten: Int64,
+                totalBytesExpectedToWrite: Int64
+            ) {
+                guard totalBytesExpectedToWrite > 0 else { return }
+                let ratio = min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+                onProgress(ratio)
+            }
+
+            func urlSession(
+                _ session: URLSession,
+                downloadTask: URLSessionDownloadTask,
+                didFinishDownloadingTo location: URL
+            ) {
+                guard let http = downloadTask.response as? HTTPURLResponse else {
+                    finish(.failure(LauncherUpdateError.downloadFailed("响应格式异常")))
+                    return
+                }
+                let copyURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("xiaoya-update-\(UUID().uuidString).zip")
+                do {
+                    try FileManager.default.copyItem(at: location, to: copyURL)
+                    onProgress(1.0)
+                    finish(.success((copyURL, http)))
+                } catch {
+                    finish(.failure(LauncherUpdateError.downloadFailed(error.localizedDescription)))
+                }
+            }
+
+            func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+                if let error {
+                    finish(.failure(LauncherUpdateError.downloadFailed(error.localizedDescription)))
+                }
+            }
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let delegate = DownloadDelegate(onProgress: onProgress, continuation: continuation)
+            let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+            let task = session.downloadTask(with: request)
+            task.resume()
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    private static func defaultCodeSignValidator(_ appURL: URL, requiredTeamIdentifier: String?) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        process.arguments = ["--verify", "--deep", "--strict", appURL.path]
+        let stderr = Pipe()
+        process.standardError = stderr
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let detail = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "codesign failed"
+            throw LauncherUpdateError.codeSignatureInvalid(detail)
+        }
+        if let team = requiredTeamIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines), !team.isEmpty {
+            let infoProc = Process()
+            infoProc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            infoProc.arguments = ["-dv", appURL.path]
+            let infoErr = Pipe()
+            infoProc.standardError = infoErr
+            try infoProc.run()
+            infoProc.waitUntilExit()
+            let output = String(data: infoErr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            guard output.contains("TeamIdentifier=\(team)") else {
+                throw LauncherUpdateError.codeSignatureInvalid("TeamIdentifier 与要求 (\(team)) 不匹配。")
+            }
+        }
+    }
+}
+
+public enum LauncherUpdateInstaller {
+    public static func makeSwapScript(
+        pid: Int32,
+        stagedAppPath: String,
+        targetAppPath: String,
+        backupAppPath: String,
+        stagingDirPath: String
+    ) -> String {
+        func shQuote(_ value: String) -> String {
+            "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        return """
+        #!/bin/sh
+        set -eu
+        PID=\(pid)
+        STAGED=\(shQuote(stagedAppPath))
+        TARGET=\(shQuote(targetAppPath))
+        BACKUP=\(shQuote(backupAppPath))
+        STAGE_DIR=\(shQuote(stagingDirPath))
+
+        i=0
+        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 150 ]; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+
+        if [ -d "$TARGET" ]; then
+          rm -rf "$BACKUP"
+          mv "$TARGET" "$BACKUP"
+        fi
+        if ! mv "$STAGED" "$TARGET"; then
+          if [ ! -e "$TARGET" ] && [ -d "$BACKUP" ]; then
+            mv "$BACKUP" "$TARGET"
+          fi
+          exit 1
+        fi
+        rm -rf "$STAGE_DIR"
+        /usr/bin/open -n "$TARGET"
+        rm -f "$0"
+        """
+    }
+
+    public static func installAndRelaunch(
+        staged: StagedLauncherUpdate,
+        targetBundleURL: URL = Bundle.main.bundleURL,
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier
+    ) throws {
+        let resolvedTarget = targetBundleURL.resolvingSymlinksInPath()
+        guard resolvedTarget.pathExtension.caseInsensitiveCompare("app") == .orderedSame else {
+            throw LauncherUpdateError.installFailed("当前不是从 .app 应用包运行，无法原地替换。")
+        }
+        let parentDir = resolvedTarget.deletingLastPathComponent()
+        let backupURL = parentDir.appendingPathComponent("XiaoyaLauncher.previous.app", isDirectory: true)
+        let scriptURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xiaoya-apply-update-\(UUID().uuidString).sh")
+        let script = makeSwapScript(
+            pid: currentPID,
+            stagedAppPath: staged.appBundleURL.path,
+            targetAppPath: resolvedTarget.path,
+            backupAppPath: backupURL.path,
+            stagingDirPath: staged.stagingDirectory.path
+        )
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        let fm = FileManager.default
+        let isWritable = fm.isWritableFile(atPath: parentDir.path) && fm.isWritableFile(atPath: resolvedTarget.path)
+        if isWritable {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+            proc.arguments = [scriptURL.path]
+            try proc.run()
+        } else {
+            // Standard macOS Touch ID / password elevation without opening Terminal.
+            let escaped = scriptURL.path
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let appleScript = "do shell script \"/bin/sh \\\"\(escaped)\\\" >/dev/null 2>&1 &\" with administrator privileges"
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            proc.arguments = ["-e", appleScript]
+            let errPipe = Pipe()
+            proc.standardError = errPipe
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else {
+                try? fm.removeItem(at: scriptURL)
+                let detail = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? "用户取消或授权失败"
+                throw LauncherUpdateError.installFailed(detail)
+            }
+        }
+    }
+}

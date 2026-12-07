@@ -22,7 +22,7 @@ final class KioskWindow: NSWindow {
 
 @MainActor
 final class KioskController {
-    private let isKioskMode: Bool
+    private(set) var isKioskMode: Bool
     private weak var primaryWindow: NSWindow?
     private var savedPresentationOptions: NSApplication.PresentationOptions?
     private var secondaryShieldWindows: [NSWindow] = []
@@ -64,6 +64,35 @@ final class KioskController {
         if let savedPresentationOptions {
             NSApp.presentationOptions = savedPresentationOptions
             self.savedPresentationOptions = nil
+        }
+    }
+
+    func setKioskMode(_ enabled: Bool) {
+        guard isKioskMode != enabled else { return }
+        isKioskMode = enabled
+        if enabled {
+            if savedPresentationOptions == nil {
+                savedPresentationOptions = NSApp.presentationOptions
+            }
+            if let primaryWindow {
+                primaryWindow.styleMask = [.borderless]
+                primaryWindow.title = "XiaoyaLauncher"
+            }
+            applyKioskPresentation()
+            relayoutScreens()
+        } else {
+            teardownSecondaryShields()
+            if let savedPresentationOptions {
+                NSApp.presentationOptions = savedPresentationOptions
+                self.savedPresentationOptions = nil
+            }
+            if let primaryWindow {
+                primaryWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+                primaryWindow.title = "XiaoyaLauncher"
+                primaryWindow.setFrame(NSRect(x: 120, y: 120, width: 1180, height: 760), display: true)
+                primaryWindow.center()
+                primaryWindow.makeKeyAndOrderFront(nil)
+            }
         }
     }
 

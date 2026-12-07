@@ -25,11 +25,11 @@ private struct ParentPinSheetView: View {
 
     private var hintText: String {
         if authRecord != nil {
-            return "请输入管理员配置的家长 PIN（PBKDF2 离线校验 + 防爆破）"
+            return "请输入家长 PIN（PBKDF2 离线校验 + 防爆破）"
         } else if allowDevFallback {
-            return "未检测到管理员 parent-auth.json，当前 --dev 模式允许临时调试 PIN：2468"
+            return "未检测到家长 PIN，当前 --dev 模式允许临时调试 PIN：2468"
         } else {
-            return "尚未配置管理员家长 PIN，请先在管理员账户运行 Ops/set-parent-pin.sh"
+            return "尚未配置家长 PIN，请重启小芽完成首次图形化引导设置。"
         }
     }
 
@@ -335,6 +335,10 @@ final class ParentCenterViewModel: ObservableObject {
     let installedAppsFolderURL: URL
     let feedClient: AppMarketFeedClient
     let platformPairingClient: PlatformPairingClient
+    let updateController: LauncherUpdateController
+    let pinSource: ParentAuthSource
+    let isAdminPolicyLocked: Bool
+    let kioskEnabledByDefault: Bool
 
     let onInstallOrUpdateLocal: () -> Void
     let onInstallDownloadedPackage: (URL) -> Void
@@ -346,6 +350,9 @@ final class ParentCenterViewModel: ObservableObject {
     let onSimulateFailure: () -> Void
     let onRegisterLaunchAgent: () -> Void
     let onOpenLoginSettings: () -> Void
+    let onChangeUserPin: (String) throws -> Void
+    let onToggleKioskDefault: (Bool) throws -> Void
+    let onPrepareInstallExit: @MainActor () -> Void
     let onResumeLearning: () -> Void
     let onExitToDesktop: () -> Void
 
@@ -358,6 +365,10 @@ final class ParentCenterViewModel: ObservableObject {
         installedAppsFolderURL: URL,
         feedClient: AppMarketFeedClient,
         platformPairingClient: PlatformPairingClient,
+        updateController: LauncherUpdateController,
+        pinSource: ParentAuthSource,
+        isAdminPolicyLocked: Bool,
+        kioskEnabledByDefault: Bool,
         onInstallOrUpdateLocal: @escaping () -> Void,
         onInstallDownloadedPackage: @escaping (URL) -> Void,
         onToggleAppEnabled: @escaping (String, Bool) -> Void,
@@ -368,6 +379,9 @@ final class ParentCenterViewModel: ObservableObject {
         onSimulateFailure: @escaping () -> Void,
         onRegisterLaunchAgent: @escaping () -> Void,
         onOpenLoginSettings: @escaping () -> Void,
+        onChangeUserPin: @escaping (String) throws -> Void,
+        onToggleKioskDefault: @escaping (Bool) throws -> Void,
+        onPrepareInstallExit: @escaping @MainActor () -> Void,
         onResumeLearning: @escaping () -> Void,
         onExitToDesktop: @escaping () -> Void
     ) {
@@ -379,6 +393,10 @@ final class ParentCenterViewModel: ObservableObject {
         self.installedAppsFolderURL = installedAppsFolderURL
         self.feedClient = feedClient
         self.platformPairingClient = platformPairingClient
+        self.updateController = updateController
+        self.pinSource = pinSource
+        self.isAdminPolicyLocked = isAdminPolicyLocked
+        self.kioskEnabledByDefault = kioskEnabledByDefault
         self.feedURL = feedClient.loadConfig().feedURL
         self.onInstallOrUpdateLocal = onInstallOrUpdateLocal
         self.onInstallDownloadedPackage = onInstallDownloadedPackage
@@ -390,6 +408,9 @@ final class ParentCenterViewModel: ObservableObject {
         self.onSimulateFailure = onSimulateFailure
         self.onRegisterLaunchAgent = onRegisterLaunchAgent
         self.onOpenLoginSettings = onOpenLoginSettings
+        self.onChangeUserPin = onChangeUserPin
+        self.onToggleKioskDefault = onToggleKioskDefault
+        self.onPrepareInstallExit = onPrepareInstallExit
         self.onResumeLearning = onResumeLearning
         self.onExitToDesktop = onExitToDesktop
     }
@@ -704,7 +725,7 @@ private struct ParentCenterView: View {
                 let count = XiaoyaOSKernel.shared.models.enabledCount
                 return count > 0 ? count : nil
             case .system:
-                let issues = vm.diagnostics.issueCount
+                let issues = vm.diagnostics.issueCount + (vm.updateController.hasAvailableUpdate ? 1 : 0)
                 return issues > 0 ? issues : nil
             }
         }()
@@ -1227,6 +1248,29 @@ private struct ParentCenterView: View {
     // MARK: System Sub-Tab 1 - Device & Security
     private var deviceSecurityContent: some View {
         VStack(alignment: .leading, spacing: 22) {
+            groupedSection(
+                title: "版本与在线更新",
+                footer: "更新包通过 SHA-256（与已配置的 Ed25519 发布公钥）及系统代码签名校验后原地替换并自动重启，旧版自动保留为 XiaoyaLauncher.previous.app 以便回滚。"
+            ) {
+                ParentUpdateSectionView(
+                    updateController: vm.updateController,
+                    onPrepareInstallExit: vm.onPrepareInstallExit
+                )
+            }
+
+            groupedSection(
+                title: "家长 PIN 与启动模式",
+                footer: "默认在当前用户目录安全保存 PBKDF2 加密的家长 PIN；如系统存在 /Library 管理员配置，则以管理员策略为最高优先级。"
+            ) {
+                ParentPinAndModeSectionView(
+                    pinSource: vm.pinSource,
+                    isAdminPolicyLocked: vm.isAdminPolicyLocked,
+                    kioskEnabledByDefault: vm.kioskEnabledByDefault,
+                    onChangeUserPin: vm.onChangeUserPin,
+                    onToggleKioskDefault: vm.onToggleKioskDefault
+                )
+            }
+
             groupedSection(
                 title: "家庭账号",
                 footer: "登录后，这台 Mac 会出现在设备列表中，并同步家庭的成长记录和学科进度。"
