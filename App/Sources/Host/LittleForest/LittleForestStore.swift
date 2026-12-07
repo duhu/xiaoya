@@ -1,0 +1,561 @@
+import AppKit
+import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
+
+// MARK: - Little Forest Persistent Store
+
+@MainActor
+final class LittleForestStore: ObservableObject {
+    static let maxTrees = 9
+    static let sproutEnergyCost = 20
+    static let energyPerStar = 3
+
+    private static let storageKey = "xiaoya.nativeLittleForest.snapshot.v1"
+    private static let pendingEventsKey = "xiaoya.nativeLittleForest.pendingEvents.v1"
+
+    @Published var snapshot: LittleForestSnapshot
+    private var legacyPendingEvents: [QueuedGrowthEvent] = []
+    private var growthStore: GRDBGrowthStore?
+    private var committedSnapshot: LittleForestSnapshot?
+    @Published var toastMessage: String? = nil
+
+    var growthScope: PlatformGrowthScope?
+    private var toastTask: Task<Void, Never>?
+
+    private static var ledgerFileURL: URL? {
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = appSupport.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("growth_ledger.json")
+    }
+
+    init() {
+        if let fileURL = Self.ledgerFileURL,
+           let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode(LittleForestSnapshot.self, from: data) {
+            self.snapshot = decoded
+        } else if let data = UserDefaults.standard.data(forKey: Self.storageKey),
+                  let decoded = try? JSONDecoder().decode(LittleForestSnapshot.self, from: data) {
+            self.snapshot = decoded
+        } else {
+            self.snapshot = LittleForestSnapshot.fresh()
+        }
+        if let evData = UserDefaults.standard.data(forKey: Self.pendingEventsKey),
+           let evList = try? JSONDecoder().decode([QueuedGrowthEvent].self, from: evData) {
+            self.legacyPendingEvents = evList
+        }
+    }
+
+    func attachGrowthStore(_ store: GRDBGrowthStore) {
+        do {
+            let initial = try JSONEncoder().encode(snapshot)
+            let saved = try store.loadOrMigrate(snapshot: initial, events: legacyPendingEvents)
+            snapshot = try JSONDecoder().decode(LittleForestSnapshot.self, from: saved)
+            committedSnapshot = snapshot
+            legacyPendingEvents.removeAll()
+            growthStore = store
+        } catch {
+            showToast("无法打开成长账本，请检查本机存储。")
+        }
+    }
+
+    private func save() {
+        _ = commit()
+    }
+
+    private func commit(event: QueuedGrowthEvent? = nil) -> Bool {
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            if let growthStore {
+                guard try growthStore.save(snapshot: data, event: event) else {
+                    if let committedSnapshot { snapshot = committedSnapshot }
+                    return false
+                }
+            } else {
+                if let event {
+                    guard !legacyPendingEvents.contains(where: { $0.id == event.id && $0.scope == event.scope }) else {
+                        if let committedSnapshot { snapshot = committedSnapshot }
+                        return false
+                    }
+                    legacyPendingEvents.append(event)
+                }
+                if let fileURL = Self.ledgerFileURL {
+                    try data.write(to: fileURL, options: .atomic)
+                }
+                UserDefaults.standard.set(data, forKey: Self.storageKey)
+                UserDefaults.standard.set(try JSONEncoder().encode(legacyPendingEvents), forKey: Self.pendingEventsKey)
+            }
+            committedSnapshot = snapshot
+            return true
+        } catch {
+            if let committedSnapshot { snapshot = committedSnapshot }
+            showToast("成长记录保存失败，请重试。")
+            return false
+        }
+    }
+
+    func adoptLegacyDeviceQueue(for scope: PlatformGrowthScope) {
+        do {
+            try growthStore?.adoptLegacyDeviceQueue(for: scope)
+        } catch {
+            showToast("暂时无法读取旧版成长队列。")
+        }
+    }
+
+    func pendingEvents(for scope: PlatformGrowthScope, limit: Int = 1) -> [QueuedGrowthEvent] {
+        do {
+            if let growthStore { return try growthStore.pending(for: scope, limit: limit) }
+        } catch {
+            showToast("暂时无法读取成长队列。")
+            return []
+        }
+        return Array(legacyPendingEvents.lazy.filter { $0.scope?.ownerKey == scope.ownerKey }.prefix(limit))
+    }
+
+    @discardableResult
+    func enqueueEvent(
+        kind: String, sourceAppId: String = "os.core", payload: [String: String] = [:], eventId: String? = nil
+    ) -> Bool {
+        commit(event: QueuedGrowthEvent(
+            eventId: eventId ?? UUID().uuidString.lowercased(),
+            kind: kind, sourceAppId: sourceAppId, scope: growthScope, payload: payload
+        ))
+    }
+
+    func markEventsSynced(ids: Set<String>, scope: PlatformGrowthScope) -> Bool {
+        do {
+            if let growthStore {
+                try growthStore.acknowledge(ids, scope: scope)
+            } else {
+                legacyPendingEvents.removeAll { $0.scope?.ownerKey == scope.ownerKey && ids.contains($0.id) }
+                save()
+            }
+            return true
+        } catch {
+            showToast("暂时无法保存成长回执，稍后会重新确认。")
+            return false
+        }
+    }
+
+    /// Hydrates the local growth ledger from the platform's authoritative snapshot.
+    /// Skips overwriting when the current device scope still has unsent local offline events
+    /// unless the user switched to a different family/device scope.
+    @discardableResult
+    func hydrateFromPlatform(_ remote: PlatformGrowthSnapshot, scope: PlatformGrowthScope) -> Bool {
+        guard growthScope == scope else { return false }
+        let scopeKey = scope.ownerKey
+        let legacyKey = "\(scope.serviceURL.absoluteString)|\(scope.deviceId)"
+        let lastScopeKey = UserDefaults.standard.string(forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
+        let switchedScope = lastScopeKey != nil && lastScopeKey != scopeKey && lastScopeKey != legacyKey
+        let hasUnsyncedForScope = !pendingEvents(for: scope).isEmpty
+        if hasUnsyncedForScope && !switchedScope {
+            return false
+        }
+
+        let mappedTrees: [ForestTreeInstance] = remote.trees.isEmpty
+            ? [ForestTreeInstance(id: 1, speciesId: "apple", seed: 104729, energy: 0, slot: 0, isPrimary: true, fruitCycleEnergy: 0)]
+            : remote.trees.map {
+                ForestTreeInstance(
+                    id: $0.id,
+                    speciesId: $0.speciesId,
+                    seed: $0.seed,
+                    energy: $0.energy,
+                    slot: $0.slot,
+                    isPrimary: $0.isPrimary,
+                    fruitCycleEnergy: $0.fruitCycleEnergy
+                )
+            }
+
+        let mappedFruits: [ForestFruitInstance] = remote.fruits.map {
+            ForestFruitInstance(
+                id: $0.id,
+                treeId: $0.treeId,
+                speciesId: $0.speciesId,
+                branchSlot: $0.branchSlot,
+                state: $0.state == "fallen" ? .fallen : .ripe,
+                sproutEnergy: $0.sproutEnergy,
+                groundX: $0.groundX,
+                groundY: $0.groundY
+            )
+        }
+
+        var mappedBasket: [String: ForestBasketItem] = [:]
+        for (speciesId, item) in remote.basket {
+            mappedBasket[speciesId] = ForestBasketItem(pickedCount: item.pickedCount, availableCount: item.availableCount)
+        }
+
+        let mappedWeekDays: [ForestWeekDayRecord] = remote.weekDays.isEmpty
+            ? LittleForestSnapshot.fresh().weekDays
+            : remote.weekDays.map {
+                ForestWeekDayRecord(id: $0.id, label: $0.label, rounds: $0.rounds, focusMinutes: $0.focusMinutes)
+            }
+
+        let nextTreeId = (mappedTrees.map(\.id).max() ?? 1) + 1
+        let nextFruitId = (mappedFruits.map(\.id).max() ?? 0) + 1
+        let scarves = remote.unlockedScarves.isEmpty ? ["classic"] : remote.unlockedScarves
+
+        snapshot = LittleForestSnapshot(
+            trees: mappedTrees,
+            fruits: mappedFruits,
+            basket: mappedBasket,
+            starBalance: remote.starBalance,
+            totalEnergy: remote.totalEnergy,
+            totalSessions: remote.totalSessions,
+            totalFocusMinutes: remote.totalFocusMinutes,
+            streakDays: remote.streakDays,
+            affection: remote.affection,
+            equippedScarf: remote.equippedScarf.isEmpty ? "classic" : remote.equippedScarf,
+            unlockedScarves: scarves,
+            weekDays: mappedWeekDays,
+            nextTreeId: nextTreeId,
+            nextFruitId: nextFruitId,
+            hasStudyActivity: remote.hasStudyActivity
+        )
+        UserDefaults.standard.set(scopeKey, forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
+        save()
+        return true
+    }
+
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        toastMessage = message
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            guard let self, !Task.isCancelled else { return }
+            self.toastMessage = nil
+        }
+    }
+
+    var primaryTree: ForestTreeInstance {
+        snapshot.trees.first(where: \.isPrimary) ?? snapshot.trees[0]
+    }
+
+    var totalPickedFruits: Int {
+        snapshot.basket.values.reduce(0) { $0 + $1.pickedCount }
+    }
+
+    var totalAvailableFruits: Int {
+        snapshot.basket.values.reduce(0) { $0 + $1.availableCount }
+    }
+
+    var ripeFruitCount: Int {
+        snapshot.fruits.filter { $0.state == .ripe }.count
+    }
+
+    var unlockedSpeciesCount: Int {
+        var ids = Set(snapshot.trees.map(\.speciesId))
+        for (k, v) in snapshot.basket where v.pickedCount > 0 {
+            ids.insert(k)
+        }
+        return ids.count
+    }
+
+    var weekFocusMinutes: Int {
+        snapshot.weekDays.reduce(0) { $0 + $1.focusMinutes }
+    }
+
+    var weekActiveDays: Int {
+        snapshot.weekDays.filter { $0.rounds > 0 }.count
+    }
+
+    func recordFocusSession(minutes: Int, energyCells: Int, goal: String = "专注学习") {
+        let gainedEnergy = max(1, energyCells)
+        let earnedStars = minutes >= 10 ? 2 : 1
+        let todayIdx = LittleForestSnapshot.currentWeekdayIndex()
+        if let idx = snapshot.weekDays.firstIndex(where: { $0.id == todayIdx }) {
+            let wasZero = snapshot.weekDays[idx].rounds == 0
+            snapshot.weekDays[idx].rounds += 1
+            snapshot.weekDays[idx].focusMinutes += max(1, minutes)
+            if wasZero {
+                snapshot.streakDays += 1
+            }
+        }
+        snapshot.totalSessions += 1
+        snapshot.totalFocusMinutes += max(1, minutes)
+        snapshot.starBalance = min(20, snapshot.starBalance + earnedStars)
+        grantEnergyToPrimaryTree(gainedEnergy)
+        enqueueEvent(kind: "focus_session", sourceAppId: "os.focus", payload: [
+            "goal": goal,
+            "minutes": String(max(1, minutes)),
+            "energy": String(gainedEnergy),
+            "stars": String(earnedStars),
+        ])
+    }
+
+    func applyExternalGrowthEvent(
+        sourceAppId: String, kind: String, minutes: Int, energy: Int, stars: Int, note: String?, eventId: String?
+    ) -> Bool {
+        applyGrowthReward(minutes: minutes, energy: energy, stars: stars)
+        return enqueueEvent(kind: "app_growth", sourceAppId: sourceAppId, payload: [
+            "subkind": kind,
+            "minutes": String(minutes),
+            "energy": String(energy),
+            "stars": String(stars),
+            "note": note ?? "",
+        ], eventId: eventId)
+    }
+
+    func consumeLocalStudyRewards() {
+        guard let growthStore, growthScope == nil else { return }
+        do {
+            while let reward = try growthStore.nextLocalStudyReward() {
+                applyGrowthReward(
+                    minutes: Int(reward.payload["minutes"] ?? "") ?? 0,
+                    energy: Int(reward.payload["energy"] ?? "") ?? 0,
+                    stars: Int(reward.payload["stars"] ?? "") ?? 0
+                )
+                let data = try JSONEncoder().encode(snapshot)
+                guard try growthStore.applyLocalStudyReward(reward.id, snapshot: data) else {
+                    if let committedSnapshot { snapshot = committedSnapshot }
+                    return
+                }
+                committedSnapshot = snapshot
+            }
+        } catch {
+            if let committedSnapshot { snapshot = committedSnapshot }
+            showToast("稍后会继续确认本机学习奖励。")
+        }
+    }
+
+    private func applyGrowthReward(minutes: Int, energy: Int, stars: Int) {
+        snapshot.hasStudyActivity = true
+        if minutes > 0 {
+            let todayIdx = LittleForestSnapshot.currentWeekdayIndex()
+            if let idx = snapshot.weekDays.firstIndex(where: { $0.id == todayIdx }) {
+                let wasZero = snapshot.weekDays[idx].rounds == 0
+                snapshot.weekDays[idx].rounds += 1
+                snapshot.weekDays[idx].focusMinutes += minutes
+                if wasZero { snapshot.streakDays += 1 }
+            }
+            snapshot.totalFocusMinutes += minutes
+        }
+        if stars > 0 {
+            snapshot.starBalance = min(20, snapshot.starBalance + stars)
+        }
+        if energy > 0 {
+            grantEnergyToPrimaryTree(energy)
+        }
+    }
+
+    func feedStarToPrimaryTree() -> Bool {
+        feedStarToTree(id: primaryTree.id)
+    }
+
+    func feedStarToTree(id: Int) -> Bool {
+        guard snapshot.starBalance >= 1 else {
+            showToast("手上暂时没有专注小星星，完成一轮专注就能攒到啦")
+            return false
+        }
+        guard let idx = snapshot.trees.firstIndex(where: { $0.id == id }) else { return false }
+        snapshot.starBalance -= 1
+        let prevStage = snapshot.trees[idx].stage
+        grantEnergy(Self.energyPerStar, toTreeAt: idx)
+        let updated = snapshot.trees[idx]
+        if updated.stage > prevStage {
+            showToast("成长啦！「\(updated.species.name)」升到 Lv.\(updated.stage) \(updated.stageName)！")
+        } else {
+            showToast("给「\(updated.species.name)」喂了 1 颗小星星，+\(Self.energyPerStar) 能量！")
+        }
+        enqueueEvent(kind: "feed_star", sourceAppId: "os.forest", payload: [
+            "treeSlot": String(updated.slot),
+            "speciesId": updated.speciesId,
+        ])
+        return true
+    }
+
+    func advanceTreeNextStagePreview(id: Int) {
+        guard let idx = snapshot.trees.firstIndex(where: { $0.id == id }) else { return }
+        let cur = snapshot.trees[idx]
+        let delta: Int
+        switch cur.stage {
+        case 1: delta = max(1, 30 - cur.energy)
+        case 2: delta = max(1, 80 - cur.energy)
+        case 3: delta = max(1, 150 - cur.energy)
+        case 4: delta = max(1, 230 - cur.energy)
+        case 5: delta = max(1, 300 - cur.energy)
+        default: delta = max(1, 15 - cur.fruitCycleEnergy)
+        }
+        grantEnergy(delta, toTreeAt: idx)
+        let updated = snapshot.trees[idx]
+        if cur.stage >= 6 {
+            showToast("「\(updated.species.name)」又结出了一颗熟果，点果子即可采摘！")
+        } else {
+            showToast("「\(updated.species.name)」成长至 Lv.\(updated.stage) \(updated.stageName)！")
+        }
+        save()
+    }
+
+    private func grantEnergyToPrimaryTree(_ delta: Int) {
+        guard let idx = snapshot.trees.firstIndex(where: \.isPrimary) ?? snapshot.trees.indices.first else { return }
+        grantEnergy(delta, toTreeAt: idx)
+    }
+
+    private func grantEnergy(_ delta: Int, toTreeAt idx: Int) {
+        let prevStage = snapshot.trees[idx].stage
+        snapshot.totalEnergy += delta
+        snapshot.trees[idx].energy += delta
+        if snapshot.trees[idx].stage >= 6 {
+            if prevStage < 6 {
+                spawnRipeFruit(on: snapshot.trees[idx])
+            } else {
+                snapshot.trees[idx].fruitCycleEnergy += delta
+                if snapshot.trees[idx].fruitCycleEnergy >= 15 {
+                    snapshot.trees[idx].fruitCycleEnergy -= 15
+                    spawnRipeFruit(on: snapshot.trees[idx])
+                }
+            }
+        }
+    }
+
+    private func spawnRipeFruit(on tree: ForestTreeInstance) {
+        let existingRipe = snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }
+        guard existingRipe.count < 4 else { return }
+        let usedSlots = Set(existingRipe.map(\.branchSlot))
+        let nextSlot = (0..<6).first { !usedSlots.contains($0) } ?? (existingRipe.count % 6)
+        let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
+        let fid = snapshot.nextFruitId
+        snapshot.nextFruitId += 1
+        snapshot.fruits.append(
+            ForestFruitInstance(
+                id: fid,
+                treeId: tree.id,
+                speciesId: tree.speciesId,
+                branchSlot: nextSlot,
+                state: .ripe,
+                sproutEnergy: 0,
+                groundX: pos.x + (fid % 2 == 0 ? 64 : -64),
+                groundY: pos.y + 32
+            )
+        )
+    }
+
+    @discardableResult
+    func pickFruit(id: Int) -> ForestTreeSpecies? {
+        guard let idx = snapshot.fruits.firstIndex(where: { $0.id == id }) else { return nil }
+        let fruit = snapshot.fruits.remove(at: idx)
+        var entry = snapshot.basket[fruit.speciesId] ?? ForestBasketItem(pickedCount: 0, availableCount: 0)
+        entry.pickedCount += 1
+        entry.availableCount += 1
+        snapshot.basket[fruit.speciesId] = entry
+        snapshot.affection += 1
+        enqueueEvent(kind: "pick_fruit", sourceAppId: "os.forest", payload: ["speciesId": fruit.speciesId])
+        showToast("摘下一颗\(fruit.species.fruitName)，放进果篮啦！")
+        return fruit.species
+    }
+
+    func dropFruitToSprout(id: Int) -> Bool {
+        guard snapshot.trees.count < Self.maxTrees else {
+            showToast("小森林已经种满 9 棵树啦，把熟果摘进果篮吧！")
+            return false
+        }
+        guard let idx = snapshot.fruits.firstIndex(where: { $0.id == id && $0.state == .ripe }) else { return false }
+        let tree = snapshot.trees.first(where: { $0.id == snapshot.fruits[idx].treeId }) ?? primaryTree
+        let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
+        let side: Double = (id % 2 == 0) ? 1 : -1
+        let offset = 64.0 + Double((id * 17) % 32)
+        let spId = snapshot.fruits[idx].speciesId
+        snapshot.fruits[idx].state = .fallen
+        snapshot.fruits[idx].sproutEnergy = 0
+        snapshot.fruits[idx].groundX = min(2040, max(160, pos.x + side * offset))
+        snapshot.fruits[idx].groundY = min(850, max(480, pos.y + 34 + Double((id * 7) % 18)))
+        enqueueEvent(kind: "drop_fruit", sourceAppId: "os.forest", payload: ["speciesId": spId])
+        showToast("果子落地啦！轻点地面果种喂小星星就能破土育苗")
+        return true
+    }
+
+    func feedStarToSeed(id: Int) -> ForestTreeSpecies? {
+        guard snapshot.starBalance >= 1 else {
+            showToast("手上暂时没有小星星啦，去专注时钟攒几颗吧！")
+            return nil
+        }
+        guard let idx = snapshot.fruits.firstIndex(where: { $0.id == id && $0.state == .fallen }) else { return nil }
+        snapshot.starBalance -= 1
+        snapshot.fruits[idx].sproutEnergy += Self.energyPerStar
+
+        if snapshot.fruits[idx].sproutEnergy >= Self.sproutEnergyCost && snapshot.trees.count < Self.maxTrees {
+            let fruit = snapshot.fruits.remove(at: idx)
+            let usedSlots = Set(snapshot.trees.map(\.slot))
+            let openSlot = (0..<Self.maxTrees).first { !usedSlots.contains($0) } ?? snapshot.trees.count
+            let ownedSpecies = Set(snapshot.trees.map(\.speciesId))
+            let nextSpeciesId: String = {
+                if !ownedSpecies.contains(fruit.speciesId) { return fruit.speciesId }
+                if let unowned = ForestTreeSpecies.catalog.first(where: { !ownedSpecies.contains($0.id) && !$0.rare }) {
+                    return unowned.id
+                }
+                if snapshot.trees.count >= 5 && !ownedSpecies.contains("starfruit") {
+                    return "starfruit"
+                }
+                return fruit.speciesId
+            }()
+            let newTree = ForestTreeInstance(
+                id: snapshot.nextTreeId,
+                speciesId: nextSpeciesId,
+                seed: 104729 + snapshot.nextTreeId * 7919,
+                energy: 45,
+                slot: openSlot,
+                isPrimary: false,
+                fruitCycleEnergy: 0
+            )
+            snapshot.nextTreeId += 1
+            snapshot.trees.append(newTree)
+            snapshot.affection += 3
+            enqueueEvent(kind: "feed_seed", sourceAppId: "os.forest", payload: [
+                "speciesId": fruit.speciesId,
+                "sproutedSpeciesId": nextSpeciesId,
+            ])
+            showToast("新树苗破土啦！欢迎「\(newTree.species.name)」加入小森林！")
+            return newTree.species
+        } else {
+            let remain = max(1, Self.sproutEnergyCost - snapshot.fruits[idx].sproutEnergy)
+            let spId = snapshot.fruits[idx].speciesId
+            enqueueEvent(kind: "feed_seed", sourceAppId: "os.forest", payload: ["speciesId": spId])
+            showToast("给休眠果种喂了 1 颗小星星，再攒 \(remain) 点能量就能破土发芽！")
+            return nil
+        }
+    }
+
+    func feedSnackToDabing(speciesId: String) -> ForestTreeSpecies? {
+        guard var item = snapshot.basket[speciesId], item.availableCount > 0 else {
+            showToast("果篮里这种果子已经吃光啦，等结新果再摘吧！")
+            return nil
+        }
+        item.availableCount -= 1
+        snapshot.basket[speciesId] = item
+        snapshot.affection += 2
+        let sp = ForestTreeSpecies.resolve(speciesId)
+        enqueueEvent(kind: "feed_snack", sourceAppId: "os.forest", payload: ["speciesId": speciesId])
+        showToast("喂大饼吃了 1 颗\(sp.fruitName)（\(sp.snackName)），大饼超开心！亲密 +2")
+        return sp
+    }
+
+    func selectOrDyeScarf(_ scarf: ForestScarfOption) -> (equipped: Bool, unlockedNow: Bool) {
+        if snapshot.unlockedScarves.contains(scarf.id) {
+            snapshot.equippedScarf = scarf.id
+            enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id])
+            showToast("大饼换上「\(scarf.name)」围巾啦！")
+            return (true, false)
+        }
+        guard let spId = scarf.speciesId,
+              var item = snapshot.basket[spId],
+              item.availableCount > 0 else {
+            showToast("果篮里还没有足够的「\(scarf.name)」对应果子，先摘 1 颗来染色吧！")
+            return (false, false)
+        }
+        item.availableCount -= 1
+        snapshot.basket[spId] = item
+        snapshot.unlockedScarves.append(scarf.id)
+        snapshot.equippedScarf = scarf.id
+        snapshot.affection += 3
+        enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id, "speciesId": spId])
+        showToast("用 1 颗果子给大饼染好「\(scarf.name)」围巾啦！亲密 +3")
+        return (true, true)
+    }
+
+    func petDabingInYard() {
+        snapshot.affection += 1
+        save()
+    }
+}

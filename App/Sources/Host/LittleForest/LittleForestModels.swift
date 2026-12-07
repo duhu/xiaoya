@@ -1,0 +1,209 @@
+import SwiftUI
+import XiaoyaCore
+
+// MARK: - Xiaomi Growth Native Little Forest (小米的小森林 · 坚持足迹 + 2.5D 大饼大院子)
+
+enum ForestFruitShape: String, Codable, Equatable, Sendable {
+    case round
+    case peach
+    case pear
+    case twin
+    case star
+}
+
+struct ForestTreeSpecies: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let fruitName: String
+    let emoji: String
+    let snackName: String
+    let petalHex: String
+    let fruitHex: String
+    let highlightHex: String
+    let leafTintHex: String
+    let shape: ForestFruitShape
+    let rare: Bool
+
+    var petalColor: Color { Color(xiaoyaHex: petalHex) ?? .white }
+    var fruitColor: Color { Color(xiaoyaHex: fruitHex) ?? .red }
+    var highlightColor: Color { Color(xiaoyaHex: highlightHex) ?? .pink }
+    var leafTint: Color { Color(xiaoyaHex: leafTintHex) ?? .green }
+
+    static let catalog: [ForestTreeSpecies] = [
+        ForestTreeSpecies(id: "apple", name: "青红苹果树", fruitName: "脆甜苹果", emoji: "🍎", snackName: "苹果脆片", petalHex: "#FFF1F2", fruitHex: "#E05246", highlightHex: "#FDA4AF", leafTintHex: "#1B8A5A", shape: .round, rare: false),
+        ForestTreeSpecies(id: "peach", name: "春日蜜桃树", fruitName: "水蜜桃", emoji: "🍑", snackName: "蜜桃饼干", petalHex: "#FBCFE8", fruitHex: "#F472B6", highlightHex: "#FCE7F3", leafTintHex: "#209464", shape: .peach, rare: false),
+        ForestTreeSpecies(id: "orange", name: "阳光甜橙树", fruitName: "阳光甜橙", emoji: "🍊", snackName: "甜橙软糖", petalHex: "#FFFFFF", fruitHex: "#F59E0B", highlightHex: "#FDE68A", leafTintHex: "#15803D", shape: .round, rare: false),
+        ForestTreeSpecies(id: "pear", name: "清露雪梨树", fruitName: "清露雪梨", emoji: "🍐", snackName: "雪梨润喉糖", petalHex: "#F8FAFC", fruitHex: "#EAB308", highlightHex: "#FEF08A", leafTintHex: "#229963", shape: .pear, rare: false),
+        ForestTreeSpecies(id: "cherry", name: "红霞樱桃树", fruitName: "红霞樱桃", emoji: "🍒", snackName: "樱桃果酱饼", petalHex: "#FECDD3", fruitHex: "#BE123C", highlightHex: "#FDA4AF", leafTintHex: "#198754", shape: .twin, rare: false),
+        ForestTreeSpecies(id: "starfruit", name: "星光果树", fruitName: "稀有星光果", emoji: "⭐", snackName: "星光脆酥", petalHex: "#FEF3C7", fruitHex: "#EAB308", highlightHex: "#FFFBEB", leafTintHex: "#0F766E", shape: .star, rare: true),
+    ]
+
+    static func resolve(_ id: String) -> ForestTreeSpecies {
+        catalog.first { $0.id == id } ?? catalog[0]
+    }
+}
+
+struct ForestTreeInstance: Identifiable, Codable, Equatable, Sendable {
+    let id: Int
+    var speciesId: String
+    var seed: Int
+    var energy: Int
+    var slot: Int
+    var isPrimary: Bool
+    var fruitCycleEnergy: Int
+
+    var species: ForestTreeSpecies { ForestTreeSpecies.resolve(speciesId) }
+
+    var stage: Int { GrowthStageRules.stage(forEnergy: energy) }
+    var stageName: String { GrowthStageRules.stageName(forStage: stage) }
+    var nextHint: String { GrowthStageRules.nextHint(forStage: stage) }
+    var remainingToNext: Int { GrowthStageRules.remainingToNext(energy: energy, fruitCycleEnergy: fruitCycleEnergy) }
+}
+
+enum ForestFruitState: String, Codable, Equatable, Sendable {
+    case ripe
+    case fallen
+}
+
+struct ForestFruitInstance: Identifiable, Codable, Equatable, Sendable {
+    let id: Int
+    let treeId: Int
+    let speciesId: String
+    let branchSlot: Int
+    var state: ForestFruitState
+    var sproutEnergy: Int
+    var groundX: Double
+    var groundY: Double
+
+    var species: ForestTreeSpecies { ForestTreeSpecies.resolve(speciesId) }
+}
+
+struct ForestBasketItem: Codable, Equatable, Sendable {
+    var pickedCount: Int
+    var availableCount: Int
+}
+
+struct ForestWeekDayRecord: Identifiable, Codable, Equatable, Sendable {
+    let id: Int // 0 = Mon ... 6 = Sun
+    let label: String
+    var rounds: Int
+    var focusMinutes: Int
+}
+
+struct ForestScarfOption: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let speciesId: String?
+    let mainHex: String
+    let lightHex: String
+    let sparkle: Bool
+
+    var mainColor: Color { Color(xiaoyaHex: mainHex) ?? .blue }
+    var lightColor: Color { Color(xiaoyaHex: lightHex) ?? .blue }
+
+    static let all: [ForestScarfOption] = [
+        ForestScarfOption(id: "classic", name: "原版灰蓝", speciesId: nil, mainHex: "#5C7C93", lightHex: "#7FA1B8", sparkle: false),
+        ForestScarfOption(id: "apple", name: "苹果红", speciesId: "apple", mainHex: "#D9534F", lightHex: "#F07D79", sparkle: false),
+        ForestScarfOption(id: "peach", name: "蜜桃粉", speciesId: "peach", mainHex: "#E484A8", lightHex: "#F6B2CB", sparkle: false),
+        ForestScarfOption(id: "orange", name: "甜橙橘", speciesId: "orange", mainHex: "#E69238", lightHex: "#F6B66C", sparkle: false),
+        ForestScarfOption(id: "pear", name: "雪梨黄", speciesId: "pear", mainHex: "#D4B038", lightHex: "#EAD06E", sparkle: false),
+        ForestScarfOption(id: "cherry", name: "樱桃红", speciesId: "cherry", mainHex: "#A8284B", lightHex: "#CE4E71", sparkle: false),
+        ForestScarfOption(id: "starfruit", name: "星光金", speciesId: "starfruit", mainHex: "#DFAD2C", lightHex: "#FFE382", sparkle: true),
+    ]
+
+    static func resolve(_ id: String) -> ForestScarfOption {
+        all.first { $0.id == id } ?? all[0]
+    }
+}
+
+struct LittleForestSnapshot: Codable, Equatable, Sendable {
+    var trees: [ForestTreeInstance]
+    var fruits: [ForestFruitInstance]
+    var basket: [String: ForestBasketItem]
+    var starBalance: Int
+    var totalEnergy: Int
+    var totalSessions: Int
+    var totalFocusMinutes: Int
+    var streakDays: Int
+    var affection: Int
+    var equippedScarf: String
+    var unlockedScarves: [String]
+    var weekDays: [ForestWeekDayRecord]
+    var nextTreeId: Int
+    var nextFruitId: Int
+    var hasStudyActivity: Bool
+
+    /// Clean blank ledger for a new child account (0 sessions, 0 minutes, 1 Lv.1 starter sprout).
+    static func fresh() -> LittleForestSnapshot {
+        let labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        let days = labels.enumerated().map { idx, lbl in
+            ForestWeekDayRecord(id: idx, label: lbl, rounds: 0, focusMinutes: 0)
+        }
+        return LittleForestSnapshot(
+            trees: [
+                ForestTreeInstance(id: 1, speciesId: "apple", seed: 104729, energy: 0, slot: 0, isPrimary: true, fruitCycleEnergy: 0),
+            ],
+            fruits: [],
+            basket: [:],
+            starBalance: 0,
+            totalEnergy: 0,
+            totalSessions: 0,
+            totalFocusMinutes: 0,
+            streakDays: 0,
+            affection: 0,
+            equippedScarf: "classic",
+            unlockedScarves: ["classic"],
+            weekDays: days,
+            nextTreeId: 2,
+            nextFruitId: 1,
+            hasStudyActivity: false
+        )
+    }
+
+    /// Pre-populated demo data strictly for explicit SwiftUI previews or manual demo inspection.
+    static func demoPreview() -> LittleForestSnapshot {
+        let todayIdx = Self.currentWeekdayIndex()
+        let labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        let days = labels.enumerated().map { idx, lbl -> ForestWeekDayRecord in
+            if idx < todayIdx && idx >= max(0, todayIdx - 2) {
+                return ForestWeekDayRecord(id: idx, label: lbl, rounds: 1, focusMinutes: 25 + idx * 5)
+            }
+            return ForestWeekDayRecord(id: idx, label: lbl, rounds: 0, focusMinutes: 0)
+        }
+        return LittleForestSnapshot(
+            trees: [
+                ForestTreeInstance(id: 1, speciesId: "apple", seed: 104729, energy: 300, slot: 0, isPrimary: true, fruitCycleEnergy: 6),
+                ForestTreeInstance(id: 2, speciesId: "peach", seed: 208391, energy: 245, slot: 1, isPrimary: false, fruitCycleEnergy: 0),
+                ForestTreeInstance(id: 3, speciesId: "orange", seed: 319043, energy: 52, slot: 5, isPrimary: false, fruitCycleEnergy: 0),
+                ForestTreeInstance(id: 4, speciesId: "pear", seed: 427181, energy: 14, slot: 6, isPrimary: false, fruitCycleEnergy: 0),
+            ],
+            fruits: [
+                ForestFruitInstance(id: 1, treeId: 1, speciesId: "apple", branchSlot: 0, state: .ripe, sproutEnergy: 0, groundX: 1188, groundY: 684),
+                ForestFruitInstance(id: 2, treeId: 1, speciesId: "apple", branchSlot: 1, state: .ripe, sproutEnergy: 0, groundX: 1052, groundY: 688),
+                ForestFruitInstance(id: 3, treeId: 1, speciesId: "cherry", branchSlot: 2, state: .fallen, sproutEnergy: 14, groundX: 1212, groundY: 696),
+            ],
+            basket: [
+                "apple": ForestBasketItem(pickedCount: 3, availableCount: 2),
+                "peach": ForestBasketItem(pickedCount: 1, availableCount: 1),
+            ],
+            starBalance: 6,
+            totalEnergy: 611,
+            totalSessions: 4,
+            totalFocusMinutes: 85,
+            streakDays: 3,
+            affection: 18,
+            equippedScarf: "classic",
+            unlockedScarves: ["classic"],
+            weekDays: days,
+            nextTreeId: 5,
+            nextFruitId: 4,
+            hasStudyActivity: false
+        )
+    }
+
+    static func currentWeekdayIndex() -> Int {
+        // Calendar weekday: 1 = Sun, 2 = Mon ... 7 = Sat -> map to 0 = Mon ... 6 = Sun
+        let wd = Calendar.current.component(.weekday, from: Date())
+        return (wd + 5) % 7
+    }
+}

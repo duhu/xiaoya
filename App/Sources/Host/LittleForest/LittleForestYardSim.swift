@@ -1,0 +1,584 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 2.5D Courtyard Geometry & Interactive Simulation Controller
+
+enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
+    case yard
+    case plaza
+    case slope
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .yard: return "大饼小院"
+        case .plaza: return "盆栽广场"
+        case .slope: return "阳光果坡"
+        }
+    }
+}
+
+enum ForestYardGeometry {
+    static let worldW: Double = 2200
+    static let worldH: Double = 960
+    static let groundMinY: Double = 445
+    static let groundMaxY: Double = 885
+    static let groundMinX: Double = 110
+    static let groundMaxX: Double = 2090
+
+    static let treeSlots: [(x: Double, y: Double, potted: Bool, scale: Double)] = [
+        (1120, 655, true, 0.64),
+        (1580, 565, false, 0.68),
+        (1855, 555, false, 0.67),
+        (1965, 715, false, 0.72),
+        (1625, 755, false, 0.70),
+        (1315, 515, false, 0.65),
+        (875, 545, false, 0.65),
+        (195, 520, false, 0.64),
+        (1365, 805, false, 0.71),
+    ]
+
+    static let fruitBranchOffsets: [(Double, Double)] = [
+        (-0.30, -0.56), (0.27, -0.60), (-0.10, -0.76),
+        (0.08, -0.48), (-0.42, -0.68), (0.38, -0.72),
+    ]
+
+    static let dishSpot = CGPoint(x: 315, y: 748)
+    static let cushionSpot = CGPoint(x: 525, y: 615)
+    static let doghouseDoor = CGPoint(x: 345, y: 572)
+
+    static func treeSlotPosition(_ slot: Int) -> (x: Double, y: Double, potted: Bool, scale: Double) {
+        treeSlots[abs(slot) % treeSlots.count]
+    }
+
+    static func depthScale(y: Double) -> Double {
+        let t = min(1, max(0, (y - groundMinY) / (groundMaxY - groundMinY)))
+        let smooth = t * t * (3 - 2 * t)
+        return 0.82 + smooth * 0.26
+    }
+
+    static func meadowWind(timeSec: Double, normX: Double) -> Double {
+        let local = timeSec - normX * 2.6
+        let gust = 0.5 + 0.5 * sin(local * 0.43 + 0.78 * sin(local * 0.19))
+        return 0.13 * sin(local * 1.6) + gust * gust * (0.85 + 0.20 * sin(local * 2.4))
+    }
+}
+
+struct YardParticle: Identifiable {
+    enum Kind { case heart, star, dust, crumb }
+    let id = UUID()
+    let kind: Kind
+    var x: Double
+    var y: Double
+    var z: Double
+    var vx: Double
+    var vy: Double
+    var vz: Double
+    var life: Double = 0
+    var maxLife: Double
+    var color: Color
+    var size: Double
+}
+
+struct YardRipple: Identifiable {
+    let id = UUID()
+    let x: Double
+    let y: Double
+    var life: Double = 0
+    let maxLife: Double = 0.65
+}
+
+struct YardBall {
+    var active = false
+    var x: Double = 720
+    var y: Double = 690
+    var z: Double = 0
+    var vx: Double = 0
+    var vy: Double = 0
+    var vz: Double = 0
+    var spin: Double = 0
+}
+
+struct YardBird {
+    var x: Double = 1755
+    var y: Double = 785
+    var z: Double = 46
+    var flying = false
+    var timer: Double = 3.5
+    var startX: Double = 1755
+    var startY: Double = 785
+    var startZ: Double = 46
+    var targetX: Double = 1755
+    var targetY: Double = 785
+    var targetZ: Double = 46
+    var progress: Double = 0
+    var flip: Double = -1
+}
+
+@MainActor
+final class LittleForestYardSim: ObservableObject {
+    enum DogState: Equatable {
+        case roam, walk, sit, eat, chase, homeSleep
+    }
+
+    @Published var camX: Double = 760
+    @Published var camY: Double = 640
+    @Published var zoom: Double = 0.80
+    @Published var targetZoom: Double = 0.80
+    @Published var followPet: Bool = true
+    @Published var autoRoam: Bool = true
+    @Published var statusText: String = "大饼正在小院巡游"
+
+    // Dog kinematics
+    var dogX: Double = 540
+    var dogY: Double = 675
+    var dogZ: Double = 0
+    var dogVZ: Double = 0
+    var dogVX: Double = 0
+    var dogVY: Double = 0
+    var dogFlipX: Double = 1
+    var dogState: DogState = .roam
+    var dogTarget: (x: Double, y: Double, action: String?)? = nil
+    var roamTimer: Double = 2.2
+    var walkCycle: Double = 0
+    var happyTimer: Double = 0
+    var eatTimer: Double = 0
+
+    var camTargetX: Double? = nil
+    var camTargetY: Double? = nil
+    var ball = YardBall()
+    var bird = YardBird()
+    var particles: [YardParticle] = []
+    var ripples: [YardRipple] = []
+
+    private var lastTick = Date()
+    private var dustTimer: Double = 0
+
+    var isSitting: Bool { dogState == .sit }
+
+    func jumpToZone(_ zone: ForestYardZone) {
+        followPet = false
+        switch zone {
+        case .yard:
+            camTargetX = 470
+            camTargetY = 635
+        case .plaza:
+            camTargetX = 1120
+            camTargetY = 635
+        case .slope:
+            camTargetX = 1740
+            camTargetY = 635
+        }
+    }
+
+    func toggleFollow() {
+        followPet.toggle()
+        camTargetX = nil
+        camTargetY = nil
+    }
+
+    func zoomBy(_ factor: Double) {
+        targetZoom = min(1.32, max(0.56, targetZoom * factor))
+    }
+
+    func panBy(dx: Double, dy: Double, viewSize: CGSize) {
+        followPet = false
+        camTargetX = nil
+        camTargetY = nil
+        camX -= dx / zoom
+        camY -= dy / zoom
+        clampCamera(viewSize: viewSize)
+    }
+
+    func toggleAutoRoam() {
+        autoRoam.toggle()
+        if !autoRoam { statusText = "等待你的指令" }
+    }
+
+    func tossBall() {
+        ball.active = true
+        ball.x = dogX + dogFlipX * 30
+        ball.y = dogY
+        ball.z = 55
+        let tx = min(1980, max(180, dogX + (Bool.random() ? 1 : -1) * Double.random(in: 220...420)))
+        let ty = Double.random(in: 510...810)
+        ball.vx = (tx - ball.x) * 1.05
+        ball.vy = (ty - ball.y) * 1.05
+        ball.vz = 175
+        dogState = .chase
+        dogTarget = nil
+        followPet = true
+        statusText = "追球玩耍中"
+    }
+
+    func sendToDish() {
+        dogTarget = (Double(ForestYardGeometry.dishSpot.x), Double(ForestYardGeometry.dishSpot.y), "eat")
+        dogState = .walk
+        followPet = true
+        statusText = "跑去碗边吃饭啦"
+    }
+
+    func sendToBed() {
+        dogTarget = (Double(ForestYardGeometry.cushionSpot.x), Double(ForestYardGeometry.cushionSpot.y), "nap")
+        dogState = .walk
+        followPet = true
+        statusText = "去软垫休息一会儿"
+    }
+
+    func sendHomeToSleep() {
+        followPet = true
+        if dogState == .homeSleep {
+            spawnParticles(x: 345, y: 490, z: 20, kind: .heart, count: 4, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+            statusText = "在「大饼家」呼呼大睡 Zzz"
+            return
+        }
+        dogTarget = (Double(ForestYardGeometry.doghouseDoor.x), Double(ForestYardGeometry.doghouseDoor.y), "home")
+        dogState = .walk
+        statusText = "跑回「大饼家」睡觉啦"
+    }
+
+    func triggerJump() {
+        guard dogZ <= 1 else { return }
+        if dogState == .sit || dogState == .homeSleep { dogState = .roam }
+        dogVZ = 265
+        spawnParticles(x: dogX, y: dogY, z: 6, kind: .dust, count: 5, color: Color.white.opacity(0.85))
+        statusText = "开心蹦跶"
+    }
+
+    func toggleSit() {
+        if dogState == .sit {
+            dogState = .roam
+            dogVZ = 165
+            happyTimer = 0.85
+            statusText = "精神抖擞地站起来啦"
+        } else {
+            dogState = .sit
+            dogTarget = nil
+            dogVX = 0
+            dogVY = 0
+            happyTimer = 0.7
+            spawnParticles(x: dogX, y: dogY, z: 64, kind: .heart, count: 3, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+            statusText = "乖巧坐下"
+        }
+    }
+
+    func walkTo(worldPoint: CGPoint) {
+        let tx = min(ForestYardGeometry.groundMaxX, max(ForestYardGeometry.groundMinX, Double(worldPoint.x)))
+        let ty = min(ForestYardGeometry.groundMaxY, max(ForestYardGeometry.groundMinY, Double(worldPoint.y)))
+        dogTarget = (tx, ty, nil)
+        dogState = .walk
+        ripples.append(YardRipple(x: tx, y: ty))
+        statusText = "小跑去你点的位置"
+    }
+
+    func reactPetted() {
+        happyTimer = 1.8
+        if dogZ <= 1 && dogState != .sit { dogVZ = 160 }
+        spawnParticles(x: dogX, y: dogY, z: 75, kind: .heart, count: 6, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+        statusText = "被摸摸好开心"
+    }
+
+    func reactEnergyPulse() {
+        happyTimer = 1.6
+        if dogZ <= 1 && dogState != .sit { dogVZ = 155 }
+        spawnParticles(x: dogX, y: dogY, z: 70, kind: .star, count: 7, color: Color(red: 1.0, green: 0.89, blue: 0.52))
+        spawnParticles(x: 1120, y: 580, z: 40, kind: .star, count: 8, color: Color(red: 1.0, green: 0.89, blue: 0.52))
+    }
+
+    func reactScarf(_ scarf: ForestScarfOption) {
+        happyTimer = 1.6
+        if dogZ <= 1 { dogVZ = 145 }
+        spawnParticles(x: dogX, y: dogY, z: 72, kind: scarf.sparkle ? .star : .heart, count: 6, color: scarf.lightColor)
+        statusText = "戴上了「\(scarf.name)」围巾"
+    }
+
+    func reactSnack(_ sp: ForestTreeSpecies) {
+        happyTimer = 2.4
+        followPet = true
+        spawnParticles(x: dogX, y: dogY, z: 50, kind: .crumb, count: 7, color: sp.fruitColor)
+        spawnParticles(x: dogX, y: dogY, z: 78, kind: sp.rare ? .star : .heart, count: 6, color: sp.highlightColor)
+        switch sp.id {
+        case "peach":
+            tossBall()
+            statusText = "吃了蜜桃饼干，兴奋追球中"
+        case "pear":
+            sendToBed()
+            statusText = "吃了雪梨糖，惬意去软垫打盹"
+        case "orange", "starfruit":
+            triggerJump()
+            statusText = sp.id == "starfruit" ? "吃了星光酥，闪闪发光蹦高高" : "吃了甜橙软糖，活力蹦高高"
+        case "cherry":
+            dogState = .sit
+            statusText = "吃了樱桃果酱饼，粘着你撒娇"
+        default:
+            statusText = "吃了苹果脆片，摇着尾巴转圈"
+        }
+    }
+
+    func spawnParticles(x: Double, y: Double, z: Double, kind: YardParticle.Kind, count: Int, color: Color) {
+        for _ in 0..<count {
+            let ang = Double.random(in: 0..<(2 * .pi))
+            particles.append(
+                YardParticle(
+                    kind: kind,
+                    x: x + Double.random(in: -16...16),
+                    y: y + Double.random(in: -8...8),
+                    z: z + Double.random(in: 0...14),
+                    vx: cos(ang) * Double.random(in: 20...52),
+                    vy: sin(ang) * 14,
+                    vz: (kind == .heart || kind == .star) ? Double.random(in: 42...70) : Double.random(in: 24...56),
+                    maxLife: (kind == .heart || kind == .star) ? Double.random(in: 1.0...1.5) : Double.random(in: 0.45...0.72),
+                    color: color,
+                    size: (kind == .heart || kind == .star) ? Double.random(in: 8...12) : Double.random(in: 3.5...6)
+                )
+            )
+        }
+    }
+
+    func step(now: Date, viewSize: CGSize, freezeDog: Bool = false) {
+        let dt = min(0.05, max(0.004, now.timeIntervalSince(lastTick)))
+        lastTick = now
+
+        if happyTimer > 0 { happyTimer = max(0, happyTimer - dt) }
+        if dustTimer > 0 { dustTimer -= dt }
+
+        // Ball physics
+        if ball.active {
+            ball.x += ball.vx * dt
+            ball.y += ball.vy * dt
+            ball.vz -= 620 * dt
+            ball.z += ball.vz * dt
+            ball.spin += hypot(ball.vx, ball.vy) * dt * 0.06
+            if ball.z <= 0 {
+                ball.z = 0
+                if abs(ball.vz) > 45 {
+                    ball.vz = -ball.vz * 0.56
+                } else {
+                    ball.vz = 0
+                }
+                ball.vx *= pow(0.24, dt)
+                ball.vy *= pow(0.24, dt)
+            }
+            ball.x = min(ForestYardGeometry.groundMaxX, max(ForestYardGeometry.groundMinX, ball.x))
+            ball.y = min(ForestYardGeometry.groundMaxY, max(ForestYardGeometry.groundMinY, ball.y))
+        }
+
+        // Dog AI (paused while desktop Dabing is walking in so target landing coordinate stays steady)
+        var desiredVX = 0.0
+        var desiredVY = 0.0
+        let walkSpd = 178.0
+        let runSpd = 248.0
+        if freezeDog {
+            dogVX = 0
+            dogVY = 0
+            dogTarget = nil
+            zoom += (targetZoom - zoom) * min(1, dt * 10)
+            if followPet {
+                camX += (dogX - camX) * min(1, dt * 6.0)
+                camY += ((dogY - 32) - camY) * min(1, dt * 6.0)
+            }
+            clampCamera(viewSize: viewSize)
+            return
+        }
+
+        if dogState == .eat {
+            eatTimer -= dt
+            dogFlipX = -1
+            if Double.random(in: 0...1) < dt * 3.0 {
+                spawnParticles(x: 260, y: 745, z: 16, kind: .crumb, count: 1, color: Color(red: 0.78, green: 0.55, blue: 0.29))
+            }
+            if eatTimer <= 0 {
+                dogState = .roam
+                happyTimer = 1.2
+                spawnParticles(x: dogX, y: dogY, z: 70, kind: .heart, count: 4, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+                statusText = "吃饱啦，心情大好"
+                roamTimer = 2.0
+            }
+        } else if dogState == .chase && ball.active {
+            let dist = hypot(ball.x - dogX, ball.y - dogY)
+            if dist < 44 && ball.z < 36 {
+                let ang = Double.random(in: 0..<(2 * .pi))
+                ball.vx = cos(ang) * 240
+                ball.vy = sin(ang) * 130
+                ball.vz = 135
+                happyTimer = 0.85
+                spawnParticles(x: ball.x, y: ball.y, z: 12, kind: .dust, count: 4, color: Color.white.opacity(0.8))
+                if Double.random(in: 0...1) < 0.45 {
+                    dogState = .roam
+                    roamTimer = 2.2
+                    statusText = "玩球真开心"
+                }
+            } else {
+                desiredVX = ((ball.x - dogX) / max(1, dist)) * runSpd
+                desiredVY = ((ball.y - dogY) / max(1, dist)) * runSpd * 0.76
+            }
+        } else if let tgt = dogTarget {
+            let dist = hypot(tgt.x - dogX, tgt.y - dogY)
+            if dist < 18 {
+                let action = tgt.action
+                dogTarget = nil
+                if action == "eat" {
+                    dogState = .eat
+                    eatTimer = 2.6
+                    dogFlipX = -1
+                    statusText = "在碗边香喷喷吃饭"
+                } else if action == "nap" {
+                    dogState = .sit
+                    roamTimer = 4.5
+                    statusText = "在软垫上乖巧休息"
+                } else if action == "home" {
+                    dogState = .homeSleep
+                    dogX = 345
+                    dogY = 532
+                    statusText = "回「大饼家」呼呼大睡啦 Zzz"
+                } else {
+                    dogState = .roam
+                    roamTimer = Double.random(in: 2.4...4.2)
+                    statusText = "停下看看院子风景"
+                }
+            } else {
+                let spd = dist > 110 ? walkSpd : max(85, dist * 1.6)
+                desiredVX = ((tgt.x - dogX) / dist) * spd
+                desiredVY = ((tgt.y - dogY) / dist) * spd * 0.78
+            }
+        } else if dogState != .homeSleep && autoRoam {
+            roamTimer -= dt
+            if roamTimer <= 0 {
+                if dogState == .sit {
+                    dogState = .roam
+                    roamTimer = 1.2
+                } else {
+                    let r = Double.random(in: 0...1)
+                    if r < 0.16 {
+                        dogTarget = (Double(ForestYardGeometry.dishSpot.x), Double(ForestYardGeometry.dishSpot.y), "eat")
+                        dogState = .walk
+                        statusText = "走回大饼家碗边进食"
+                    } else if r < 0.30 {
+                        dogTarget = (Double(ForestYardGeometry.cushionSpot.x), Double(ForestYardGeometry.cushionSpot.y), "nap")
+                        dogState = .walk
+                        statusText = "去软垫小窝打个盹"
+                    } else {
+                        let tx = Double.random(in: 220...1960)
+                        let ty = Double.random(in: 500...830)
+                        dogTarget = (tx, ty, nil)
+                        dogState = .walk
+                        if tx < 760 { statusText = "在大饼小院溜达" }
+                        else if tx < 1420 { statusText = "绕着盆栽广场散步" }
+                        else { statusText = "跑去阳光果坡探险" }
+                    }
+                }
+            }
+        }
+
+        dogVX += (desiredVX - dogVX) * min(1, dt * 8.5)
+        dogVY += (desiredVY - dogVY) * min(1, dt * 8.5)
+        dogX = min(ForestYardGeometry.groundMaxX, max(ForestYardGeometry.groundMinX, dogX + dogVX * dt))
+        dogY = min(ForestYardGeometry.groundMaxY, max(ForestYardGeometry.groundMinY, dogY + dogVY * dt))
+
+        if dogZ > 0 || dogVZ > 0 {
+            dogVZ -= 780 * dt
+            dogZ += dogVZ * dt
+            if dogZ <= 0 {
+                dogZ = 0
+                dogVZ = 0
+                spawnParticles(x: dogX, y: dogY, z: 4, kind: .dust, count: 4, color: Color.white.opacity(0.8))
+            }
+        }
+
+        let spd = hypot(dogVX, dogVY)
+        if spd > 14 {
+            walkCycle += dt * (5.5 + spd * 0.032)
+            if abs(dogVX) > 6 { dogFlipX = dogVX >= 0 ? 1 : -1 }
+            if dogZ <= 2 && dustTimer <= 0 {
+                dustTimer = 0.30
+                spawnParticles(x: dogX, y: dogY, z: 2, kind: .dust, count: 1, color: Color.white.opacity(0.75))
+            }
+        }
+
+        // Little orchard bird
+        bird.timer -= dt
+        if bird.flying {
+            bird.progress += dt * 0.45
+            let t = min(1, max(0, bird.progress))
+            let ease = t * t * (3 - 2 * t)
+            bird.x = bird.startX + (bird.targetX - bird.startX) * ease
+            bird.y = bird.startY + (bird.targetY - bird.startY) * ease
+            bird.z = bird.startZ + (bird.targetZ - bird.startZ) * ease + sin(t * .pi) * 140
+            if t >= 1 {
+                bird.flying = false
+                bird.timer = Double.random(in: 3.0...6.2)
+            }
+        } else if bird.timer <= 0 {
+            bird.startX = bird.x
+            bird.startY = bird.y
+            bird.startZ = bird.z
+            bird.progress = 0
+            bird.flying = true
+            if bird.z > 10 {
+                bird.targetX = Double.random(in: 1280...1900)
+                bird.targetY = Double.random(in: 660...800)
+                bird.targetZ = 0
+            } else {
+                bird.targetX = 1755
+                bird.targetY = 785
+                bird.targetZ = 46
+            }
+            bird.flip = bird.targetX >= bird.startX ? 1 : -1
+        }
+
+        // Camera smooth tracking
+        zoom += (targetZoom - zoom) * min(1, dt * 10)
+        if followPet {
+            camX += (dogX - camX) * min(1, dt * 4.5)
+            camY += ((dogY - 32) - camY) * min(1, dt * 4.5)
+        } else if let tx = camTargetX, let ty = camTargetY {
+            camX += (tx - camX) * min(1, dt * 6.5)
+            camY += (ty - camY) * min(1, dt * 6.5)
+            if hypot(tx - camX, ty - camY) < 3 {
+                camTargetX = nil
+                camTargetY = nil
+            }
+        }
+        clampCamera(viewSize: viewSize)
+
+        // Particles & ripples
+        if !particles.isEmpty {
+            particles = particles.compactMap { p in
+                var next = p
+                next.life += dt
+                guard next.life < next.maxLife else { return nil }
+                next.x += next.vx * dt
+                next.y += next.vy * dt
+                next.z = max(0, next.z + next.vz * dt)
+                if next.kind == .crumb { next.vz -= 260 * dt }
+                return next
+            }
+        }
+        if !ripples.isEmpty {
+            ripples = ripples.compactMap { r in
+                var next = r
+                next.life += dt
+                return next.life < next.maxLife ? next : nil
+            }
+        }
+    }
+
+    func clampCamera(viewSize: CGSize) {
+        let vw = max(200, Double(viewSize.width))
+        let vh = max(160, Double(viewSize.height))
+        let halfW = (vw * 0.5) / zoom
+        let halfH = (vh * 0.5) / zoom
+        camX = (halfW * 2 >= ForestYardGeometry.worldW)
+            ? ForestYardGeometry.worldW * 0.5
+            : min(ForestYardGeometry.worldW - halfW, max(halfW, camX))
+        let minCamY = min(ForestYardGeometry.worldH * 0.5, 165 + halfH)
+        let maxCamY = max(ForestYardGeometry.worldH * 0.5, ForestYardGeometry.worldH - halfH)
+        camY = min(maxCamY, max(minCamY, camY))
+    }
+
+    func screenToWorld(_ pt: CGPoint, viewSize: CGSize) -> CGPoint {
+        let wx = (Double(pt.x) - Double(viewSize.width) * 0.5) / zoom + camX
+        let wy = (Double(pt.y) - Double(viewSize.height) * 0.5) / zoom + camY
+        return CGPoint(x: wx, y: wy)
+    }
+}
