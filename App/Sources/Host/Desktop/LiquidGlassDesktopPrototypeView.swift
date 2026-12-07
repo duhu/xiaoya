@@ -258,6 +258,37 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: viewModel.syncGeneration) { _, _ in
             syncEmbeddedSlotsIfNeeded(force: true)
         }
+        .onChange(of: viewModel.overlayCommand) { _, event in
+            guard let command = event?.command else { return }
+            switch command {
+            case .openHanziHelper:
+                closeTopMenus()
+                if showLittleForest { closeLittleForest() }
+                showFootprints = false
+                showCastReceiver = false
+                withAnimation(.easeOut(duration: 0.2)) {
+                    showHanziHelper = true
+                }
+            case .toggleLittleForest:
+                if showLittleForest {
+                    closeLittleForest()
+                } else {
+                    closeTopMenus()
+                    showHanziHelper = false
+                    showFootprints = false
+                    showCastReceiver = false
+                    openLittleForest()
+                }
+            case .dismissAllOverlays:
+                closeTopMenus()
+                if showLittleForest { closeLittleForest() }
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showHanziHelper = false
+                    showFootprints = false
+                    showCastReceiver = false
+                }
+            }
+        }
     }
 
     @ViewBuilder

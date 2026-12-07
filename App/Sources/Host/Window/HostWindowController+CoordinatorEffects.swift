@@ -432,6 +432,8 @@ extension HostWindowController {
                     showDevControls: isDevFeaturesEnabled,
                     platformPairingClient: platformPairingClient,
                     updateController: updateController,
+                    quickKeypadManager: quickKeypad,
+                    availableKeypadApps: availableKeypadAppOptions(),
                     pinSource: authState.source,
                     isAdminPolicyLocked: adminStore.hasAdminPolicyFile,
                     kioskEnabledByDefault: adminStore.hasAdminPolicyFile

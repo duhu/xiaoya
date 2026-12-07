@@ -231,6 +231,7 @@ extension HostWindowController {
 
     func presentSheet(_ viewController: NSViewController) {
         guard let hostWindow = window else { return }
+        quickKeypad.isPausedForParentUI = true
         let sheetWindow = NSWindow(contentViewController: viewController)
         sheetWindow.styleMask = [.titled]
         sheetWindow.isOpaque = false
@@ -246,6 +247,8 @@ extension HostWindowController {
         guard let hostWindow = window, let sheet = activeSheetWindow else { return }
         hostWindow.endSheet(sheet)
         activeSheetWindow = nil
+        quickKeypad.cancelKeyCapture()
+        quickKeypad.isPausedForParentUI = false
     }
 
     var isForegroundAppWindowVisible: Bool {

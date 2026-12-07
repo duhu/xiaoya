@@ -20,6 +20,17 @@ struct NativeTaskItem: Identifiable, Equatable, Sendable {
     let appId: String?
 }
 
+enum DesktopOverlayCommand: Equatable {
+    case openHanziHelper
+    case toggleLittleForest
+    case dismissAllOverlays
+}
+
+struct DesktopOverlayCommandEvent: Equatable {
+    let id = UUID()
+    let command: DesktopOverlayCommand
+}
+
 @MainActor
 final class NativeDesktopViewModel: ObservableObject {
     static let cellSize: CGFloat = 16
@@ -43,6 +54,11 @@ final class NativeDesktopViewModel: ObservableObject {
     @Published var syncGeneration = 0
     @Published var activeAppWindowId: String? = nil
     @Published var isAppWindowMinimized = false
+    @Published var overlayCommand: DesktopOverlayCommandEvent?
+
+    func sendOverlayCommand(_ command: DesktopOverlayCommand) {
+        overlayCommand = DesktopOverlayCommandEvent(command: command)
+    }
 
     var isForegroundAppWindowVisible: Bool {
         activeAppWindowId != nil && !isAppWindowMinimized

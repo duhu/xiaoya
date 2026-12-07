@@ -268,6 +268,8 @@ final class ParentCenterViewModel: ObservableObject {
     let showDevControls: Bool
     let platformPairingClient: PlatformPairingClient
     let updateController: LauncherUpdateController
+    let quickKeypadManager: QuickKeypadManager
+    let availableKeypadApps: [QuickKeypadAppOption]
     let pinSource: ParentAuthSource
     let isAdminPolicyLocked: Bool
     let kioskEnabledByDefault: Bool
@@ -293,6 +295,8 @@ final class ParentCenterViewModel: ObservableObject {
         showDevControls: Bool,
         platformPairingClient: PlatformPairingClient,
         updateController: LauncherUpdateController,
+        quickKeypadManager: QuickKeypadManager,
+        availableKeypadApps: [QuickKeypadAppOption],
         pinSource: ParentAuthSource,
         isAdminPolicyLocked: Bool,
         kioskEnabledByDefault: Bool,
@@ -316,6 +320,8 @@ final class ParentCenterViewModel: ObservableObject {
         self.showDevControls = showDevControls
         self.platformPairingClient = platformPairingClient
         self.updateController = updateController
+        self.quickKeypadManager = quickKeypadManager
+        self.availableKeypadApps = availableKeypadApps
         self.pinSource = pinSource
         self.isAdminPolicyLocked = isAdminPolicyLocked
         self.kioskEnabledByDefault = kioskEnabledByDefault
@@ -415,6 +421,16 @@ private struct ParentCenterView: View {
                                 kioskEnabledByDefault: vm.kioskEnabledByDefault,
                                 onChangeUserPin: vm.onChangeUserPin,
                                 onToggleKioskDefault: vm.onToggleKioskDefault
+                            )
+                        }
+
+                        groupedSection(
+                            title: "外接快捷小键盘",
+                            footer: "支持绑定独立 USB 小键盘（如 K810）作为小芽实体快捷键，独占捕获不干扰主键盘打字。"
+                        ) {
+                            ParentKeypadSectionView(
+                                manager: vm.quickKeypadManager,
+                                availableApps: vm.availableKeypadApps
                             )
                         }
 

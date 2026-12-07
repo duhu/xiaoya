@@ -93,6 +93,7 @@ final class HostWindowController: NSWindowController {
     var appInstallInProgress = false
     let examCropTool = ExamCropTool()
     let nativeDock = NativeDockApplications()
+    let quickKeypad = QuickKeypadManager()
     var nativeDockReturnPending = false
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
@@ -229,6 +230,7 @@ final class HostWindowController: NSWindowController {
         startPlatformDesktopSync()
         startPlatformAppSync()
         updateController.startBackgroundChecks()
+        startQuickKeypad()
 
         Task { @MainActor in
             if let dbErr = persistentDatabaseError {
@@ -317,6 +319,7 @@ final class HostWindowController: NSWindowController {
         examCropTool.stop()
         nativeDock.stopTracking()
         updateController.stopBackgroundChecks()
+        quickKeypad.stop()
     }
 
     static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {
