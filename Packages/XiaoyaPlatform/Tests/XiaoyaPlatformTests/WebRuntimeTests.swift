@@ -139,8 +139,9 @@ struct WebRuntimeTests {
             .deletingLastPathComponent() // Packages
             .deletingLastPathComponent() // dev-xiaoya
 
+        let unusedDir = FileManager.default.temporaryDirectory.appendingPathComponent("xiaoya-test-unused-\(UUID().uuidString)", isDirectory: true)
         let layout = BundledAssetsLayout(
-            launcherRoot: repoRoot.appendingPathComponent("App/Resources/BundledWeb/Launcher", isDirectory: true),
+            launcherRoot: unusedDir.appendingPathComponent("Launcher", isDirectory: true),
             appsRoot: repoRoot.appendingPathComponent("Web/apps", isDirectory: true),
             defaultPolicyURL: repoRoot.appendingPathComponent("App/Resources/DefaultPolicy.json")
         )

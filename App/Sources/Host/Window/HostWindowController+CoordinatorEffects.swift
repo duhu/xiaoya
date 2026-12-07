@@ -15,67 +15,28 @@ extension HostWindowController {
                 bootOverlay.isHidden = false
                 bootOverlay.stringValue = "正在启动小芽学习桌面…"
 
-            case let .loadHomeWebView(epoch, url):
-                if homeContainer != nil { Task { await platformDesktopSync?.homeClosed() } }
-                homeContainer?.teardown()
-                homeContainer = nil
+            case let .loadHomeWebView(epoch, _):
+                if glassPreviewHostingView != nil { Task { await platformDesktopSync?.homeClosed() } }
                 glassPreviewHostingView?.removeFromSuperview()
                 glassPreviewHostingView = nil
                 hideSimulatedAppWindow(clearSession: true)
-                if isGlassPreview {
-                    let vm = glassDesktopViewModel ?? NativeDesktopViewModel(
-                        apps: discoveredApps,
-                        wallpapersDirectory: fileDesktopStore?.wallpapersDirectory,
-                        stagedWallpapersDirectory: fileDesktopStore?.stagedWallpapersDirectory
-                    )
-                    vm.apps = discoveredApps
-                    glassDesktopViewModel = vm
-                    let hosting = NSHostingView(rootView: makeGlassPreviewRootView(viewModel: vm))
-                    glassPreviewHostingView = hosting
-                    mountFill(hosting, inside: webContainerArea, positioned: .below)
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        await self.loadGlassDesktopLayout()
-                        self.dispatchStatusChangedToHome()
-                        let res = await self.coordinator.handle(.homeReady(epoch: epoch))
-                        self.apply(effects: res)
-                        self.glassDesktopViewModel?.requestEmbeddedSync()
-                    }
-                    break
-                }
-                let container = WebContainerFactory.makeContainer(
-                    policy: .launcherHome(),
-                    epoch: epoch,
-                    schemeHandler: schemeHandler,
-                    router: router,
-                    isDevMode: isDevFeaturesEnabled,
-                    onEffects: { [weak self] eff in self?.apply(effects: eff) },
-                    onProcessTerminated: { [weak self] kind, ep in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.webContentTerminated(kind: kind, epoch: ep))
-                            self.apply(effects: res)
-                        }
-                    },
-                    onNavigationFailed: { [weak self] _, ep, _ in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.homeBootTimedOut(epoch: ep))
-                            self.apply(effects: res)
-                        }
-                    }
+                let vm = glassDesktopViewModel ?? NativeDesktopViewModel(
+                    apps: discoveredApps,
+                    wallpapersDirectory: fileDesktopStore?.wallpapersDirectory,
+                    stagedWallpapersDirectory: fileDesktopStore?.stagedWallpapersDirectory
                 )
-                homeContainer = container
-                mountFill(container.webView, inside: webContainerArea, positioned: .below)
-                container.webView.isHidden = true
-                container.webView.load(URLRequest(url: url))
-
-                bootTimeoutTask?.cancel()
-                bootTimeoutTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(8))
-                    guard let self, !Task.isCancelled else { return }
-                    let res = await self.coordinator.handle(.homeBootTimedOut(epoch: epoch))
+                vm.apps = discoveredApps
+                glassDesktopViewModel = vm
+                let hosting = NSHostingView(rootView: makeGlassPreviewRootView(viewModel: vm))
+                glassPreviewHostingView = hosting
+                mountFill(hosting, inside: webContainerArea, positioned: .below)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.loadGlassDesktopLayout()
+                    self.dispatchStatusChangedToHome()
+                    let res = await self.coordinator.handle(.homeReady(epoch: epoch))
                     self.apply(effects: res)
+                    self.glassDesktopViewModel?.requestEmbeddedSync()
                 }
 
             case .notifySupervisorReady:
@@ -158,9 +119,6 @@ extension HostWindowController {
                 isAppWindowMinimized = false
                 glassDesktopViewModel?.activeAppWindowId = session.appId
                 glassDesktopViewModel?.isAppWindowMinimized = false
-                if !isGlassPreview {
-                    setHomeSurfaceHidden(true)
-                }
                 let discovered = discoveredApps.first { $0.id == session.appId }
                 simulatedAppWindow.configure(
                     appId: session.appId,
@@ -247,9 +205,6 @@ extension HostWindowController {
                 isAppWindowMinimized = false
                 glassDesktopViewModel?.activeAppWindowId = session.appId
                 glassDesktopViewModel?.isAppWindowMinimized = false
-                if !isGlassPreview {
-                    setHomeSurfaceHidden(true)
-                }
                 for (otherId, otherHost) in embeddedHostViews where otherId != widgetId {
                     otherHost.isHidden = true
                     otherHost.setHoverRevealEnabled(false)
@@ -654,8 +609,6 @@ extension HostWindowController {
             case let .showNativeRecoveryScreen(failure):
                 bootTimeoutTask?.cancel()
                 bootOverlay.isHidden = true
-                homeContainer?.teardown()
-                homeContainer = nil
                 glassPreviewHostingView?.removeFromSuperview()
                 glassPreviewHostingView = nil
                 Task { await platformDesktopSync?.homeClosed() }

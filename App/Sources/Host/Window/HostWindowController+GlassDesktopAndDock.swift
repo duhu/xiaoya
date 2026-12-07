@@ -40,13 +40,9 @@ extension HostWindowController {
     }
 
     func checkNativeDockEditContext() throws {
-        guard isHomeSurfaceVisible, kioskController.canRestoreForeground else {
+        guard isHomeSurfaceVisible, kioskController.canRestoreForeground,
+              let viewModel = glassDesktopViewModel, viewModel.canEdit, viewModel.isEditing else {
             throw DesktopPreferenceError.editingDisabled
-        }
-        if isGlassPreview {
-            guard let viewModel = glassDesktopViewModel, viewModel.canEdit, viewModel.isEditing else {
-                throw DesktopPreferenceError.editingDisabled
-            }
         }
     }
 

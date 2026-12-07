@@ -10,7 +10,7 @@
 - `Packages/XiaoyaPlatform/`：SQLite WAL 存储、家长 PIN（`AdminPolicyStore` / `ParentPinVerifier`）、平台同步、`FocusCompanionStateMachine`、宿主在线更新器（`LauncherUpdater`）
 - `App/Sources/`：macOS 宿主应用（`Host/{Widgets,LittleForest,DabingPet,Desktop,Window}/`、`ParentUI/`、`Kiosk/`、`Cast/`、`Recovery/`）
 - `Supervisor/`、`AudioCapture/`、`Tools/ExamCropPrototype/`：独立辅助进程与沙盒切图组件
-- `Web/`：Web Launcher 兜底首页、Bridge SDK、独立应用示例与合规校验测试
+- `Web/`：Bridge SDK、独立应用示例（`demo-hello` / `demo-reader` / `focus-timer`）与合规校验测试（桌面已全面原生化，不再包含 Web 兜底首页）
 - `Ops/`：构建、打包、Ed25519 签名、同步与高级多账户运维脚本
 - `project.yml`：XcodeGen 唯一工程真源（**禁止手改 `XiaoyaLauncher.xcodeproj`**，增删文件或改版本号后必须运行 `xcodegen generate`）
 
@@ -71,8 +71,8 @@ xcodebuild -project XiaoyaLauncher.xcodeproj -scheme XiaoyaLauncher -configurati
 说明：
 - 如已配备 Apple Developer ID 证书，追加 `--sign 'Developer ID Application: ...' --team-id <TEAM_ID>`。
 - 如需随包内置离线 AirPlay 接收引擎，追加 `--airplay-runtime <universal-airplay-dir>`。
-- 仅在刚刚跑完 `npm --prefix Web run build && ./Ops/sync-web-assets.sh --from-web-build` 且未改动 `Web/` 时才可加 `--skip-web-build`。
-- 脚本内置防线会拒绝 `App/Resources/BundledWeb/Apps` 残留目录，并自动校验 4 个二进制均为 `arm64 + x86_64` Universal、`codesign --verify --deep --strict`、相机/麦克风/ExamCrop 沙盒 entitlements 与隐私描述。
+- 仅在刚刚跑完 `npm --prefix Web run build` 且未改动 `Web/` 时才可加 `--skip-web-build`。
+- 脚本内置防线会拒绝已废弃的 `App/Resources/BundledWeb` 残留目录，并自动校验 4 个二进制均为 `arm64 + x86_64` Universal、`codesign --verify --deep --strict`、相机/麦克风/ExamCrop 沙盒 entitlements 与隐私描述。
 
 ### Step 4：校验发行产物与 Ed25519 签名
 打包完成后必须执行以下校验，并清理临时中间构建目录 `build/DerivedData-Release`：
@@ -107,6 +107,6 @@ rm -rf build/DerivedData-Release
 ## 4. 关键红线（禁止事项）
 
 1. **严禁提交私钥或临时构建产物**：`~/.xiaoya/release-signing.pem`、`build/`、`XiaoyaLauncher.xcodeproj/` 绝不入库。
-2. **严禁留下 `App/Resources/BundledWeb/Apps/`**：`Ops/sync-web-assets.sh` 只同步 `Launcher`，残留 `Apps/` 会导致 `XiaoyaPlatformTests` 与 `package-release.sh` 失败。
+2. **严禁留下已废弃的 `App/Resources/BundledWeb/`**：桌面已完全使用原生 SwiftUI Liquid Glass，不再内置 Web 兜底首页或应用包，残留该目录会导致 `package-release.sh` 失败。
 3. **严禁在 `build/` 留下多个一次性 DerivedData 目录**：日常构建统一复用 `build/DerivedData`，Release 打包验收完清理 `build/DerivedData-Release`。
 4. **严禁修改 `build/release-baselines/` 下属于相邻仓库 `dev-xiaoya-platform` 的 worktree**，也不要跨仓库修改 `dev-xiaoai`。

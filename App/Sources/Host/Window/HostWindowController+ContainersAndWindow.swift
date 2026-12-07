@@ -272,25 +272,22 @@ extension HostWindowController {
         if let appId = activeAppWindowSession?.appId,
            let reg = registry.app(id: appId),
            reg.manifest.window?.confirmOnClose == .whenActive {
-            let buttons = isGlassPreview ? ["先收起到程序坞", "关掉应用", "继续使用"] : ["关掉应用", "继续使用"]
             let response = presentAlert(
                 title: "确定关掉「\(reg.manifest.name)」吗？",
-                message: isGlassPreview ? "如果想先回桌面，可以收起应用，让它继续运行。" : "也可以继续使用应用。",
+                message: "如果想先回桌面，可以收起应用，让它继续运行。",
                 style: .informational,
-                buttons: buttons
+                buttons: ["先收起到程序坞", "关掉应用", "继续使用"]
             )
-            if isGlassPreview && response == .alertFirstButtonReturn {
+            if response == .alertFirstButtonReturn {
                 handleMinimizeAppWindow()
                 return
             }
-            let closeResponse: NSApplication.ModalResponse = isGlassPreview ? .alertSecondButtonReturn : .alertFirstButtonReturn
-            guard response == closeResponse else { return }
+            guard response == .alertSecondButtonReturn else { return }
         }
         handleBackHome()
     }
 
     func handleMinimizeAppWindow() {
-        guard isGlassPreview else { return }
         if expandedWidgetId != nil {
             handleBackHome()
             return
@@ -320,9 +317,6 @@ extension HostWindowController {
         isAppWindowMinimized = false
         glassDesktopViewModel?.isAppWindowMinimized = false
         setAllEmbeddedContainersVisible(false)
-        if !isGlassPreview {
-            setHomeSurfaceHidden(true)
-        }
         simulatedAppWindow.handleStageBoundsChanged(webContainerArea.bounds)
         simulatedAppWindow.alphaValue = 0
         simulatedAppWindow.isHidden = false
@@ -367,11 +361,10 @@ extension HostWindowController {
     }
 
     var isHomeSurfaceVisible: Bool {
-        (homeContainer?.webView.isHidden == false) || (glassPreviewHostingView?.isHidden == false)
+        glassPreviewHostingView?.isHidden == false
     }
 
     func setHomeSurfaceHidden(_ hidden: Bool) {
-        homeContainer?.webView.isHidden = hidden
         glassPreviewHostingView?.isHidden = hidden
     }
 }

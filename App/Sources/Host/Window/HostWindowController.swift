@@ -10,7 +10,6 @@ final class HostWindowController: NSWindowController {
     struct LaunchConfiguration {
         let isKioskMode: Bool
         let isDevFeaturesEnabled: Bool
-        let isGlassPreview: Bool
         let isSupervised: Bool
         let startInRecoveryMode: Bool
         let needsInitialSetup: Bool
@@ -21,7 +20,6 @@ final class HostWindowController: NSWindowController {
 
     var isKioskMode: Bool
     let isDevFeaturesEnabled: Bool
-    let isGlassPreview: Bool
     let isSupervised: Bool
     let startInRecoveryMode: Bool
     var needsInitialSetup: Bool
@@ -67,7 +65,6 @@ final class HostWindowController: NSWindowController {
     let desktopFocusOverlay = DesktopFocusOverlayView(frame: .zero)
     let bootOverlay = NSTextField(labelWithString: "正在启动小芽学习桌面…")
 
-    var homeContainer: MountedWebContainer?
     var glassDesktopViewModel: NativeDesktopViewModel?
     var glassPreviewHostingView: NSHostingView<LiquidGlassDesktopPrototypeView>?
     var appContainer: MountedWebContainer?
@@ -110,11 +107,6 @@ final class HostWindowController: NSWindowController {
             installedAppManager: appManager
         )
 
-        let forceWebHome = arguments.contains("--web-home")
-        let defaultNativeGlass: Bool = {
-            if #available(macOS 26.0, *) { return true }
-            return false
-        }()
         let hasConfiguredPin = adminStore.loadParentAuthRecord() != nil
         let userKioskPref = adminStore.hasAdminPolicyFile ? nil : adminStore.loadUserLaunchPreferences()?.kioskEnabledByDefault
 
@@ -122,20 +114,17 @@ final class HostWindowController: NSWindowController {
         let needsInitialSetup = arguments.contains("--onboarding")
         let isKioskMode = arguments.contains("--kiosk")
         let isDevFeaturesEnabled = !isKioskMode
-        let isGlassPreview = !forceWebHome && (arguments.contains("--glass-preview") || defaultNativeGlass)
         #else
         let needsInitialSetup = !arguments.contains("--kiosk") && !hasConfiguredPin
         let isKioskMode = needsInitialSetup
             ? false
             : (arguments.contains("--kiosk") || (userKioskPref ?? loaded?.policy.kioskEnabledByDefault ?? true))
         let isDevFeaturesEnabled = false
-        let isGlassPreview = !forceWebHome && defaultNativeGlass
         #endif
 
         return LaunchConfiguration(
             isKioskMode: isKioskMode,
             isDevFeaturesEnabled: isDevFeaturesEnabled,
-            isGlassPreview: isGlassPreview,
             isSupervised: arguments.contains("--supervised"),
             startInRecoveryMode: arguments.contains("--recovery"),
             needsInitialSetup: needsInitialSetup,
@@ -152,7 +141,6 @@ final class HostWindowController: NSWindowController {
     ) {
         self.isKioskMode = launchConfig.isKioskMode
         self.isDevFeaturesEnabled = launchConfig.isDevFeaturesEnabled
-        self.isGlassPreview = launchConfig.isGlassPreview
         self.isSupervised = launchConfig.isSupervised
         self.startInRecoveryMode = launchConfig.startInRecoveryMode
         self.needsInitialSetup = launchConfig.needsInitialSetup

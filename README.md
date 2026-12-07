@@ -25,7 +25,6 @@
 npm --prefix Web ci
 npm --prefix Web run check
 npm --prefix Web run build
-./Ops/sync-web-assets.sh --from-web-build
 swift test
 
 xcodegen generate
@@ -35,9 +34,9 @@ xcodebuild -project XiaoyaLauncher.xcodeproj -scheme XiaoyaLauncher -configurati
 open build/DerivedData/Build/Products/Debug/XiaoyaLauncher.app --args --dev
 ```
 
-`fetch-deps.sh` 下载并校验固定版本的 GRDB.swift。`sync-web-assets.sh` 将 `Web/dist/Launcher` 同步到应用资源目录。独立应用包由后台登记后发布到设备。若旧版小芽正在运行，先正常退出再打开刚构建的 `.app`。
+`fetch-deps.sh` 下载并校验固定版本的 GRDB.swift。独立应用包由后台登记后发布到设备。若旧版小芽正在运行，先正常退出再打开刚构建的 `.app`。
 
-macOS 26 及以上默认打开原生 Liquid Glass 学习桌面。验收 Web 首页时，可在 Debug 启动参数中添加 `--web-home`。正式打包、儿童账户安装和版本回滚见[运维与恢复手册](docs/运维与恢复手册.md)。
+macOS 15 及以上统一使用原生 Liquid Glass 学习桌面（macOS 26 自动启用原生 Liquid Glass 材质）。正式打包、零脚本安装、在线更新与版本回滚见[安装与在线更新设计](docs/安装与在线更新设计.md)与[运维与恢复手册](docs/运维与恢复手册.md)。
 
 ## 独立 App 接入
 

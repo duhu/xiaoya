@@ -38,7 +38,6 @@ async function buildPage(root, entry, outDir) {
 await mkdir(stagingParent, { recursive: true });
 const staging = await mkdtemp(join(stagingParent, "dist-"));
 try {
-  await buildPage(join(webRoot, "launcher"), "index.html", join(staging, "Launcher"));
   const stagedApps = join(staging, "Apps");
   await mkdir(stagedApps);
   for (const directory of await readdir(appsRoot, { withFileTypes: true })) {

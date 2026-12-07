@@ -96,13 +96,12 @@ else
   AIRPLAY_INSTALL_NOTE=""
 fi
 
-echo "==> [1/5] 准备与校验内置 Web 资源"
+echo "==> [1/5] 校验独立 Web 示例应用合规门禁"
 if [ "$SKIP_WEB_BUILD" -eq 0 ]; then
   npm --prefix "$ROOT/Web" run build
-  "$ROOT/Ops/sync-web-assets.sh" --from-web-build
 fi
-if [ -d "$ROOT/App/Resources/BundledWeb/Apps" ]; then
-  echo "错误：检测到残留目录 App/Resources/BundledWeb/Apps，请先运行 ./Ops/sync-web-assets.sh 清理后再打包。" >&2
+if [ -d "$ROOT/App/Resources/BundledWeb" ]; then
+  echo "错误：检测到已废弃的残留目录 App/Resources/BundledWeb，请先清理后再打包。" >&2
   exit 1
 fi
 node "$ROOT/Ops/validate-app.mjs" --built

@@ -32,9 +32,6 @@ targets:
         buildPhase: resources
       - path: App/Resources/AppIcon.icns
         buildPhase: resources
-      - path: App/Resources/BundledWeb
-        type: folder
-        buildPhase: resources
       - path: App/Resources/PetVoices
         type: folder
         buildPhase: resources

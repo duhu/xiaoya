@@ -90,16 +90,10 @@ extension HostWindowController {
     }
 
     func dispatchPlatformDesktopChanged() {
-        if isGlassPreview {
-            Task { @MainActor [weak self] in
-                await self?.loadGlassDesktopLayout()
-                self?.dispatchStatusChangedToHome()
-            }
-            return
+        Task { @MainActor [weak self] in
+            await self?.loadGlassDesktopLayout()
+            self?.dispatchStatusChangedToHome()
         }
-        dispatchStatusChangedToHome()
-        guard let webView = homeContainer?.webView, !webView.isHidden else { return }
-        BridgeGateway.dispatchHostEvent(to: webView, payload: ["type": "desktop.changed"])
     }
 
     func startBackgroundSyncLoop() {
@@ -118,35 +112,10 @@ extension HostWindowController {
     }
 
     func dispatchStatusChangedToHome(epoch: UInt64? = nil) {
-        if isGlassPreview {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let payload = await self.bridgeService.launcherStatusPayload()
-                self.glassDesktopViewModel?.applyStatusPayload(payload)
-            }
-            return
-        }
-        guard let homeWebView = homeContainer?.webView else { return }
-        Task { @MainActor [weak self, weak homeWebView] in
-            guard let self, let homeWebView else { return }
-            let health = await self.backend.checkHealth()
-            let isPaired = await self.platformDesktopSync?.hasActiveBinding() ?? false
-            let isPlatformOnline = await self.platformDesktopSync?.isConnectedToPlatform() ?? false
-            let effectiveOnline = isPaired ? (health == .online && isPlatformOnline) : (health == .online)
-            let pending = (try? await self.progressStore.pendingOutboxCount()) ?? 0
-            // The page follows this event with a Bridge request that requires the active home session.
-            guard case let .home(activeEpoch) = await self.coordinator.state,
-                  epoch == nil || epoch == activeEpoch,
-                  self.homeContainer?.webView === homeWebView,
-                  !homeWebView.isHidden else { return }
-            BridgeGateway.dispatchHostEvent(
-                to: homeWebView,
-                payload: [
-                    "type": "status.changed",
-                    "online": effectiveOnline,
-                    "pendingSyncCount": pending
-                ]
-            )
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let payload = await self.bridgeService.launcherStatusPayload()
+            self.glassDesktopViewModel?.applyStatusPayload(payload)
         }
     }
 }

@@ -25,7 +25,7 @@ extension HostWindowController {
 
         simulatedAppWindow.translatesAutoresizingMaskIntoConstraints = true
         simulatedAppWindow.isHidden = true
-        simulatedAppWindow.model.canMinimize = isGlassPreview
+        simulatedAppWindow.model.canMinimize = true
         simulatedAppWindow.onCloseRequested = { [weak self] in
             self?.handleCloseAppWindow()
         }
