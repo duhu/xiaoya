@@ -4,6 +4,8 @@ import XiaoyaPlatform
 @MainActor
 struct ParentUpdateSectionView: View {
     @ObservedObject var updateController: LauncherUpdateController
+    let onPauseSupervision: @MainActor () async -> Bool
+    let onResumeSupervision: @MainActor () async -> Void
     let onPrepareInstallExit: @MainActor () -> Void
 
     private let accent = Color(red: 0.16, green: 0.56, blue: 0.43)
@@ -96,7 +98,11 @@ struct ParentUpdateSectionView: View {
                         HStack {
                             Spacer()
                             Button {
-                                updateController.downloadAndInstall(onBeforeExit: onPrepareInstallExit)
+                                updateController.downloadAndInstall(
+                                    onPauseSupervision: onPauseSupervision,
+                                    onResumeSupervision: onResumeSupervision,
+                                    onBeforeExit: onPrepareInstallExit
+                                )
                             } label: {
                                 Text("下载并重启更新")
                                     .font(.system(size: 12.5, weight: .semibold))

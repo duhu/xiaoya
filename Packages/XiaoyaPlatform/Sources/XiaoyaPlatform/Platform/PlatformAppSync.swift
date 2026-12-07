@@ -24,6 +24,7 @@ public enum PlatformAppInstallFailure: String, Error, Encodable, Sendable {
 
 public struct PlatformAppSync: Sendable {
     public typealias Installer = @MainActor @Sendable (PlatformAppDeployment, URL) async -> Result<Void, PlatformAppInstallFailure>?
+    public typealias AlreadyInstalledChecker = @MainActor @Sendable (PlatformAppDeployment) async -> Bool
 
     private struct Assignment: Decodable {
         let deployment: PlatformAppDeployment?
@@ -45,14 +46,21 @@ public struct PlatformAppSync: Sendable {
 
     private let pairing: PlatformPairingClient
     private let hostVersion: String
+    private let isAlreadyInstalled: AlreadyInstalledChecker
     private let install: Installer
     private let session: URLSession
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "AppSync")
     private let maxPackageSize = 32 * 1024 * 1024
 
-    public init(pairing: PlatformPairingClient, hostVersion: String, install: @escaping Installer) {
+    public init(
+        pairing: PlatformPairingClient,
+        hostVersion: String,
+        isAlreadyInstalled: @escaping AlreadyInstalledChecker = { _ in false },
+        install: @escaping Installer
+    ) {
         self.pairing = pairing
         self.hostVersion = hostVersion
+        self.isAlreadyInstalled = isAlreadyInstalled
         self.install = install
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
@@ -84,6 +92,7 @@ public struct PlatformAppSync: Sendable {
 
     private func poll(_ binding: PlatformDeviceBinding) async {
         var pendingReceipt: (id: String, receipt: Receipt)?
+        var consecutiveFailures = 0
         while !Task.isCancelled {
             do {
                 if let pendingReceipt {
@@ -97,6 +106,7 @@ public struct PlatformAppSync: Sendable {
                 pendingReceipt = nil
                 let request = binding.request(path: "app-deployments")
                 let data = try await send(request)
+                consecutiveFailures = 0
                 if let deployment = try JSONDecoder().decode(Assignment.self, from: data).deployment {
                     try validate(deployment, binding: binding)
                     if let result = try await apply(deployment, binding: binding) {
@@ -109,9 +119,13 @@ public struct PlatformAppSync: Sendable {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                consecutiveFailures += 1
                 logger.debug("App delivery interrupted: \(error.localizedDescription, privacy: .private)")
             }
-            try? await Task.sleep(for: .seconds(4))
+            let delaySeconds = consecutiveFailures > 0
+                ? min(30, 4 * (1 << min(consecutiveFailures - 1, 3)))
+                : 4
+            try? await Task.sleep(for: .seconds(delaySeconds))
         }
     }
 
@@ -128,6 +142,9 @@ public struct PlatformAppSync: Sendable {
     private func apply(
         _ deployment: PlatformAppDeployment, binding: PlatformDeviceBinding
     ) async throws -> Result<Void, PlatformAppInstallFailure>? {
+        if await isAlreadyInstalled(deployment) {
+            return .success(())
+        }
         if let minimum = deployment.minimumHostVersion {
             let installed = hostVersion.split(separator: ".").count == 2 ? hostVersion + ".0" : hostVersion
             guard let required = SemVer(parsing: minimum), let current = SemVer(parsing: installed),

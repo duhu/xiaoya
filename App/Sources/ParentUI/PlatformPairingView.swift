@@ -4,14 +4,26 @@ import XiaoyaPlatform
 @MainActor
 struct PlatformPairingView: View {
     var client: PlatformPairingClient
+    var onPairingStateChanged: ((Bool) -> Void)? = nil
 
-    @State private var address = "http://127.0.0.1:8087"
+    private static var defaultAddress: String {
+        #if DEBUG
+        return "http://127.0.0.1:8087"
+        #else
+        return ""
+        #endif
+    }
+
+    @Environment(\.openURL) private var openURL
+    @State private var address = PlatformPairingView.defaultAddress
     @State private var username = ""
     @State private var password = ""
     @State private var status: PlatformPairingStatus = .unpaired
     @State private var errorText: String?
     @State private var working = false
     @State private var showLocalHTTPConfirmation = false
+    @State private var isSwitchingServer = false
+    @State private var showForceLogoutConfirmation = false
 
     private let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
     private let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
@@ -33,7 +45,7 @@ struct PlatformPairingView: View {
                         .foregroundStyle(muted)
                 }
                 Spacer()
-                if !needsLogin {
+                if !needsLogin && !isSwitchingServer {
                     Button {
                         Task { await refresh() }
                     } label: {
@@ -57,44 +69,113 @@ struct PlatformPairingView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
 
-            if needsLogin {
+            if needsLogin || isSwitchingServer {
                 Divider().opacity(0.55).padding(.leading, 16)
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                    GridRow {
-                        fieldLabel("后台地址")
-                        TextField("http://127.0.0.1:8087", text: $address)
-                            .accessibilityLabel("后台地址")
-                            .textFieldStyle(.roundedBorder)
+                VStack(alignment: .leading, spacing: 10) {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                        GridRow {
+                            fieldLabel("后台地址")
+                            TextField("https://后台域名 或 http://192.168.x.x:8087", text: $address)
+                                .accessibilityLabel("后台地址")
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        GridRow {
+                            fieldLabel("家庭账号")
+                            TextField("与家长后台相同的账号", text: $username)
+                                .accessibilityLabel("家庭账号")
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit(submit)
+                        }
+                        GridRow {
+                            fieldLabel("密码")
+                            SecureField("家长后台密码", text: $password)
+                                .accessibilityLabel("密码")
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit(submit)
+                        }
+                        GridRow {
+                            Color.clear.frame(width: 72, height: 1)
+                            HStack(spacing: 8) {
+                                Button(
+                                    working
+                                        ? "登录中…"
+                                        : (isSwitchingServer ? "登录并切换后台" : "登录并登记这台 Mac"),
+                                    action: submit
+                                )
+                                .buttonStyle(.borderedProminent)
+                                .tint(accent)
+                                .disabled(!canSubmit)
+
+                                if isSwitchingServer {
+                                    Button("取消") {
+                                        isSwitchingServer = false
+                                        password = ""
+                                        errorText = nil
+                                        if let currentURL = pairedServiceURL {
+                                            address = currentURL.absoluteString
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(working)
+                                }
+                            }
+                        }
                     }
-                    GridRow {
-                        fieldLabel("家庭账号")
-                        TextField("与家长后台相同的账号", text: $username)
-                            .accessibilityLabel("家庭账号")
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit(submit)
-                    }
-                    GridRow {
-                        fieldLabel("密码")
-                        SecureField("家长后台密码", text: $password)
-                            .accessibilityLabel("密码")
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit(submit)
-                    }
-                    GridRow {
-                        Color.clear.frame(width: 72, height: 1)
-                        Button(working ? "登录中…" : "登录并登记这台 Mac", action: submit)
-                            .buttonStyle(.borderedProminent)
-                            .tint(accent)
-                            .disabled(!canSubmit)
-                    }
+                    Text(
+                        isSwitchingServer
+                            ? "验证新后台并登录成功后才会替换当前连接；取消或失败不影响原有登录。"
+                            : "支持公网 HTTPS 地址，或局域网 IP（如 http://192.168.x.x:8087）。"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(muted)
+                    .padding(.leading, 84)
                 }
                 .padding(16)
             } else {
                 Divider().opacity(0.55).padding(.leading, 16)
-                Button("退出家庭账号") {
-                    Task { await logout() }
+                HStack(spacing: 10) {
+                    if let adminURL = pairedServiceURL {
+                        Button {
+                            openURL(adminURL)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("打开小芽管理后台")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 10.5, weight: .bold))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(accent.opacity(0.14), in: Capsule())
+                            .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Button {
+                        isSwitchingServer = true
+                        password = ""
+                        errorText = nil
+                    } label: {
+                        Text("切换后台")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+                            .background(Color.white.opacity(0.75), in: Capsule())
+                            .overlay(Capsule().stroke(border))
+                            .foregroundStyle(ink)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(working)
+
+                    Button("退出家庭账号") {
+                        Task { await logout() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.red.opacity(0.85))
+                    .disabled(working)
                 }
-                .disabled(working)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
             }
@@ -120,6 +201,14 @@ struct PlatformPairingView: View {
         } message: {
             Text("密码和设备凭证将以明文发送到 \(address)。请确认这是你信任的局域网后台。")
         }
+        .alert("无法连接原家庭后台", isPresented: $showForceLogoutConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("强制退出本机登录", role: .destructive) {
+                Task { await logout(forceLocal: true) }
+            }
+        } message: {
+            Text("当前无法联系原后台（可能已关机或更换地址）。是否直接清除这台 Mac 的登录状态并退回本地模式？")
+        }
     }
 
     private func fieldLabel(_ title: String) -> some View {
@@ -132,6 +221,13 @@ struct PlatformPairingView: View {
     private var canSubmit: Bool {
         !working && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    private var pairedServiceURL: URL? {
+        switch status {
+        case let .paired(_, url), let .offline(_, url): return url
+        default: return nil
+        }
     }
 
     private var needsLogin: Bool {
@@ -201,6 +297,7 @@ struct PlatformPairingView: View {
         let submittedAddress = address
         let submittedUsername = username
         let submittedPassword = password
+        let replacing = isSwitchingServer
         password = ""
         Task {
             defer { working = false }
@@ -211,12 +308,14 @@ struct PlatformPairingView: View {
                     password: submittedPassword,
                     deviceName: String((Host.current().localizedName ?? "小芽桌面").prefix(80)),
                     launcherVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
-                    allowsLocalHTTP: allowsLocalHTTP
+                    allowsLocalHTTP: allowsLocalHTTP,
+                    replaceExisting: replacing
                 )
+                isSwitchingServer = false
                 apply(result)
             } catch {
                 let message = error.localizedDescription
-                if let current = try? await client.status() {
+                if !replacing, let current = try? await client.status() {
                     apply(current)
                 }
                 errorText = message
@@ -224,14 +323,18 @@ struct PlatformPairingView: View {
         }
     }
 
-    private func logout() async {
+    private func logout(forceLocal: Bool = false) async {
         guard !working else { return }
         working = true
         errorText = nil
         defer { working = false }
         do {
-            apply(try await client.logout())
+            isSwitchingServer = false
+            apply(try await client.logout(forceLocal: forceLocal))
         } catch {
+            if !forceLocal {
+                showForceLogoutConfirmation = true
+            }
             errorText = error.localizedDescription
         }
     }
@@ -240,9 +343,16 @@ struct PlatformPairingView: View {
         self.status = status
         switch status {
         case .unpaired:
-            break
-        case let .pending(url), let .paired(_, url), let .offline(_, url), let .revoked(url), let .signedOut(url):
+            onPairingStateChanged?(false)
+        case let .pending(url), let .revoked(url), let .signedOut(url):
             address = url.absoluteString
+            onPairingStateChanged?(false)
+        case let .paired(_, url):
+            address = url.absoluteString
+            onPairingStateChanged?(true)
+        case let .offline(_, url):
+            address = url.absoluteString
+            onPairingStateChanged?(false)
         }
     }
 }

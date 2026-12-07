@@ -37,7 +37,6 @@ final class HostWindowController: NSWindowController {
     let adminStore: AdminPolicyStore
     let assetsLayout: BundledAssetsLayout
     let installedAppManager = InstalledAppManager()
-    let marketFeedClient = AppMarketFeedClient()
     let platformPairingClient: PlatformPairingClient
     let updateController: LauncherUpdateController
     let pinVerifier: ParentPinVerifier
@@ -263,14 +262,29 @@ final class HostWindowController: NSWindowController {
     }
 
     func presentInitialSetupSheet() {
-        let vc = InitialSetupSheetController { [weak self] pin, kioskEnabled in
-            guard let self else { return }
-            try self.saveUserPin(pin)
-            try self.applyUserKioskPreference(kioskEnabled)
-            self.needsInitialSetup = false
-            self.dismissActiveSheet()
-            self.glassDesktopViewModel?.showNotice("首次设置已完成，随时可从右上角控制中心进入家长设置")
-        }
+        let vc = InitialSetupSheetController(
+            pairingClient: platformPairingClient,
+            onSavePinAndMode: { [weak self] pin, kioskEnabled in
+                guard let self else { return }
+                try self.saveUserPin(pin)
+                try self.adminStore.saveUserLaunchPreferences(UserLaunchPreferences(kioskEnabledByDefault: kioskEnabled))
+            },
+            onFinish: { [weak self] kioskEnabled in
+                guard let self else { return }
+                self.needsInitialSetup = false
+                self.dismissActiveSheet()
+                if !self.adminStore.hasAdminPolicyFile {
+                    self.isKioskMode = kioskEnabled
+                    self.kioskController.setKioskMode(kioskEnabled)
+                    self.onKioskModeChanged(kioskEnabled)
+                }
+                Task { [weak self] in
+                    await self?.platformDesktopSync?.refreshConnection()
+                    await self?.updateController.checkForUpdates(userInitiated: false)
+                }
+                self.glassDesktopViewModel?.showNotice("首次设置已完成，随时可从右上角控制中心进入家长设置")
+            }
+        )
         presentSheet(vc)
     }
 

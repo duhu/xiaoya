@@ -242,6 +242,10 @@ public actor LauncherUpdateClient {
         if response.statusCode == 204 || response.statusCode == 404 {
             return .upToDate
         }
+        if response.statusCode == 401 || Self.responseNeedsNewPairing(data) {
+            try? await pairing.invalidateBinding(binding)
+            return .notPaired
+        }
         guard (200...299).contains(response.statusCode) else {
             throw LauncherUpdateError.downloadFailed("HTTP \(response.statusCode)")
         }
@@ -313,6 +317,10 @@ public actor LauncherUpdateClient {
         let (tempFileURL, response) = try await fileDownloader(request, onProgress)
         defer { try? FileManager.default.removeItem(at: tempFileURL) }
 
+        if response.statusCode == 401 {
+            try? await pairing.invalidateBinding(binding)
+            throw LauncherUpdateError.notPaired
+        }
         guard (200...299).contains(response.statusCode) else {
             throw LauncherUpdateError.downloadFailed("HTTP \(response.statusCode)")
         }
@@ -354,6 +362,29 @@ public actor LauncherUpdateClient {
         } catch {
             try? fm.removeItem(at: workDir)
             throw error
+        }
+    }
+
+    public func bindingIdentityStream() async -> AsyncStream<String?> {
+        let updates = try? await pairing.bindingUpdates()
+        return AsyncStream<String?>(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            guard let updates else {
+                continuation.finish()
+                return
+            }
+            let forwarder = Task {
+                for await binding in updates {
+                    if let binding {
+                        continuation.yield("\(binding.url.absoluteString)|\(binding.identity.deviceId)")
+                    } else {
+                        continuation.yield(nil)
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                forwarder.cancel()
+            }
         }
     }
 
@@ -481,8 +512,22 @@ public actor LauncherUpdateClient {
         #endif
     }
 
+    private static let secureDataSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoPlatformRedirects(), delegateQueue: nil)
+    }()
+
+    private static func responseNeedsNewPairing(_ data: Data) -> Bool {
+        guard let envelope = try? JSONDecoder().decode(PlatformPairingClient.ErrorEnvelope.self, from: data) else {
+            return false
+        }
+        return PlatformPairingError.rejected(code: envelope.error.code, message: envelope.error.message).needsNewPairing
+    }
+
     private static func defaultDataLoader(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await secureDataSession.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw LauncherUpdateError.downloadFailed("响应格式异常")
         }
@@ -515,6 +560,17 @@ public actor LauncherUpdateClient {
                 }
                 guard shouldResume else { return }
                 continuation.resume(with: result)
+            }
+
+            func urlSession(
+                _ session: URLSession,
+                task: URLSessionTask,
+                willPerformHTTPRedirection response: HTTPURLResponse,
+                newRequest request: URLRequest,
+                completionHandler: @escaping @Sendable (URLRequest?) -> Void
+            ) {
+                // Never follow HTTP redirects to prevent leaking Bearer device credentials.
+                completionHandler(nil)
             }
 
             func urlSession(
@@ -558,7 +614,10 @@ public actor LauncherUpdateClient {
 
         return try await withCheckedThrowingContinuation { continuation in
             let delegate = DownloadDelegate(onProgress: onProgress, continuation: continuation)
-            let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+            let config = URLSessionConfiguration.ephemeral
+            config.httpShouldSetCookies = false
+            config.urlCache = nil
+            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
             let task = session.downloadTask(with: request)
             task.resume()
             session.finishTasksAndInvalidate()
@@ -600,15 +659,24 @@ public enum LauncherUpdateInstaller {
         stagedAppPath: String,
         targetAppPath: String,
         backupAppPath: String,
-        stagingDirPath: String
+        stagingDirPath: String,
+        launchUID: uid_t = getuid(),
+        relaunchArguments: [String] = []
     ) -> String {
         func shQuote(_ value: String) -> String {
             "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let openArgsSuffix: String
+        if relaunchArguments.isEmpty {
+            openArgsSuffix = ""
+        } else {
+            openArgsSuffix = " --args " + relaunchArguments.map(shQuote).joined(separator: " ")
         }
         return """
         #!/bin/sh
         set -eu
         PID=\(pid)
+        LAUNCH_UID=\(launchUID)
         STAGED=\(shQuote(stagedAppPath))
         TARGET=\(shQuote(targetAppPath))
         BACKUP=\(shQuote(backupAppPath))
@@ -631,7 +699,11 @@ public enum LauncherUpdateInstaller {
           exit 1
         fi
         rm -rf "$STAGE_DIR"
-        /usr/bin/open -n "$TARGET"
+        if [ "$(id -u)" -eq 0 ] && [ "$LAUNCH_UID" -ne 0 ]; then
+          /bin/launchctl asuser "$LAUNCH_UID" /usr/bin/open -n "$TARGET"\(openArgsSuffix)
+        else
+          /usr/bin/open -n "$TARGET"\(openArgsSuffix)
+        fi
         rm -f "$0"
         """
     }
@@ -639,7 +711,9 @@ public enum LauncherUpdateInstaller {
     public static func installAndRelaunch(
         staged: StagedLauncherUpdate,
         targetBundleURL: URL = Bundle.main.bundleURL,
-        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        launchUID: uid_t = getuid(),
+        relaunchArguments: [String] = []
     ) throws {
         let resolvedTarget = targetBundleURL.resolvingSymlinksInPath()
         guard resolvedTarget.pathExtension.caseInsensitiveCompare("app") == .orderedSame else {
@@ -654,7 +728,9 @@ public enum LauncherUpdateInstaller {
             stagedAppPath: staged.appBundleURL.path,
             targetAppPath: resolvedTarget.path,
             backupAppPath: backupURL.path,
-            stagingDirPath: staged.stagingDirectory.path
+            stagingDirPath: staged.stagingDirectory.path,
+            launchUID: launchUID,
+            relaunchArguments: relaunchArguments
         )
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)

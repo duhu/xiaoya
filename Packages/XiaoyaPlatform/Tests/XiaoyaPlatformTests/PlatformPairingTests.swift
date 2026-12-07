@@ -238,4 +238,108 @@ struct PlatformPairingTests {
         await restarted.syncPendingHanziLookups()
         #expect(try outbox.pending(owner: owner).isEmpty)
     }
+
+    @Test("Switching servers preserves existing pairing on failure and replaces it on success")
+    func switchesServerSafely() async throws {
+        let persistence = MemoryPairingStore()
+        actor SwitchFixture {
+            var failNewServer = true
+            var oldLogoutAttempted = false
+            func setFailNewServer(_ value: Bool) { failNewServer = value }
+            func response(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
+                let url = request.url!
+                if url.host == "127.0.0.1" && url.path.hasSuffix("/logout") {
+                    oldLogoutAttempted = true
+                    throw URLError(.cannotConnectToHost)
+                }
+                if url.host == "family.example.com" && url.path.hasSuffix("/login") {
+                    if failNewServer {
+                        let resp = HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil)!
+                        return (Data(#"{"error":{"code":"INVALID_CREDENTIALS","message":"账号或密码错误。"}}"#.utf8), resp)
+                    }
+                    let resp = HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!
+                    return (Data(#"{"deviceId":"dev_new","deviceName":"新后台桌面","pairedAt":"2026-12-07T06:00:00Z"}"#.utf8), resp)
+                }
+                let isPost = request.httpMethod == "POST"
+                let deviceId = url.host == "family.example.com" ? "dev_new" : "dev_old"
+                let resp = HTTPURLResponse(url: url, statusCode: isPost ? 201 : 200, httpVersion: nil, headerFields: nil)!
+                return (Data(#"{"deviceId":"\#(deviceId)","deviceName":"桌面","pairedAt":"2026-12-07T05:00:00Z"}"#.utf8), resp)
+            }
+        }
+        let fixture = SwitchFixture()
+        let client = PlatformPairingClient(persistence: persistence) { try await fixture.response(to: $0) }
+
+        let oldURL = try #require(URL(string: "http://127.0.0.1:8087"))
+        let newURL = try #require(URL(string: "https://family.example.com"))
+
+        _ = try await client.login(
+            address: oldURL.absoluteString, username: "p1", password: "pw1", deviceName: "桌面", launcherVersion: "1.0"
+        )
+
+        // Failed switch must leave original pairing intact
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.login(
+                address: newURL.absoluteString, username: "p2", password: "bad", deviceName: "桌面", launcherVersion: "1.0",
+                replaceExisting: true
+            )
+        }
+        let afterFail = try await client.status()
+        guard case let .paired(stillOld, stillURL) = afterFail else {
+            Issue.record("Expected original pairing to remain intact, got \(afterFail)")
+            return
+        }
+        #expect(stillOld.deviceId == "dev_old")
+        #expect(stillURL == oldURL)
+
+        // Successful switch replaces pairing even if old server logout is unreachable
+        await fixture.setFailNewServer(false)
+        let switched = try await client.login(
+            address: newURL.absoluteString, username: "p2", password: "good", deviceName: "桌面", launcherVersion: "1.0",
+            replaceExisting: true
+        )
+        guard case let .paired(newIdentity, switchedURL) = switched else {
+            Issue.record("Expected switched pairing, got \(switched)")
+            return
+        }
+        #expect(newIdentity.deviceId == "dev_new")
+        #expect(switchedURL == newURL)
+        #expect(await fixture.oldLogoutAttempted == true)
+    }
+
+    @Test("Force local logout clears pairing when backend is unreachable")
+    func forceLocalLogoutClearsOfflineSession() async throws {
+        let persistence = MemoryPairingStore()
+        actor LogoutFixture {
+            var online = true
+            func setOnline(_ value: Bool) { online = value }
+            func response(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
+                guard online else { throw URLError(.cannotConnectToHost) }
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
+                return (Data(#"{"deviceId":"dev_1","deviceName":"桌面","pairedAt":"2026-12-07T05:00:00Z"}"#.utf8), resp)
+            }
+        }
+        let fixture = LogoutFixture()
+        let client = PlatformPairingClient(persistence: persistence) { try await fixture.response(to: $0) }
+        let url = try #require(URL(string: "http://127.0.0.1:8087"))
+
+        _ = try await client.login(
+            address: url.absoluteString, username: "parent", password: "pw", deviceName: "桌面", launcherVersion: "1.0"
+        )
+        await fixture.setOnline(false)
+
+        // Default logout fails when server is unreachable and keeps pairing intact
+        await #expect(throws: URLError.self) {
+            _ = try await client.logout()
+        }
+        let offlineStatus = try await client.status()
+        guard case .offline = offlineStatus else {
+            Issue.record("Expected offline status before force logout, got \(offlineStatus)")
+            return
+        }
+
+        // Force local logout clears local credentials cleanly
+        let signedOut = try await client.logout(forceLocal: true)
+        #expect(signedOut == .signedOut(url))
+        #expect(try await client.status() == .signedOut(url))
+    }
 }

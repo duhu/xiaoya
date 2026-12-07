@@ -214,7 +214,8 @@ public actor PlatformPairingClient {
 
     public func login(
         address: String, username: String, password: String, deviceName: String, launcherVersion: String,
-        allowsLocalHTTP: Bool = false
+        allowsLocalHTTP: Bool = false,
+        replaceExisting: Bool = false
     ) async throws -> PlatformPairingStatus {
         guard !inFlight else { throw PlatformPairingError.busy }
         inFlight = true
@@ -225,9 +226,14 @@ public actor PlatformPairingClient {
         guard !username.isEmpty, !password.isEmpty else { throw PlatformPairingError.invalidLogin }
 
         let credential: String
+        var replacedBinding: (url: URL, credential: String)?
         switch try load() {
-        case .paired:
-            throw PlatformPairingError.alreadyPaired
+        case let .paired(previousURL, _, previousCredential):
+            guard replaceExisting else {
+                throw PlatformPairingError.alreadyPaired
+            }
+            replacedBinding = (previousURL, previousCredential)
+            credential = try Self.newCredential()
         case let .pending(previousURL, previousUser, saved) where previousURL == url && previousUser == username:
             credential = saved
         default:
@@ -245,14 +251,22 @@ public actor PlatformPairingClient {
         do {
             let identity = try await device(from: request, status: 201)
             try save(.paired(url, identity, credential))
+            if let old = replacedBinding {
+                var logoutRequest = URLRequest(url: old.url.appending(path: "api/v1/device/logout"))
+                logoutRequest.httpMethod = "POST"
+                logoutRequest.setValue("Bearer \(old.credential)", forHTTPHeaderField: "Authorization")
+                _ = try? await self.request(logoutRequest)
+            }
             return .paired(identity, url)
         } catch let error as PlatformPairingError where error.needsNewPairing {
-            try save(.revoked(url))
+            if replacedBinding == nil {
+                try save(.revoked(url))
+            }
             throw error
         }
     }
 
-    public func logout() async throws -> PlatformPairingStatus {
+    public func logout(forceLocal: Bool = false) async throws -> PlatformPairingStatus {
         guard !inFlight else { throw PlatformPairingError.busy }
         guard let binding = try deviceBinding() else {
             return try await status()
@@ -262,10 +276,18 @@ public actor PlatformPairingClient {
 
         var request = binding.request(path: "logout")
         request.httpMethod = "POST"
-        let (body, response) = try await self.request(request)
-        if response.statusCode != 204 {
-            let error = Self.responseError(body)
-            guard error.needsNewPairing else { throw error }
+        do {
+            let (body, response) = try await self.request(request)
+            if response.statusCode != 204 {
+                let error = Self.responseError(body)
+                if !error.needsNewPairing && !forceLocal {
+                    throw error
+                }
+            }
+        } catch {
+            if !forceLocal {
+                throw error
+            }
         }
         try save(.signedOut(binding.url))
         return .signedOut(binding.url)

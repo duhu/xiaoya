@@ -27,9 +27,21 @@ extension HostWindowController {
     func startPlatformAppSync() {
         guard persistentDatabaseError == nil, !startInRecoveryMode else { return }
         XiaoyaOSKernel.shared.hanzi.attachPairing(platformPairingClient)
-        let sync = PlatformAppSync(pairing: platformPairingClient, hostVersion: installedAppManager.hostVersion) { [weak self] deployment, package in
-            await self?.applyManagedApp(deployment, package: package)
-        }
+        let sync = PlatformAppSync(
+            pairing: platformPairingClient,
+            hostVersion: installedAppManager.hostVersion,
+            isAlreadyInstalled: { [weak self] deployment in
+                guard let self else { return false }
+                return self.installedAppManager.hasCommittedManagedInstallation(
+                    appId: deployment.appId,
+                    version: deployment.version,
+                    deploymentId: deployment.deploymentId
+                )
+            },
+            install: { [weak self] deployment, package in
+                await self?.applyManagedApp(deployment, package: package)
+            }
+        )
         platformAppSyncTask?.cancel()
         platformAppSyncTask = Task { await sync.run() }
         platformStudySyncTask?.cancel()

@@ -45,10 +45,14 @@ extension HostWindowController {
                 removeRecoveryScreen()
                 setHomeSurfaceHidden(false)
                 let launchToken = ProcessInfo.processInfo.environment[XiaoyaSupervisorConstants.launchTokenEnvKey] ?? ""
+                let shouldResumePostUpdate = ProcessInfo.processInfo.arguments.contains("--post-update-resume-supervision")
                 if isSupervised || launchAgentManager.status() == .enabled {
                     let client = self.supervisorClient
                     Task {
                         _ = await client.reportLauncherReady(launchToken: launchToken)
+                        if shouldResumePostUpdate {
+                            _ = await client.resumeLearning(operationId: UUID().uuidString)
+                        }
                     }
                 }
 
@@ -412,7 +416,7 @@ extension HostWindowController {
                 lastParentNotice = nil
                 if let existingVM = activeParentCenterVM, activeSheetWindow != nil {
                     existingVM.update(
-                        managedApps: buildManagedAppRows(),
+                        syncedAppsCount: discoveredApps.count,
                         diagnostics: buildSystemDiagnostics(),
                         notice: notice
                     )
@@ -422,12 +426,10 @@ extension HostWindowController {
                 let authState = adminStore.loadParentAuthState()
                 let vm = ParentCenterViewModel(
                     grant: grant,
-                    managedApps: buildManagedAppRows(),
+                    syncedAppsCount: discoveredApps.count,
                     diagnostics: buildSystemDiagnostics(),
                     noticeText: notice,
                     showDevControls: isDevFeaturesEnabled,
-                    installedAppsFolderURL: installedAppManager.installedAppsRoot,
-                    feedClient: marketFeedClient,
                     platformPairingClient: platformPairingClient,
                     updateController: updateController,
                     pinSource: authState.source,
@@ -437,21 +439,6 @@ extension HostWindowController {
                         : (adminStore.loadUserLaunchPreferences()?.kioskEnabledByDefault ?? isKioskMode),
                     onInstallOrUpdateLocal: { [weak self] in
                         self?.handleInstallOrUpdateLocalApp(grant: grant)
-                    },
-                    onInstallDownloadedPackage: { [weak self] tempURL in
-                        self?.inspectAndInstallPackage(at: tempURL, cleanupSourceAfter: true, grant: grant)
-                    },
-                    onToggleAppEnabled: { [weak self] appId, enabled in
-                        self?.handleToggleAppPolicy(appId: appId, enabled: enabled, allowDesktopWidget: nil, grant: grant)
-                    },
-                    onToggleAppDesktopWidget: { [weak self] appId, allowWidget in
-                        self?.handleToggleAppPolicy(appId: appId, enabled: nil, allowDesktopWidget: allowWidget, grant: grant)
-                    },
-                    onRollbackApp: { [weak self] appId in
-                        self?.handleRollbackInstalledApp(appId: appId, grant: grant)
-                    },
-                    onUninstallApp: { [weak self] appId in
-                        self?.handleUninstallInstalledApp(appId: appId, grant: grant)
                     },
                     onToggleOffline: { [weak self] in
                         guard let self else { return }
@@ -464,7 +451,7 @@ extension HostWindowController {
                             }
                             self.dispatchStatusChangedToHome()
                             self.activeParentCenterVM?.update(
-                                managedApps: self.buildManagedAppRows(),
+                                syncedAppsCount: self.discoveredApps.count,
                                 diagnostics: self.buildSystemDiagnostics(),
                                 notice: nextHealth == .online ? "已切换为模拟在线状态" : "已切换为模拟离线状态"
                             )
@@ -491,7 +478,7 @@ extension HostWindowController {
                             try self.launchAgentManager.register()
                             let status = self.launchAgentManager.status()
                             self.activeParentCenterVM?.update(
-                                managedApps: self.buildManagedAppRows(),
+                                syncedAppsCount: self.discoveredApps.count,
                                 diagnostics: self.buildSystemDiagnostics(),
                                 notice: "已请求注册 LaunchAgent，当前状态：\(status.rawValue)"
                             )
@@ -502,7 +489,7 @@ extension HostWindowController {
                             }
                         } catch {
                             self.activeParentCenterVM?.update(
-                                managedApps: self.buildManagedAppRows(),
+                                syncedAppsCount: self.discoveredApps.count,
                                 diagnostics: self.buildSystemDiagnostics(),
                                 notice: "注册失败：\(error.localizedDescription)",
                                 isError: true
@@ -519,6 +506,24 @@ extension HostWindowController {
                     onToggleKioskDefault: { [weak self] enabled in
                         guard let self else { return }
                         try self.applyUserKioskPreference(enabled)
+                    },
+                    onPauseSupervision: { [weak self] in
+                        guard let self else { return false }
+                        guard self.isSupervised || self.launchAgentManager.status() == .enabled else {
+                            return false
+                        }
+                        let outcome = await self.supervisorClient.enterMaintenanceWithConfirmation(
+                            operationId: UUID().uuidString,
+                            reason: "launcher_update"
+                        )
+                        if case .confirmed = outcome {
+                            return true
+                        }
+                        return false
+                    },
+                    onResumeSupervision: { [weak self] in
+                        guard let self else { return }
+                        _ = await self.supervisorClient.resumeLearning(operationId: UUID().uuidString)
                     },
                     onPrepareInstallExit: { [weak self] in
                         guard let self else { return }

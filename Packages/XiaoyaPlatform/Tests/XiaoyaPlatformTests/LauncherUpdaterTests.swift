@@ -223,16 +223,43 @@ struct LauncherUpdaterTests {
             )
         }
 
-        // Verify swap script quotes paths safely and preserves backup/rollback
+        // Verify swap script quotes paths safely, preserves backup/rollback, and relaunches as GUI user when elevated
         let script = LauncherUpdateInstaller.makeSwapScript(
             pid: 12345,
             stagedAppPath: "/tmp/stage/XiaoyaLauncher.app",
             targetAppPath: "/Applications/XiaoyaLauncher.app",
             backupAppPath: "/Applications/XiaoyaLauncher.previous.app",
-            stagingDirPath: "/tmp/stage"
+            stagingDirPath: "/tmp/stage",
+            launchUID: 501,
+            relaunchArguments: ["--post-update-resume-supervision"]
         )
         #expect(script.contains("PID=12345"))
+        #expect(script.contains("LAUNCH_UID=501"))
         #expect(script.contains("mv \"$TARGET\" \"$BACKUP\""))
-        #expect(script.contains("/usr/bin/open -n \"$TARGET\""))
+        #expect(script.contains("/bin/launchctl asuser \"$LAUNCH_UID\" /usr/bin/open -n \"$TARGET\" --args '--post-update-resume-supervision'"))
+
+        // Verify 401 DEVICE_REVOKED during update check invalidates local pairing cleanly
+        let revokedClient = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: stagingRoot,
+            dataLoader: { req in
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 401, httpVersion: "HTTP/1.1", headerFields: nil)!
+                let body = Data(#"{"error":{"code":"DEVICE_REVOKED","message":"设备已撤销"}}"#.utf8)
+                return (body, resp)
+            },
+            fileDownloader: { _, _ in fatalError("unexpected download") },
+            codeSignValidator: { _, _ in }
+        )
+        let revokedCheck = try await revokedClient.checkForUpdate(
+            currentVersion: "1.0.3",
+            currentBuild: 4,
+            pinnedPublicKeyBase64: pubKeyB64
+        )
+        #expect(revokedCheck == .notPaired)
+        let statusAfterRevoke = try await pairing.status()
+        guard case .revoked = statusAfterRevoke else {
+            Issue.record("Expected pairing to be marked revoked after 401 update check, got \(statusAfterRevoke)")
+            return
+        }
     }
 }

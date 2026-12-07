@@ -234,7 +234,18 @@ public actor PlatformDesktopSync {
         }
     }
 
+    private func backoffDelay(consecutiveFailures: Int) -> Duration {
+        let baseSeconds = Double(retryInterval.components.seconds)
+            + Double(retryInterval.components.attoseconds) / 1_000_000_000_000_000_000.0
+        guard baseSeconds > 0 else { return retryInterval }
+        let clampedExponent = min(max(consecutiveFailures - 1, 0), 4)
+        let capSeconds = max(baseSeconds, 30.0)
+        let delay = min(capSeconds, baseSeconds * Double(1 << clampedExponent))
+        return .milliseconds(Int64((delay * 1000.0).rounded()))
+    }
+
     private func subscribe(_ binding: PlatformDeviceBinding) async {
+        var consecutiveFailures = 0
         while !Task.isCancelled {
             do {
                 let cursor = try await fetchAndQueue(binding)
@@ -254,12 +265,13 @@ public actor PlatformDesktopSync {
                     throw Self.responseError(body)
                 }
                 guard response.mimeType == "text/event-stream" else { throw PlatformPairingError.invalidResponse }
+                consecutiveFailures = 0
                 await setPlatformConnected(true)
                 var event = PlatformDesktopEvent()
                 var buffer = Data()
                 for try await byte in bytes {
                     // Blank lines delimit SSE events and must reach the parser.
-                    guard buffer.count < 4096 else { throw PlatformPairingError.invalidResponse }
+                    guard buffer.count < 65_536 else { throw PlatformPairingError.invalidResponse }
                     if byte != 0x0A {
                         buffer.append(byte)
                         continue
@@ -296,9 +308,11 @@ public actor PlatformDesktopSync {
             } catch {
                 await setPlatformConnected(false)
                 if Task.isCancelled { return }
+                consecutiveFailures += 1
                 logger.debug("Desktop event stream interrupted: \(error.localizedDescription, privacy: .private)")
             }
-            try? await Task.sleep(for: retryInterval)
+            let delay = consecutiveFailures > 0 ? backoffDelay(consecutiveFailures: consecutiveFailures) : retryInterval
+            try? await Task.sleep(for: delay)
         }
     }
 
@@ -515,17 +529,21 @@ public actor PlatformDesktopSync {
     }
 
     private func sendFeedback(_ binding: PlatformDeviceBinding) async {
+        var consecutiveFailures = 0
         while !Task.isCancelled {
             do {
                 try await applyQueued()
                 try await flushFeedback(binding)
+                consecutiveFailures = 0
             } catch let error as PlatformPairingError where error.needsNewPairing {
                 if await markRevoked(binding) { return }
             } catch {
                 if Task.isCancelled { return }
+                consecutiveFailures += 1
                 logger.debug("Desktop feedback queued: \(error.localizedDescription, privacy: .private)")
             }
-            try? await Task.sleep(for: retryInterval)
+            let delay = consecutiveFailures > 0 ? backoffDelay(consecutiveFailures: consecutiveFailures) : retryInterval
+            try? await Task.sleep(for: delay)
         }
     }
 
@@ -587,7 +605,7 @@ public actor PlatformDesktopSync {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(PlatformGrowthSyncRequest(events: events))
-        return try await load(PlatformGrowthSyncResponse.self, request: request, status: 200)
+        return try await load(PlatformGrowthSyncResponse.self, request: request, status: 200, binding: binding)
     }
 
     private func setPlatformConnected(_ connected: Bool) async {
@@ -607,27 +625,20 @@ public actor PlatformDesktopSync {
     public func fetchGrowthSnapshot(scope: PlatformGrowthScope) async throws -> PlatformGrowthSnapshot? {
         guard let binding = activeBinding, binding.growthScope == scope else { return nil }
         let request = binding.request(path: "growth")
-        return try await load(PlatformGrowthSnapshot.self, request: request, status: 200)
+        return try await load(PlatformGrowthSnapshot.self, request: request, status: 200, binding: binding)
     }
 
     public func fetchGrowthSnapshotData() async throws -> Data? {
         guard let binding = activeBinding else { return nil }
         let request = binding.request(path: "growth")
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-            throw PlatformPairingError.invalidResponse
-        }
-        return data
+        return try await loadRawData(request: request, status: 200, binding: binding)
     }
 
     public func fetchModelRegistry(scope: PlatformGrowthScope) async throws -> Data? {
         guard let binding = activeBinding, binding.growthScope == scope else { return nil }
         var request = binding.request(path: "models")
         request.timeoutInterval = 3
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-            throw PlatformPairingError.invalidResponse
-        }
+        let data = try await loadRawData(request: request, status: 200, binding: binding)
         return activeBinding == binding ? data : nil
     }
 
@@ -730,12 +741,26 @@ public actor PlatformDesktopSync {
         }
     }
 
-    private func load<Value: Decodable>(
-        _ type: Value.Type, request: URLRequest, status: Int = 200
-    ) async throws -> Value {
+    private func loadRawData(
+        request: URLRequest, status: Int = 200, binding: PlatformDeviceBinding? = nil
+    ) async throws -> Data {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PlatformPairingError.invalidResponse }
-        if response.statusCode != status { throw Self.responseError(data) }
+        if response.statusCode != status {
+            let error = Self.responseError(data)
+            if error.needsNewPairing || response.statusCode == 401, let target = binding ?? activeBinding {
+                await setPlatformConnected(false)
+                _ = await markRevoked(target)
+            }
+            throw error
+        }
+        return data
+    }
+
+    private func load<Value: Decodable>(
+        _ type: Value.Type, request: URLRequest, status: Int = 200, binding: PlatformDeviceBinding? = nil
+    ) async throws -> Value {
+        let data = try await loadRawData(request: request, status: status, binding: binding)
         return try JSONDecoder().decode(type, from: data)
     }
 

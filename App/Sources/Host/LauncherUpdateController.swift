@@ -28,7 +28,10 @@ final class LauncherUpdateController: ObservableObject {
 
     private let client: LauncherUpdateClient
     private var backgroundTask: Task<Void, Never>?
+    private var bindingObserverTask: Task<Void, Never>?
     private var activeActionTask: Task<Void, Never>?
+    private var observedBindingToken: String?
+    private var hasObservedInitialBinding = false
 
     var hasAvailableUpdate: Bool {
         if case .available = state { return true }
@@ -57,6 +60,34 @@ final class LauncherUpdateController: ObservableObject {
     }
 
     func startBackgroundChecks() {
+        if bindingObserverTask == nil {
+            bindingObserverTask = Task { [weak self] in
+                guard let self else { return }
+                let stream = await self.client.bindingIdentityStream()
+                for await token in stream {
+                    guard !Task.isCancelled else { break }
+                    let isInitial = !self.hasObservedInitialBinding
+                    self.hasObservedInitialBinding = true
+                    guard isInitial || token != self.observedBindingToken else { continue }
+                    self.observedBindingToken = token
+                    guard !isInitial else { continue }
+                    switch self.state {
+                    case .downloading, .verifying, .installing:
+                        continue
+                    default:
+                        break
+                    }
+                    self.lastManifest = nil
+                    self.lastTrustLevel = nil
+                    if token == nil {
+                        self.state = .notPaired
+                    } else {
+                        self.state = .idle
+                        await self.checkForUpdates(userInitiated: false)
+                    }
+                }
+            }
+        }
         guard backgroundTask == nil else { return }
         backgroundTask = Task { [weak self] in
             // Wait briefly after launch so pairing/desktop finish bootstrapping first.
@@ -71,6 +102,8 @@ final class LauncherUpdateController: ObservableObject {
     func stopBackgroundChecks() {
         backgroundTask?.cancel()
         backgroundTask = nil
+        bindingObserverTask?.cancel()
+        bindingObserverTask = nil
         activeActionTask?.cancel()
         activeActionTask = nil
     }
@@ -113,6 +146,8 @@ final class LauncherUpdateController: ObservableObject {
     }
 
     func downloadAndInstall(
+        onPauseSupervision: (@MainActor () async -> Bool)? = nil,
+        onResumeSupervision: (@MainActor () async -> Void)? = nil,
         onBeforeExit: @escaping @MainActor () -> Void
     ) {
         guard let manifest = lastManifest else { return }
@@ -126,6 +161,7 @@ final class LauncherUpdateController: ObservableObject {
         activeActionTask = Task { [weak self] in
             guard let self else { return }
             self.state = .downloading(manifest, progress: 0)
+            var pausedSupervision = false
             do {
                 let staged = try await self.client.downloadAndStage(
                     manifest: manifest,
@@ -146,10 +182,17 @@ final class LauncherUpdateController: ObservableObject {
                     }
                 )
                 self.state = .installing(manifest)
-                try LauncherUpdateInstaller.installAndRelaunch(staged: staged)
+                pausedSupervision = await onPauseSupervision?() ?? false
+                try LauncherUpdateInstaller.installAndRelaunch(
+                    staged: staged,
+                    relaunchArguments: pausedSupervision ? ["--post-update-resume-supervision"] : []
+                )
                 onBeforeExit()
                 NSApp.terminate(nil)
             } catch {
+                if pausedSupervision {
+                    await onResumeSupervision?()
+                }
                 self.state = .failed(error.localizedDescription)
             }
         }
