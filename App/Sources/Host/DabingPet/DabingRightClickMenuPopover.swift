@@ -1,0 +1,371 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Right-Click Floating Menu Popover (Actions + Care Status + Settings)
+
+@MainActor
+struct DabingRightClickMenuPopover: View {
+    @ObservedObject var controller: NativeDabingPetController
+    let stageSize: CGSize
+    let accent: Color
+
+    private var s: DabingPetSettings { controller.profile.settings }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header + Tab Switcher
+            HStack(spacing: 8) {
+                let bond = controller.bondInfo
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("大饼 · \(controller.mode.displayLabel)")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("Lv.\(bond.level) \(bond.title)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(accent.opacity(0.14), in: Capsule())
+                    }
+                    Text(controller.isCheckedInToday
+                         ? "今日已打卡 · 连续 \(controller.profile.streakDays) 天 · 轻蹭头顶可撸毛"
+                         : "今日未打卡 · 点「打卡」领亲密奖励")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+            }
+
+            // Segmented Tab Bar
+            HStack(spacing: 6) {
+                tabButton("互动与照料", index: 0)
+                tabButton("宠物设置", index: 1)
+            }
+
+            Divider()
+
+            if controller.menuTab == 0 {
+                actionsTabContent
+            } else {
+                settingsTabContent
+            }
+        }
+        .padding(14)
+        .frame(width: 312)
+    }
+
+    private func tabButton(_ title: String, index: Int) -> some View {
+        let active = controller.menuTab == index
+        return Button {
+            controller.menuTab = index
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(active ? accent.opacity(0.20) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(active ? accent : Color.clear, lineWidth: 1.2)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var actionsTabContent: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            // 4 Care Meters
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                miniMeter("心情", value: controller.profile.mood, color: Color(red: 0.89, green: 0.42, blue: 0.55))
+                miniMeter("精力", value: controller.profile.energy, color: Color(red: 0.06, green: 0.72, blue: 0.50))
+                miniMeter("水分", value: controller.profile.hydration, color: Color(red: 0.01, green: 0.52, blue: 0.78))
+                miniMeter("蓬松", value: controller.profile.fluff, color: Color(red: 0.85, green: 0.47, blue: 0.02))
+            }
+
+            // Action Grid
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                actionTile(
+                    controller.isCheckedInToday ? "已打卡" : "打卡",
+                    symbol: "checkmark.seal.fill",
+                    highlight: !controller.isCheckedInToday
+                ) {
+                    controller.showMenuPopover = false
+                    controller.performDailyCheckIn()
+                }
+                actionTile(
+                    controller.mode == .patrol ? "停下" : "散步",
+                    symbol: "figure.walk"
+                ) {
+                    controller.showMenuPopover = false
+                    controller.togglePatrol(stageSize: stageSize)
+                }
+                actionTile("玩球", symbol: "circle.dotted.circle") {
+                    controller.showMenuPopover = false
+                    controller.throwYarnBall(stageSize: stageSize)
+                }
+                actionTile("零食", symbol: "birthday.cake.fill") {
+                    controller.showMenuPopover = false
+                    controller.feedSnack()
+                }
+                actionTile("喝水", symbol: "drop.fill") {
+                    controller.showMenuPopover = false
+                    controller.drinkWater()
+                }
+                actionTile("梳毛", symbol: "sparkles") {
+                    controller.showMenuPopover = false
+                    controller.groomCoat()
+                }
+                actionTile(
+                    controller.mode == .sleep ? "叫醒" : "打盹",
+                    symbol: controller.mode == .sleep ? "sun.max.fill" : "moon.zzz.fill"
+                ) {
+                    controller.showMenuPopover = false
+                    controller.toggleSleep()
+                }
+                actionTile("收起", symbol: "eye.slash") {
+                    controller.showMenuPopover = false
+                    controller.toggleVisible()
+                }
+            }
+
+            Divider()
+
+            // Inline Scarf Picker
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("围巾装扮")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(controller.scarfStyle.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 10) {
+                    ForEach(DabingScarfStyle.all) { style in
+                        let active = style.id == controller.profile.scarfId
+                        Button {
+                            controller.selectScarf(style)
+                        } label: {
+                            Circle()
+                                .fill(style.main)
+                                .frame(width: 24, height: 24)
+                                .overlay(
+                                    Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.4 : 1)
+                                )
+                                .shadow(color: active ? style.main.opacity(0.45) : .clear, radius: 4)
+                        }
+                        .buttonStyle(.plain)
+                        .help(style.name)
+                    }
+                }
+            }
+
+            // Inline Head Accessory Picker
+            VStack(alignment: .leading, spacing: 6) {
+                Text("头饰配饰")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    ForEach(DabingAccessory.allCases) { acc in
+                        optionChip(acc.label, selected: s.accessory == acc) {
+                            controller.updateSettings { $0.accessory = acc }
+                            controller.say(acc == .none ? "摘下头饰轻轻松松～" : "戴上「\(acc.label)」啦，精神吗？", duration: 2.2, interactive: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var settingsTabContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 11) {
+                settingChipRow(title: "体型大小") {
+                    ForEach(DabingScalePreset.allCases) { item in
+                        optionChip(item.label, selected: s.scalePreset == item) {
+                            controller.updateSettings { $0.scalePreset = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "待机视角") {
+                    ForEach(DabingAnglePreference.allCases) { item in
+                        optionChip(item.label, selected: s.anglePreference == item) {
+                            controller.updateSettings { $0.anglePreference = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "活动范围") {
+                    ForEach(DabingRoamZone.allCases) { item in
+                        optionChip(item.label, selected: s.roamZone == item) {
+                            controller.updateSettings { $0.roamZone = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "移动速度") {
+                    ForEach(DabingMoveSpeed.allCases) { item in
+                        optionChip(item.label, selected: s.moveSpeed == item) {
+                            controller.updateSettings { $0.moveSpeed = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "自主活跃度") {
+                    ForEach(DabingActivityLevel.allCases) { item in
+                        optionChip(item.label, selected: s.activityLevel == item) {
+                            controller.updateSettings { $0.activityLevel = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "对话气泡") {
+                    ForEach(DabingSpeechMode.allCases) { item in
+                        optionChip(item.label, selected: s.speechMode == item) {
+                            controller.updateSettings { $0.speechMode = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "专注期陪伴") {
+                    ForEach(DabingFocusBehavior.allCases) { item in
+                        optionChip(item.label, selected: s.focusBehavior == item) {
+                            controller.updateSettings { $0.focusBehavior = item }
+                        }
+                    }
+                }
+
+                settingChipRow(title: "护眼与喝水提醒") {
+                    ForEach(DabingReminderInterval.allCases) { item in
+                        optionChip(item.label, selected: s.reminderInterval == item) {
+                            controller.updateSettings { $0.reminderInterval = item }
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("生命感与交互体验")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    toggleRow("昼夜作息感知（夜晚自动静眠）", isOn: Binding(
+                        get: { s.enableCircadianRhythm },
+                        set: { v in controller.updateSettings { $0.enableCircadianRhythm = v } }
+                    ))
+                    toggleRow("拎起晃动与落地弹性", isOn: Binding(
+                        get: { s.enablePhysics },
+                        set: { v in controller.updateSettings { $0.enablePhysics = v } }
+                    ))
+                    toggleRow("眼神与头部跟随鼠标", isOn: Binding(
+                        get: { s.enableEyeTracking },
+                        set: { v in controller.updateSettings { $0.enableEyeTracking = v } }
+                    ))
+                    toggleRow("鼠标轻蹭头顶撸毛", isOn: Binding(
+                        get: { s.enableHoverPetting },
+                        set: { v in controller.updateSettings { $0.enableHoverPetting = v } }
+                    ))
+                    toggleRow("爱心 / 星星 / 足迹粒子", isOn: Binding(
+                        get: { s.enableParticles },
+                        set: { v in controller.updateSettings { $0.enableParticles = v } }
+                    ))
+                    toggleRow("触控板轻触感反馈", isOn: Binding(
+                        get: { s.enableHaptics },
+                        set: { v in controller.updateSettings { $0.enableHaptics = v } }
+                    ))
+                }
+
+                HStack {
+                    Spacer()
+                    Button("恢复默认设置") {
+                        controller.resetSettings()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                }
+            }
+            .padding(.trailing, 2)
+        }
+        .frame(maxHeight: 390)
+    }
+
+    private func miniMeter(_ label: String, value: Double, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(label)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int(round(value)))")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.10))
+                    Capsule().fill(color).frame(width: g.size.width * min(1, max(0, value / 100)))
+                }
+            }
+            .frame(height: 5)
+        }
+    }
+
+    private func actionTile(_ title: String, symbol: String, highlight: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(highlight ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                highlight ? accent : Color.primary.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func settingChipRow<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                content()
+            }
+        }
+    }
+
+    private func optionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .semibold))
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 5)
+            .background(
+                selected ? accent.opacity(0.22) : Color.primary.opacity(0.07),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(selected ? accent : Color.clear, lineWidth: 1.2)
+            )
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+    }
+}

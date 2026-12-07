@@ -1,0 +1,1764 @@
+import SwiftUI
+
+// MARK: - Faithful 1:1 Knitted Plush Dabing Canvas Renderer + Distinct Action Animations
+
+struct StageYarnBallView: View {
+    let ball: DabingYarnBall
+    let scarf: DabingScarfStyle
+    let onTap: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            let heightAboveFloor = max(0, ball.floorY - ball.y)
+            let shScale = max(0.35, 1.0 - heightAboveFloor / 260.0)
+            Ellipse()
+                .fill(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.18 * shScale))
+                .frame(width: CGFloat(ball.radius * 2.1 * shScale), height: CGFloat(ball.radius * 0.65 * shScale))
+                .position(x: ball.x, y: ball.floorY + ball.radius * 0.9)
+                .allowsHitTesting(false)
+
+            Canvas { ctx, size in
+                let r = min(size.width, size.height) * 0.44
+                ctx.translateBy(x: size.width * 0.5, y: size.height * 0.5)
+                ctx.rotate(by: .radians(ball.rotation))
+                let circle = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+                ctx.fill(circle, with: .radialGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), center: CGPoint(x: -r * 0.3, y: -r * 0.3), startRadius: 1, endRadius: r * 1.2))
+                ctx.stroke(circle, with: .color(scarf.dark), lineWidth: 1.4)
+                var t1 = Path()
+                t1.addArc(center: CGPoint(x: -2.5, y: -2.5), radius: r * 0.68, startAngle: .radians(0.2), endAngle: .radians(2.5), clockwise: false)
+                ctx.stroke(t1, with: .color(.white.opacity(0.72)), lineWidth: 1.8)
+                var t2 = Path()
+                t2.addArc(center: CGPoint(x: 3.0, y: 2.5), radius: r * 0.56, startAngle: .radians(3.2), endAngle: .radians(5.6), clockwise: false)
+                ctx.stroke(t2, with: .color(.white.opacity(0.72)), lineWidth: 1.8)
+                var t3 = Path()
+                t3.addArc(center: CGPoint(x: -1.0, y: 3.0), radius: r * 0.42, startAngle: .radians(1.0), endAngle: .radians(3.6), clockwise: false)
+                ctx.stroke(t3, with: .color(scarf.light.opacity(0.85)), lineWidth: 1.3)
+            }
+            .frame(width: CGFloat(ball.radius * 2.4), height: CGFloat(ball.radius * 2.4))
+            .contentShape(Circle())
+            .position(x: ball.x, y: ball.y)
+            .onTapGesture(perform: onTap)
+            .help("点一下再把毛线球扔出去！")
+        }
+    }
+}
+
+enum DabingYardPose {
+    case walk(facingLeft: Bool, isWalking: Bool, isSprinting: Bool)
+    case sit(blissful: Bool)
+    case eat
+    case happy
+    case sleep(flipX: Bool)
+}
+
+struct DabingSpriteCanvas: View {
+    let timeSec: Double
+    let mode: DabingPetMode
+    let fetchPhase: DabingFetchPhase
+    let focusActive: Bool
+    var isPerchedOnFocus: Bool = false
+    let settings: DabingPetSettings
+    let scarf: DabingScarfStyle
+    let flipX: Bool
+    let isDragging: Bool
+    var forestWalkPhase: Double? = nil
+    var forestDrawScale: CGFloat? = nil
+    let dragSwingAngle: Double
+    let landingBounceAge: Double?
+    let pawSwatAge: Double?
+    let lookOffset: CGPoint
+    let actionElapsed: Double
+    let snackFlight: DabingSnackFlight?
+    let particles: [DabingParticle]
+
+    /// Shared world-space renderer so Little Forest renders the exact same knitted plush Dabing
+    /// (same V-knit stitches, flared boots, folded ears, tasseled scarf, and head accessories).
+    func drawInWorld(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale: CGFloat, yardPose: DabingYardPose) {
+        switch yardPose {
+        case .walk(let facingLeft, let isWalking, let isSprinting):
+            drawSideWalkingDabing(in: &ctx, x: x, y: y, scale: scale, facingLeft: facingLeft, isWalking: isWalking, isSprinting: isSprinting)
+        case .sit(let blissful):
+            drawThreeQuarterSeatedDabing(in: &ctx, x: x, y: y, scale: scale, blissful: blissful)
+        case .eat:
+            drawEatingSnackDabing(in: &ctx, x: x, y: y, scale: scale)
+        case .happy:
+            drawFrontCheeringDabing(in: &ctx, x: x, y: y, scale: scale)
+        case .sleep(let flipX):
+            drawCurledCompanionDabing(in: &ctx, x: x, y: y, scale: scale, flipX: flipX)
+        }
+    }
+
+    private let greyLight = Color(red: 0.863, green: 0.851, blue: 0.839)
+    private let greyMain = Color(red: 0.784, green: 0.773, blue: 0.765)
+    private let greyDark = Color(red: 0.671, green: 0.655, blue: 0.643)
+    private let greyStroke = Color(red: 0.431, green: 0.412, blue: 0.400)
+    private let knitMark = Color(red: 0.384, green: 0.361, blue: 0.345, opacity: 0.22)
+    private let whiteMain = Color(red: 0.969, green: 0.957, blue: 0.933)
+    private let whiteShade = Color(red: 0.902, green: 0.882, blue: 0.847)
+    private let whiteKnit = Color(red: 0.651, green: 0.620, blue: 0.573, opacity: 0.24)
+    private let blueSoft = Color(red: 0.647, green: 0.788, blue: 0.827)
+    private let blueShade = Color(red: 0.533, green: 0.694, blue: 0.741)
+    private let blueKnit = Color(red: 0.306, green: 0.471, blue: 0.518, opacity: 0.22)
+    private let tasselLight = Color(red: 0.667, green: 0.659, blue: 0.667)
+    private let tasselDark = Color(red: 0.529, green: 0.518, blue: 0.525)
+    private let brown = Color(red: 0.541, green: 0.384, blue: 0.294)
+    private let tonguePink = Color(red: 0.93, green: 0.50, blue: 0.54)
+    private let eyeDark = Color(red: 0.141, green: 0.078, blue: 0.051)
+    private let eyeRim = Color(red: 0.357, green: 0.208, blue: 0.125)
+    private let blush = Color(red: 0.957, green: 0.596, blue: 0.494, opacity: 0.26)
+    private let blushStrong = Color(red: 0.957, green: 0.486, blue: 0.434, opacity: 0.44)
+
+    var body: some View {
+        Canvas { rawCtx, _ in
+            let sf = settings.scalePreset.factor
+            var ctx = rawCtx
+            ctx.scaleBy(x: sf, y: sf)
+
+            let logicalW = NativeDabingPetController.baseCanvasWidth
+            let logicalH = NativeDabingPetController.baseCanvasHeight
+            let cx = logicalW * 0.5
+            let groundY = logicalH - 18
+
+            // Compute landing squash & stretch anchored at groundY
+            var petCtx = ctx
+            if let age = landingBounceAge, settings.enablePhysics {
+                let damp = exp(-7.5 * age) * cos(age * 20.0)
+                let squashX = CGFloat(1.0 + 0.14 * damp)
+                let squashY = CGFloat(1.0 - 0.14 * damp)
+                petCtx.translateBy(x: cx, y: groundY)
+                petCtx.scaleBy(x: squashX, y: squashY)
+                petCtx.translateBy(x: -cx, y: -groundY)
+            }
+
+            if let walkPhase = forestWalkPhase {
+                let spriteScale = (forestDrawScale ?? (sf * 0.98)) / max(0.01, sf)
+                drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: spriteScale, facingLeft: flipX, isWalking: true, isSprinting: false, explicitWalkCycle: walkPhase)
+            } else if isDragging && settings.enablePhysics {
+                drawDanglingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, swingAngle: dragSwingAngle)
+            } else {
+                switch mode {
+                case .patrol:
+                    drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: true)
+                case .play:
+                    switch fetchPhase {
+                    case .watchingThrow:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: false)
+                    case .chasing:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: true, isSprinting: true)
+                    case .catching:
+                        drawPlayingYarnDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX)
+                    case .returning:
+                        drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: true, isSprinting: false, carryingBallInMouth: true)
+                    case .returned, .idle:
+                        drawFrontCheeringDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98)
+                    }
+                case .snack:
+                    drawEatingSnackDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98)
+                case .drink:
+                    drawDrinkingDabing(in: &petCtx, x: cx + 16, y: groundY, scale: 0.98)
+                case .groom:
+                    drawGroomingDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0)
+                case .stretch:
+                    drawStretchingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX)
+                case .happy:
+                    drawFrontCheeringDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98)
+                case .petting:
+                    drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: true)
+                case .sleep:
+                    drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
+                case .rest, .curious:
+                    if isPerchedOnFocus {
+                        drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
+                    } else {
+                        switch settings.anglePreference {
+                        case .curled:
+                            drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
+                        case .side:
+                            drawSideWalkingDabing(in: &petCtx, x: cx, y: groundY, scale: 0.98, facingLeft: flipX, isWalking: false)
+                        case .auto, .front:
+                            drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: false)
+                        }
+                    }
+                }
+            }
+
+            // Props drawn in front when appropriate
+            if mode == .drink && actionElapsed < 3.4 {
+                drawWaterBowl(in: &ctx, x: cx - 44, y: groundY - 2)
+            } else if mode == .groom && actionElapsed < 2.85 {
+                let sweep = sin(actionElapsed * 6.8)
+                let bx = cx + CGFloat(sweep * 26)
+                let by = groundY - 68 + CGFloat(abs(sweep) * 8)
+                drawGroomBrush(in: &ctx, x: bx, y: by, angle: sweep * 0.28 - 0.12)
+            }
+
+            if let sf = snackFlight {
+                let u = min(1, max(0, sf.progress))
+                let sx = 24 + (cx - 24) * u
+                let sy = 40 + (groundY - 62 - 40) * u - sin(u * .pi) * 54
+                ctx.draw(Text(sf.emoji).font(.system(size: 22)), at: CGPoint(x: sx, y: sy))
+            }
+
+            for p in particles {
+                let alpha = max(0, 1 - p.life / p.maxLife)
+                var pCtx = ctx
+                pCtx.opacity = alpha
+                switch p.kind {
+                case .dust:
+                    let r = CGFloat(p.size * (0.6 + (p.life / p.maxLife) * 0.5))
+                    pCtx.fill(
+                        Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
+                        with: .color(Color(red: 0.71, green: 0.77, blue: 0.73).opacity(0.55))
+                    )
+                case .crumb:
+                    let r = CGFloat(p.size * 0.5)
+                    pCtx.fill(
+                        Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
+                        with: .color(Color(red: 0.90, green: 0.66, blue: 0.34))
+                    )
+                case .heart:
+                    pCtx.draw(Text("♥").font(.system(size: p.size, weight: .bold)).foregroundStyle(Color(red: 0.89, green: 0.42, blue: 0.55)), at: CGPoint(x: p.x, y: p.y))
+                case .star:
+                    pCtx.draw(Text("✦").font(.system(size: p.size, weight: .bold)).foregroundStyle(Color(red: 0.89, green: 0.65, blue: 0.18)), at: CGPoint(x: p.x, y: p.y))
+                case .zzz:
+                    pCtx.draw(Text("z").font(.system(size: p.size, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.36, green: 0.49, blue: 0.58)), at: CGPoint(x: p.x, y: p.y))
+                case .drop:
+                    pCtx.draw(Text("💧").font(.system(size: p.size)), at: CGPoint(x: p.x, y: p.y))
+                }
+            }
+        }
+    }
+
+    // MARK: A. Dedicated Playing-Yarn Pose (Dynamic Ball Tracking + Paw Swat + Pounce Lean)
+
+    private func drawPlayingYarnDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool) {
+        let shiftX: CGFloat = 0
+        let swatPulse: Double = {
+            guard let age = pawSwatAge else { return 0.5 }
+            return sin(min(1.0, age / 0.36) * .pi)
+        }()
+        let crouch = CGFloat(4.5) * s
+        let wag = sin(timeSec * 18.0) * 0.34
+        let strokeW = max(1.15, 1.55 * s)
+        let headAim: Double = 0.22
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x + shiftX, y: y)
+
+        // Ground shadow
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 4 * s - 10 * s, width: 72 * s, height: 20 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.16))
+        )
+
+        if facingLeft { ctx.scaleBy(x: -1, y: 1) }
+
+        // Back legs planted in athletic pounce stance
+        drawFlaredKnitLeg(in: &ctx, x: -20 * s, y: -26 * s + crouch * 0.4, w: 18 * s, h: 31 * s, angle: 0.26, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: -24 * s, y: -25 * s + crouch * 0.4, w: 18.5 * s, h: 31 * s, angle: 0.14, isBack: false)
+
+        // Fast wagging tail
+        var tailCtx = ctx
+        tailCtx.translateBy(x: -30 * s, y: -42 * s + crouch * 0.5)
+        tailCtx.rotate(by: .radians(-0.55 + wag))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -22 * s, y: -3 * s), control: CGPoint(x: -14 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -12 * s, y: 6 * s), control: CGPoint(x: -24 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -26.5 * s, y: -9.5 * s, width: 17 * s, height: 17 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Forward-leaning torso (pounce angle)
+        var bodyCtx = ctx
+        bodyCtx.translateBy(x: 0, y: crouch * 0.6)
+        bodyCtx.rotate(by: .radians(0.08 - swatPulse * 0.14))
+
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -30 * s, y: -42 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 6 * s, y: -46 * s), control: CGPoint(x: -10 * s, y: -37 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 11 * s, y: -66 * s), control: CGPoint(x: 10 * s, y: -58 * s))
+        torsoPath.addLine(to: CGPoint(x: 27 * s, y: -64 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 30 * s, y: -37 * s), control: CGPoint(x: 30 * s, y: -52 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -19 * s), control: CGPoint(x: 28 * s, y: -20 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -25 * s, y: -23 * s), control: CGPoint(x: -12 * s, y: -18 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -30 * s, y: -42 * s), control: CGPoint(x: -35 * s, y: -31 * s))
+        torsoPath.closeSubpath()
+        bodyCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -32 * s, y: -64 * s), endPoint: CGPoint(x: 30 * s, y: -18 * s)))
+        bodyCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -38 * s, y: -52 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 13 * s, y: -47 * s, width: 22 * s, height: 28 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -35 * s, y: -66 * s, width: 68 * s, height: 50 * s), step: 5.4 * s, color: knitMark)
+        }
+        bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        // Far front paw braced; Near front paw SWATTING UPWARD toward the yarn ball!
+        drawFlaredKnitLeg(in: &bodyCtx, x: 14 * s, y: -27 * s, w: 17.5 * s, h: 31 * s, angle: -0.18, isBack: true)
+        let swatAngle = -0.85 - swatPulse * 1.45 - max(0, -headAim) * 0.65
+        drawFlaredKnitLeg(in: &bodyCtx, x: 16 * s, y: -34 * s, w: 18.5 * s, h: 30 * s, angle: swatAngle, isBack: false)
+
+        // Scarf fluttering eagerly
+        drawTwoTailScarf(in: &bodyCtx, x: 19 * s, y: -54 * s, s: 28 * s, sway: sin(timeSec * 12) * 0.14 + swatPulse * 0.2, longLen: 42 * s, shortLen: 20 * s, strokeW: strokeW)
+
+        // Head locked onto the yarn ball!
+        var headCtx = bodyCtx
+        headCtx.translateBy(x: 22 * s, y: -72 * s)
+        headCtx.rotate(by: .radians(headAim))
+
+        let headRect = CGRect(x: -19.5 * s, y: -20 * s, width: 39 * s, height: 38 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 21 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.2 * s, width: 29 * s, height: 24.4 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Nose + excited open playful grin
+        headCtx.fill(Path(ellipseIn: CGRect(x: 20 * s, y: -2.6 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var mouth = Path()
+        mouth.move(to: CGPoint(x: 24 * s, y: 3.5 * s))
+        mouth.addLine(to: CGPoint(x: 23.5 * s, y: 8.0 * s))
+        mouth.move(to: CGPoint(x: 15 * s, y: 7.5 * s))
+        mouth.addQuadCurve(to: CGPoint(x: 28 * s, y: 7.0 * s), control: CGPoint(x: 22 * s, y: 13.5 * s))
+        headCtx.stroke(mouth, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        // Playful little tongue peeking out
+        headCtx.fill(Path(ellipseIn: CGRect(x: 20 * s, y: 8.5 * s, width: 5.2 * s, height: 4.5 * s)), with: .color(tonguePink))
+
+        // Wide focused eyes tracking the ball
+        let gaze = CGPoint(x: 0.65, y: max(-0.85, min(0.6, sin(headAim))))
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.5 * s, r: 3.5 * s, style: .open, gaze: gaze)
+        drawKnitEye(in: &headCtx, x: 18.5 * s, y: -8.5 * s, r: 2.7 * s, style: .open, gaze: gaze)
+
+        // Ear perked back with excitement
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -9 * s, s: 38 * s, rot: 0.42 + swatPulse * 0.25, dir: -1, strokeW: strokeW)
+    }
+
+    // MARK: B. Dedicated Eating-Snack Pose (Phase 1: Catch -> Phase 2: Chomping -> Phase 3: Lip-Licking Bliss)
+
+    private func drawEatingSnackDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let isCatching = (snackFlight != nil)
+        let isLicking = (!isCatching && actionElapsed >= 1.95)
+        let chewPhase = sin(timeSec * 16.5)
+        let chewPuff = (isCatching || isLicking) ? 0.0 : max(0, chewPhase)
+        let headBob = isCatching ? -4.0 * s : (isLicking ? sin(timeSec * 4.5) * 1.6 * s : CGFloat(abs(chewPhase)) * 3.4 * s)
+        let wag = sin(timeSec * (isCatching ? 14 : (isLicking ? 11 : 18))) * 0.28
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        // Ground shadow
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 3 * s - 9.5 * s, width: 72 * s, height: 19 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        // Tail wagging happily
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 21 * s, y: -22 * s)
+        tailCtx.rotate(by: .radians(0.68 + wag))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+
+        // Seated back feet
+        for (px, py, rot) in [(-22 * s, -9 * s, -0.18), (22 * s, -9 * s, 0.18)] {
+            var footCtx = ctx
+            footCtx.translateBy(x: px, y: py)
+            footCtx.rotate(by: .radians(rot))
+            let fp = Path(ellipseIn: CGRect(x: -11 * s, y: -7 * s, width: 22 * s, height: 14 * s))
+            footCtx.fill(fp, with: .color(whiteShade))
+            footCtx.stroke(fp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+        }
+
+        // Torso
+        let torsoRect = CGRect(x: -24 * s, y: -54 * s, width: 48 * s, height: 42 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 21 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -24 * s, y: -54 * s), endPoint: CGPoint(x: 24 * s, y: -12 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -14 * s, y: -49 * s, width: 28 * s, height: 31 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        // Front paws: raised eagerly while catching, or patting tummy/holding crumbs while chewing!
+        if isCatching {
+            drawFlaredKnitLeg(in: &ctx, x: -18 * s, y: -38 * s, w: 15 * s, h: 25 * s, angle: 1.55, isBack: false)
+            drawFlaredKnitLeg(in: &ctx, x: 18 * s, y: -38 * s, w: 15 * s, h: 25 * s, angle: -1.55, isBack: false)
+        } else {
+            let pat = sin(timeSec * 12) * 0.12
+            drawFlaredKnitLeg(in: &ctx, x: -13 * s, y: -30 * s, w: 15.5 * s, h: 27 * s, angle: -0.35 + pat, isBack: false)
+            drawFlaredKnitLeg(in: &ctx, x: 13 * s, y: -30 * s, w: 15.5 * s, h: 27 * s, angle: 0.35 - pat, isBack: false)
+        }
+
+        // Scarf
+        drawTwoTailScarf(in: &ctx, x: 0, y: -51 * s, s: 28 * s, sway: sin(timeSec * 6) * 0.06, longLen: 36 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        // Head
+        var headCtx = ctx
+        let headTilt = isCatching ? -0.14 : sin(timeSec * 8.2) * 0.06
+        headCtx.translateBy(x: isCatching ? -4 * s : 0, y: -72 * s + headBob)
+        headCtx.rotate(by: .radians(headTilt))
+
+        let earPerky = isCatching ? 0.34 : 0.16 + chewPuff * 0.10
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -6 * s, s: 37 * s, rot: earPerky, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -6 * s, s: 37 * s, rot: -earPerky, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        // Muzzle puffs wider when chewing!
+        let puffW = CGFloat(chewPuff) * 4.5 * s
+        let puffH = CGFloat(chewPuff) * 2.2 * s
+        let my = 7 * s
+        let muzRect = CGRect(x: -15 * s - puffW * 0.5, y: my - 11.5 * s - puffH * 0.3, width: 30 * s + puffW, height: 23 * s + puffH)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 17 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        // Nose + Catching "O" mouth OR Chewing munching mouth
+        let ny = my - 4.2 * s
+        headCtx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+
+        if isCatching {
+            // Wide open "Aah!" catching mouth
+            let openRect = CGRect(x: -5.5 * s, y: ny + 4.0 * s, width: 11.0 * s, height: 9.5 * s)
+            headCtx.fill(Path(ellipseIn: openRect), with: .color(Color(red: 0.45, green: 0.18, blue: 0.18)))
+            headCtx.fill(Path(ellipseIn: CGRect(x: -3.2 * s, y: ny + 8.5 * s, width: 6.4 * s, height: 4.5 * s)), with: .color(tonguePink))
+            headCtx.stroke(Path(ellipseIn: openRect), with: .color(brown), lineWidth: 1.3 * s)
+        } else if isLicking {
+            var smile = Path()
+            smile.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+            smile.addLine(to: CGPoint(x: 0, y: ny + 7.2 * s))
+            smile.move(to: CGPoint(x: -7.2 * s, y: ny + 6.6 * s))
+            smile.addQuadCurve(to: CGPoint(x: 7.2 * s, y: ny + 6.6 * s), control: CGPoint(x: 0, y: ny + 12.2 * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+            let lickSweep = CGFloat(sin(timeSec * 8.5)) * 7.5 * s
+            let lickUp = CGFloat(abs(sin(timeSec * 8.5))) * 3.2 * s
+            let tongueRect = CGRect(x: lickSweep - 3.2 * s, y: ny + 5.2 * s - lickUp, width: 6.4 * s, height: 6.8 * s)
+            headCtx.fill(Path(ellipseIn: tongueRect), with: .color(tonguePink))
+            headCtx.stroke(Path(ellipseIn: tongueRect), with: .color(brown.opacity(0.6)), lineWidth: 0.9 * s)
+        } else {
+            let jawOpen = CGFloat(chewPuff) * 3.8 * s
+            var chew = Path()
+            chew.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+            chew.addLine(to: CGPoint(x: 0, y: ny + 6.8 * s))
+            chew.move(to: CGPoint(x: -7.5 * s, y: ny + 6.5 * s))
+            chew.addQuadCurve(to: CGPoint(x: 7.5 * s, y: ny + 6.5 * s), control: CGPoint(x: 0, y: ny + 10.5 * s + jawOpen))
+            headCtx.stroke(chew, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        }
+
+        // Cheeks & Eyes
+        headCtx.fill(Path(ellipseIn: CGRect(x: -15.5 * s - puffW * 0.3, y: 1.2 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(isCatching ? blush : blushStrong))
+        headCtx.fill(Path(ellipseIn: CGRect(x: 7.3 * s + puffW * 0.3, y: 1.2 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(isCatching ? blush : blushStrong))
+
+        if isCatching {
+            // Sparkling wide eyes looking up-left at incoming snack
+            let gaze = CGPoint(x: -0.65, y: -0.75)
+            drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.6 * s, style: .open, gaze: gaze)
+            drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.6 * s, style: .open, gaze: gaze)
+        } else {
+            drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+            drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+        }
+    }
+
+    // MARK: C. Dedicated Drinking-Water Pose (Phase 1: Bow & Lap -> Phase 2: Lift & Swallow -> Phase 3: Puppy Head-Shake!)
+
+    private func drawDrinkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let isLapping = actionElapsed < 2.35
+        let isShaking = actionElapsed >= 3.05
+        let liftT = isLapping ? 0.0 : min(1.0, (actionElapsed - 2.35) / 0.55)
+        let lapWave = sin(timeSec * 8.2)
+        let dip = isLapping ? CGFloat(max(0, lapWave)) : 0.0
+        let headShake = isShaking ? sin(timeSec * 36.0) * 0.34 : 0.0
+        let wag = sin(timeSec * (isShaking ? 15.0 : 5.2)) * (isShaking ? 0.28 : 0.16)
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        // Ground shadow
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -38 * s, y: 4 * s - 10 * s, width: 76 * s, height: 20 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        // Face LEFT toward the water bowl (x - 60)
+        ctx.scaleBy(x: -1, y: 1)
+
+        // Planted standing legs leaning slightly forward
+        drawFlaredKnitLeg(in: &ctx, x: -20 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: 0.10, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 14 * s, y: -27 * s, w: 18 * s, h: 31 * s, angle: -0.18, isBack: true)
+
+        // Gently wagging tail
+        var tailCtx = ctx
+        tailCtx.translateBy(x: -32 * s, y: -44 * s)
+        tailCtx.rotate(by: .radians(-0.35 + wag))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -21 * s, y: -3 * s), control: CGPoint(x: -13 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -11 * s, y: 6 * s), control: CGPoint(x: -23 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -25.5 * s, y: -9.5 * s, width: 16 * s, height: 16 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Torso tilted forward toward bowl
+        var bodyCtx = ctx
+        bodyCtx.rotate(by: .radians(0.16 + Double(dip) * 0.05))
+
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -31 * s, y: -44 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 6 * s, y: -44 * s), control: CGPoint(x: -10 * s, y: -38 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 14 * s, y: -54 * s), control: CGPoint(x: 11 * s, y: -50 * s))
+        torsoPath.addLine(to: CGPoint(x: 31 * s, y: -46 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 30 * s, y: -28 * s), control: CGPoint(x: 32 * s, y: -38 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -19 * s), control: CGPoint(x: 26 * s, y: -20 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -26 * s, y: -23 * s), control: CGPoint(x: -12 * s, y: -18 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -31 * s, y: -44 * s), control: CGPoint(x: -37 * s, y: -31 * s))
+        torsoPath.closeSubpath()
+        bodyCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -34 * s, y: -56 * s), endPoint: CGPoint(x: 30 * s, y: -18 * s)))
+        bodyCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -39 * s, y: -53 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 13 * s, y: -43 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -36 * s, y: -56 * s, width: 70 * s, height: 42 * s), step: 5.4 * s, color: knitMark)
+        }
+        bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        // Near legs
+        drawFlaredKnitLeg(in: &ctx, x: -23 * s, y: -27 * s, w: 19 * s, h: 33 * s, angle: 0.08, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 9 * s, y: -26 * s, w: 19 * s, h: 31 * s, angle: -0.14, isBack: false)
+
+        // Scarf around lowered neck
+        drawTwoTailScarf(in: &bodyCtx, x: 22 * s, y: -44 * s, s: 27 * s, sway: Double(dip) * 0.14, longLen: 34 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        // Head smoothly lifts from water bowl -> swallows -> shakes off water droplets!
+        var headCtx = ctx
+        let headX = (35.0 - liftT * 11.0) * s
+        let headY = (-34.0 - liftT * 32.0) * s + dip * 10.0 * s
+        let headRot = (0.68 * (1.0 - liftT)) + Double(dip) * 0.24 + headShake
+        headCtx.translateBy(x: headX, y: headY)
+        headCtx.rotate(by: .radians(headRot))
+
+        let headRect = CGRect(x: -19 * s, y: -19.5 * s, width: 38 * s, height: 37 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 20 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.0 * s, width: 28 * s, height: 23.5 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        if isLapping && dip > 0.22 {
+            let tongueLen = (dip - 0.22) * 14.0 * s
+            let tPath = Path(roundedRect: CGRect(x: 22 * s, y: 6.5 * s, width: 5.6 * s, height: max(3.5 * s, tongueLen)), cornerRadius: 2.8 * s)
+            headCtx.fill(tPath, with: .color(tonguePink))
+            headCtx.stroke(tPath, with: .color(brown.opacity(0.65)), lineWidth: 0.9 * s)
+        }
+
+        headCtx.fill(Path(ellipseIn: CGRect(x: 19.5 * s, y: -2.6 * s, width: 7.8 * s, height: 6.0 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: 23.5 * s, y: 3.5 * s))
+        smile.addQuadCurve(to: CGPoint(x: 22.5 * s, y: 8.5 * s), control: CGPoint(x: 24.5 * s, y: 6.5 * s))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.5 * s), lineCap: .round))
+
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.2 * s, r: 3.2 * s, style: .happy)
+        drawKnitEye(in: &headCtx, x: 18.0 * s, y: -8.0 * s, r: 2.4 * s, style: .happy)
+
+        let earAngle = isShaking ? (0.45 + headShake * 1.9) : (-0.45 * (1.0 - liftT) + 0.22 * liftT - Double(dip) * 0.14)
+        drawFoldedEar(in: &headCtx, x: -9.5 * s, y: -6 * s, s: 37 * s, rot: earAngle, dir: -1, strokeW: strokeW)
+    }
+
+    // MARK: D. Dedicated Grooming Pose (Phase 1: Brush + Happy Leg Kick -> Phase 2: Full-Body Plush Fluff-Shake!)
+
+    private func drawGroomingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let isFluffShake = actionElapsed >= 2.85
+        let brushWave = isFluffShake ? sin(timeSec * 32.0) * 1.35 : sin(actionElapsed * 6.8)
+        let fluffPuff = isFluffShake ? CGFloat(0.11 + abs(sin(timeSec * 24.0)) * 0.05) : CGFloat(abs(brushWave)) * 0.075
+        let legKick = isFluffShake ? 0.0 : sin(timeSec * 15.0) * 0.34
+        let wag = sin(timeSec * (isFluffShake ? 22.0 : 14.0)) * 0.32
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 3 * s - 9.5 * s, width: 72 * s, height: 19 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        if isFluffShake {
+            ctx.scaleBy(x: 1.0 + fluffPuff, y: 1.0 + fluffPuff * 0.55)
+        } else {
+            ctx.scaleBy(x: 1.0 + fluffPuff, y: 1.0 - fluffPuff * 0.85)
+        }
+
+        // Wagging tail
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 21 * s, y: -22 * s)
+        tailCtx.rotate(by: .radians(0.68 + wag))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+
+        // Left back leg kicking happily in the air! Right back leg planted.
+        var kickFootCtx = ctx
+        kickFootCtx.translateBy(x: -22 * s, y: -14 * s)
+        kickFootCtx.rotate(by: .radians(-0.48 + legKick))
+        let kfp = Path(ellipseIn: CGRect(x: -11.5 * s, y: -7 * s, width: 23 * s, height: 14 * s))
+        kickFootCtx.fill(kfp, with: .color(whiteMain))
+        kickFootCtx.stroke(kfp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+
+        var plantedFootCtx = ctx
+        plantedFootCtx.translateBy(x: 22 * s, y: -9 * s)
+        plantedFootCtx.rotate(by: .radians(0.18))
+        let pfp = Path(ellipseIn: CGRect(x: -11 * s, y: -7 * s, width: 22 * s, height: 14 * s))
+        plantedFootCtx.fill(pfp, with: .color(whiteShade))
+        plantedFootCtx.stroke(pfp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+
+        // Plump torso leaning into the brush
+        var leanCtx = ctx
+        leanCtx.rotate(by: .radians(brushWave * 0.055))
+
+        let torsoRect = CGRect(x: -24 * s, y: -54 * s, width: 48 * s, height: 42 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 21 * s)
+        leanCtx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -24 * s, y: -54 * s), endPoint: CGPoint(x: 24 * s, y: -12 * s)))
+        leanCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -14 * s, y: -49 * s, width: 28 * s, height: 31 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        leanCtx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        // Front legs planted
+        drawFlaredKnitLeg(in: &leanCtx, x: -11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: 0.06, isBack: false)
+        drawFlaredKnitLeg(in: &leanCtx, x: 11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: -0.06, isBack: false)
+
+        // Scarf
+        drawTwoTailScarf(in: &leanCtx, x: 0, y: -51 * s, s: 28 * s, sway: brushWave * 0.08, longLen: 36 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        // Blissful head leaning into the brush
+        var headCtx = leanCtx
+        headCtx.translateBy(x: CGFloat(brushWave * 3.0) * s, y: -71 * s)
+        headCtx.rotate(by: .radians(brushWave * 0.09))
+
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -5 * s, s: 37 * s, rot: 0.24 - brushWave * 0.12, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -5 * s, s: 37 * s, rot: -0.24 - brushWave * 0.12, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let my = 7 * s
+        let muzRect = CGRect(x: -15 * s, y: my - 11.5 * s, width: 30 * s, height: 23 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        headCtx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+        smile.addLine(to: CGPoint(x: 0, y: ny + 8.0 * s))
+        smile.move(to: CGPoint(x: -6.8 * s, y: ny + 6.8 * s))
+        smile.addQuadCurve(to: CGPoint(x: 6.8 * s, y: ny + 6.8 * s), control: CGPoint(x: 0, y: ny + 13.0 * s))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+
+        // Strong rosy blush + blissful closed happy eyes
+        headCtx.fill(Path(ellipseIn: CGRect(x: -15.0 * s, y: 1.5 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(blushStrong))
+        headCtx.fill(Path(ellipseIn: CGRect(x: 6.8 * s, y: 1.5 * s, width: 8.2 * s, height: 5.0 * s)), with: .color(blushStrong))
+        drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+        drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
+    }
+
+    // MARK: E. Dedicated Puppy Play-Bow Morning Stretch & Big Yawn (Hip-Anchored Kinematic Rig)
+
+    private func drawStretchingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool) {
+        let prog = min(1.0, max(0.0, actionElapsed / 1.55))
+        let stretchAmt = CGFloat(sin(prog * .pi))
+        let yawnOpen = CGFloat(max(0, sin(min(1.0, max(0.0, (prog - 0.18) / 0.62)) * .pi)))
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        // Soft ground shadow widens slightly as front paws slide forward
+        let shW = (84 + stretchAmt * 14) * s
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -shW * 0.46, y: 4 * s - 10 * s, width: shW, height: 20 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        if facingLeft { ctx.scaleBy(x: -1, y: 1) }
+
+        // Single hip pivot keeps rear legs, tail, arched torso, front legs, scarf, and head welded together
+        let hipX = (-24 - stretchAmt * 3) * s
+        let hipY = (-32 - stretchAmt * 4.5) * s
+        let bowAngle = 0.16 + Double(stretchAmt) * 0.24
+
+        // 1. Far rear leg planted at ground from hip joint
+        drawFlaredKnitLeg(
+            in: &ctx,
+            x: hipX + 4 * s,
+            y: hipY + 1 * s,
+            w: 18 * s,
+            h: (34 + stretchAmt * 4) * s,
+            angle: 0.10 + Double(stretchAmt) * 0.06,
+            isBack: true
+        )
+
+        // 2. Body coordinate space anchored directly at the hip joint
+        var bodyCtx = ctx
+        bodyCtx.translateBy(x: hipX, y: hipY)
+        bodyCtx.rotate(by: .radians(bowAngle))
+
+        // Far front leg attached directly to the front shoulder inside bodyCtx (slides forward cleanly)
+        let farFrontAngle = -bowAngle - 0.74 - Double(stretchAmt) * 0.42
+        drawFlaredKnitLeg(
+            in: &bodyCtx,
+            x: 42 * s,
+            y: 2 * s,
+            w: 17 * s,
+            h: 32 * s,
+            angle: farFrontAngle,
+            isBack: true
+        )
+
+        // Tail anchored right at the rump inside bodyCtx
+        var tailCtx = bodyCtx
+        tailCtx.translateBy(x: -11 * s, y: -11 * s)
+        tailCtx.rotate(by: .radians(-0.78 - Double(stretchAmt) * 0.25 + sin(timeSec * 8) * 0.18))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -22 * s, y: -3 * s), control: CGPoint(x: -14 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -12 * s, y: 6 * s), control: CGPoint(x: -24 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -26.5 * s, y: -9.5 * s, width: 17 * s, height: 17 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        // Plump, continuous knitted torso spanning from rump (-13, -14) to chest/neck (+50, -14..+10)
+        let backDip = stretchAmt * 5.5 * s
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -11 * s, y: -14 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 34 * s, y: -16 * s), control: CGPoint(x: 12 * s, y: -7 * s + backDip))
+        torsoPath.addQuadCurve(to: CGPoint(x: 49 * s, y: -10 * s), control: CGPoint(x: 44 * s, y: -17 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 48 * s, y: 9 * s), control: CGPoint(x: 54 * s, y: 0))
+        torsoPath.addQuadCurve(to: CGPoint(x: 24 * s, y: 12 * s), control: CGPoint(x: 39 * s, y: 13 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -7 * s, y: 9 * s), control: CGPoint(x: 8 * s, y: 11 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -11 * s, y: -14 * s), control: CGPoint(x: -18 * s, y: -2 * s))
+        torsoPath.closeSubpath()
+
+        bodyCtx.fill(
+            torsoPath,
+            with: .linearGradient(
+                Gradient(colors: [greyLight, greyMain, greyDark]),
+                startPoint: CGPoint(x: -14 * s, y: -18 * s),
+                endPoint: CGPoint(x: 52 * s, y: 14 * s)
+            )
+        )
+        bodyCtx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -18 * s, y: -20 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 32 * s, y: -12 * s, width: 24 * s, height: 26 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -16 * s, y: -18 * s, width: 70 * s, height: 34 * s), step: 5.4 * s, color: knitMark)
+        }
+        bodyCtx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        // 3. Near front leg attached at front shoulder inside bodyCtx (in front of torso)
+        let nearFrontAngle = -bowAngle - 0.64 - Double(stretchAmt) * 0.42
+        drawFlaredKnitLeg(
+            in: &bodyCtx,
+            x: 37 * s,
+            y: 3 * s,
+            w: 18 * s,
+            h: 32 * s,
+            angle: nearFrontAngle,
+            isBack: false
+        )
+
+        // 4. Near rear leg anchored at hip joint in world space (stays firmly planted on ground)
+        drawFlaredKnitLeg(
+            in: &ctx,
+            x: hipX - 1 * s,
+            y: hipY + 2 * s,
+            w: 19 * s,
+            h: (34 + stretchAmt * 4) * s,
+            angle: 0.05 + Double(stretchAmt) * 0.05,
+            isBack: false
+        )
+
+        // 5. Scarf & Head anchored directly to the torso's neck inside bodyCtx (zero gap!)
+        drawTwoTailScarf(
+            in: &bodyCtx,
+            x: 42 * s,
+            y: -10 * s,
+            s: 27 * s,
+            sway: 0.10 + Double(stretchAmt) * 0.08,
+            longLen: 32 * s,
+            shortLen: 17 * s,
+            strokeW: strokeW,
+            longAngle: -bowAngle * 0.7
+        )
+
+        var headCtx = bodyCtx
+        headCtx.translateBy(x: 47 * s, y: -22 * s)
+        headCtx.rotate(by: .radians(-bowAngle * 0.85 - 0.06 - Double(yawnOpen) * 0.16))
+
+        let headRect = CGRect(x: -19 * s, y: -19.5 * s, width: 38 * s, height: 37 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 20 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.0 * s, width: 28 * s, height: 23.5 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        headCtx.fill(Path(ellipseIn: CGRect(x: 19.5 * s, y: -2.6 * s, width: 7.8 * s, height: 6.0 * s)), with: .color(brown))
+        if yawnOpen > 0.15 {
+            let yh = (4.5 + yawnOpen * 8.5) * s
+            let yawnRect = CGRect(x: 16.5 * s, y: 4.5 * s, width: 9.5 * s, height: yh)
+            headCtx.fill(Path(ellipseIn: yawnRect), with: .color(Color(red: 0.45, green: 0.18, blue: 0.18)))
+            headCtx.fill(Path(ellipseIn: CGRect(x: 18.5 * s, y: 5.5 * s + yh * 0.45, width: 5.8 * s, height: yh * 0.48)), with: .color(tonguePink))
+            headCtx.stroke(Path(ellipseIn: yawnRect), with: .color(brown), lineWidth: 1.2 * s)
+        } else {
+            var smile = Path()
+            smile.move(to: CGPoint(x: 23.5 * s, y: 3.5 * s))
+            smile.addQuadCurve(to: CGPoint(x: 22.5 * s, y: 8.5 * s), control: CGPoint(x: 24.5 * s, y: 6.5 * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.5 * s), lineCap: .round))
+        }
+
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.2 * s, r: 3.2 * s, style: .happy)
+        drawKnitEye(in: &headCtx, x: 18.0 * s, y: -8.0 * s, r: 2.4 * s, style: .happy)
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 37 * s, rot: 0.30 + Double(stretchAmt) * 0.14, dir: -1, strokeW: strokeW)
+        drawHeadAccessory(in: &headCtx, cx: 4 * s, eyeY: -7.0 * s, topY: -19.5 * s, scale: s, isSide: true)
+    }
+
+    // MARK: 0. Physics-Lifted Dangling Pose (when dragged)
+
+    private func drawDanglingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, swingAngle: Double) {
+        let kick = sin(timeSec * 15.0) * 0.24
+        let earFlop = sin(timeSec * 11.0) * 0.10
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: x - 26 * s, y: y - 4 * s, width: 52 * s, height: 13 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.10))
+        )
+
+        let pivotY = y - 82 * s
+        ctx.translateBy(x: x, y: pivotY)
+        ctx.rotate(by: .radians(swingAngle))
+        ctx.translateBy(x: 0, y: 74 * s)
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 16 * s, y: -34 * s)
+        tailCtx.rotate(by: .radians(0.65 + sin(timeSec * 16) * 0.28))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -16 * s, width: 11 * s, height: 18 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -19.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.80)
+
+        drawFlaredKnitLeg(in: &ctx, x: -12 * s, y: -22 * s, w: 16.5 * s, h: 29 * s, angle: 0.16 + kick + swingAngle * 0.35, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 12 * s, y: -22 * s, w: 16.5 * s, h: 29 * s, angle: -0.16 - kick + swingAngle * 0.35, isBack: true)
+
+        let torsoRect = CGRect(x: -20 * s, y: -56 * s, width: 40 * s, height: 40 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 17 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -20 * s, y: -56 * s), endPoint: CGPoint(x: 20 * s, y: -16 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -12.5 * s, y: -50 * s, width: 25 * s, height: 29 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        drawFlaredKnitLeg(in: &ctx, x: -19 * s, y: -44 * s, w: 15 * s, h: 25 * s, angle: 0.45 - kick * 0.9 + swingAngle * 0.4, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 19 * s, y: -44 * s, w: 15 * s, h: 25 * s, angle: -0.45 + kick * 0.9 + swingAngle * 0.4, isBack: false)
+
+        drawTwoTailScarf(in: &ctx, x: 0, y: -54 * s, s: 28 * s, sway: swingAngle * 0.85 + sin(timeSec * 10) * 0.08, longLen: 38 * s, shortLen: 19 * s, strokeW: strokeW)
+
+        let hy = -74 * s
+        drawFoldedEar(in: &ctx, x: -18 * s, y: hy - 5 * s, s: 37 * s, rot: 0.24 + earFlop + swingAngle * 0.25, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &ctx, x: 18 * s, y: hy - 5 * s, s: 37 * s, rot: -0.24 - earFlop + swingAngle * 0.25, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: hy - 20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        ctx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: hy - 8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        ctx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        ctx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let my = hy + 7 * s
+        let muzRect = CGRect(x: -14.5 * s, y: my - 11 * s, width: 29 * s, height: 22 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        ctx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 15 * s))
+        ctx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        ctx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        ctx.stroke(Path(ellipseIn: CGRect(x: -2.8 * s, y: ny + 4.5 * s, width: 5.6 * s, height: 4.8 * s)), with: .color(brown), lineWidth: max(1.2, 1.45 * s))
+
+        drawKnitEye(in: &ctx, x: -7.5 * s, y: hy - 5.2 * s, r: 3.4 * s, style: .open, gaze: CGPoint(x: -swingAngle * 1.4, y: 0.45))
+        drawKnitEye(in: &ctx, x: 7.5 * s, y: hy - 5.2 * s, r: 3.4 * s, style: .open, gaze: CGPoint(x: -swingAngle * 1.4, y: 0.45))
+        ctx.fill(Path(ellipseIn: CGRect(x: -14.8 * s, y: hy + 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
+        ctx.fill(Path(ellipseIn: CGRect(x: 7.2 * s, y: hy + 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
+    }
+
+    // MARK: 1. 3/4 Seated Companion Pose (Eye-Tracking + Head Tilt + Petting Bliss)
+
+    private func drawThreeQuarterSeatedDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, blissful: Bool) {
+        let breathe = CGFloat(sin(timeSec * (blissful ? 3.2 : 2.0))) * 1.6 * s
+        let wagSpeed = blissful ? 16.5 : 4.2
+        let wagAmp = blissful ? 0.36 : 0.16
+        let wag = sin(timeSec * wagSpeed) * wagAmp
+        let blink = !blissful && (timeSec.truncatingRemainder(dividingBy: 4.3) > 4.14)
+        let strokeW = max(1.15, 1.55 * s)
+
+        let gx = settings.enableEyeTracking ? lookOffset.x : 0
+        let gy = settings.enableEyeTracking ? lookOffset.y : 0
+        let headTilt = Double(gx) * 0.11 + (blissful ? sin(timeSec * 5.0) * 0.06 : sin(timeSec * 1.3) * 0.025)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s, y: 3 * s - 9.5 * s, width: 72 * s, height: 19 * s)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.15))
+        )
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 21 * s, y: -22 * s - breathe * 0.3)
+        tailCtx.rotate(by: .radians(0.68 + wag))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+
+        for (px, py, rot) in [(-22 * s, -9 * s, -0.18), (22 * s, -9 * s, 0.18)] {
+            var footCtx = ctx
+            footCtx.translateBy(x: px, y: py)
+            footCtx.rotate(by: .radians(rot))
+            let fr = CGRect(x: -11 * s, y: -7 * s, width: 22 * s, height: 14 * s)
+            let fp = Path(ellipseIn: fr)
+            footCtx.fill(fp, with: .color(whiteShade))
+            footCtx.drawLayer { layer in
+                layer.clip(to: fp)
+                drawKnitStitches(in: &layer, rect: fr, step: 4.5 * s, color: whiteKnit)
+            }
+            footCtx.stroke(fp, with: .color(greyStroke), lineWidth: strokeW * 0.85)
+        }
+
+        let torsoRect = CGRect(x: -24 * s, y: -54 * s - breathe * 0.5, width: 48 * s, height: 42 * s + breathe * 0.5)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 21 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -24 * s, y: -54 * s), endPoint: CGPoint(x: 24 * s, y: -12 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -14 * s, y: -49 * s - breathe * 0.4, width: 28 * s, height: 31 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        drawFlaredKnitLeg(in: &ctx, x: -11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: 0.05, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 11.5 * s, y: -28 * s, w: 16 * s, h: 29 * s, angle: -0.05, isBack: false)
+
+        drawTwoTailScarf(in: &ctx, x: 0, y: -51 * s - breathe * 0.6, s: 28 * s, sway: sin(timeSec * 2.2) * 0.045, longLen: 36 * s, shortLen: 18 * s, strokeW: strokeW)
+
+        var headCtx = ctx
+        let headX = gx * 3.5 * s
+        let headY = -72 * s - breathe * 0.8 + gy * 2.2 * s + (blissful ? 2.5 * s : 0)
+        headCtx.translateBy(x: headX, y: headY)
+        headCtx.rotate(by: .radians(headTilt))
+
+        let earLift = blissful ? 0.14 : (mode == .curious ? 0.16 : 0.0)
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -6 * s, s: 37 * s, rot: 0.16 + earLift - Double(gx) * 0.06, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -6 * s, s: 37 * s, rot: -0.16 - earLift - Double(gx) * 0.06, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let mx = gx * 2.4 * s
+        let my = 7 * s + gy * 1.5 * s
+        let muzRect = CGRect(x: mx - 15 * s, y: my - 11.5 * s, width: 30 * s, height: 23 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: mx - 3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: muzPath)
+            drawKnitStitches(in: &layer, rect: muzRect, step: 4.6 * s, color: whiteKnit)
+        }
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        headCtx.fill(Path(ellipseIn: CGRect(x: mx - 4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: mx, y: ny + 3.0 * s))
+        smile.addLine(to: CGPoint(x: mx, y: ny + 8.0 * s))
+        smile.move(to: CGPoint(x: mx - 6.4 * s, y: ny + 6.8 * s))
+        smile.addQuadCurve(to: CGPoint(x: mx + 6.4 * s, y: ny + 6.8 * s), control: CGPoint(x: mx, y: ny + (blissful ? 13.0 : 11.2) * s))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+
+        let cheekColor = blissful ? blushStrong : blush
+        headCtx.fill(Path(ellipseIn: CGRect(x: mx - 14.8 * s, y: 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(cheekColor))
+        headCtx.fill(Path(ellipseIn: CGRect(x: mx + 7.2 * s, y: 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(cheekColor))
+
+        let eyeStyle: EyeStyle = blissful ? .happy : (blink ? .blinking : .open)
+        let gazeVec = CGPoint(x: gx, y: gy)
+        drawKnitEye(in: &headCtx, x: mx - 7.6 * s, y: -5.4 * s + gy * 1.1 * s, r: 3.3 * s, style: eyeStyle, gaze: gazeVec)
+        drawKnitEye(in: &headCtx, x: mx + 7.6 * s, y: -5.4 * s + gy * 1.1 * s, r: 3.3 * s, style: eyeStyle, gaze: gazeVec)
+
+        var bL = Path()
+        bL.addArc(center: CGPoint(x: mx - 11.2 * s, y: -9.8 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.85), endAngle: .radians(-.pi * 0.30), clockwise: false)
+        headCtx.stroke(bL, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        var bR = Path()
+        bR.addArc(center: CGPoint(x: mx + 11.2 * s, y: -9.8 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.70), endAngle: .radians(-.pi * 0.15), clockwise: false)
+        headCtx.stroke(bR, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        drawHeadAccessory(in: &headCtx, cx: mx, eyeY: -5.4 * s + gy * 1.1 * s, topY: -20.0 * s, scale: s, isSide: false)
+    }
+
+    // MARK: 2. Authentic Side-Profile Walking / Standing Pose
+
+    private func drawSideWalkingDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat, facingLeft: Bool, isWalking: Bool, isSprinting: Bool = false, carryingBallInMouth: Bool = false, explicitWalkCycle: Double? = nil) {
+        let cadence = isSprinting ? 17.5 : (carryingBallInMouth ? 13.5 : settings.moveSpeed.walkCadence)
+        let walkCycle = explicitWalkCycle ?? (timeSec * cadence)
+        let strideAmp: Double = explicitWalkCycle != nil ? 0.50 : (isSprinting ? 0.50 : 0.36)
+        let stepBounce: CGFloat = explicitWalkCycle != nil ? 7.5 : (isSprinting ? 9.5 : 5.0)
+        let swing = isWalking ? sin(walkCycle) * strideAmp : 0.0
+        let jumpZ = isWalking ? CGFloat(abs(sin(walkCycle))) * stepBounce : CGFloat(sin(timeSec * 2.0)) * 0.9
+        let wag = sin(timeSec * (isSprinting ? 18.0 : (isWalking ? 10.5 : 4.2))) * (isSprinting ? 0.38 : (isWalking ? 0.30 : 0.16))
+        let scarfSway = sin(timeSec * (isSprinting ? 14.0 : (isWalking ? 8.0 : 2.4))) * (isSprinting ? 0.22 : (isWalking ? 0.11 : 0.04))
+        let blink = !isWalking && (timeSec.truncatingRemainder(dividingBy: 4.5) > 4.35)
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        let shScale = max(0.68, 1.0 - max(0, jumpZ) * 0.012)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -38 * s * shScale, y: 4 * s - 11 * s * shScale, width: 76 * s * shScale, height: 22 * s * shScale)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.16))
+        )
+
+        ctx.translateBy(x: 0, y: -jumpZ * s)
+        if facingLeft { ctx.scaleBy(x: -1, y: 1) }
+
+        drawFlaredKnitLeg(in: &ctx, x: -21 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: -swing * 0.85 + 0.14, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 15 * s, y: -28 * s, w: 18 * s, h: 32 * s, angle: swing * 0.85 - 0.05, isBack: true)
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: -32 * s, y: -44 * s)
+        tailCtx.rotate(by: .radians(-0.42 + wag))
+        var tailPath = Path()
+        tailPath.move(to: CGPoint(x: 0, y: -4 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -22 * s, y: -3 * s), control: CGPoint(x: -14 * s, y: -10 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: -12 * s, y: 6 * s), control: CGPoint(x: -24 * s, y: 5 * s))
+        tailPath.addQuadCurve(to: CGPoint(x: 2 * s, y: 3 * s), control: CGPoint(x: -3 * s, y: 5 * s))
+        tailPath.closeSubpath()
+        tailCtx.fill(tailPath, with: .color(greyMain))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -26.5 * s, y: -9.5 * s, width: 17 * s, height: 17 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -25 * s, y: -9 * s, width: 28 * s, height: 16 * s), step: 4.8 * s, color: knitMark)
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        var torsoPath = Path()
+        torsoPath.move(to: CGPoint(x: -31 * s, y: -44 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 6 * s, y: -46 * s), control: CGPoint(x: -10 * s, y: -37 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 10 * s, y: -66 * s), control: CGPoint(x: 9 * s, y: -58 * s))
+        torsoPath.addLine(to: CGPoint(x: 27 * s, y: -65 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 30 * s, y: -37 * s), control: CGPoint(x: 30 * s, y: -52 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: 12 * s, y: -19 * s), control: CGPoint(x: 28 * s, y: -20 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -26 * s, y: -23 * s), control: CGPoint(x: -12 * s, y: -18 * s))
+        torsoPath.addQuadCurve(to: CGPoint(x: -31 * s, y: -44 * s), control: CGPoint(x: -37 * s, y: -31 * s))
+        torsoPath.closeSubpath()
+
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -34 * s, y: -64 * s), endPoint: CGPoint(x: 30 * s, y: -18 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -39 * s, y: -53 * s, width: 22 * s, height: 26 * s)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: 13 * s, y: -47 * s, width: 22 * s, height: 28 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -36 * s, y: -68 * s, width: 70 * s, height: 52 * s), step: 5.4 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+        drawFlaredKnitLeg(in: &ctx, x: -23 * s, y: -27 * s, w: 19.5 * s, h: 33 * s, angle: swing + 0.12, isBack: false)
+        drawFlaredKnitLeg(in: &ctx, x: 10 * s, y: -27 * s, w: 19.5 * s, h: 33 * s, angle: -swing - 0.03, isBack: false)
+
+        drawTwoTailScarf(in: &ctx, x: 19 * s, y: -54 * s, s: 28 * s, sway: scarfSway, longLen: 44 * s, shortLen: 21 * s, strokeW: strokeW)
+
+        var headCtx = ctx
+        headCtx.translateBy(x: 22 * s, y: -73 * s)
+        headCtx.rotate(by: .radians(-0.08 + (isWalking ? sin(walkCycle * 2) * 0.03 : sin(timeSec * 1.4) * 0.02)))
+
+        let headRect = CGRect(x: -19.5 * s, y: -20 * s, width: 39 * s, height: 38 * s)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: -8 * s), startRadius: 2 * s, endRadius: 21 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzRect = CGRect(x: 1 * s, y: -7.2 * s, width: 29 * s, height: 24.4 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: 12 * s, y: 1 * s), startRadius: 1 * s, endRadius: 15 * s))
+        headCtx.drawLayer { layer in
+            layer.clip(to: muzPath)
+            drawKnitStitches(in: &layer, rect: muzRect, step: 4.8 * s, color: whiteKnit)
+        }
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        headCtx.fill(Path(ellipseIn: CGRect(x: 20 * s, y: -2.6 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        if carryingBallInMouth {
+            // Yarn ball held proudly right in Dabing's mouth!
+            let br = 10.5 * s
+            let bx = 26.5 * s
+            let by = 9.5 * s
+            let ballCircle = Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2))
+            headCtx.fill(ballCircle, with: .radialGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), center: CGPoint(x: bx - 3 * s, y: by - 3 * s), startRadius: 1, endRadius: br * 1.2))
+            headCtx.stroke(ballCircle, with: .color(scarf.dark), lineWidth: 1.2 * s)
+            var bt = Path()
+            bt.addArc(center: CGPoint(x: bx - 1.5 * s, y: by - 1.5 * s), radius: br * 0.6, startAngle: .radians(0.2), endAngle: .radians(2.5), clockwise: false)
+            headCtx.stroke(bt, with: .color(.white.opacity(0.7)), lineWidth: 1.4 * s)
+        } else {
+            var smile = Path()
+            smile.move(to: CGPoint(x: 24 * s, y: 3.5 * s))
+            smile.addQuadCurve(to: CGPoint(x: 23 * s, y: 9.5 * s), control: CGPoint(x: 25 * s, y: 7.5 * s))
+            smile.move(to: CGPoint(x: 14 * s, y: 8.2 * s))
+            smile.addQuadCurve(to: CGPoint(x: 28.5 * s, y: 7.2 * s), control: CGPoint(x: 22 * s, y: 14 * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        }
+
+        let sideEye: EyeStyle = isWalking ? .happy : (blink ? .blinking : .open)
+        let localGaze = settings.enableEyeTracking ? CGPoint(x: facingLeft ? -lookOffset.x : lookOffset.x, y: lookOffset.y) : .zero
+        drawKnitEye(in: &headCtx, x: 8.5 * s, y: -6.5 * s, r: 3.3 * s, style: sideEye, gaze: localGaze)
+        drawKnitEye(in: &headCtx, x: 18.5 * s, y: -8.5 * s, r: 2.5 * s, style: sideEye, gaze: localGaze)
+
+        var brow = Path()
+        brow.addArc(center: CGPoint(x: 2.5 * s, y: -10.5 * s), radius: 5.2 * s, startAngle: .radians(-.pi * 0.92), endAngle: .radians(-.pi * 0.35), clockwise: false)
+        headCtx.stroke(brow, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+
+        drawFoldedEar(in: &headCtx, x: -10.5 * s, y: -8 * s, s: 38 * s, rot: 0.24 + (isWalking ? sin(walkCycle) * 0.08 : 0), dir: -1, strokeW: strokeW)
+        drawHeadAccessory(in: &headCtx, cx: 4 * s, eyeY: -7.0 * s, topY: -19.5 * s, scale: s, isSide: true)
+    }
+
+    // MARK: 3. Front Cheering Pose (Happy Celebration)
+
+    private func drawFrontCheeringDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale s: CGFloat) {
+        let jumpZ = CGFloat(abs(sin(timeSec * 8.5))) * 16.0
+        let wag = sin(timeSec * 20) * 0.30
+        let cheerWave = sin(timeSec * 16) * 0.40
+        let scarfSway = sin(timeSec * 12) * 0.14
+        let strokeW = max(1.15, 1.55 * s)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        let shScale = max(0.66, 1.0 - jumpZ * 0.012)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -36 * s * shScale, y: 4 * s - 10 * s * shScale, width: 72 * s * shScale, height: 20 * s * shScale)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.16))
+        )
+
+        ctx.translateBy(x: 0, y: -jumpZ * s)
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: 19 * s, y: -36 * s)
+        tailCtx.rotate(by: .radians(0.55 + wag * 1.2))
+        let tailPath = Path(roundedRect: CGRect(x: -5.5 * s, y: -18 * s, width: 11 * s, height: 20 * s), cornerRadius: 5.5 * s)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -6.5 * s, y: -21.5 * s, width: 13 * s, height: 13 * s)), with: .color(blueSoft))
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.80)
+
+        drawFlaredKnitLeg(in: &ctx, x: -13 * s, y: -24 * s, w: 17 * s, h: 28 * s, angle: 0.10, isBack: true)
+        drawFlaredKnitLeg(in: &ctx, x: 13 * s, y: -24 * s, w: 17 * s, h: 28 * s, angle: -0.10, isBack: true)
+
+        let torsoRect = CGRect(x: -22 * s, y: -54 * s, width: 44 * s, height: 37 * s)
+        let torsoPath = Path(roundedRect: torsoRect, cornerRadius: 18 * s)
+        ctx.fill(torsoPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -22 * s, y: -54 * s), endPoint: CGPoint(x: 22 * s, y: -17 * s)))
+        ctx.drawLayer { layer in
+            layer.clip(to: torsoPath)
+            layer.fill(Path(ellipseIn: CGRect(x: -13.5 * s, y: -48.5 * s, width: 27 * s, height: 29 * s)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: torsoRect, step: 5.2 * s, color: knitMark)
+        }
+        ctx.stroke(torsoPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        for side in [-1.0, 1.0] {
+            var armCtx = ctx
+            armCtx.translateBy(x: CGFloat(side) * 20 * s, y: -41 * s)
+            armCtx.rotate(by: .radians(side * (-2.18 + cheerWave)))
+            drawFlaredKnitLeg(in: &armCtx, x: 0, y: 0, w: 15.5 * s, h: 26 * s, angle: 0, isBack: false)
+        }
+
+        drawTwoTailScarf(in: &ctx, x: 0, y: -52 * s, s: 28 * s, sway: scarfSway, longLen: 38 * s, shortLen: 19 * s, strokeW: strokeW)
+
+        let hy = -73 * s
+        drawFoldedEar(in: &ctx, x: -18 * s, y: hy - 5 * s, s: 37 * s, rot: 0.36, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &ctx, x: 18 * s, y: hy - 5 * s, s: 37 * s, rot: -0.36, dir: 1, strokeW: strokeW)
+
+        let headRect = CGRect(x: -20 * s, y: hy - 20.5 * s, width: 40 * s, height: 39 * s)
+        let headPath = Path(ellipseIn: headRect)
+        ctx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -5 * s, y: hy - 8 * s), startRadius: 2 * s, endRadius: 22 * s))
+        ctx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: 5.0 * s, color: knitMark)
+        }
+        ctx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let my = hy + 7 * s
+        let muzRect = CGRect(x: -15 * s, y: my - 11.5 * s, width: 30 * s, height: 23 * s)
+        let muzPath = Path(ellipseIn: muzRect)
+        ctx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: -3 * s, y: my - 3 * s), startRadius: 1 * s, endRadius: 16 * s))
+        ctx.drawLayer { layer in
+            layer.clip(to: muzPath)
+            drawKnitStitches(in: &layer, rect: muzRect, step: 4.6 * s, color: whiteKnit)
+        }
+        ctx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let ny = my - 4.2 * s
+        ctx.fill(Path(ellipseIn: CGRect(x: -4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: 0, y: ny + 3.0 * s))
+        smile.addLine(to: CGPoint(x: 0, y: ny + 8.5 * s))
+        smile.move(to: CGPoint(x: -6.8 * s, y: ny + 6.8 * s))
+        smile.addQuadCurve(to: CGPoint(x: 6.8 * s, y: ny + 6.8 * s), control: CGPoint(x: 0, y: ny + 12.2 * s))
+        ctx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+
+        ctx.fill(Path(ellipseIn: CGRect(x: -14.8 * s, y: hy + 1.7 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
+        ctx.fill(Path(ellipseIn: CGRect(x: 7.2 * s, y: hy + 1.7 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(blush))
+
+        drawKnitEye(in: &ctx, x: -7.5 * s, y: hy - 5.5 * s, r: 3.2 * s, style: .happy)
+        drawKnitEye(in: &ctx, x: 7.5 * s, y: hy - 5.5 * s, r: 3.2 * s, style: .happy)
+
+        var bL = Path()
+        bL.addArc(center: CGPoint(x: -11.5 * s, y: hy - 9.5 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.85), endAngle: .radians(-.pi * 0.30), clockwise: false)
+        ctx.stroke(bL, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        var bR = Path()
+        bR.addArc(center: CGPoint(x: 11.5 * s, y: hy - 9.5 * s), radius: 4.8 * s, startAngle: .radians(-.pi * 0.70), endAngle: .radians(-.pi * 0.15), clockwise: false)
+        ctx.stroke(bR, with: .color(brown), style: StrokeStyle(lineWidth: max(1.1, 1.4 * s), lineCap: .round))
+        drawHeadAccessory(in: &ctx, cx: 0, eyeY: hy - 5.5 * s, topY: hy - 20.0 * s, scale: s, isSide: false)
+    }
+
+    // MARK: 4. Curled Companion Pose (Sleep / Curled Rest)
+
+    private func drawCurledCompanionDabing(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, scale: CGFloat, flipX: Bool) {
+        let s = 44.0 * scale
+        let strokeW = max(1.25, s * 0.048)
+        let isSleep = (mode == .sleep)
+        let isCurious = (mode == .curious)
+        let isRest = (!isSleep && !isCurious)
+
+        let breatheRate = isSleep ? 1.35 : isRest ? 1.75 : 2.15
+        let breatheAmp = isSleep ? 0.038 : 0.025
+        let breathe = CGFloat(sin(timeSec * breatheRate)) * s * breatheAmp
+        let blink = isCurious && (timeSec.truncatingRemainder(dividingBy: 4.6) > 4.44)
+
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+        if flipX { ctx.scaleBy(x: -1, y: 1) }
+
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -s * 1.24, y: s * 0.06 - s * 0.28, width: s * 2.48, height: s * 0.56)),
+            with: .color(Color(red: 0.086, green: 0.22, blue: 0.188).opacity(0.14))
+        )
+
+        var tailCtx = ctx
+        tailCtx.translateBy(x: s * 0.86, y: -s * 0.24 - breathe * 0.4)
+        tailCtx.rotate(by: .radians(0.22 + (isCurious ? sin(timeSec * 2.8) * 0.16 : sin(timeSec) * 0.05)))
+        let tailRect = CGRect(x: -s * 0.16, y: -s * 0.24, width: s * 0.60, height: s * 0.28)
+        let tailPath = Path(ellipseIn: tailRect)
+        tailCtx.fill(tailPath, with: .color(greyDark))
+        tailCtx.drawLayer { layer in
+            layer.clip(to: tailPath)
+            layer.fill(Path(ellipseIn: CGRect(x: s * 0.17, y: -s * 0.35, width: s * 0.34, height: s * 0.34)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: tailRect, step: max(2.4, s * 0.14), color: knitMark)
+        }
+        tailCtx.stroke(tailPath, with: .color(greyStroke), lineWidth: strokeW * 0.90)
+
+        let bodyY = -s * 0.37 - breathe * 0.5
+        let bodyRy = s * 0.45 + breathe * 0.45
+        let bodyRect = CGRect(x: s * 0.05 - s * 0.96, y: bodyY - bodyRy, width: s * 1.92, height: bodyRy * 2)
+        let bodyPath = Path(ellipseIn: bodyRect)
+        ctx.fill(bodyPath, with: .linearGradient(Gradient(colors: [greyLight, greyMain, greyDark]), startPoint: CGPoint(x: -s * 0.8, y: bodyY - bodyRy), endPoint: CGPoint(x: s * 0.8, y: bodyY + bodyRy)))
+        ctx.drawLayer { layer in
+            layer.clip(to: bodyPath)
+            layer.fill(Path(ellipseIn: CGRect(x: s * 0.48, y: bodyY - bodyRy * 0.80, width: s * 0.68, height: bodyRy * 1.24)), with: .color(blueSoft))
+            layer.fill(Path(ellipseIn: CGRect(x: -s * 0.86, y: bodyY - bodyRy * 0.30, width: s * 0.60, height: bodyRy * 1.04)), with: .color(blueSoft))
+            drawKnitStitches(in: &layer, rect: bodyRect, step: max(2.5, s * 0.155), color: knitMark)
+        }
+        ctx.stroke(bodyPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        for (px, py, isBack) in [(s * 0.44, -s * 0.03, true), (-s * 0.82, -s * 0.04, false), (-s * 0.34, -s * 0.01, false)] {
+            let pr = CGRect(x: px - s * 0.29, y: py - s * 0.16, width: s * 0.58, height: s * 0.32)
+            let pPath = Path(ellipseIn: pr)
+            ctx.fill(pPath, with: .color(isBack ? whiteShade : whiteMain))
+            ctx.drawLayer { layer in
+                layer.clip(to: pPath)
+                drawKnitStitches(in: &layer, rect: pr, step: max(2.4, s * 0.15), color: whiteKnit)
+            }
+            ctx.stroke(pPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+        }
+
+        var scfCtx = ctx
+        scfCtx.translateBy(x: -s * 0.30, y: -s * 0.38 - breathe * 0.45)
+        scfCtx.rotate(by: .radians(-0.18))
+        drawTwoTailScarf(in: &scfCtx, x: 0, y: 0, s: s * 0.82, sway: sin(timeSec * 1.4) * 0.035, longLen: s * 0.30, shortLen: s * 0.20, strokeW: strokeW, longAngle: -0.35)
+
+        var headCtx = ctx
+        let headX = isCurious ? -s * 0.56 : -s * 0.62
+        let headY = isCurious ? (-s * 0.72 - breathe * 0.35) : isRest ? (-s * 0.54 - breathe * 0.45) : (-s * 0.45 - breathe * 0.55)
+        let headTilt = isCurious ? (0.09 + sin(timeSec * 1.4) * 0.025) : isRest ? -0.02 : (-0.08 + sin(timeSec * 1.35) * 0.015)
+        headCtx.translateBy(x: headX, y: headY)
+        headCtx.rotate(by: .radians(headTilt))
+
+        if isCurious {
+            drawFoldedEar(in: &headCtx, x: -s * 0.34, y: -s * 0.08, s: s * 0.78, rot: 0.24, dir: -1, strokeW: strokeW)
+        }
+
+        let headRect = CGRect(x: -s * 0.46, y: -s * 0.46, width: s * 0.92, height: s * 0.88)
+        let headPath = Path(ellipseIn: headRect)
+        headCtx.fill(headPath, with: .radialGradient(Gradient(colors: [greyLight, greyMain, greyDark]), center: CGPoint(x: -s * 0.12, y: -s * 0.18), startRadius: s * 0.05, endRadius: s * 0.48))
+        headCtx.drawLayer { layer in
+            layer.clip(to: headPath)
+            drawKnitStitches(in: &layer, rect: headRect, step: max(2.4, s * 0.145), color: knitMark)
+        }
+        headCtx.stroke(headPath, with: .color(greyStroke), lineWidth: strokeW)
+
+        let muzzleX = isCurious ? -s * 0.14 : -s * 0.22
+        let muzzleY = s * 0.16
+        let muzRect = CGRect(x: muzzleX - s * 0.34, y: muzzleY - s * 0.25, width: s * 0.68, height: s * 0.50)
+        let muzPath = Path(ellipseIn: muzRect)
+        headCtx.fill(muzPath, with: .radialGradient(Gradient(colors: [.white, whiteMain, whiteShade]), center: CGPoint(x: muzzleX - s * 0.08, y: muzzleY - s * 0.08), startRadius: s * 0.03, endRadius: s * 0.36))
+        headCtx.drawLayer { layer in
+            layer.clip(to: muzPath)
+            drawKnitStitches(in: &layer, rect: muzRect, step: max(2.3, s * 0.135), color: whiteKnit)
+        }
+        headCtx.stroke(muzPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+
+        let noseX = isCurious ? -s * 0.18 : -s * 0.32
+        let noseY = s * 0.07
+        headCtx.fill(Path(ellipseIn: CGRect(x: noseX - s * 0.09, y: noseY - s * 0.068, width: s * 0.18, height: s * 0.136)), with: .color(brown))
+        var smile = Path()
+        smile.move(to: CGPoint(x: noseX, y: noseY + s * 0.062))
+        smile.addQuadCurve(to: CGPoint(x: noseX + s * 0.01, y: noseY + s * 0.18), control: CGPoint(x: noseX + s * 0.01, y: noseY + s * 0.14))
+        smile.move(to: CGPoint(x: noseX - s * 0.12, y: noseY + s * 0.14))
+        smile.addQuadCurve(to: CGPoint(x: noseX + s * 0.16, y: noseY + s * 0.14), control: CGPoint(x: noseX + s * 0.02, y: noseY + s * 0.25))
+        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.25, s * 0.038), lineCap: .round))
+
+        var brow = Path()
+        brow.addArc(center: CGPoint(x: -s * 0.12, y: -s * 0.20), radius: s * 0.105, startAngle: .radians(-.pi * 0.78), endAngle: .radians(-.pi * 0.22), clockwise: false)
+        headCtx.stroke(brow, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, s * 0.034), lineCap: .round))
+        headCtx.fill(Path(ellipseIn: CGRect(x: -s * 0.105, y: s * 0.06, width: s * 0.17, height: s * 0.10)), with: .color(blush))
+
+        let localGaze = settings.enableEyeTracking ? CGPoint(x: flipX ? -lookOffset.x : lookOffset.x, y: lookOffset.y) : .zero
+        if isCurious {
+            drawKnitEye(in: &headCtx, x: -s * 0.25, y: -s * 0.11, r: s * 0.068, style: blink ? .blinking : .open, gaze: localGaze)
+            drawKnitEye(in: &headCtx, x: s * 0.04, y: -s * 0.12, r: s * 0.072, style: blink ? .blinking : .open, gaze: localGaze)
+        } else if isRest {
+            drawKnitEye(in: &headCtx, x: -s * 0.18, y: -s * 0.09, r: s * 0.074, style: .halfSquint)
+        } else {
+            drawKnitEye(in: &headCtx, x: -s * 0.18, y: -s * 0.07, r: s * 0.080, style: .sleeping)
+        }
+
+        let dreamTwitch = isSleep && (timeSec.truncatingRemainder(dividingBy: 7.2) > 6.75) ? sin(timeSec * 30.0) * 0.10 : 0.0
+        let earRot = (isCurious ? -0.18 : isRest ? -0.04 : 0.08) + dreamTwitch
+        drawFoldedEar(in: &headCtx, x: s * 0.27, y: -s * 0.14, s: s * 0.86, rot: earRot, dir: 1, strokeW: strokeW)
+        drawHeadAccessory(in: &headCtx, cx: -s * 0.04, eyeY: -s * 0.10, topY: -s * 0.45, scale: s / 44.0, isSide: true)
+    }
+
+    // MARK: Head Accessories (Study Glasses / Bow / Sleep Cap / Little Sprout)
+
+    private var activeAccessory: DabingAccessory {
+        if settings.accessory == .none && focusActive && settings.focusBehavior == .sitQuiet {
+            return .glasses
+        }
+        return settings.accessory
+    }
+
+    private func drawHeadAccessory(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        switch activeAccessory {
+        case .none:
+            return
+        case .glasses:
+            let frameColor = Color(red: 0.34, green: 0.24, blue: 0.16)
+            let lensTint = Color.white.opacity(0.24)
+            if isSide {
+                let r = 6.2 * s
+                let lx = cx + 5.5 * s
+                let lens = Path(ellipseIn: CGRect(x: lx - r, y: eyeY - r, width: r * 2, height: r * 2))
+                ctx.fill(lens, with: .color(lensTint))
+                ctx.stroke(lens, with: .color(frameColor), lineWidth: max(1.1, 1.45 * s))
+                var arm = Path()
+                arm.move(to: CGPoint(x: lx - r, y: eyeY))
+                arm.addLine(to: CGPoint(x: lx - r - 11 * s, y: eyeY - 1.5 * s))
+                ctx.stroke(arm, with: .color(frameColor), lineWidth: max(1.0, 1.3 * s))
+            } else {
+                let r = 6.2 * s
+                let sep = 7.6 * s
+                let leftLens = Path(ellipseIn: CGRect(x: cx - sep - r, y: eyeY - r, width: r * 2, height: r * 2))
+                let rightLens = Path(ellipseIn: CGRect(x: cx + sep - r, y: eyeY - r, width: r * 2, height: r * 2))
+                ctx.fill(leftLens, with: .color(lensTint))
+                ctx.fill(rightLens, with: .color(lensTint))
+                ctx.stroke(leftLens, with: .color(frameColor), lineWidth: max(1.1, 1.45 * s))
+                ctx.stroke(rightLens, with: .color(frameColor), lineWidth: max(1.1, 1.45 * s))
+                var bridge = Path()
+                bridge.move(to: CGPoint(x: cx - sep + r, y: eyeY))
+                bridge.addQuadCurve(to: CGPoint(x: cx + sep - r, y: eyeY), control: CGPoint(x: cx, y: eyeY - 2.2 * s))
+                ctx.stroke(bridge, with: .color(frameColor), lineWidth: max(1.0, 1.35 * s))
+            }
+        case .bow:
+            var bCtx = ctx
+            bCtx.translateBy(x: cx + (isSide ? -4 * s : 11 * s), y: topY + 2 * s)
+            bCtx.rotate(by: .radians(isSide ? -0.18 : 0.24))
+            let bowMain = Color(red: 0.91, green: 0.42, blue: 0.56)
+            let bowDark = Color(red: 0.72, green: 0.26, blue: 0.40)
+            var leftWing = Path()
+            leftWing.move(to: .zero)
+            leftWing.addQuadCurve(to: CGPoint(x: -11 * s, y: -5 * s), control: CGPoint(x: -6 * s, y: -8 * s))
+            leftWing.addQuadCurve(to: CGPoint(x: -10 * s, y: 5 * s), control: CGPoint(x: -13 * s, y: 0))
+            leftWing.closeSubpath()
+            var rightWing = Path()
+            rightWing.move(to: .zero)
+            rightWing.addQuadCurve(to: CGPoint(x: 11 * s, y: -5 * s), control: CGPoint(x: 6 * s, y: -8 * s))
+            rightWing.addQuadCurve(to: CGPoint(x: 10 * s, y: 5 * s), control: CGPoint(x: 13 * s, y: 0))
+            rightWing.closeSubpath()
+            bCtx.fill(leftWing, with: .color(bowMain))
+            bCtx.fill(rightWing, with: .color(bowMain))
+            bCtx.stroke(leftWing, with: .color(bowDark), lineWidth: 1.0 * s)
+            bCtx.stroke(rightWing, with: .color(bowDark), lineWidth: 1.0 * s)
+            bCtx.fill(Path(ellipseIn: CGRect(x: -3 * s, y: -3 * s, width: 6 * s, height: 6 * s)), with: .color(bowDark))
+        case .sleepCap:
+            var cCtx = ctx
+            cCtx.translateBy(x: cx, y: topY + 3 * s)
+            var cap = Path()
+            cap.move(to: CGPoint(x: -15 * s, y: 2 * s))
+            cap.addQuadCurve(to: CGPoint(x: 14 * s, y: 2 * s), control: CGPoint(x: 0, y: -18 * s))
+            cap.addQuadCurve(to: CGPoint(x: -15 * s, y: 2 * s), control: CGPoint(x: 0, y: 5 * s))
+            cap.closeSubpath()
+            cCtx.fill(cap, with: .linearGradient(Gradient(colors: [blueSoft, scarf.main]), startPoint: CGPoint(x: -14 * s, y: -12 * s), endPoint: CGPoint(x: 14 * s, y: 4 * s)))
+            cCtx.stroke(cap, with: .color(greyStroke), lineWidth: 1.1 * s)
+            var tail = Path()
+            tail.move(to: CGPoint(x: 2 * s, y: -11 * s))
+            tail.addQuadCurve(to: CGPoint(x: -18 * s, y: -5 * s), control: CGPoint(x: -10 * s, y: -16 * s))
+            cCtx.stroke(tail, with: .color(scarf.main), style: StrokeStyle(lineWidth: 5.5 * s, lineCap: .round))
+            let cuff = Path(roundedRect: CGRect(x: -16 * s, y: -1.5 * s, width: 31 * s, height: 6 * s), cornerRadius: 3 * s)
+            cCtx.fill(cuff, with: .color(whiteMain))
+            cCtx.stroke(cuff, with: .color(greyStroke), lineWidth: 1.0 * s)
+            let pom = Path(ellipseIn: CGRect(x: -23 * s, y: -9 * s, width: 8.5 * s, height: 8.5 * s))
+            cCtx.fill(pom, with: .color(whiteMain))
+            cCtx.stroke(pom, with: .color(greyStroke), lineWidth: 1.0 * s)
+        case .sprout:
+            var sCtx = ctx
+            let sway = sin(timeSec * 3.4) * 0.12
+            sCtx.translateBy(x: cx, y: topY + 1 * s)
+            sCtx.rotate(by: .radians(sway))
+            let stemColor = Color(red: 0.25, green: 0.62, blue: 0.34)
+            let leafLight = Color(red: 0.44, green: 0.80, blue: 0.46)
+            var stem = Path()
+            stem.move(to: .zero)
+            stem.addQuadCurve(to: CGPoint(x: 0, y: -12 * s), control: CGPoint(x: 2.5 * s, y: -6 * s))
+            sCtx.stroke(stem, with: .color(stemColor), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+            var leafL = Path()
+            leafL.move(to: CGPoint(x: 0, y: -10 * s))
+            leafL.addQuadCurve(to: CGPoint(x: -10 * s, y: -16 * s), control: CGPoint(x: -6 * s, y: -18 * s))
+            leafL.addQuadCurve(to: CGPoint(x: 0, y: -10 * s), control: CGPoint(x: -5 * s, y: -8 * s))
+            var leafR = Path()
+            leafR.move(to: CGPoint(x: 0, y: -11 * s))
+            leafR.addQuadCurve(to: CGPoint(x: 10 * s, y: -17 * s), control: CGPoint(x: 6 * s, y: -19 * s))
+            leafR.addQuadCurve(to: CGPoint(x: 0, y: -11 * s), control: CGPoint(x: 5 * s, y: -9 * s))
+            sCtx.fill(leafL, with: .color(leafLight))
+            sCtx.fill(leafR, with: .color(leafLight))
+            sCtx.stroke(leafL, with: .color(stemColor), lineWidth: 1.0 * s)
+            sCtx.stroke(leafR, with: .color(stemColor), lineWidth: 1.0 * s)
+        }
+    }
+
+    // MARK: Shared Authentic Primitives
+
+    private enum EyeStyle { case open, happy, sleeping, halfSquint, blinking }
+
+    private func drawKnitEye(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, r: CGFloat, style: EyeStyle, gaze: CGPoint = .zero) {
+        switch style {
+        case .happy:
+            var arc = Path()
+            arc.addArc(center: CGPoint(x: x, y: y + r * 0.42), radius: r * 1.18, startAngle: .radians(.pi * 1.14), endAngle: .radians(.pi * 1.86), clockwise: false)
+            ctx.stroke(arc, with: .color(eyeDark), style: StrokeStyle(lineWidth: max(1.5, r * 0.46), lineCap: .round))
+        case .sleeping:
+            var arc = Path()
+            arc.addArc(center: CGPoint(x: x, y: y - r * 0.14), radius: r * 1.18, startAngle: .radians(.pi * 0.15), endAngle: .radians(.pi * 0.85), clockwise: false)
+            ctx.stroke(arc, with: .color(eyeDark), style: StrokeStyle(lineWidth: max(1.5, r * 0.44), lineCap: .round))
+        case .halfSquint:
+            var arc = Path()
+            arc.addArc(center: CGPoint(x: x, y: y + r * 0.18), radius: r * 1.08, startAngle: .radians(.pi * 1.08), endAngle: .radians(.pi * 1.92), clockwise: false)
+            ctx.stroke(arc, with: .color(eyeDark), style: StrokeStyle(lineWidth: max(1.4, r * 0.40), lineCap: .round))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.36, y: y + r * 0.18 - r * 0.36, width: r * 0.72, height: r * 0.72)), with: .color(eyeDark))
+        case .blinking:
+            var line = Path()
+            line.move(to: CGPoint(x: x - r, y: y))
+            line.addLine(to: CGPoint(x: x + r, y: y))
+            ctx.stroke(line, with: .color(eyeDark), style: StrokeStyle(lineWidth: max(1.3, r * 0.42), lineCap: .round))
+        case .open:
+            let gx = max(-1, min(1, gaze.x)) * r * 0.28
+            let gy = max(-1, min(1, gaze.y)) * r * 0.26
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 1.08, y: y - r * 1.08, width: r * 2.16, height: r * 2.16)), with: .color(eyeRim))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.88 + gx * 0.5, y: y - r * 0.88 + gy * 0.5, width: r * 1.76, height: r * 1.76)), with: .color(eyeDark))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.65 + gx, y: y - r * 0.67 + gy, width: r * 0.70, height: r * 0.70)), with: .color(.white))
+            ctx.fill(Path(ellipseIn: CGRect(x: x + r * 0.14 + gx * 0.7, y: y + r * 0.12 + gy * 0.7, width: r * 0.32, height: r * 0.32)), with: .color(.white.opacity(0.55)))
+        }
+    }
+
+    private func drawFlaredKnitLeg(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, angle: Double, isBack: Bool) {
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.rotate(by: .radians(angle))
+
+        let topW = w * 0.42
+        let midW = w * 0.56
+        let botW = w * 0.66
+        let strokeW = max(1.1, w * 0.072)
+
+        var legPath = Path()
+        legPath.move(to: CGPoint(x: -topW, y: h * 0.02))
+        legPath.addQuadCurve(to: CGPoint(x: topW, y: h * 0.02), control: CGPoint(x: 0, y: -h * 0.08))
+        legPath.addQuadCurve(to: CGPoint(x: botW, y: h * 0.72), control: CGPoint(x: midW * 1.02, y: h * 0.48))
+        legPath.addQuadCurve(to: CGPoint(x: 0, y: h * 1.03), control: CGPoint(x: botW * 1.04, y: h * 1.02))
+        legPath.addQuadCurve(to: CGPoint(x: -botW, y: h * 0.72), control: CGPoint(x: -botW * 1.04, y: h * 1.02))
+        legPath.addQuadCurve(to: CGPoint(x: -topW, y: h * 0.02), control: CGPoint(x: -midW * 1.02, y: h * 0.48))
+        legPath.closeSubpath()
+
+        ctx.fill(legPath, with: .linearGradient(Gradient(colors: [isBack ? greyDark : greyLight, isBack ? greyDark : greyMain, greyDark]), startPoint: CGPoint(x: -botW, y: 0), endPoint: CGPoint(x: botW, y: h)))
+        ctx.drawLayer { layer in
+            layer.clip(to: legPath)
+            drawKnitStitches(in: &layer, rect: CGRect(x: -botW, y: 0, width: botW * 2, height: h * 0.65), step: max(2.8, w * 0.24), color: knitMark)
+
+            var boot = Path()
+            boot.move(to: CGPoint(x: -botW * 1.25, y: h * 0.56))
+            boot.addQuadCurve(to: CGPoint(x: botW * 1.25, y: h * 0.56), control: CGPoint(x: 0, y: h * 0.64))
+            boot.addLine(to: CGPoint(x: botW * 1.25, y: h * 1.15))
+            boot.addLine(to: CGPoint(x: -botW * 1.25, y: h * 1.15))
+            boot.closeSubpath()
+            layer.fill(boot, with: .linearGradient(Gradient(colors: [isBack ? whiteShade : whiteMain, whiteShade]), startPoint: CGPoint(x: -botW, y: h * 0.56), endPoint: CGPoint(x: botW, y: h * 1.05)))
+            drawKnitStitches(in: &layer, rect: CGRect(x: -botW, y: h * 0.56, width: botW * 2, height: h * 0.5), step: max(2.8, w * 0.24), color: whiteKnit)
+
+            var seam = Path()
+            seam.move(to: CGPoint(x: -botW * 1.05, y: h * 0.56))
+            seam.addQuadCurve(to: CGPoint(x: botW * 1.05, y: h * 0.56), control: CGPoint(x: 0, y: h * 0.64))
+            layer.stroke(seam, with: .color(Color(red: 0.51, green: 0.48, blue: 0.45).opacity(0.38)), lineWidth: max(0.85, w * 0.055))
+        }
+        ctx.stroke(legPath, with: .color(greyStroke), style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+    }
+
+    private func drawFoldedEar(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, s: CGFloat, rot: Double, dir: CGFloat, strokeW: CGFloat) {
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.rotate(by: .radians(rot))
+        if dir < 0 { ctx.scaleBy(x: -1, y: 1) }
+
+        var innerPath = Path()
+        innerPath.move(to: .zero)
+        innerPath.addCurve(to: CGPoint(x: s * 0.16, y: s * 0.78), control1: CGPoint(x: s * 0.24, y: s * 0.14), control2: CGPoint(x: s * 0.34, y: s * 0.56))
+        innerPath.addCurve(to: CGPoint(x: -s * 0.12, y: s * 0.34), control1: CGPoint(x: -s * 0.02, y: s * 0.88), control2: CGPoint(x: -s * 0.16, y: s * 0.66))
+        innerPath.addQuadCurve(to: CGPoint(x: -s * 0.02, y: 0), control: CGPoint(x: -s * 0.09, y: s * 0.12))
+        innerPath.closeSubpath()
+
+        ctx.fill(innerPath, with: .linearGradient(Gradient(colors: [blueSoft, blueShade]), startPoint: CGPoint(x: -s * 0.12, y: 0), endPoint: CGPoint(x: s * 0.32, y: s * 0.80)))
+        ctx.drawLayer { layer in
+            layer.clip(to: innerPath)
+            drawKnitStitches(in: &layer, rect: CGRect(x: -s * 0.20, y: 0, width: s * 0.56, height: s * 0.86), step: max(2.5, s * 0.145), color: blueKnit)
+        }
+        ctx.stroke(innerPath, with: .color(greyStroke), lineWidth: strokeW * 0.90)
+
+        var foldPath = Path()
+        foldPath.move(to: CGPoint(x: -s * 0.02, y: -s * 0.03))
+        foldPath.addCurve(to: CGPoint(x: s * 0.22, y: s * 0.72), control1: CGPoint(x: s * 0.14, y: s * 0.04), control2: CGPoint(x: s * 0.32, y: s * 0.36))
+        foldPath.addCurve(to: CGPoint(x: s * 0.10, y: -s * 0.05), control1: CGPoint(x: s * 0.36, y: s * 0.52), control2: CGPoint(x: s * 0.34, y: s * 0.14))
+        foldPath.closeSubpath()
+        ctx.fill(foldPath, with: .color(greyMain))
+        ctx.stroke(foldPath, with: .color(greyStroke), lineWidth: strokeW * 0.86)
+    }
+
+    private func drawTwoTailScarf(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, s: CGFloat, sway: Double, longLen: CGFloat, shortLen: CGFloat, strokeW: CGFloat, longAngle: Double = 0) {
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+
+        var longCtx = ctx
+        longCtx.translateBy(x: s * 0.22, y: s * 0.08)
+        longCtx.rotate(by: .radians(longAngle + sway * 0.55))
+        var longPath = Path()
+        longPath.move(to: CGPoint(x: -s * 0.13, y: 0))
+        longPath.addQuadCurve(to: CGPoint(x: -s * 0.16, y: longLen), control: CGPoint(x: -s * 0.08, y: longLen * 0.5))
+        longPath.addLine(to: CGPoint(x: s * 0.12, y: longLen * 0.98))
+        longPath.addQuadCurve(to: CGPoint(x: s * 0.11, y: 0), control: CGPoint(x: s * 0.14, y: longLen * 0.48))
+        longPath.closeSubpath()
+        longCtx.fill(longPath, with: .linearGradient(Gradient(colors: [scarf.main, scarf.dark, scarf.main]), startPoint: CGPoint(x: -s * 0.14, y: 0), endPoint: CGPoint(x: s * 0.14, y: longLen)))
+        longCtx.stroke(longPath, with: .color(greyStroke), lineWidth: strokeW * 0.84)
+        drawKnitTassels(in: &longCtx, x: -s * 0.02, y: longLen * 0.99, width: s * 0.28, len: s * 0.26, sway: sway * 0.4)
+
+        var shortCtx = ctx
+        shortCtx.translateBy(x: s * 0.28, y: s * 0.04)
+        shortCtx.rotate(by: .radians(-0.56 + longAngle * 0.4 + sway * 1.05))
+        var shortPath = Path()
+        shortPath.move(to: CGPoint(x: -s * 0.09, y: -s * 0.03))
+        shortPath.addQuadCurve(to: CGPoint(x: s * 0.12, y: shortLen), control: CGPoint(x: s * 0.04, y: shortLen * 0.45))
+        shortPath.addLine(to: CGPoint(x: -s * 0.12, y: shortLen * 0.96))
+        shortPath.addQuadCurve(to: CGPoint(x: -s * 0.14, y: s * 0.03), control: CGPoint(x: -s * 0.12, y: shortLen * 0.46))
+        shortPath.closeSubpath()
+        shortCtx.fill(shortPath, with: .color(scarf.main))
+        shortCtx.stroke(shortPath, with: .color(greyStroke), lineWidth: strokeW * 0.82)
+        drawKnitTassels(in: &shortCtx, x: 0, y: shortLen * 0.98, width: s * 0.24, len: s * 0.22, sway: sway * 0.7)
+
+        var wrapPath = Path()
+        wrapPath.move(to: CGPoint(x: -s * 0.44, y: -s * 0.18))
+        wrapPath.addQuadCurve(to: CGPoint(x: s * 0.42, y: -s * 0.14), control: CGPoint(x: 0, y: -s * 0.06))
+        wrapPath.addQuadCurve(to: CGPoint(x: s * 0.40, y: s * 0.18), control: CGPoint(x: s * 0.50, y: s * 0.02))
+        wrapPath.addQuadCurve(to: CGPoint(x: -s * 0.44, y: s * 0.14), control: CGPoint(x: 0, y: s * 0.28))
+        wrapPath.addQuadCurve(to: CGPoint(x: -s * 0.44, y: -s * 0.18), control: CGPoint(x: -s * 0.52, y: -s * 0.02))
+        wrapPath.closeSubpath()
+        ctx.fill(wrapPath, with: .linearGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), startPoint: CGPoint(x: -s * 0.44, y: -s * 0.18), endPoint: CGPoint(x: s * 0.44, y: s * 0.24)))
+        ctx.stroke(wrapPath, with: .color(greyStroke), lineWidth: strokeW * 0.88)
+
+        let knotPath = Path(ellipseIn: CGRect(x: s * 0.11, y: -s * 0.07, width: s * 0.30, height: s * 0.26))
+        ctx.fill(knotPath, with: .color(scarf.main))
+        ctx.stroke(knotPath, with: .color(greyStroke), lineWidth: strokeW * 0.84)
+
+        if scarf.sparkle {
+            let spA = 0.55 + 0.45 * sin(timeSec * 3.4)
+            ctx.fill(Path(ellipseIn: CGRect(x: -s * 0.19, y: -s * 0.03, width: s * 0.10, height: s * 0.10)), with: .color(Color(red: 1, green: 0.98, blue: 0.88).opacity(spA)))
+            ctx.fill(Path(ellipseIn: CGRect(x: s * 0.10, y: s * 0.04, width: s * 0.08, height: s * 0.08)), with: .color(Color(red: 1, green: 0.98, blue: 0.88).opacity(spA)))
+        }
+    }
+
+    private func drawKnitTassels(in rootCtx: inout GraphicsContext, x: CGFloat, y: CGFloat, width: CGFloat, len: CGFloat, sway: Double) {
+        var ctx = rootCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.rotate(by: .radians(sway))
+        let strands = 6
+        for i in 0..<strands {
+            let t = CGFloat(i) / CGFloat(strands - 1) - 0.5
+            var strand = Path()
+            strand.move(to: CGPoint(x: t * width * 0.88, y: 0))
+            strand.addQuadCurve(
+                to: CGPoint(x: t * width * 1.24 + CGFloat(sway * 9) + (i % 2 == 0 ? 0.5 : -0.5), y: len * (0.90 + CGFloat(i % 3) * 0.06)),
+                control: CGPoint(x: t * width * 1.06 + CGFloat(sway * 5), y: len * 0.52)
+            )
+            ctx.stroke(strand, with: .color(i % 2 == 0 ? tasselLight : tasselDark), style: StrokeStyle(lineWidth: max(1.0, width * 0.145), lineCap: .round))
+        }
+    }
+
+    private func drawKnitStitches(in ctx: inout GraphicsContext, rect: CGRect, step: CGFloat, color: Color) {
+        guard step >= 2.2 else { return }
+        var stitches = Path()
+        var row = 0
+        var y = rect.minY + step * 0.45
+        while y < rect.maxY {
+            let offset = (row % 2 == 0) ? 0 : step * 0.5
+            row += 1
+            var x = rect.minX + offset
+            while x < rect.maxX {
+                stitches.move(to: CGPoint(x: x - step * 0.24, y: y - step * 0.14))
+                stitches.addLine(to: CGPoint(x: x, y: y + step * 0.18))
+                stitches.addLine(to: CGPoint(x: x + step * 0.24, y: y - step * 0.14))
+                x += step * 1.05
+            }
+            y += step * 0.86
+        }
+        ctx.stroke(stitches, with: .color(color), style: StrokeStyle(lineWidth: max(0.72, step * 0.145), lineCap: .round, lineJoin: .round))
+    }
+
+    private func drawWaterBowl(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat) {
+        let bowl = Path(roundedRect: CGRect(x: x - 18, y: y - 13, width: 36, height: 15), cornerRadius: 7)
+        ctx.fill(bowl, with: .color(.white))
+        ctx.stroke(bowl, with: .color(blueShade), lineWidth: 1.5)
+        ctx.fill(Path(ellipseIn: CGRect(x: x - 15, y: y - 15, width: 30, height: 8)), with: .color(Color(red: 0.49, green: 0.83, blue: 0.99)))
+        // Expanding water ripple synced with lapping!
+        let ripple = CGFloat(timeSec.truncatingRemainder(dividingBy: 0.76) / 0.76)
+        let rw = 6 + ripple * 20
+        let rh = 2 + ripple * 4.5
+        ctx.stroke(
+            Path(ellipseIn: CGRect(x: x - rw * 0.5, y: y - 11 - rh * 0.5, width: rw, height: rh)),
+            with: .color(.white.opacity(Double(1.0 - ripple) * 0.75)),
+            lineWidth: 1.1
+        )
+    }
+
+    private func drawGroomBrush(in ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, angle: Double) {
+        var bCtx = ctx
+        bCtx.translateBy(x: x, y: y)
+        bCtx.rotate(by: .radians(angle))
+        let handle = Path(roundedRect: CGRect(x: -20, y: -6, width: 38, height: 11), cornerRadius: 5.5)
+        bCtx.fill(handle, with: .color(Color(red: 0.83, green: 0.64, blue: 0.45)))
+        bCtx.stroke(handle, with: .color(brown), lineWidth: 1.4)
+        let bristles = Path(roundedRect: CGRect(x: -16, y: 4, width: 24, height: 6.5), cornerRadius: 2.5)
+        bCtx.fill(bristles, with: .color(whiteMain))
+        bCtx.stroke(bristles, with: .color(greyStroke.opacity(0.6)), lineWidth: 0.9)
+    }
+}
