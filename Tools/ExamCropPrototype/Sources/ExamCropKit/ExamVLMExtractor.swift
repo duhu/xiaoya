@@ -503,11 +503,12 @@ public enum ExamDocumentExporter {
         )
     }
 
-    /// Exports selected clean questions across one or more exam pages into a single Markdown bundle + figures folder.
+    /// Exports selected clean questions across one or more exam pages into a single Markdown bundle + cleaned figures folder.
     public static func exportCombinedMarkdownBundle(
         sheets: [ExportSheetInput],
         to folder: URL,
-        basename: String
+        basename: String,
+        figureOptions: ExamFigureCleanOptions = ExamFigureCleanOptions()
     ) throws -> URL {
         let fm = FileManager.default
         let preferred = folder.appending(path: "\(basename)-净题整理", directoryHint: .isDirectory)
@@ -559,7 +560,8 @@ public enum ExamDocumentExporter {
                     }
                 }
                 for box in q.figureBoxes {
-                    if let cropped = cropFigure(box, from: sheet.page) {
+                    if let rawCropped = cropFigure(box, from: sheet.page) {
+                        let cropped = ExamFigureCleaner.clean(rawCropped, options: figureOptions)
                         if figureIndex == 0 {
                             try fm.createDirectory(at: figuresDir, withIntermediateDirectories: true)
                         }
@@ -597,234 +599,14 @@ public enum ExamDocumentExporter {
         )
     }
 
-    /// Exports selected clean questions across one or more exam pages into a single print-ready A4 PDF.
+    /// Exports selected clean questions across one or more exam pages into a publication-grade print-ready A4 PDF.
     public static func exportCombinedPrintableA4PDF(
         sheets: [ExportSheetInput],
         to folder: URL,
-        basename: String
+        basename: String,
+        options: ExamWorksheetOptions? = nil
     ) throws -> URL {
-        let fm = FileManager.default
-        let preferred = folder.appending(path: "\(basename)-错题重做卷.pdf")
-        let target = fm.fileExists(atPath: preferred.path)
-            ? folder.appending(path: "\(basename)-错题重做卷-\(UUID().uuidString.prefix(8)).pdf")
-            : preferred
-
-        // Standard A4 in points (72 dpi): 595 x 842
-        let pageW: CGFloat = 595
-        let pageH: CGFloat = 842
-        let marginX: CGFloat = 48
-        let marginTop: CGFloat = 52
-        let marginBottom: CGFloat = 50
-        let contentW = pageW - marginX * 2
-        var mediaBox = CGRect(x: 0, y: 0, width: pageW, height: pageH)
-
-        guard let pdf = CGContext(target as CFURL, mediaBox: &mediaBox, nil) else {
-            throw ExamCropError.exportFailed(target.lastPathComponent)
-        }
-
-        var cursorY: CGFloat = pageH - marginTop
-        var pageNum = 0
-
-        func beginNewPage() {
-            if pageNum > 0 { pdf.endPDFPage() }
-            pageNum += 1
-            pdf.beginPDFPage(nil)
-            cursorY = pageH - marginTop
-            drawText(
-                "— 第 \(pageNum) 页 —",
-                fontSize: 9.5,
-                weight: .regular,
-                color: NSColor(white: 0.50, alpha: 1),
-                alignment: .center,
-                in: CGRect(x: marginX, y: 20, width: contentW, height: 18),
-                context: pdf
-            )
-        }
-
-        func ensureSpace(_ needed: CGFloat) {
-            if cursorY - needed < marginBottom {
-                beginNewPage()
-            }
-        }
-
-        func drawWrappedBlock(
-            _ text: String,
-            fontSize: CGFloat,
-            weight: NSFont.Weight = .regular,
-            color: NSColor = NSColor(white: 0.12, alpha: 1),
-            lineSpacing: CGFloat = 4.5,
-            insetX: CGFloat = 0,
-            boxBackground: NSColor? = nil
-        ) {
-            let drawW = contentW - insetX * 2
-            let attr = makeAttributed(text, fontSize: fontSize, weight: weight, color: color, lineSpacing: lineSpacing)
-            let framesetter = CTFramesetterCreateWithAttributedString(attr)
-            let measured = CTFramesetterSuggestFrameSizeWithConstraints(
-                framesetter,
-                CFRange(location: 0, length: attr.length),
-                nil,
-                CGSize(width: drawW, height: .greatestFiniteMagnitude),
-                nil
-            )
-            let padY: CGFloat = boxBackground != nil ? 10 : 0
-            let totalH = ceil(measured.height) + padY * 2
-            ensureSpace(totalH + 6)
-
-            let rect = CGRect(x: marginX + insetX, y: cursorY - totalH, width: drawW, height: totalH)
-            if let bg = boxBackground {
-                let bgRect = CGRect(x: marginX, y: cursorY - totalH, width: contentW, height: totalH)
-                pdf.saveGState()
-                pdf.setFillColor(bg.cgColor)
-                let rounded = CGPath(roundedRect: bgRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-                pdf.addPath(rounded)
-                pdf.fillPath()
-                pdf.restoreGState()
-            }
-            let textRect = rect.insetBy(dx: 0, dy: padY)
-            let path = CGPath(rect: textRect, transform: nil)
-            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attr.length), path, nil)
-            pdf.saveGState()
-            pdf.textMatrix = .identity
-            CTFrameDraw(frame, pdf)
-            pdf.restoreGState()
-            cursorY -= (totalH + 8)
-        }
-
-        beginNewPage()
-
-        let activeSheets = sheets.filter { $0.document.questions.contains(where: \.isIncluded) }
-        drawWrappedBlock("\(basename) · 错题重做卷", fontSize: 17, weight: .bold, color: NSColor(white: 0.08, alpha: 1), lineSpacing: 3)
-        cursorY -= 4
-
-        for (sheetIndex, sheet) in activeSheets.enumerated() {
-            if activeSheets.count > 1 {
-                let heading = sheet.title.isEmpty ? "试卷第 \(sheetIndex + 1) 页" : "试卷第 \(sheetIndex + 1) 页 · \(sheet.title)"
-                cursorY -= 4
-                drawWrappedBlock(
-                    heading,
-                    fontSize: 11.5,
-                    weight: .semibold,
-                    color: NSColor(red: 0.12, green: 0.34, blue: 0.56, alpha: 1),
-                    lineSpacing: 2,
-                    insetX: 8,
-                    boxBackground: NSColor(red: 0.92, green: 0.96, blue: 1.0, alpha: 1)
-                )
-            }
-
-            let selected = sheet.document.questions.filter(\.isIncluded)
-            let passageMap = Dictionary(uniqueKeysWithValues: sheet.document.passages.map { ($0.id, $0) })
-            var emittedPassages: Set<String> = []
-            var emittedSections: Set<String> = []
-
-            for q in selected {
-                if !q.sectionTitle.isEmpty && !emittedSections.contains(q.sectionTitle) {
-                    emittedSections.insert(q.sectionTitle)
-                    let prefix = q.section.isEmpty ? "" : "\(q.section)、"
-                    cursorY -= 4
-                    drawWrappedBlock("\(prefix)\(q.sectionTitle)", fontSize: 13, weight: .bold, color: NSColor(red: 0.08, green: 0.35, blue: 0.25, alpha: 1), lineSpacing: 3)
-                }
-
-                if let pid = q.passageId, !emittedPassages.contains(pid), let passage = passageMap[pid] {
-                    emittedPassages.insert(pid)
-                    let fullPassage = passage.title.isEmpty ? passage.content : "【\(passage.title)】\n\(passage.content)"
-                    drawWrappedBlock(
-                        fullPassage,
-                        fontSize: 10.5,
-                        weight: .regular,
-                        color: NSColor(white: 0.16, alpha: 1),
-                        lineSpacing: 4.5,
-                        insetX: 10,
-                        boxBackground: NSColor(white: 0.96, alpha: 1)
-                    )
-                }
-
-                let numPrefix = q.number.isEmpty ? "" : "\(q.number). "
-                drawWrappedBlock("\(numPrefix)\(q.stem)", fontSize: 11.5, weight: .medium, lineSpacing: 5)
-
-                if !q.options.isEmpty {
-                    let optionsBlock = q.options.joined(separator: "\n")
-                    drawWrappedBlock(optionsBlock, fontSize: 10.8, weight: .regular, lineSpacing: 4, insetX: 14)
-                }
-
-                for box in q.figureBoxes {
-                    if let cropped = cropFigure(box, from: sheet.page) {
-                        let maxFigW = min(contentW - 24, 340)
-                        let maxFigH: CGFloat = 210
-                        let scale = min(maxFigW / CGFloat(cropped.width), maxFigH / CGFloat(cropped.height), 1.0)
-                        let drawW = CGFloat(cropped.width) * scale
-                        let drawH = CGFloat(cropped.height) * scale
-                        ensureSpace(drawH + 14)
-                        let imgRect = CGRect(x: marginX + 12, y: cursorY - drawH, width: drawW, height: drawH)
-                        pdf.draw(cropped, in: imgRect)
-                        cursorY -= (drawH + 12)
-                    }
-                }
-
-                if q.options.isEmpty && (q.type.contains("简答") || q.type.contains("造句") || q.type.contains("解答") || q.type.contains("计算")) {
-                    let answerLines = 2
-                    let lineGap: CGFloat = 24
-                    ensureSpace(CGFloat(answerLines) * lineGap + 8)
-                    pdf.saveGState()
-                    pdf.setStrokeColor(NSColor(white: 0.78, alpha: 1).cgColor)
-                    pdf.setLineWidth(0.7)
-                    for _ in 0..<answerLines {
-                        cursorY -= lineGap
-                        pdf.move(to: CGPoint(x: marginX + 12, y: cursorY))
-                        pdf.addLine(to: CGPoint(x: pageW - marginX, y: cursorY))
-                        pdf.strokePath()
-                    }
-                    pdf.restoreGState()
-                    cursorY -= 10
-                } else {
-                    cursorY -= 6
-                }
-            }
-        }
-
-        if pageNum > 0 { pdf.endPDFPage() }
-        pdf.closePDF()
-        return target
-    }
-
-    private static func makeAttributed(
-        _ text: String,
-        fontSize: CGFloat,
-        weight: NSFont.Weight,
-        color: NSColor,
-        lineSpacing: CGFloat,
-        alignment: NSTextAlignment = .left
-    ) -> NSAttributedString {
-        let font = NSFont.systemFont(ofSize: fontSize, weight: weight)
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = lineSpacing
-        para.alignment = alignment
-        para.lineBreakMode = .byWordWrapping
-        return NSAttributedString(
-            string: text,
-            attributes: [
-                .font: font,
-                .foregroundColor: color,
-                .paragraphStyle: para,
-            ]
-        )
-    }
-
-    private static func drawText(
-        _ text: String,
-        fontSize: CGFloat,
-        weight: NSFont.Weight,
-        color: NSColor,
-        alignment: NSTextAlignment,
-        in rect: CGRect,
-        context: CGContext
-    ) {
-        let attr = makeAttributed(text, fontSize: fontSize, weight: weight, color: color, lineSpacing: 2, alignment: alignment)
-        let framesetter = CTFramesetterCreateWithAttributedString(attr)
-        let path = CGPath(rect: rect, transform: nil)
-        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attr.length), path, nil)
-        context.saveGState()
-        context.textMatrix = .identity
-        CTFrameDraw(frame, context)
-        context.restoreGState()
+        let resolvedOptions = options ?? ExamWorksheetOptions(title: "\(basename) · 错题重做练习卷")
+        return try ExamWorksheetRenderer.exportPDF(sheets: sheets, options: resolvedOptions, to: folder, basename: basename)
     }
 }

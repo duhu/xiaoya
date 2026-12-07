@@ -360,3 +360,95 @@ private func pixel(in image: CGImage, y: Int) throws -> [UInt8] {
     let pdfSize = try FileManager.default.attributesOfItem(atPath: pdfURL.path)[.size] as? Int ?? 0
     #expect(pdfSize > 1000)
 }
+
+@Test func figureCleanerWhitensGrayPaperAndRemovesRedInk() throws {
+    // Draw a simulated dim phone photo: gray paper (0.80, 0.78, 0.74), dark blue ink shape, and bright red teacher check
+    let ctx = try makeContext(width: 120, height: 100)
+    ctx.setFillColor(red: 0.80, green: 0.78, blue: 0.74, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 100))
+    // Dark illustration block
+    ctx.setFillColor(red: 0.15, green: 0.35, blue: 0.65, alpha: 1)
+    ctx.fill(CGRect(x: 30, y: 30, width: 30, height: 30))
+    // Bright red teacher pen stroke
+    ctx.setFillColor(red: 0.90, green: 0.12, blue: 0.12, alpha: 1)
+    ctx.fill(CGRect(x: 75, y: 35, width: 18, height: 18))
+    let raw = try #require(ctx.makeImage())
+
+    // 1. Color white-paper mode without trimming: background paper becomes pure white while blue block stays colored
+    let whitened = ExamFigureCleaner.clean(
+        raw,
+        options: ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: true, autoTrimWhiteMargins: false)
+    )
+    let cornerPixel = try pixel(in: whitened, y: 5)
+    #expect(cornerPixel[0] >= 250 && cornerPixel[1] >= 250 && cornerPixel[2] >= 250)
+
+    // Red check region should be lifted close to white when removeRedInk == true
+    let redCheckData = try pixelAt(in: whitened, x: 84, y: 55)
+    #expect(redCheckData[0] >= 235 && redCheckData[1] >= 235 && redCheckData[2] >= 235)
+
+    // 2. Auto-trim should shrink the wide gray margins tightly around the ink
+    let trimmed = ExamFigureCleaner.clean(
+        raw,
+        options: ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: true, autoTrimWhiteMargins: true)
+    )
+    #expect(trimmed.width < raw.width && trimmed.height < raw.height)
+}
+
+@Test func worksheetRendererParsesArithmeticGridAndGeneratesMultiPageA4PDF() throws {
+    let grid = try #require(ExamWorksheetRenderer.parseArithmeticGrid(
+        stem: "算一算。9-5=____ 7-0=____ 5+3=____ 8-7=____ 6-1=____ 8-4=____"
+    ))
+    #expect(grid.leadIn == "算一算。")
+    #expect(grid.equations.count == 6)
+    #expect(grid.columns == 3)
+
+    let ctx = try makeContext(width: 220, height: 180)
+    ctx.setFillColor(red: 0.82, green: 0.80, blue: 0.77, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 220, height: 180))
+    ctx.setFillColor(red: 0.12, green: 0.45, blue: 0.30, alpha: 1)
+    ctx.fill(CGRect(x: 40, y: 40, width: 120, height: 100))
+    let img = try #require(ctx.makeImage())
+    let page = ExamCropPage(image: img, regions: [], elapsed: 0.05)
+
+    let questions = [
+        ExamExtractedQuestion(
+            id: "q1", section: "第1关", sectionTitle: "练速度", number: "3", type: "计算题",
+            stem: "9-5=____ 7-0=____ 5+3=____ 8-7=____ 6-1=____ 8-4=____"
+        ),
+        ExamExtractedQuestion(
+            id: "q2", section: "第1关", sectionTitle: "练速度", number: "4", type: "应用题",
+            stem: "先把故事填完整，再写算式。绳子上原来有（ ）件衣服，吹落了（ ）件，还剩（ ）件。",
+            figureBoxes: [ExamNormalizedBox(x1: 0.1, y1: 0.1, x2: 0.9, y2: 0.9)]
+        ),
+        ExamExtractedQuestion(
+            id: "q3", section: "第2关", sectionTitle: "选择", number: "8", type: "选择题",
+            stem: "下列算式得数是 5 的是（ ）。",
+            options: ["A. 7-1", "B. 8-3", "C. 9-2", "D. 6-4"]
+        ),
+    ]
+    let doc = ExamExtractedDocument(modelName: "test", modelId: "m", durationMs: 300, passages: [], questions: questions)
+    let input = ExamDocumentExporter.ExportSheetInput(title: "减法练习", page: page, document: doc)
+
+    let opts = ExamWorksheetOptions(
+        title: "一年级数学 · 错题重做练习卷",
+        density: .juniorLarge,
+        renumberSequentially: true,
+        showOriginalNumberBadge: true,
+        grouping: .byType,
+        showHeaderInfoLine: true,
+        figureOptions: ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: false, autoTrimWhiteMargins: true)
+    )
+    let pdfData = try ExamWorksheetRenderer.renderPDFData(sheets: [input], options: opts)
+    #expect(pdfData.count > 2_000)
+    #expect(String(data: pdfData.prefix(5), encoding: .ascii) == "%PDF-")
+}
+
+private func pixelAt(in image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+    var data = [UInt8](repeating: 0, count: 4)
+    let context = try #require(CGContext(
+        data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+    return data
+}

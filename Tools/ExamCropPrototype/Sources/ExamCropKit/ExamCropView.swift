@@ -59,6 +59,7 @@ public struct ExamCropView: View {
     @State private var showOriginalBoxes = true
     @State private var showFigureBoxes = true
     @State private var showQRPopover = false
+    @State private var showPrintPreview = false
 
     @State private var isPicking = false
     @State private var isLoadingImage = false
@@ -158,6 +159,25 @@ public struct ExamCropView: View {
                 addSheetFromFile(url)
             }
         }
+        .sheet(isPresented: $showPrintPreview) {
+            let exportInputs: [ExamDocumentExporter.ExportSheetInput] = sheets.compactMap { sheet in
+                guard let doc = sheet.extractedDoc, doc.questions.contains(where: \.isIncluded) else { return nil }
+                return ExamDocumentExporter.ExportSheetInput(title: sheet.title, page: sheet.page, document: doc)
+            }
+            let defaultTitle: String = {
+                if exportInputs.count == 1, let first = exportInputs.first?.title, !first.isEmpty {
+                    return "\(first) · 错题重做练习卷"
+                }
+                return "错题重做练习卷"
+            }()
+            ExamWorksheetPreviewSheet(
+                sheets: exportInputs,
+                defaultTitle: defaultTitle,
+                revealExportsInFinder: revealExportsInFinder,
+                onExportComplete: { msg in globalMessage = msg },
+                onDismiss: { showPrintPreview = false }
+            )
+        }
     }
 
     // MARK: - Top Toolbar
@@ -246,18 +266,28 @@ public struct ExamCropView: View {
                 .disabled(isExporting)
             }
 
+            Button {
+                showPrintPreview = true
+            } label: {
+                Label(
+                    totalIncludedQuestionsCount > 0 ? "排版打印 (\(totalIncludedQuestionsCount)题)" : "排版打印",
+                    systemImage: "printer"
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut("p", modifiers: .command)
+            .disabled(!isAnyExportableCleanReady || isExporting)
+            .help("预览 A4 错题卷排版、调整配图白底净化并直接打印或保存 PDF (⌘P)")
+
             Menu {
-                let pdfTitle = includedSheetsCount > 1
-                    ? "导出合并 A4 错题卷 PDF（\(includedSheetsCount) 页共 \(totalIncludedQuestionsCount) 题）"
-                    : "导出可打印 A4 错题卷 (PDF)"
-                Button(pdfTitle, systemImage: "doc.richtext") {
-                    exportCleanDocuments(asPDF: true)
+                Button("排版预览与打印 (A4 PDF)…", systemImage: "doc.richtext") {
+                    showPrintPreview = true
                 }
                 .disabled(!isAnyExportableCleanReady)
 
                 let mdTitle = includedSheetsCount > 1
-                    ? "导出合并 Markdown + 配图（\(includedSheetsCount) 页共 \(totalIncludedQuestionsCount) 题）"
-                    : "导出 Markdown + 配图文件夹"
+                    ? "直接导出 Markdown + 净化配图（\(includedSheetsCount) 页共 \(totalIncludedQuestionsCount) 题）"
+                    : "直接导出 Markdown + 净化配图文件夹"
                 Button(mdTitle, systemImage: "doc.text") {
                     exportCleanDocuments(asPDF: false)
                 }
@@ -270,12 +300,8 @@ public struct ExamCropView: View {
                 }
                 .disabled((activeSheet?.regions.isEmpty ?? true))
             } label: {
-                Label(
-                    includedSheetsCount > 1 ? "导出 (\(totalIncludedQuestionsCount)题)" : "导出",
-                    systemImage: "square.and.arrow.up"
-                )
+                Label("更多导出", systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.borderedProminent)
             .disabled((!isAnyExportableCleanReady && (activeSheet?.regions.isEmpty ?? true)) || isExporting)
         }
         .padding(.horizontal, 14)
