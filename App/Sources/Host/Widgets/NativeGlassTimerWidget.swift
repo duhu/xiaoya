@@ -88,8 +88,9 @@ struct NativeGlassTimerWidget: View {
                 reviewScreen
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: width, height: height)
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .background(
             GeometryReader { geo in
                 let frame = geo.frame(in: .named("desktopRoot"))
@@ -1265,41 +1266,67 @@ struct NativeGlassTimerWidget: View {
     // MARK: - 3. Review Screen (彩虹复盘条 + 点击分片解读 + 能量格 + 再来一轮)
 
     private var reviewScreen: some View {
-        let isCompact = height < 235 || width < 245
+        let isTiny = height < 148 || width < 225
+        let isCompact = height < 210 || width < 285
+        let showPraise = height >= 245 && width >= 285
+        let showLegend = height >= 148
+        let showMetricSub = height >= 148
+        let outerPadH: CGFloat = isTiny ? 9 : (isCompact ? 11 : 15)
+        let outerPadV: CGFloat = isTiny ? 7 : (isCompact ? 9 : 13)
+        let vSpacing: CGFloat = isTiny ? 4 : (isCompact ? 5 : 9)
 
         return Group {
             if let record = lastRecord {
                 let inspected = record.segments.first(where: { $0.id == selectedSegmentId })
-                VStack(alignment: .leading, spacing: isCompact ? 7 : 10) {
+                VStack(alignment: .leading, spacing: vSpacing) {
                     // Celebration header
                     HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 1.5) {
-                            Text("本轮完成！")
-                                .font(.system(size: isCompact ? 13 : 14.5, weight: .bold))
-                                .foregroundStyle(FocusClockPalette.ink)
-                            Text("目标：\(record.goal)")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(FocusClockPalette.muted)
+                        if isCompact {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text("本轮完成")
+                                    .font(.system(size: isTiny ? 12 : 13, weight: .bold))
+                                    .foregroundStyle(FocusClockPalette.ink)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Text("· \(record.goal)")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(FocusClockPalette.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text("本轮完成！")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(FocusClockPalette.ink)
+                                Text("目标：\(record.goal)")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(FocusClockPalette.muted)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                        }
+
+                        HStack(spacing: 3) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: isCompact ? 9.5 : 10, weight: .bold))
+                            Text("+\(record.energyCells) 格能量")
+                                .font(.system(size: isCompact ? 10 : 11, weight: .bold))
                                 .lineLimit(1)
                         }
-                        Spacer(minLength: 4)
-                        HStack(spacing: 4) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("+\(record.energyCells) 格能量")
-                                .font(.system(size: 11, weight: .bold))
-                        }
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(FocusClockState.focus.textColor)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, isCompact ? 7 : 9)
+                        .padding(.vertical, isCompact ? 2.5 : 4)
                         .background(FocusClockState.focus.pillBackground, in: Capsule())
                         .overlay(Capsule().stroke(FocusClockState.focus.pillBorder, lineWidth: 1))
                     }
 
                     // Interactive 3-color rainbow segment bar
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: isCompact ? 3 : 5) {
                         GeometryReader { geo in
                             let total = max(1.0, record.totals.totalMs)
+                            let barH: CGFloat = isCompact ? 10 : 14
                             HStack(spacing: 1.5) {
                                 ForEach(record.segments) { seg in
                                     let segW = max(5, geo.size.width * (seg.durationMs / total))
@@ -1307,67 +1334,73 @@ struct NativeGlassTimerWidget: View {
                                     Button {
                                         selectedSegmentId = (selectedSegmentId == seg.id) ? nil : seg.id
                                     } label: {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        RoundedRectangle(cornerRadius: isCompact ? 3 : 4, style: .continuous)
                                             .fill(seg.state.rainbowColor)
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .stroke(isSelected ? FocusClockPalette.ink : Color.clear, lineWidth: 1.8)
+                                                RoundedRectangle(cornerRadius: isCompact ? 3 : 4, style: .continuous)
+                                                    .stroke(isSelected ? FocusClockPalette.ink : Color.clear, lineWidth: 1.5)
                                             )
-                                            .frame(width: segW, height: isSelected ? 17 : 14)
+                                            .frame(width: segW, height: isSelected ? barH + 2 : barH)
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         }
-                        .frame(height: 18)
+                        .frame(height: isCompact ? 12 : 17)
 
-                        if let seg = inspected {
-                            let minuteIndex = max(1, Int(floor(seg.startMs / 60_000.0)) + 1)
-                            Text("第 \(minuteIndex) 分钟左右：\(seg.state.label)（持续 \(FocusClockEngine.formatDurationChinese(seg.durationMs))）")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(seg.state.textColor)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(seg.state.pillBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        } else {
-                            HStack(spacing: 10) {
-                                rainbowLegendDot(state: .focus)
-                                rainbowLegendDot(state: .distracted)
-                                rainbowLegendDot(state: .interrupted)
-                                Spacer(minLength: 0)
-                                if width >= 270 {
-                                    Text("点击色块看详情")
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .foregroundStyle(FocusClockPalette.muted)
+                        if showLegend {
+                            if let seg = inspected {
+                                let minuteIndex = max(1, Int(floor(seg.startMs / 60_000.0)) + 1)
+                                Text("第 \(minuteIndex) 分钟左右：\(seg.state.label)（持续 \(FocusClockEngine.formatDurationChinese(seg.durationMs))）")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(seg.state.textColor)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(seg.state.pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            } else {
+                                HStack(spacing: isCompact ? 8 : 10) {
+                                    rainbowLegendDot(state: .focus)
+                                    rainbowLegendDot(state: .distracted)
+                                    rainbowLegendDot(state: .interrupted)
+                                    Spacer(minLength: 0)
+                                    if width >= 290 {
+                                        Text("点击色块看详情")
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(FocusClockPalette.muted)
+                                    }
                                 }
                             }
                         }
                     }
 
                     // 3-Column Metrics Summary
-                    HStack(spacing: 7) {
+                    HStack(spacing: isCompact ? 5 : 7) {
                         reviewMetricTile(
                             title: "有效专注",
                             value: FocusClockEngine.formatDurationMMSS(record.totals.focusMs),
-                            sub: "\(record.totals.focusPercent)%",
-                            tint: FocusClockState.focus.textColor
+                            sub: showMetricSub ? "\(record.totals.focusPercent)%" : nil,
+                            tint: FocusClockState.focus.textColor,
+                            compact: isCompact
                         )
                         reviewMetricTile(
                             title: "最长连续",
                             value: FocusClockEngine.formatDurationMMSS(record.totals.longestFocusMs),
-                            sub: "单段最高",
-                            tint: FocusClockPalette.ink
+                            sub: showMetricSub ? "单段最高" : nil,
+                            tint: FocusClockPalette.ink,
+                            compact: isCompact
                         )
                         reviewMetricTile(
                             title: "走神次数",
                             value: "\(record.totals.distractionCount) 次",
-                            sub: record.totals.distractionCount == 0 ? "全程稳稳" : "已拉回",
-                            tint: record.totals.distractionCount == 0 ? FocusClockState.focus.textColor : FocusClockState.distracted.textColor
+                            sub: showMetricSub ? (record.totals.distractionCount == 0 ? "全程稳稳" : "已拉回") : nil,
+                            tint: record.totals.distractionCount == 0 ? FocusClockState.focus.textColor : FocusClockState.distracted.textColor,
+                            compact: isCompact
                         )
                     }
 
-                    if !isCompact {
+                    if showPraise {
                         Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(FocusClockPalette.inkSoft)
@@ -1378,23 +1411,31 @@ struct NativeGlassTimerWidget: View {
                     Spacer(minLength: 0)
 
                     // Bottom Action Buttons
-                    HStack(spacing: 7) {
+                    HStack(spacing: isCompact ? 5 : 7) {
                         Button {
                             startSession()
                         } label: {
-                            Label("再来一轮", systemImage: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, isCompact ? 7 : 9)
-                                .background(
-                                    LinearGradient(
-                                        colors: [FocusClockPalette.ctaStart, FocusClockPalette.ctaEnd],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    in: Capsule()
-                                )
+                            HStack(spacing: 4) {
+                                if !isTiny {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: isCompact ? 10 : 11, weight: .bold))
+                                }
+                                Text(isTiny ? "重来" : "再来一轮")
+                                    .font(.system(size: isCompact ? 11 : 12, weight: .bold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, isCompact ? 8 : 12)
+                            .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                LinearGradient(
+                                    colors: [FocusClockPalette.ctaStart, FocusClockPalette.ctaEnd],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: Capsule()
+                            )
                         }
                         .buttonStyle(.plain)
 
@@ -1402,13 +1443,19 @@ struct NativeGlassTimerWidget: View {
                             Button {
                                 onOpenLittleForest()
                             } label: {
-                                Label("去小森林", systemImage: "tree.fill")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(FocusClockState.focus.textColor)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, isCompact ? 7 : 9)
-                                    .background(FocusClockState.focus.pillBackground, in: Capsule())
-                                    .overlay(Capsule().stroke(FocusClockState.focus.pillBorder, lineWidth: 1))
+                                HStack(spacing: 4) {
+                                    Image(systemName: "tree.fill")
+                                        .font(.system(size: isCompact ? 10 : 11, weight: .bold))
+                                    Text(isTiny ? "小森林" : "去小森林")
+                                        .font(.system(size: isCompact ? 11 : 11.5, weight: .bold))
+                                        .lineLimit(1)
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(FocusClockState.focus.textColor)
+                                .padding(.horizontal, isTiny ? 7 : (isCompact ? 9 : 11))
+                                .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
+                                .background(FocusClockState.focus.pillBackground, in: Capsule())
+                                .overlay(Capsule().stroke(FocusClockState.focus.pillBorder, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1417,17 +1464,21 @@ struct NativeGlassTimerWidget: View {
                             focusService.screen = .setup
                         } label: {
                             Text("返回")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(FocusClockPalette.inkSoft)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, isCompact ? 7 : 9)
+                                .padding(.horizontal, isTiny ? 7 : (isCompact ? 9 : 11))
+                                .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
                                 .background(Color.white.opacity(0.50), in: Capsule())
                                 .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(isCompact ? 12 : 16)
+                .padding(.horizontal, outerPadH)
+                .padding(.vertical, outerPadV)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 setupScreen
             }
@@ -1443,26 +1494,35 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
-    private func reviewMetricTile(title: String, value: String, sub: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func reviewMetricTile(
+        title: String,
+        value: String,
+        sub: String?,
+        tint: Color,
+        compact: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 1.5 : 2) {
             Text(title)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
                 .foregroundStyle(FocusClockPalette.muted)
+                .lineLimit(1)
             Text(value)
-                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .font(.system(size: compact ? 12.5 : 13.5, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(sub)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(FocusClockPalette.muted.opacity(0.85))
-                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            if let sub {
+                Text(sub)
+                    .font(.system(size: compact ? 9 : 9.5, weight: .medium))
+                    .foregroundStyle(FocusClockPalette.muted.opacity(0.85))
+                    .lineLimit(1)
+            }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, compact ? 7 : 9)
+        .padding(.vertical, compact ? 4.5 : 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.46), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color.white.opacity(0.46), in: RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous))
     }
 
     // MARK: - Goal Picker Popover
