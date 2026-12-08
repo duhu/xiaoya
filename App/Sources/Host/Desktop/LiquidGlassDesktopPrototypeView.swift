@@ -39,9 +39,19 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
 
     @ObservedObject var osKernel = XiaoyaOSKernel.shared
+    @ObservedObject var focusService: FocusSessionService = XiaoyaOSKernel.shared.focus
     @ObservedObject var castManager = CastSessionManager.shared
     var dabingPet: DabingCompanionService { osKernel.dabing }
     var littleForestStore: GrowthLedgerService { osKernel.growth }
+
+    var isImmersiveFocusVisible: Bool {
+        focusService.isDarkStagePresented
+            && !viewModel.isForegroundAppWindowVisible
+            && !showCastReceiver
+            && !showLittleForest
+            && !showFootprints
+            && !showHanziHelper
+    }
     enum ControlCenterPage { case main, wallpaper, addWidget }
     enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
 
@@ -108,6 +118,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     private var canShowHomeworkOnDesktop: Bool {
         !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
             && !showHanziHelper && !showLittleForest && !showFootprints && !showCastReceiver
+            && !isImmersiveFocusVisible
     }
 
     var canShowHomeworkMotionPreview: Bool { allowsHomeworkMotionPreview && canShowHomeworkOnDesktop }
@@ -140,17 +151,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .zIndex(30)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .blur(radius: isImmersiveFocusVisible ? 16 : 0)
+            .allowsHitTesting(!isImmersiveFocusVisible)
+            .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
 
             let isAppOverlayOpen = showHanziHelper || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
                 isHiddenForLittleForest: showLittleForest,
-                isSteppedAsideForApp: isAppOverlayOpen,
+                isSteppedAsideForApp: isAppOverlayOpen || isImmersiveFocusVisible,
                 accent: effectiveAccent,
                 primaryInk: effectivePrimaryInk
             )
-            .allowsHitTesting(!showLittleForest && !isAppOverlayOpen)
+            .allowsHitTesting(!showLittleForest && !isAppOverlayOpen && !isImmersiveFocusVisible)
             .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
 
             if canShowHomeworkMotionPreview && (!homeworkMotionPreview.samples.isEmpty || !canUseNativeHomework) {
@@ -164,11 +178,22 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(46)
             }
 
-            FocusCompanionPreviewCard(companion: osKernel.focus.companion)
-                .padding(.trailing, 20)
-                .padding(.bottom, 84)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .zIndex(55)
+            if !isImmersiveFocusVisible {
+                FocusCompanionPreviewCard(companion: focusService.companion)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 84)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .zIndex(55)
+            }
+
+            if isImmersiveFocusVisible {
+                NativeImmersiveFocusOverlay(
+                    focusService: focusService,
+                    dabing: dabingPet
+                )
+                .transition(.opacity)
+                .zIndex(64)
+            }
 
             if let menu = activeTopMenu {
                 Color.black.opacity(0.001)
@@ -275,7 +300,12 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(wallpaperLayer)
+        .background(
+            wallpaperLayer
+                .blur(radius: isImmersiveFocusVisible ? 16 : 0)
+                .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
+        )
+        .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
         .clipped()
         .coordinateSpace(name: "desktopRoot")
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
@@ -297,6 +327,38 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: showCastReceiver) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
+        .onChange(of: isImmersiveFocusVisible) { _, _ in
+            syncEmbeddedSlotsIfNeeded()
+        }
+        .onChange(of: focusService.isImmersivePresented) { _, presented in
+            guard presented else { return }
+            closeTopMenus()
+            if showLittleForest { closeLittleForest() }
+            showHanziHelper = false
+            showFootprints = false
+            showCastReceiver = false
+        }
+        .onChange(of: focusService.isStandbyClockPresented) { _, presented in
+            guard presented else { return }
+            closeTopMenus()
+            if showLittleForest { closeLittleForest() }
+            showHanziHelper = false
+            showFootprints = false
+            showCastReceiver = false
+        }
+        .onChange(of: viewModel.isForegroundAppWindowVisible) { _, visible in
+            if visible {
+                focusService.minimizeImmersive()
+                focusService.dismissStandbyClock()
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { break }
+                checkAutoStandbyClockIfNeeded()
+            }
+        }
         .onChange(of: stageFrameInRoot) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
@@ -307,6 +369,8 @@ struct LiquidGlassDesktopPrototypeView: View {
             guard let command = event?.command else { return }
             switch command {
             case .openHanziHelper:
+                focusService.minimizeImmersive()
+                focusService.dismissStandbyClock()
                 closeTopMenus()
                 if showLittleForest { closeLittleForest() }
                 showFootprints = false
@@ -318,6 +382,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 if showLittleForest {
                     closeLittleForest()
                 } else {
+                    focusService.minimizeImmersive()
+                    focusService.dismissStandbyClock()
                     closeTopMenus()
                     showHanziHelper = false
                     showFootprints = false
@@ -325,6 +391,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                     openLittleForest()
                 }
             case .dismissAllOverlays:
+                focusService.minimizeImmersive()
+                focusService.dismissStandbyClock()
                 closeTopMenus()
                 if showLittleForest { closeLittleForest() }
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -336,6 +404,8 @@ struct LiquidGlassDesktopPrototypeView: View {
         }
         .onChange(of: castManager.airPlayState.isStreaming) { _, isStreaming in
             guard isStreaming, castManager.isAirPlayNativeEmbedded else { return }
+            focusService.minimizeImmersive()
+            focusService.dismissStandbyClock()
             if !showCastReceiver {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
@@ -382,5 +452,32 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    private func checkAutoStandbyClockIfNeeded() {
+        guard focusService.standbyAutoEnabled,
+              focusService.screen != .active,
+              !focusService.isStandbyClockPresented,
+              NSApp.isActive,
+              !viewModel.isEditing,
+              !viewModel.isForegroundAppWindowVisible,
+              !showCastReceiver,
+              !showLittleForest,
+              !showFootprints,
+              !showHanziHelper,
+              activeTopMenu == nil,
+              !castManager.isAnyCastStreaming else {
+            return
+        }
+        let threshold = Double(max(1, focusService.standbyIdleMinutes)) * 60.0
+        guard Date().timeIntervalSince(focusService.standbyDismissedAt) >= threshold else {
+            return
+        }
+        // Core Graphics defines kCGAnyInputEventType as all bits set in the event type.
+        guard let anyInputEvent = CGEventType(rawValue: UInt32.max) else { return }
+        let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEvent)
+        if idleSeconds >= threshold {
+            focusService.presentStandbyClock()
+        }
     }
 }

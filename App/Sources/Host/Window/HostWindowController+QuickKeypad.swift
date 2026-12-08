@@ -60,11 +60,12 @@ extension HostWindowController {
             if focus.screen == .active {
                 let nextState: FocusClockState = focus.currentState == .focus ? .interrupted : .focus
                 focus.switchState(to: nextState)
-                glassDesktopViewModel?.showNotice(nextState == .focus ? "已继续专注计时" : "专注已暂停（等一下）")
+                if !focus.isImmersivePresented {
+                    glassDesktopViewModel?.showNotice(nextState == .focus ? "已继续专注计时" : "专注已暂停（等一下）")
+                }
             } else {
                 bringXiaoyaFrontForKeypad()
                 focus.start()
-                glassDesktopViewModel?.showNotice("开始专注 · \(focus.focusMinutes) 分钟")
             }
 
         case .toggleLittleForest:
@@ -133,6 +134,8 @@ extension HostWindowController {
     }
 
     private func openKeypadTargetApp(appId: String) {
+        XiaoyaOSKernel.shared.focus.minimizeImmersive()
+        XiaoyaOSKernel.shared.focus.dismissStandbyClock()
         if appId.hasPrefix("native:") {
             let nativeIdStr = String(appId.dropFirst("native:".count))
             guard let nativeUUID = UUID(uuidString: nativeIdStr) else {

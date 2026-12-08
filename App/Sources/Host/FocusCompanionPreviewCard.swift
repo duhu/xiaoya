@@ -57,7 +57,7 @@ struct FocusCompanionPreviewCard: View {
     }
 }
 
-private struct FocusCompanionCameraPreview: NSViewRepresentable {
+struct FocusCompanionCameraPreview: NSViewRepresentable {
     let session: AVCaptureSession
 
     func makeNSView(context: Context) -> PreviewView {

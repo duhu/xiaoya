@@ -12,9 +12,12 @@ struct NativeGlassClockWidget: View {
     let width: CGFloat
     let height: CGFloat
     let onUpdateSettings: ((_ clockStyle: String, _ surface: String, _ showSeconds: Bool) -> Void)?
+    let onEnterStandbyClock: (() -> Void)?
 
+    @ObservedObject private var weatherService = DesktopWeatherService.shared
     @State private var isHovered = false
     @State private var showStylePopover = false
+    @State private var citySearchDraft = ""
 
     init(
         accent: Color,
@@ -23,7 +26,8 @@ struct NativeGlassClockWidget: View {
         showSeconds: Bool = false,
         width: CGFloat,
         height: CGFloat,
-        onUpdateSettings: ((_ clockStyle: String, _ surface: String, _ showSeconds: Bool) -> Void)? = nil
+        onUpdateSettings: ((_ clockStyle: String, _ surface: String, _ showSeconds: Bool) -> Void)? = nil,
+        onEnterStandbyClock: (() -> Void)? = nil
     ) {
         self.accent = accent
         self.clockStyle = clockStyle
@@ -32,6 +36,7 @@ struct NativeGlassClockWidget: View {
         self.width = width
         self.height = height
         self.onUpdateSettings = onUpdateSettings
+        self.onEnterStandbyClock = onEnterStandbyClock
     }
 
     private var isClear: Bool { surface == "clear" }
@@ -54,31 +59,55 @@ struct NativeGlassClockWidget: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if onUpdateSettings != nil {
-                Button {
-                    showStylePopover.toggle()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            (isClear ? Color.black.opacity(0.28) : Color.primary.opacity(0.08)),
-                            in: Circle()
-                        )
+            if onUpdateSettings != nil || onEnterStandbyClock != nil {
+                HStack(spacing: 6) {
+                    if let onEnterStandbyClock {
+                        Button {
+                            onEnterStandbyClock()
+                        } label: {
+                            Image(systemName: "moon.stars.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    (isClear ? Color.black.opacity(0.28) : Color.primary.opacity(0.08)),
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("进入全屏暗场待机大时钟")
+                    }
+
+                    if onUpdateSettings != nil {
+                        Button {
+                            showStylePopover.toggle()
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    (isClear ? Color.black.opacity(0.28) : Color.primary.opacity(0.08)),
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showStylePopover, arrowEdge: .bottom) {
+                            clockStylePopover
+                        }
+                        .help("时钟样式设置")
+                    }
                 }
-                .buttonStyle(.plain)
                 .padding(10)
                 .opacity(isHovered || showStylePopover ? 1 : 0)
                 .animation(.easeInOut(duration: 0.16), value: isHovered || showStylePopover)
-                .popover(isPresented: $showStylePopover, arrowEdge: .bottom) {
-                    clockStylePopover
-                }
-                .help("时钟样式设置")
             }
         }
         .onHover { hovering in
             isHovered = hovering
+        }
+        .onAppear {
+            weatherService.ensureStarted()
         }
 
         if isClear {
@@ -88,7 +117,7 @@ struct NativeGlassClockWidget: View {
         }
     }
 
-    // MARK: 1. StandBy / Cadran Editorial Digital Face
+    // MARK: 1. StandBy / Cadran Editorial Digital Face (Top Date + Weather, Maximized Time Digits)
 
     private func digitalFace(at date: Date) -> some View {
         let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
@@ -96,28 +125,44 @@ struct NativeGlassClockWidget: View {
         let mm = String(format: "%02d", comps.minute ?? 0)
         let ss = String(format: "%02d", comps.second ?? 0)
         let colonOpacity = ((comps.second ?? 0) % 2 == 0) ? 0.92 : 0.34
-        let isCompact = height < 140 || width < 215
-        let timeFontSize = max(30, min(width * (showSeconds ? 0.19 : 0.235), height * (isCompact ? 0.48 : 0.38), 86))
+        let padH: CGFloat = isClear ? 6 : 14
+        let padV: CGFloat = isClear ? 4 : 10
+        let innerW = max(120, width - padH * 2)
+        let innerH = max(68, height - padV * 2)
+        let dateFontSize = max(14.5, min(innerW * 0.068, innerH * 0.175, 22))
+        let timeFontSize: CGFloat = showSeconds
+            ? max(38, min(innerW * 0.255, innerH * 0.64, 98))
+            : max(46, min(innerW * 0.335, innerH * 0.70, 118))
         let primaryColor: Color = isClear ? .white : .primary
-        let secondaryColor: Color = isClear ? Color.white.opacity(0.82) : .secondary
-        let progress = dayProgress(at: date)
+        let secondaryColor: Color = isClear ? Color.white.opacity(0.86) : .secondary
 
-        return VStack(alignment: .leading, spacing: isCompact ? 4 : 8) {
-            if !isCompact {
-                HStack(spacing: 6) {
-                    Image(systemName: periodSymbol(at: date))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(isClear ? Color.white.opacity(0.9) : accent)
-                    Text(greetingText(at: date))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(secondaryColor)
-                        .lineLimit(1)
-                    Spacer(minLength: 20)
+        return VStack(alignment: .leading, spacing: max(1, innerH * 0.02)) {
+            // Top aligned date + weather row
+            HStack(alignment: .center, spacing: 8) {
+                Text(FocusClockEngine.formatChineseDate(date, wideWeekday: true))
+                    .font(.system(size: dateFontSize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                if weatherService.isEnabled, let weather = weatherService.snapshot {
+                    HStack(spacing: 4) {
+                        Image(systemName: weather.symbolName)
+                            .symbolRenderingMode(.multicolor)
+                            .font(.system(size: dateFontSize * 0.92, weight: .medium))
+                        Text(innerW >= 215 ? "\(weather.conditionText) \(weather.temperatureC)°" : "\(weather.temperatureC)°")
+                            .font(.system(size: dateFontSize * 0.94, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(secondaryColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .transition(.opacity)
                 }
             }
+            .padding(.leading, 2)
 
-            Spacer(minLength: 0)
-
+            // Large maximized time digits cleanly left-aligned directly below the date
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(hh)
                     .font(.system(size: timeFontSize, weight: .bold, design: .rounded))
@@ -125,7 +170,7 @@ struct NativeGlassClockWidget: View {
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.25), value: hh)
                 Text(":")
-                    .font(.system(size: timeFontSize * 0.92, weight: .bold, design: .rounded))
+                    .font(.system(size: timeFontSize * 0.90, weight: .bold, design: .rounded))
                     .opacity(colonOpacity)
                     .animation(.easeInOut(duration: 0.35), value: colonOpacity)
                     .offset(y: -timeFontSize * 0.05)
@@ -137,7 +182,7 @@ struct NativeGlassClockWidget: View {
 
                 if showSeconds {
                     Text(ss)
-                        .font(.system(size: max(13, timeFontSize * 0.34), weight: .semibold, design: .rounded))
+                        .font(.system(size: max(16, timeFontSize * 0.38), weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(secondaryColor)
                         .padding(.leading, 4)
@@ -146,45 +191,10 @@ struct NativeGlassClockWidget: View {
             }
             .foregroundStyle(primaryColor)
             .lineLimit(1)
-            .minimumScaleFactor(0.6)
-
-            Spacer(minLength: 0)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(date.formatted(.dateTime.month().day().weekday(.wide)))
-                        .font(.system(size: isCompact ? 11 : 12.5, weight: .medium))
-                        .foregroundStyle(secondaryColor)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if !isCompact && width >= 220 {
-                        Text("\(Int(progress * 100))%")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(secondaryColor.opacity(0.75))
-                    }
-                }
-
-                if !isCompact {
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(isClear ? Color.white.opacity(0.22) : Color.primary.opacity(0.09))
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [accent.opacity(0.75), accent],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: max(6, g.size.width * progress))
-                        }
-                    }
-                    .frame(height: 3.5)
-                }
-            }
+            .minimumScaleFactor(0.65)
         }
-        .padding(isCompact ? 14 : 18)
+        .padding(.horizontal, padH)
+        .padding(.vertical, padV)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
@@ -216,7 +226,7 @@ struct NativeGlassClockWidget: View {
             }
 
             HStack(spacing: 6) {
-                Text(date.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                Text(FocusClockEngine.formatChineseDate(date, wideWeekday: false))
                     .font(.system(size: isCompact ? 10.5 : 12, weight: .semibold))
                     .foregroundStyle(secondaryColor)
                 if !isCompact {
@@ -384,7 +394,7 @@ struct NativeGlassClockWidget: View {
                             .foregroundStyle(isClear ? .white : .primary)
                             .monospacedDigit()
 
-                        Text(liveDate.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                        Text(FocusClockEngine.formatChineseDate(liveDate, wideWeekday: false))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(isClear ? Color.white.opacity(0.82) : .secondary)
                     }
@@ -442,9 +452,117 @@ struct NativeGlassClockWidget: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
             }
+
+            Divider()
+
+            // Weather section
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("天气显示")
+                        .font(.system(size: 11.5, weight: .bold))
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { weatherService.isEnabled },
+                        set: { weatherService.isEnabled = $0 }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                }
+
+                if weatherService.isEnabled {
+                    HStack(spacing: 6) {
+                        Image(systemName: weatherService.snapshot?.symbolName ?? "location.fill")
+                            .symbolRenderingMode(.multicolor)
+                            .font(.system(size: 11))
+                        Text(weatherService.location?.name ?? (weatherService.isLoading ? "自动定位中…" : "未定位"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                        if let snap = weatherService.snapshot {
+                            Text("\(snap.conditionText) \(snap.temperatureC)°")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            citySearchDraft = ""
+                            weatherService.clearLocationAndAutoDetect()
+                        } label: {
+                            Image(systemName: "location.circle")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
+                        .help("按网络重新自动定位")
+                    }
+
+                    HStack(spacing: 5) {
+                        TextField("搜索城市，如：杭州…", text: $citySearchDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .onSubmit {
+                                weatherService.searchCity(citySearchDraft)
+                            }
+                        Button("搜索") {
+                            weatherService.searchCity(citySearchDraft)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .disabled(citySearchDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if !weatherService.searchResults.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(weatherService.searchResults) { item in
+                                Button {
+                                    weatherService.selectLocation(item)
+                                    citySearchDraft = ""
+                                } label: {
+                                    HStack {
+                                        Text(item.displayLabel)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
+                        ForEach(DesktopWeatherService.presetCities) { city in
+                            let selected = weatherService.location?.name == city.name
+                            Button(city.name) {
+                                weatherService.selectLocation(city)
+                                citySearchDraft = ""
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                            .foregroundStyle(selected ? accent : .primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                selected ? accent.opacity(0.16) : Color.primary.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                        }
+                    }
+                }
+            }
         }
         .padding(13)
-        .frame(width: 224)
+        .frame(width: 248)
     }
 
     private func styleChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -455,12 +573,6 @@ struct NativeGlassClockWidget: View {
             .padding(.vertical, 5)
             .background(active ? accent.opacity(0.22) : Color.primary.opacity(0.07), in: Capsule())
             .overlay(Capsule().stroke(active ? accent : Color.clear, lineWidth: 1.2))
-    }
-
-    private func dayProgress(at date: Date) -> Double {
-        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
-        let mins = Double((comps.hour ?? 0) * 60 + (comps.minute ?? 0))
-        return min(1.0, max(0.02, mins / 1440.0))
     }
 
     private func periodSymbol(at date: Date) -> String {

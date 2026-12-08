@@ -2,6 +2,27 @@ import SwiftUI
 
 // MARK: - Xiaomi Growth Native Focus Clock (小米成长同款专注时钟)
 
+enum FocusTimerMode: String, CaseIterable, Codable, Equatable, Sendable {
+    case countdown = "countdown"
+    case countUp = "countUp"
+
+    var label: String {
+        switch self {
+        case .countdown: return "倒计时"
+        case .countUp: return "正计时"
+        }
+    }
+
+    init(persistedMode: String) {
+        switch persistedMode.lowercased() {
+        case "countup", "stopwatch", "up":
+            self = .countUp
+        default:
+            self = .countdown
+        }
+    }
+}
+
 enum FocusClockState: Int, CaseIterable, Codable, Equatable, Sendable {
     case focus = 0
     case distracted = 1
@@ -62,6 +83,52 @@ enum FocusClockState: Int, CaseIterable, Codable, Equatable, Sendable {
         case .interrupted: return Color(red: 0.012, green: 0.412, blue: 0.631, opacity: 0.28)
         }
     }
+
+    // MARK: - Immersive Dark-Field Tokens (Ultra-Restrained Low-Luminance Palette)
+
+    var immersiveDigitColor: Color {
+        switch self {
+        case .focus:
+            return Color(red: 0.91, green: 0.91, blue: 0.89).opacity(0.86)
+        case .distracted:
+            return Color(red: 0.94, green: 0.82, blue: 0.64).opacity(0.68)
+        case .interrupted:
+            return Color(red: 0.75, green: 0.83, blue: 0.91).opacity(0.54)
+        }
+    }
+
+    var immersiveDotColor: Color {
+        switch self {
+        case .focus:
+            return Color(red: 0.64, green: 0.84, blue: 0.76)
+        case .distracted:
+            return Color(red: 0.95, green: 0.72, blue: 0.34)
+        case .interrupted:
+            return Color(red: 0.50, green: 0.76, blue: 0.92)
+        }
+    }
+
+    var immersiveAmbientGlowColor: Color {
+        switch self {
+        case .focus:
+            return Color(red: 0.12, green: 0.44, blue: 0.36).opacity(0.34)
+        case .distracted:
+            return Color(red: 0.58, green: 0.35, blue: 0.10).opacity(0.38)
+        case .interrupted:
+            return Color(red: 0.14, green: 0.34, blue: 0.56).opacity(0.30)
+        }
+    }
+
+    var immersiveProgressColor: Color {
+        switch self {
+        case .focus:
+            return Color(red: 0.64, green: 0.84, blue: 0.76).opacity(0.36)
+        case .distracted:
+            return Color(red: 0.94, green: 0.70, blue: 0.34).opacity(0.34)
+        case .interrupted:
+            return Color(red: 0.50, green: 0.76, blue: 0.92).opacity(0.30)
+        }
+    }
 }
 
 enum FocusClockPalette {
@@ -79,6 +146,20 @@ enum FocusClockPalette {
     static let overtimeTrack = Color(red: 0.851, green: 0.467, blue: 0.024, opacity: 0.18)
     static let overtimeNoteBg = Color(red: 0.992, green: 0.941, blue: 0.847) // #FDF0D8
     static let overtimeNoteText = Color(red: 0.706, green: 0.325, blue: 0.035) // #B45309
+
+    // Immersive dark-field overtime tokens
+    static let immersiveBackdrop = Color(red: 0.022, green: 0.026, blue: 0.031)
+    static let immersiveOvertimeDigit = Color(red: 0.93, green: 0.72, blue: 0.56).opacity(0.84)
+    static let immersiveOvertimeDot = Color(red: 0.92, green: 0.58, blue: 0.38)
+    static let immersiveOvertimeGlow = Color(red: 0.56, green: 0.27, blue: 0.14).opacity(0.38)
+    static let immersiveOvertimeProgress = Color(red: 0.92, green: 0.58, blue: 0.38).opacity(0.42)
+}
+
+struct FocusClockDigits: Equatable, Sendable {
+    let prefix: String
+    let hours: String?
+    let minutes: String
+    let seconds: String
 }
 
 enum FocusClockEngine {
@@ -96,11 +177,65 @@ enum FocusClockEngine {
         return String(format: "+%02d:%02d", mins, secs)
     }
 
+    static func formatCountUp(elapsedMs: Double) -> String {
+        let totalSec = max(0, Int(floor(elapsedMs / 1000.0)))
+        let hours = totalSec / 3600
+        let mins = (totalSec % 3600) / 60
+        let secs = totalSec % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, mins, secs)
+        }
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    static func splitCountdown(remainingMs: Double) -> FocusClockDigits {
+        let totalSec = max(0, Int(ceil(remainingMs / 1000.0)))
+        return FocusClockDigits(
+            prefix: "",
+            hours: nil,
+            minutes: String(format: "%02d", totalSec / 60),
+            seconds: String(format: "%02d", totalSec % 60)
+        )
+    }
+
+    static func splitOvertime(overtimeMs: Double) -> FocusClockDigits {
+        let totalSec = max(0, Int(floor(overtimeMs / 1000.0)))
+        return FocusClockDigits(
+            prefix: "+",
+            hours: nil,
+            minutes: String(format: "%02d", totalSec / 60),
+            seconds: String(format: "%02d", totalSec % 60)
+        )
+    }
+
+    static func splitCountUp(elapsedMs: Double) -> FocusClockDigits {
+        let totalSec = max(0, Int(floor(elapsedMs / 1000.0)))
+        let hours = totalSec / 3600
+        let mins = (totalSec % 3600) / 60
+        let secs = totalSec % 60
+        return FocusClockDigits(
+            prefix: "",
+            hours: hours > 0 ? String(hours) : nil,
+            minutes: String(format: "%02d", mins),
+            seconds: String(format: "%02d", secs)
+        )
+    }
+
     static func formatDurationMMSS(_ ms: Double) -> String {
         let totalSec = max(0, Int(floor(ms / 1000.0)))
         let mins = totalSec / 60
         let secs = totalSec % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+
+    static func formatChineseDate(_ date: Date, wideWeekday: Bool = true) -> String {
+        let comps = Calendar.current.dateComponents([.month, .day, .weekday], from: date)
+        let month = comps.month ?? 1
+        let day = comps.day ?? 1
+        let weekdayNames = ["日", "一", "二", "三", "四", "五", "六"]
+        let idx = max(1, min(7, comps.weekday ?? 1)) - 1
+        let prefix = wideWeekday ? "星期" : "周"
+        return "\(month)月\(day)日 \(prefix)\(weekdayNames[idx])"
     }
 
     static func formatDurationChinese(_ ms: Double) -> String {

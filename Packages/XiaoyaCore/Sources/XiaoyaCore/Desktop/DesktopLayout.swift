@@ -514,6 +514,7 @@ public enum DesktopCatalog {
 
     public static let allowedCustomWallpaperExtensions: Set<String> = ["jpg", "jpeg", "png", "webp"]
     public static let allowedWidgetSurfaces: Set<String> = ["glass", "paper", "clear"]
+    public static let retiredWidgetTypes: Set<String> = ["dial-countdown"]
 
     public static let availableWidgets: [WidgetCatalogEntry] = [
         WidgetCatalogEntry(
@@ -535,17 +536,6 @@ public enum DesktopCatalog {
                 DesktopWidgetSize(colSpan: 12, rowSpan: 8),
                 DesktopWidgetSize(colSpan: 16, rowSpan: 10),
                 DesktopWidgetSize(colSpan: 24, rowSpan: 14)
-            ],
-            allowMultiple: false
-        ),
-        WidgetCatalogEntry(
-            type: "dial-countdown", name: "旋钮倒计时", description: "转动表盘设定 1–60 分钟，按中央开始或暂停",
-            defaultSize: DesktopWidgetSize(colSpan: 16, rowSpan: 16),
-            minColSpan: 12, maxColSpan: 28, minRowSpan: 12, maxRowSpan: 28,
-            allowedSizes: [
-                DesktopWidgetSize(colSpan: 12, rowSpan: 12),
-                DesktopWidgetSize(colSpan: 16, rowSpan: 16),
-                DesktopWidgetSize(colSpan: 22, rowSpan: 22)
             ],
             allowMultiple: false
         ),
@@ -775,6 +765,8 @@ public enum DesktopLayoutValidator {
                    !liveAppIds.insert(appId).inserted {
                     throw DesktopLayoutValidationError.duplicateLiveApp(appId)
                 }
+            } else if DesktopCatalog.retiredWidgetTypes.contains(widget.type) {
+                // Allow previously persisted retired widgets to load cleanly and be stripped on normalization.
             } else {
                 // Preserve unknown widget types for forward compatibility with basic size bounds.
                 guard layout.rows == nil, widget.colSpan <= layout.columns, widget.rowSpan <= 8 else {

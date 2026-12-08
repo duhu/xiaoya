@@ -282,7 +282,17 @@ final class NativeDesktopViewModel: ObservableObject {
     /// Normalizes legacy 12-column layouts (`rows == nil`) onto the 16pt grid so edits and saves stay schema-valid.
     static func ensureGridLayout(_ raw: DesktopLayout) -> DesktopLayout {
         if raw.rows != nil {
-            return raw.removingDuplicateLiveApps()
+            let deduped = raw.removingDuplicateLiveApps()
+            let filtered = deduped.widgets.filter { !DesktopCatalog.retiredWidgetTypes.contains($0.type) }
+            guard filtered.count != deduped.widgets.count else { return deduped }
+            return DesktopLayout(
+                schemaVersion: deduped.schemaVersion,
+                columns: deduped.columns,
+                rows: deduped.rows,
+                wallpaper: deduped.wallpaper,
+                wallpaperBackdrop: deduped.wallpaperBackdrop,
+                widgets: filtered
+            )
         }
         let targetCols = 64
         let targetRows = 40

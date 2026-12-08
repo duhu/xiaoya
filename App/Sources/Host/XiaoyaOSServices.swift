@@ -125,10 +125,29 @@ struct FocusSessionTotals: Equatable, Sendable {
 struct FocusSessionRecord: Equatable, Sendable {
     let goal: String
     let targetMinutes: Int
+    let timerMode: FocusTimerMode
     let segments: [FocusSessionSegment]
     let totals: FocusSessionTotals
     let energyCells: Int
     let earnedStars: Int
+
+    init(
+        goal: String,
+        targetMinutes: Int,
+        timerMode: FocusTimerMode = .countdown,
+        segments: [FocusSessionSegment],
+        totals: FocusSessionTotals,
+        energyCells: Int,
+        earnedStars: Int
+    ) {
+        self.goal = goal
+        self.targetMinutes = targetMinutes
+        self.timerMode = timerMode
+        self.segments = segments
+        self.totals = totals
+        self.energyCells = energyCells
+        self.earnedStars = earnedStars
+    }
 }
 
 struct FocusRemoteCommand: Equatable, Sendable {
@@ -150,9 +169,16 @@ final class FocusSessionService: ObservableObject {
 
     @Published var screen: FocusSessionScreen = .setup {
         didSet {
-            if oldValue == .active, screen != .active { companion.stop() }
+            if oldValue == .active, screen != .active {
+                companion.stop()
+                isImmersivePresented = false
+            }
         }
     }
+    @Published var isImmersivePresented: Bool = false
+    @Published var isStandbyClockPresented: Bool = false
+    @Published var overtimePulseNonce: Int = 0
+    @Published var timerMode: FocusTimerMode = .countdown
     @Published var focusMinutes: Int = 25
     @Published var focusTag: String = "专注学习"
     @Published var soundEnabled: Bool = false
@@ -161,6 +187,24 @@ final class FocusSessionService: ObservableObject {
     @Published var lastRecord: FocusSessionRecord? = nil
     @Published var todayRounds: Int = 0
     @Published var todayEnergy: Int = 0
+    @Published var standbyAutoEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(standbyAutoEnabled, forKey: Self.standbyAutoKey)
+        }
+    }
+    @Published var standbyIdleMinutes: Int = 5 {
+        didSet {
+            let clamped = max(1, min(60, standbyIdleMinutes))
+            if standbyIdleMinutes != clamped {
+                standbyIdleMinutes = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Self.standbyIdleMinutesKey)
+        }
+    }
+    @Published private(set) var standbyDismissedAt: Date = .distantPast
+
+    static let standbyIdlePresets = [3, 5, 10, 15]
 
     private var sessionStartUptime: TimeInterval = 0
     private var segmentStartMs: Double = 0
@@ -174,13 +218,61 @@ final class FocusSessionService: ObservableObject {
     private static let dateKey = "xiaoya.focusService.todayDate"
     private static let roundsKey = "xiaoya.focusService.todayRounds"
     private static let energyKey = "xiaoya.focusService.todayEnergy"
+    private static let standbyAutoKey = "xiaoya.focusService.standbyAutoEnabled"
+    private static let standbyIdleMinutesKey = "xiaoya.focusService.standbyIdleMinutes"
 
     init() {
+        if UserDefaults.standard.object(forKey: Self.standbyAutoKey) != nil {
+            self.standbyAutoEnabled = UserDefaults.standard.bool(forKey: Self.standbyAutoKey)
+        }
+        let savedIdle = UserDefaults.standard.integer(forKey: Self.standbyIdleMinutesKey)
+        if (1...60).contains(savedIdle) {
+            self.standbyIdleMinutes = savedIdle
+        }
         loadTodayStats()
     }
 
     var targetMs: Double {
         Double(max(1, focusMinutes)) * 60_000.0
+    }
+
+    var isImmersiveActive: Bool {
+        screen == .active && isImmersivePresented
+    }
+
+    var isDarkStagePresented: Bool {
+        isImmersiveActive || isStandbyClockPresented
+    }
+
+    func presentImmersive() {
+        guard screen == .active else { return }
+        isStandbyClockPresented = false
+        if !isImmersivePresented {
+            isImmersivePresented = true
+        }
+    }
+
+    func minimizeImmersive() {
+        if isImmersivePresented {
+            isImmersivePresented = false
+        }
+    }
+
+    func presentStandbyClock() {
+        guard screen != .active else {
+            presentImmersive()
+            return
+        }
+        if !isStandbyClockPresented {
+            isStandbyClockPresented = true
+        }
+    }
+
+    func dismissStandbyClock() {
+        if isStandbyClockPresented {
+            isStandbyClockPresented = false
+            standbyDismissedAt = Date()
+        }
     }
 
     func currentElapsedMs() -> Double {
@@ -196,8 +288,11 @@ final class FocusSessionService: ObservableObject {
         return result
     }
 
-    func start(goal: String? = nil, minutes: Int? = nil) {
+    func start(goal: String? = nil, minutes: Int? = nil, mode: FocusTimerMode? = nil) {
         companion.stop()
+        if let mode {
+            timerMode = mode
+        }
         if let goal {
             let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -212,10 +307,17 @@ final class FocusSessionService: ObservableObject {
         segmentStartMs = 0
         closedSegments = []
         overtimeNotified = false
+        isStandbyClockPresented = false
         screen = .active
+        isImmersivePresented = true
         XiaoyaVoicePlayer.shared.stop()
         XiaoyaVoicePlayer.shared.isMutedForFocus = true
-        startOvertimeMonitor()
+        if timerMode == .countdown {
+            startOvertimeMonitor()
+        } else {
+            overtimeMonitorTask?.cancel()
+            overtimeMonitorTask = nil
+        }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
         onStateChanged?(.focus, focusTag, true)
     }
@@ -255,13 +357,17 @@ final class FocusSessionService: ObservableObject {
 
         let record = FocusSessionRecord(
             goal: focusTag,
-            targetMinutes: focusMinutes,
+            targetMinutes: timerMode == .countdown ? focusMinutes : 0,
+            timerMode: timerMode,
             segments: finalSegments,
             totals: totals,
             energyCells: energyCells,
             earnedStars: earnedStars
         )
         lastRecord = record
+        isImmersivePresented = false
+        isStandbyClockPresented = false
+        standbyDismissedAt = Date()
         screen = .review
 
         if totals.totalMs >= 10_000 {
@@ -282,6 +388,9 @@ final class FocusSessionService: ObservableObject {
         overtimeMonitorTask?.cancel()
         XiaoyaVoicePlayer.shared.stop()
         XiaoyaVoicePlayer.shared.isMutedForFocus = false
+        isImmersivePresented = false
+        isStandbyClockPresented = false
+        standbyDismissedAt = Date()
         screen = .setup
         closedSegments = []
         segmentStartMs = 0
@@ -332,6 +441,7 @@ final class FocusSessionService: ObservableObject {
                 guard self.screen == .active, !Task.isCancelled else { break }
                 if !self.overtimeNotified && self.currentElapsedMs() >= self.targetMs {
                     self.overtimeNotified = true
+                    self.overtimePulseNonce &+= 1
                 }
             }
         }

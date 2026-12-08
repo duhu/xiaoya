@@ -260,12 +260,10 @@ extension LiquidGlassDesktopPrototypeView {
                     settings = ["surface": .string("clear"), "showBadge": .bool(true)]
                 } else if type == "hanzi-helper" {
                     settings = ["surface": .string("glass")]
-                } else if type == "dial-countdown" {
-                    settings = [:]
                 } else if type == "qt-timer" {
                     settings = ["alarmEnabled": .bool(true)]
                 } else {
-                    settings = ["mode": .string("pomodoro"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
+                    settings = ["mode": .string("countdown"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
                 }
                 let instance = DesktopWidgetInstance(
                     id: "widget-\(type)-\(UUID().uuidString.prefix(8).lowercased())",
@@ -398,7 +396,7 @@ extension LiquidGlassDesktopPrototypeView {
 
     func syncEmbeddedSlotsIfNeeded(force: Bool = false) {
         guard stageFrameInRoot.width > 0, stageFrameInRoot.height > 0 else { return }
-        let visible = !viewModel.isEditing && !showCastReceiver
+        let visible = !viewModel.isEditing && !showCastReceiver && !isImmersiveFocusVisible
         let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         let slots: [NativeEmbeddedSlotRequest] = projected.compactMap { widget in
             guard widget.type == "live-app",

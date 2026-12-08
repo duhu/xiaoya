@@ -315,6 +315,9 @@ extension LiquidGlassDesktopPrototypeView {
                             "showSeconds": .bool(nextSeconds),
                         ]
                     )
+                },
+                onEnterStandbyClock: {
+                    focusService.presentStandbyClock()
                 }
             )
         case "timer":
@@ -350,8 +353,6 @@ extension LiquidGlassDesktopPrototypeView {
                     openLittleForest()
                 }
             )
-        case "dial-countdown":
-            NativeDialCountdownWidget(width: width, height: height)
         case "qt-timer":
             let alarmEnabled: Bool = {
                 if case let .bool(v)? = widget.settings["alarmEnabled"] { return v }
@@ -604,7 +605,7 @@ extension LiquidGlassDesktopPrototypeView {
 
             addWidgetRow(
                 title: "专注时钟",
-                subtitle: "小米成长同款：专注中 / 走神了 / 等一下 三态圆环与彩虹复盘",
+                subtitle: "倒计时 / 正计时 · 全屏暗场沉浸走时与彩虹复盘",
                 symbol: "timer",
                 disabled: viewModel.hasWidget(type: "timer"),
                 disabledBadge: "已添加"
@@ -613,18 +614,8 @@ extension LiquidGlassDesktopPrototypeView {
             }
 
             addWidgetRow(
-                title: "旋钮倒计时",
-                subtitle: "拖转设定 1–60 分钟，按中央开始或暂停",
-                symbol: "dial.medium.fill",
-                disabled: viewModel.hasWidget(type: "dial-countdown"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "dial-countdown")
-            }
-
-            addWidgetRow(
-                title: "拟物双盘计时器",
-                subtitle: "左侧认表教学模拟钟 + 右侧 60 分钟可视扇形旋钮倒计时（24×15）",
+                title: "拟物双盘闹钟",
+                subtitle: "实物同款展示：左侧认表教学钟 + 右侧 60 分钟可视扇形旋钮",
                 symbol: "clock.badge.checkmark.fill",
                 disabled: viewModel.hasWidget(type: "qt-timer"),
                 disabledBadge: "已添加"

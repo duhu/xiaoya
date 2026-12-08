@@ -69,7 +69,7 @@ extension LiquidGlassDesktopPrototypeView {
                 }
                 Spacer()
                 TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
-                    Text(timeline.date.formatted(.dateTime.month().day().weekday(.abbreviated)))
+                    Text(FocusClockEngine.formatChineseDate(timeline.date, wideWeekday: false))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -198,6 +198,68 @@ extension LiquidGlassDesktopPrototypeView {
                                 hoverScale: 1.06
                             )
                         )
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            // Row 4: Immersive StandBy Dark Clock Quick Control
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(effectiveAccent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("暗场待机时钟")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(focusService.standbyAutoEnabled ? "空闲 \(focusService.standbyIdleMinutes) 分钟自动进入" : "仅手动进入")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+
+                    Button {
+                        closeTopMenus()
+                        focusService.presentStandbyClock()
+                    } label: {
+                        Text("立即进入")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(effectiveAccent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(effectiveAccent.opacity(0.13), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Toggle("", isOn: Binding(
+                        get: { focusService.standbyAutoEnabled },
+                        set: { focusService.standbyAutoEnabled = $0 }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                }
+
+                if focusService.standbyAutoEnabled {
+                    HStack(spacing: 5) {
+                        ForEach(FocusSessionService.standbyIdlePresets, id: \.self) { mins in
+                            let selected = (focusService.standbyIdleMinutes == mins)
+                            Button {
+                                focusService.standbyIdleMinutes = mins
+                            } label: {
+                                Text("\(mins) 分钟")
+                                    .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                                    .foregroundStyle(selected ? effectiveAccent : .secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4.5)
+                                    .background(
+                                        selected ? effectiveAccent.opacity(0.14) : Color.primary.opacity(0.045),
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }

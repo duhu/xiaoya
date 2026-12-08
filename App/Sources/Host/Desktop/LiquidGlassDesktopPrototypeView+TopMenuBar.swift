@@ -280,20 +280,36 @@ extension LiquidGlassDesktopPrototypeView {
                 toggleHanziHelper()
             }
 
-            let focusRunning = osKernel.focus.screen == .active
+            let focusRunning = focusService.screen == .active
             menuActionRow(
-                title: focusRunning ? "专注进行中" : "快速开始专注",
+                title: focusRunning ? "回到沉浸专注" : "快速开始专注",
                 subtitle: focusRunning
-                    ? "正在专注「\(osKernel.focus.focusTag)」"
-                    : "立即开启 \(osKernel.focus.focusMinutes) 分钟专注时钟",
-                symbol: "timer",
+                    ? "正在专注「\(focusService.focusTag)」· 点击展开全屏暗场"
+                    : (focusService.timerMode == .countUp
+                        ? "立即开启正计时沉浸专注"
+                        : "立即开启 \(focusService.focusMinutes) 分钟专注时钟"),
+                symbol: focusRunning ? "moon.stars.fill" : "timer",
                 tint: focusRunning ? Color(red: 0.85, green: 0.47, blue: 0.02) : effectiveAccent,
                 trailingBadge: focusRunning ? "进行中" : nil
             ) {
                 closeTopMenus()
-                if !focusRunning {
-                    osKernel.focus.start()
-                    viewModel.showNotice("已开始 \(osKernel.focus.focusMinutes) 分钟专注")
+                if focusRunning {
+                    focusService.presentImmersive()
+                } else {
+                    focusService.start()
+                }
+            }
+
+            if !focusRunning {
+                menuActionRow(
+                    title: "暗场待机时钟",
+                    subtitle: "屏幕整体暗下，只留居中大时钟安静报时",
+                    symbol: "moon.stars.fill",
+                    tint: Color(red: 0.34, green: 0.44, blue: 0.62),
+                    trailingBadge: nil
+                ) {
+                    closeTopMenus()
+                    focusService.presentStandbyClock()
                 }
             }
 
