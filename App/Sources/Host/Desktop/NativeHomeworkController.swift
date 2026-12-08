@@ -2,16 +2,26 @@ import Combine
 import Foundation
 import XiaoyaPlatform
 
+struct HomeworkUndoBanner: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+}
+
 @MainActor
 final class NativeHomeworkController: ObservableObject {
+    static let undoWindowNanoseconds: UInt64 = 3_000_000_000
+
     @Published private(set) var scope: PlatformGrowthScope?
     @Published private(set) var isAvailable = false
     @Published private(set) var items: [PlatformHomeworkTask] = []
     @Published private(set) var latestInsertedID: String?
+    @Published private(set) var pendingUndo: HomeworkUndoBanner?
     @Published private var completing: Set<String> = []
+    @Published private var deferredCompletions: Set<String> = []
 
     private let pairing: PlatformPairingClient
     private var polling: Task<Void, Never>?
+    private var deferredTasks: [String: Task<Void, Never>] = [:]
     private var day = PlatformHomeworkTask.localDay()
     private var mutationVersion = 0
     private var refreshVersion = 0
@@ -22,14 +32,17 @@ final class NativeHomeworkController: ObservableObject {
 
     var paperTasks: [HomeworkMotionPreviewState.Sample] {
         items.compactMap { task in
-            guard task.status == .pending && !completing.contains(task.id) else { return nil }
-            return .init(id: task.id, title: "\(task.subject) · \(task.title)")
+            guard task.status == .pending,
+                  !completing.contains(task.id),
+                  !deferredCompletions.contains(task.id) else { return nil }
+            return .init(id: task.id, subject: task.subject, body: task.title)
         }
     }
 
     func setScope(_ scope: PlatformGrowthScope?) {
         guard self.scope != scope else { return }
         polling?.cancel()
+        cancelAllDeferredCompletions()
         self.scope = scope
         isAvailable = false
         items = []
@@ -53,6 +66,7 @@ final class NativeHomeworkController: ObservableObject {
         guard let scope else { return }
         let currentDay = PlatformHomeworkTask.localDay()
         if currentDay != day {
+            cancelAllDeferredCompletions()
             day = currentDay
             items = []
             latestInsertedID = nil
@@ -87,6 +101,7 @@ final class NativeHomeworkController: ObservableObject {
         mutationVersion += 1
         let currentDay = PlatformHomeworkTask.localDay()
         if day != currentDay {
+            cancelAllDeferredCompletions()
             day = currentDay
             items = []
             latestInsertedID = nil
@@ -96,6 +111,53 @@ final class NativeHomeworkController: ObservableObject {
             items.insert(saved, at: 0)
             latestInsertedID = saved.id
         }
+    }
+
+    /// Defers the platform completion write for 3 seconds so an accidental tap can be undone cleanly
+    /// without creating duplicate writes or premature rewards.
+    func scheduleComplete(id: String, reportFailure: @escaping (String) -> Void) {
+        guard let task = items.first(where: { $0.id == id && $0.status == .pending }),
+              !completing.contains(id),
+              !deferredCompletions.contains(id) else { return }
+
+        // Commit any earlier deferred item immediately so at most one undoable item is pending at a time.
+        flushPendingDeferredCompletions(reportFailure: reportFailure)
+
+        deferredCompletions.insert(id)
+        pendingUndo = HomeworkUndoBanner(id: id, title: task.title)
+        deferredTasks[id]?.cancel()
+        deferredTasks[id] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: Self.undoWindowNanoseconds)
+            } catch {
+                return
+            }
+            guard let self, self.deferredCompletions.remove(id) != nil else { return }
+            self.deferredTasks.removeValue(forKey: id)
+            if self.pendingUndo?.id == id {
+                self.pendingUndo = nil
+            }
+            self.complete(id: id, reportFailure: reportFailure)
+        }
+    }
+
+    private func flushPendingDeferredCompletions(reportFailure: @escaping (String) -> Void) {
+        let pendingIds = Array(deferredCompletions)
+        for pendingId in pendingIds {
+            deferredTasks[pendingId]?.cancel()
+            deferredTasks.removeValue(forKey: pendingId)
+            deferredCompletions.remove(pendingId)
+            complete(id: pendingId, reportFailure: reportFailure)
+        }
+        pendingUndo = nil
+    }
+
+    func undoPendingComplete() {
+        guard let banner = pendingUndo else { return }
+        deferredTasks[banner.id]?.cancel()
+        deferredTasks.removeValue(forKey: banner.id)
+        deferredCompletions.remove(banner.id)
+        pendingUndo = nil
     }
 
     func complete(id: String, reportFailure: @escaping (String) -> Void) {
@@ -118,5 +180,14 @@ final class NativeHomeworkController: ObservableObject {
                 await refresh()
             }
         }
+    }
+
+    private func cancelAllDeferredCompletions() {
+        for task in deferredTasks.values {
+            task.cancel()
+        }
+        deferredTasks.removeAll()
+        deferredCompletions.removeAll()
+        pendingUndo = nil
     }
 }

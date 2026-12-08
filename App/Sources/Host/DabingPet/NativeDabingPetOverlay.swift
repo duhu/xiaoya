@@ -44,6 +44,7 @@ struct NativeDabingPetOverlay: View {
     let isEditingDesktop: Bool
     var isHiddenForLittleForest: Bool = false
     var isSteppedAsideForApp: Bool = false
+    var homeworkAvoidanceRightWidth: CGFloat = 0
     let accent: Color
     let primaryInk: Color
 
@@ -65,7 +66,7 @@ struct NativeDabingPetOverlay: View {
                 let ch = controller.effectiveCanvasHeight
                 let maxFromRight = max(20.0, Double(proxy.size.width - cw - 20))
                 let maxFromBottom = max(86.0, Double(proxy.size.height - ch - 64))
-                let effectiveRight: Double = {
+                let baseEffectiveRight: Double = {
                     if controller.isTransitioningForest, let foot = controller.forestCurrentFootPoint {
                         return Double(proxy.size.width - foot.x - cw * 0.5)
                     }
@@ -74,6 +75,18 @@ struct NativeDabingPetOverlay: View {
                     }
                     return min(maxFromRight, max(14.0, controller.profile.offsetXFromRight - Double(liveDragDelta.width)))
                 }()
+                let dynamicHomeworkLane: Double = {
+                    guard homeworkAvoidanceRightWidth > 0,
+                          !controller.isTransitioningForest,
+                          !controller.isUsingFocusPerchPosition,
+                          !isDragging else {
+                        return 0
+                    }
+                    let laneWidth = Double(NativeHomeworkMotionPreview.towerWidth(for: proxy.size.width)) + 30.0
+                    let targetRight = min(maxFromRight, laneWidth)
+                    return max(0, targetRight - baseEffectiveRight)
+                }()
+                let effectiveRight = baseEffectiveRight
                 let effectiveBottom: Double = {
                     if controller.isTransitioningForest, let foot = controller.forestCurrentFootPoint {
                         return Double(proxy.size.height - foot.y - 18.0 * sf)
@@ -106,6 +119,8 @@ struct NativeDabingPetOverlay: View {
                     .animation(nil, value: effectiveRight)
                     .animation(nil, value: effectiveBottom)
                     .animation(.easeInOut(duration: 0.24), value: shouldStepAside)
+                    .offset(x: -CGFloat(dynamicHomeworkLane))
+                    .animation(.easeInOut(duration: 0.36), value: dynamicHomeworkLane)
                     .allowsHitTesting(!isEditingDesktop && !controller.isTransitioningForest && !shouldStepAside)
                 }
                 .coordinateSpace(name: "dabingStage")

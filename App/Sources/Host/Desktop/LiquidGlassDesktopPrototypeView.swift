@@ -60,6 +60,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showHanziHelper = false
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
+    @State var homeworkPreviewUndoTask: Task<Void, Never>?
     @State var showHomeworkComposer = false
     @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State var activeTopMenu: TopBarMenuKind? = nil
@@ -128,6 +129,20 @@ struct LiquidGlassDesktopPrototypeView: View {
             && !viewModel.apps.contains { $0.id == "homework-2" && !$0.isEnabled }
     }
 
+    private var isShowingPreviewHomeworkTower: Bool {
+        canShowHomeworkMotionPreview && (!homeworkMotionPreview.samples.isEmpty || homeworkMotionPreview.pendingUndo != nil || !canUseNativeHomework)
+    }
+
+    private var hasVisibleHomeworkTower: Bool {
+        if isShowingPreviewHomeworkTower {
+            return !homeworkMotionPreview.samples.isEmpty || homeworkMotionPreview.pendingUndo != nil
+        }
+        if canUseNativeHomework {
+            return !homework.paperTasks.isEmpty || homework.pendingUndo != nil
+        }
+        return false
+    }
+
     func openHomeworkComposer() {
         guard canUseNativeHomework else { return }
         closeTopMenus()
@@ -161,20 +176,52 @@ struct LiquidGlassDesktopPrototypeView: View {
                 isEditingDesktop: viewModel.isEditing,
                 isHiddenForLittleForest: showLittleForest,
                 isSteppedAsideForApp: isAppOverlayOpen || isImmersiveFocusVisible,
+                homeworkAvoidanceRightWidth: hasVisibleHomeworkTower ? 316 : 0,
                 accent: effectiveAccent,
                 primaryInk: effectivePrimaryInk
             )
             .allowsHitTesting(!showLittleForest && !isAppOverlayOpen && !isImmersiveFocusVisible)
             .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
 
-            if canShowHomeworkMotionPreview && (!homeworkMotionPreview.samples.isEmpty || !canUseNativeHomework) {
-                NativeHomeworkMotionPreview(state: $homeworkMotionPreview, accent: effectiveAccent, ink: effectivePrimaryInk)
-                    .zIndex(46)
+            if isShowingPreviewHomeworkTower {
+                NativeHomeworkMotionPreview(
+                    samples: homeworkMotionPreview.samples,
+                    latestInsertedID: homeworkMotionPreview.latestInsertedID,
+                    pendingUndo: homeworkMotionPreview.pendingUndo,
+                    accent: effectiveAccent,
+                    ink: effectivePrimaryInk,
+                    onComplete: { sample in
+                        homeworkMotionPreview.complete(sample)
+                        schedulePreviewUndoDismiss(id: sample.id)
+                    },
+                    onUndo: {
+                        homeworkPreviewUndoTask?.cancel()
+                        homeworkMotionPreview.undoLastComplete()
+                    },
+                    onStartFocus: { sample in
+                        focusService.start(goal: sample.focusGoalTitle)
+                    }
+                )
+                .zIndex(46)
             } else if canUseNativeHomework {
-                NativeHomeworkMotionPreview(samples: homework.paperTasks, latestInsertedID: homework.latestInsertedID,
-                                            accent: effectiveAccent, ink: effectivePrimaryInk) { task in
-                    homework.complete(id: task.id) { error in viewModel.showNotice(error, isError: true) }
-                }
+                NativeHomeworkMotionPreview(
+                    samples: homework.paperTasks,
+                    latestInsertedID: homework.latestInsertedID,
+                    pendingUndo: homework.pendingUndo,
+                    accent: effectiveAccent,
+                    ink: effectivePrimaryInk,
+                    onComplete: { task in
+                        homework.scheduleComplete(id: task.id) { error in
+                            viewModel.showNotice(error, isError: true)
+                        }
+                    },
+                    onUndo: {
+                        homework.undoPendingComplete()
+                    },
+                    onStartFocus: { task in
+                        focusService.start(goal: task.focusGoalTitle)
+                    }
+                )
                 .zIndex(46)
             }
 
@@ -452,6 +499,15 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    private func schedulePreviewUndoDismiss(id: String) {
+        homeworkPreviewUndoTask?.cancel()
+        homeworkPreviewUndoTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            homeworkMotionPreview.dismissUndo(id: id)
+        }
     }
 
     private func checkAutoStandbyClockIfNeeded() {

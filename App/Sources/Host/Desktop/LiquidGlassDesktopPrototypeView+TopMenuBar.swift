@@ -250,7 +250,7 @@ extension LiquidGlassDesktopPrototypeView {
             if canUseNativeHomework {
                 menuActionRow(
                     title: "记作业",
-                    subtitle: "语音或键盘录入今日作业",
+                    subtitle: "快速录入今日作业清单",
                     symbol: "checklist",
                     tint: effectiveAccent,
                     trailingBadge: nil
@@ -259,9 +259,9 @@ extension LiquidGlassDesktopPrototypeView {
 
             if canShowHomeworkMotionPreview {
                 menuActionRow(
-                    title: "作业本动效预览",
-                    subtitle: "每次模拟录入一项作业",
-                    symbol: "checklist",
+                    title: "作业塔预览（+1 项）",
+                    subtitle: "模拟叠上一块今日作业积木",
+                    symbol: "square.stack.3d.up.fill",
                     tint: effectiveAccent,
                     trailingBadge: "⌥⌘J"
                 ) {
