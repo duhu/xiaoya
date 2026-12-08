@@ -433,6 +433,7 @@ extension HostWindowController {
                     platformPairingClient: platformPairingClient,
                     updateController: updateController,
                     quickKeypadManager: quickKeypad,
+                    castManager: CastSessionManager.shared,
                     availableKeypadApps: availableKeypadAppOptions(),
                     pinSource: authState.source,
                     isAdminPolicyLocked: adminStore.hasAdminPolicyFile,

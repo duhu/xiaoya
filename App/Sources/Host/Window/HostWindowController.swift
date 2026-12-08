@@ -231,6 +231,9 @@ final class HostWindowController: NSWindowController {
         startPlatformAppSync()
         updateController.startBackgroundChecks()
         startQuickKeypad()
+        if !startInRecoveryMode && persistentDatabaseError == nil {
+            CastSessionManager.shared.startBackgroundServicesIfNeeded()
+        }
 
         Task { @MainActor in
             if let dbErr = persistentDatabaseError {

@@ -81,17 +81,24 @@ fi
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/App/Resources/Info.plist" 2>/dev/null || echo '1.0')"
 BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ROOT/App/Resources/Info.plist" 2>/dev/null || echo '1')"
 PACKAGE_NAME="XiaoyaLauncher-${VERSION}-universal"
+AIRPLAY_RUNTIME_MODE=""
 if [ -n "$AIRPLAY_RUNTIME" ]; then
-  for helper in uxplay gst-plugin-scanner; do
-    if [ ! -x "$AIRPLAY_RUNTIME/Helpers/$helper" ]; then
-      echo "错误：AirPlay 运行库缺少 $helper" >&2
-      exit 1
-    fi
-  done
-  test -d "$AIRPLAY_RUNTIME/Frameworks/AirPlay/plugins"
-  test -d "$AIRPLAY_RUNTIME/Resources/AirPlay-Licenses"
+  if [ -x "$AIRPLAY_RUNTIME/Helpers/XiaoyaAirPlayHelper" ]; then
+    AIRPLAY_RUNTIME_MODE="native"
+    test -d "$AIRPLAY_RUNTIME/Resources/AirPlay-Licenses"
+  else
+    AIRPLAY_RUNTIME_MODE="legacy"
+    for helper in uxplay gst-plugin-scanner; do
+      if [ ! -x "$AIRPLAY_RUNTIME/Helpers/$helper" ]; then
+        echo "错误：AirPlay 运行库缺少 XiaoyaAirPlayHelper 或 $helper" >&2
+        exit 1
+      fi
+    done
+    test -d "$AIRPLAY_RUNTIME/Frameworks/AirPlay/plugins"
+    test -d "$AIRPLAY_RUNTIME/Resources/AirPlay-Licenses"
+  fi
   PACKAGE_NAME="${PACKAGE_NAME}-airplay"
-  AIRPLAY_INSTALL_NOTE="- iPhone / iPad 投屏所需的 AirPlay 接收引擎已内置。打开小芽的无线投屏接收窗口并启动 AirPlay 广播，手机在同一 Wi-Fi 的「屏幕镜像」中选择「小芽学习屏」。"
+  AIRPLAY_INSTALL_NOTE="- iPhone / iPad 投屏所需的 AirPlay 接收引擎已内置。可在顶部「学习工具」或家长中心开启「AirPlay 常驻接收」，手机在同一 Wi-Fi 的「屏幕镜像」中选择「小芽学习屏」。"
 else
   AIRPLAY_INSTALL_NOTE=""
 fi
@@ -210,14 +217,23 @@ if [ -n "$AIRPLAY_RUNTIME" ]; then
     SIGN_TIMESTAMP="--timestamp"
     set -- --options runtime
   fi
-  for binary in "$CONTENTS/Helpers/uxplay" "$CONTENTS/Helpers/gst-plugin-scanner" \
-      "$CONTENTS/Frameworks/AirPlay/"*.dylib "$CONTENTS/Frameworks/AirPlay/plugins/"*.dylib; do
-    case "$(lipo -archs "$binary")" in
+  if [ "$AIRPLAY_RUNTIME_MODE" = "native" ]; then
+    AIRPLAY_BINARIES="$CONTENTS/Helpers/XiaoyaAirPlayHelper"
+    case "$(lipo -archs "$AIRPLAY_BINARIES")" in
       *arm64*x86_64*|*x86_64*arm64*) ;;
-      *) echo "错误：AirPlay 组件非 Universal 架构 ($binary)" >&2; exit 1 ;;
+      *) echo "错误：AirPlay 组件非 Universal 架构 ($AIRPLAY_BINARIES)" >&2; exit 1 ;;
     esac
-    /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$SIGN_TIMESTAMP" "$@" "$binary"
-  done
+    /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$SIGN_TIMESTAMP" "$@" "$AIRPLAY_BINARIES"
+  else
+    for binary in "$CONTENTS/Helpers/uxplay" "$CONTENTS/Helpers/gst-plugin-scanner" \
+        "$CONTENTS/Frameworks/AirPlay/"*.dylib "$CONTENTS/Frameworks/AirPlay/plugins/"*.dylib; do
+      case "$(lipo -archs "$binary")" in
+        *arm64*x86_64*|*x86_64*arm64*) ;;
+        *) echo "错误：AirPlay 组件非 Universal 架构 ($binary)" >&2; exit 1 ;;
+      esac
+      /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$SIGN_TIMESTAMP" "$@" "$binary"
+    done
+  fi
   STAGED_ENTITLEMENTS="$(mktemp "$OUT_DIR/.airplay-entitlements.XXXXXX")"
   trap 'rm -f "$STAGED_ENTITLEMENTS"' EXIT
   printf '%s' "$ENTITLEMENTS_XML" > "$STAGED_ENTITLEMENTS"

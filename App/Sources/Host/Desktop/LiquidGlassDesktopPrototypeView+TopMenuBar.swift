@@ -57,10 +57,17 @@ extension LiquidGlassDesktopPrototypeView {
                 Button {
                     toggleTopMenu(.learningTools)
                 } label: {
-                    Label("学习工具", systemImage: "book.pages.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
+                    HStack(spacing: 5) {
+                        Label("学习工具", systemImage: "book.pages.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        if castManager.isAnyCastStreaming {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
                 }
                 .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showCastReceiver || activeTopMenu == .learningTools))
                 .help("学习工具（问生字 · 无线投屏 · 专注时钟 · 试卷逐题切图）")
@@ -265,13 +272,14 @@ extension LiquidGlassDesktopPrototypeView {
                 onOpenExamCrop()
             }
 
-            let castStreaming = CastSessionManager.shared.sessionState.isStreaming
+            let castStreaming = castManager.isAnyCastStreaming
+            let airPlayListening = castManager.isAirPlayListeningOrActive
             menuActionRow(
                 title: "无线投屏接收",
                 subtitle: "iPad AirPlay 镜像 · Android 扫码投屏",
                 symbol: "airplayvideo",
                 tint: castStreaming ? Color.green : Color(red: 0.16, green: 0.44, blue: 0.76),
-                trailingBadge: castStreaming ? "投屏中" : nil
+                trailingBadge: castStreaming ? "投屏中" : (airPlayListening ? "广播中" : nil)
             ) {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
@@ -281,6 +289,57 @@ extension LiquidGlassDesktopPrototypeView {
                     showCastReceiver = true
                 }
             }
+
+            Divider()
+                .padding(.vertical, 2)
+
+            let airPlayTint: Color = {
+                if !castManager.airPlayAvailability.isInstalled { return Color.secondary }
+                if castManager.airPlayState.isStreaming { return Color.green }
+                if castManager.airPlayState.isListeningOrActive { return Color(red: 0.16, green: 0.44, blue: 0.76) }
+                if case .error = castManager.airPlayState { return Color.orange }
+                return Color.secondary
+            }()
+            HStack(spacing: 10) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(airPlayTint)
+                    .frame(width: 30, height: 30)
+                    .background(airPlayTint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("AirPlay 常驻接收")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(castManager.airPlayStatusSummary)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Toggle("", isOn: Binding(
+                    get: { castManager.airPlayAlwaysOn && castManager.airPlayAvailability.isInstalled },
+                    set: { next in
+                        castManager.setAirPlayAlwaysOn(next)
+                        if next && castManager.airPlayAlwaysOn {
+                            viewModel.showNotice("已开启 AirPlay 后台常驻广播「\(castManager.airPlayReceiverName)」")
+                        } else if !next {
+                            viewModel.showNotice("已关闭 AirPlay 后台常驻广播")
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!castManager.airPlayAvailability.isInstalled)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .opacity(castManager.airPlayAvailability.isInstalled ? 1.0 : 0.65)
+            .help(castManager.airPlayAvailability.isInstalled
+                ? "开启后小芽会在后台持续广播「\(castManager.airPlayReceiverName)」，iPhone/iPad 可随时投屏"
+                : castManager.airPlayAvailability.summary)
         }
         .padding(12)
         .frame(maxWidth: .infinity)

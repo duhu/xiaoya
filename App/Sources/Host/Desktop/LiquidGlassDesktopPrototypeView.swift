@@ -37,6 +37,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
 
     @ObservedObject var osKernel = XiaoyaOSKernel.shared
+    @ObservedObject var castManager = CastSessionManager.shared
     var dabingPet: DabingCompanionService { osKernel.dabing }
     var littleForestStore: GrowthLedgerService { osKernel.growth }
     enum ControlCenterPage { case main, wallpaper, addWidget }
@@ -182,7 +183,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     }
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                .zIndex(67)
+                .zIndex(69)
             }
 
             if showFootprints {
@@ -256,6 +257,9 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: viewModel.isEditing) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
+        .onChange(of: showCastReceiver) { _, _ in
+            syncEmbeddedSlotsIfNeeded()
+        }
         .onChange(of: stageFrameInRoot) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
@@ -291,6 +295,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                     showFootprints = false
                     showCastReceiver = false
                 }
+            }
+        }
+        .onChange(of: castManager.airPlayState.isStreaming) { _, isStreaming in
+            guard isStreaming, castManager.isAirPlayNativeEmbedded else { return }
+            if !showCastReceiver {
+                closeTopMenus()
+                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                if showLittleForest { closeLittleForest() }
+                withAnimation(XiaoyaMotion.panel) {
+                    showCastReceiver = true
+                }
+            } else if castManager.selectedSource != .airPlay {
+                castManager.selectSource(.airPlay)
             }
         }
     }

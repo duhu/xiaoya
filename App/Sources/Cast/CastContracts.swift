@@ -58,6 +58,7 @@ enum CastSessionState: Equatable, Sendable {
     case idle
     case listening(endpointHint: String)
     case connecting(deviceName: String)
+    case recovering(attempt: Int, maxAttempts: Int)
     case streaming(CastActiveStream)
     case error(String)
 
@@ -68,7 +69,7 @@ enum CastSessionState: Equatable, Sendable {
 
     var isListeningOrActive: Bool {
         switch self {
-        case .listening, .connecting, .streaming:
+        case .listening, .connecting, .recovering, .streaming:
             return true
         case .idle, .error:
             return false
@@ -83,6 +84,8 @@ enum CastSessionState: Equatable, Sendable {
             return "等待连接 · \(hint)"
         case let .connecting(name):
             return "正在连接 \(name)…"
+        case let .recovering(attempt, maxAttempts):
+            return "正在恢复广播（第 \(attempt)/\(maxAttempts) 次）"
         case let .streaming(stream):
             return "已连接 · \(stream.deviceName)"
         case let .error(msg):

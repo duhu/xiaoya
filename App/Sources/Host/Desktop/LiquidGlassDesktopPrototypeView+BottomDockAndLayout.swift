@@ -394,7 +394,7 @@ extension LiquidGlassDesktopPrototypeView {
 
     func syncEmbeddedSlotsIfNeeded(force: Bool = false) {
         guard stageFrameInRoot.width > 0, stageFrameInRoot.height > 0 else { return }
-        let visible = !viewModel.isEditing
+        let visible = !viewModel.isEditing && !showCastReceiver
         let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         let slots: [NativeEmbeddedSlotRequest] = projected.compactMap { widget in
             guard widget.type == "live-app",

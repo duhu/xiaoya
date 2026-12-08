@@ -113,6 +113,76 @@ targets:
           mkdir -p "$HELPERS"
           rm -rf "$HELPERS/XiaoyaExamCrop.app"
           ditto "${BUILT_PRODUCTS_DIR}/XiaoyaExamCrop.app" "$HELPERS/XiaoyaExamCrop.app"
+      - name: Embed local AirPlay runtime in Debug
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          if [ "${CONFIGURATION:-}" != "Debug" ]; then
+            exit 0
+          fi
+          CONTENTS="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}"
+          STAMP_FILE="${DERIVED_FILE_DIR}/airplay-runtime.stamp"
+          SIGN_ID="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+          if [ -z "$SIGN_ID" ]; then
+            SIGN_ID="${CODE_SIGN_IDENTITY:--}"
+          fi
+          NATIVE_SRC=""
+          if [ -x "${SRCROOT}/build/airplay-runtime-native/Helpers/XiaoyaAirPlayHelper" ]; then
+            NATIVE_SRC="${SRCROOT}/build/airplay-runtime-native"
+          elif [ -x "${SRCROOT}/build/airplay-runtime/Helpers/XiaoyaAirPlayHelper" ]; then
+            NATIVE_SRC="${SRCROOT}/build/airplay-runtime"
+          fi
+          if [ -n "$NATIVE_SRC" ]; then
+            EXPECTED_STAMP="native:$(stat -f '%m:%z' "${NATIVE_SRC}/Helpers/XiaoyaAirPlayHelper"):${SIGN_ID}"
+            if [ -f "${STAMP_FILE}" ] && [ "$(cat "${STAMP_FILE}")" = "${EXPECTED_STAMP}" ] \
+                && [ -x "${CONTENTS}/Helpers/XiaoyaAirPlayHelper" ]; then
+              exit 0
+            fi
+            mkdir -p "${CONTENTS}/Helpers" "${CONTENTS}/Resources"
+            rm -rf "${CONTENTS}/Helpers/XiaoyaAirPlayHelper" "${CONTENTS}/Helpers/uxplay" "${CONTENTS}/Helpers/gst-plugin-scanner" "${CONTENTS}/Frameworks/AirPlay" "${CONTENTS}/Resources/AirPlay-Licenses"
+            ditto "${NATIVE_SRC}/Helpers/XiaoyaAirPlayHelper" "${CONTENTS}/Helpers/XiaoyaAirPlayHelper"
+            if [ -d "${NATIVE_SRC}/Resources/AirPlay-Licenses" ]; then
+              ditto "${NATIVE_SRC}/Resources/AirPlay-Licenses" "${CONTENTS}/Resources/AirPlay-Licenses"
+            fi
+            if [ "$SIGN_ID" = "-" ]; then
+              /usr/bin/codesign --force --sign "-" --timestamp=none "${CONTENTS}/Helpers/XiaoyaAirPlayHelper"
+            else
+              /usr/bin/codesign --force --sign "$SIGN_ID" --options runtime "${CONTENTS}/Helpers/XiaoyaAirPlayHelper"
+            fi
+            mkdir -p "${DERIVED_FILE_DIR}"
+            printf '%s' "${EXPECTED_STAMP}" > "${STAMP_FILE}"
+            exit 0
+          fi
+          LEGACY_SRC="${SRCROOT}/build/airplay-runtime"
+          if [ ! -x "${LEGACY_SRC}/Helpers/uxplay" ] || [ ! -x "${LEGACY_SRC}/Helpers/gst-plugin-scanner" ] || [ ! -d "${LEGACY_SRC}/Frameworks/AirPlay/plugins" ]; then
+            rm -rf "${CONTENTS}/Helpers/XiaoyaAirPlayHelper" "${CONTENTS}/Helpers/uxplay" "${CONTENTS}/Helpers/gst-plugin-scanner" "${CONTENTS}/Frameworks/AirPlay" "${CONTENTS}/Resources/AirPlay-Licenses" "${STAMP_FILE}"
+            exit 0
+          fi
+          EXPECTED_STAMP="legacy:$(stat -f '%m:%z' "${LEGACY_SRC}/Helpers/uxplay"):${SIGN_ID}"
+          if [ -f "${STAMP_FILE}" ] && [ "$(cat "${STAMP_FILE}")" = "${EXPECTED_STAMP}" ] \
+              && [ -x "${CONTENTS}/Helpers/uxplay" ] \
+              && [ -x "${CONTENTS}/Helpers/gst-plugin-scanner" ] \
+              && [ -d "${CONTENTS}/Frameworks/AirPlay/plugins" ]; then
+            exit 0
+          fi
+          mkdir -p "${CONTENTS}/Helpers" "${CONTENTS}/Frameworks" "${CONTENTS}/Resources"
+          rm -rf "${CONTENTS}/Helpers/XiaoyaAirPlayHelper" "${CONTENTS}/Helpers/uxplay" "${CONTENTS}/Helpers/gst-plugin-scanner" "${CONTENTS}/Frameworks/AirPlay" "${CONTENTS}/Resources/AirPlay-Licenses"
+          ditto "${LEGACY_SRC}/Helpers/uxplay" "${CONTENTS}/Helpers/uxplay"
+          ditto "${LEGACY_SRC}/Helpers/gst-plugin-scanner" "${CONTENTS}/Helpers/gst-plugin-scanner"
+          ditto "${LEGACY_SRC}/Frameworks/AirPlay" "${CONTENTS}/Frameworks/AirPlay"
+          if [ -d "${LEGACY_SRC}/Resources/AirPlay-Licenses" ]; then
+            ditto "${LEGACY_SRC}/Resources/AirPlay-Licenses" "${CONTENTS}/Resources/AirPlay-Licenses"
+          fi
+          for binary in "${CONTENTS}/Helpers/uxplay" "${CONTENTS}/Helpers/gst-plugin-scanner" \
+              "${CONTENTS}/Frameworks/AirPlay/"*.dylib "${CONTENTS}/Frameworks/AirPlay/plugins/"*.dylib; do
+            if [ "$SIGN_ID" = "-" ]; then
+              /usr/bin/codesign --force --sign "-" --timestamp=none "$binary"
+            else
+              /usr/bin/codesign --force --sign "$SIGN_ID" --options runtime "$binary"
+            fi
+          done
+          mkdir -p "${DERIVED_FILE_DIR}"
+          printf '%s' "${EXPECTED_STAMP}" > "${STAMP_FILE}"
     dependencies:
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore

@@ -269,6 +269,7 @@ final class ParentCenterViewModel: ObservableObject {
     let platformPairingClient: PlatformPairingClient
     let updateController: LauncherUpdateController
     let quickKeypadManager: QuickKeypadManager
+    let castManager: CastSessionManager
     let availableKeypadApps: [QuickKeypadAppOption]
     let pinSource: ParentAuthSource
     let isAdminPolicyLocked: Bool
@@ -296,6 +297,7 @@ final class ParentCenterViewModel: ObservableObject {
         platformPairingClient: PlatformPairingClient,
         updateController: LauncherUpdateController,
         quickKeypadManager: QuickKeypadManager,
+        castManager: CastSessionManager,
         availableKeypadApps: [QuickKeypadAppOption],
         pinSource: ParentAuthSource,
         isAdminPolicyLocked: Bool,
@@ -321,6 +323,7 @@ final class ParentCenterViewModel: ObservableObject {
         self.platformPairingClient = platformPairingClient
         self.updateController = updateController
         self.quickKeypadManager = quickKeypadManager
+        self.castManager = castManager
         self.availableKeypadApps = availableKeypadApps
         self.pinSource = pinSource
         self.isAdminPolicyLocked = isAdminPolicyLocked
@@ -432,6 +435,13 @@ private struct ParentCenterView: View {
                                 manager: vm.quickKeypadManager,
                                 availableApps: vm.availableKeypadApps
                             )
+                        }
+
+                        groupedSection(
+                            title: "无线投屏（AirPlay）",
+                            footer: "开启后小芽启动即在后台持续广播「小芽学习屏」，无需先打开投屏窗口；异常退出或休眠唤醒后将自动恢复。"
+                        ) {
+                            ParentAirPlaySectionView(castManager: vm.castManager)
                         }
 
                         groupedSection(
