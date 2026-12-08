@@ -464,7 +464,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         .onChange(of: castManager.airPlayState.isStreaming) { _, isStreaming in
-            guard isStreaming, castManager.isAirPlayNativeEmbedded else { return }
+            guard isStreaming else { return }
             focusService.minimizeImmersive()
             focusService.dismissStandbyClock()
             if !showCastReceiver {

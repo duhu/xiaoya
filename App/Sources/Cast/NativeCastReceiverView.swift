@@ -15,9 +15,7 @@ struct NativeCastReceiverView: View {
     @State private var isHoveringStage = false
 
     private var isShowingLiveStage: Bool {
-        (manager.selectedSource == .airPlay
-            && manager.airPlayState.isStreaming
-            && manager.isAirPlayNativeEmbedded)
+        (manager.selectedSource == .airPlay && manager.airPlayState.isStreaming)
             || manager.currentFrame != nil
     }
 
@@ -67,8 +65,7 @@ struct NativeCastReceiverView: View {
                     }
 
                     if manager.selectedSource == .airPlay,
-                       manager.airPlayState.isStreaming,
-                       manager.isAirPlayNativeEmbedded {
+                       manager.airPlayState.isStreaming {
                         airPlayEmbeddedStreamingStage
                     } else if let frameImage = manager.currentFrame {
                         streamingStage(image: frameImage)

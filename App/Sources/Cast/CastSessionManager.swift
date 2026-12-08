@@ -55,10 +55,6 @@ final class CastSessionManager: ObservableObject {
         airPlayProvider.videoController
     }
 
-    var isAirPlayNativeEmbedded: Bool {
-        airPlayProvider.isUsingNativeHelper
-    }
-
     var isAnyCastStreaming: Bool {
         sessionState.isStreaming || airPlayState.isStreaming
     }
@@ -402,7 +398,7 @@ final class CastSessionManager: ObservableObject {
     }
 
     func captureActiveFrameImage() -> NSImage? {
-        if selectedSource == .airPlay && airPlayState.isStreaming && isAirPlayNativeEmbedded {
+        if selectedSource == .airPlay && airPlayState.isStreaming {
             return airPlayProvider.videoController.captureSnapshotNSImage(rotationDegrees: rotationDegrees)
         }
         return currentFrame

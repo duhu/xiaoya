@@ -26,11 +26,10 @@ enum CastExternalBinaryLocator {
     }
 }
 
-// MARK: - AirPlay Receiver Provider (Phase 2 Native Helper + Legacy UxPlay Fallback)
+// MARK: - AirPlay Receiver Provider (Native XiaoyaAirPlayHelper)
 
-/// 独立进程封装 `XiaoyaAirPlayHelper`（零 GStreamer，仅协议栈）作为 iPad / iPhone AirPlay 接收引擎，
+/// 独立进程封装随包内置的 `XiaoyaAirPlayHelper`（零 GStreamer，仅协议栈）作为 iPad / iPhone AirPlay 接收引擎，
 /// 经由私有本地 Unix Socket 将解密后的 H.264/HEVC 与 AAC-ELD/ALAC/PCM 实时送入宿主原生 VideoToolbox + AudioToolbox 内嵌渲染。
-/// 若仅检测到旧版 `uxplay`，则自动兼容降级为 Phase 1 独立播放窗模式。
 @MainActor
 final class AirPlayCastProvider: CastProviderProtocol {
     let kind: CastSourceKind = .airPlay
@@ -42,7 +41,6 @@ final class AirPlayCastProvider: CastProviderProtocol {
     private var process: Process?
     private var outputPipe: Pipe?
     private var activeSocketServer: AirPlayUnixSocketServer?
-    private var activeMode: EngineMode = .none
 
     // Live stream telemetry (MainActor)
     private var activeClientName: String = "iPad / iPhone"
@@ -50,18 +48,8 @@ final class AirPlayCastProvider: CastProviderProtocol {
     private var activeResolutionText: String = "AirPlay HD"
     private var lastReportedFPS: Int = 60
 
-    private enum EngineMode {
-        case none
-        case nativeHelper
-        case legacyUxPlay
-    }
-
     var isRunning: Bool {
         process?.isRunning == true
-    }
-
-    var isUsingNativeHelper: Bool {
-        activeMode == .nativeHelper
     }
 
     var onStateChanged: ((CastSessionState) -> Void)?
@@ -75,7 +63,7 @@ final class AirPlayCastProvider: CastProviderProtocol {
     private func setupVideoCallbacks() {
         videoController.onTelemetryUpdate = { [weak self] width, height, fps in
             Task { @MainActor [weak self] in
-                guard let self, self.activeMode == .nativeHelper else { return }
+                guard let self, self.isRunning else { return }
                 if self.activeStreamStartedAt == nil {
                     self.activeStreamStartedAt = Date()
                 }
@@ -98,19 +86,11 @@ final class AirPlayCastProvider: CastProviderProtocol {
                 summary: "原生内嵌 AirPlay 接收引擎已就绪（VideoToolbox 硬解）"
             )
         }
-        if let bin = CastExternalBinaryLocator.find(executableName: "uxplay") {
-            return CastEngineAvailability(
-                isInstalled: true,
-                binaryPath: bin,
-                installCommand: nil,
-                summary: "AirPlay 接收引擎已就绪（兼容模式）"
-            )
-        }
         return CastEngineAvailability(
             isInstalled: false,
             binaryPath: nil,
             installCommand: nil,
-            summary: "请使用内置 AirPlay 接收引擎的小芽安装包"
+            summary: "请使用内置原生 AirPlay 接收引擎的小芽安装包"
         )
     }
 
@@ -122,11 +102,7 @@ final class AirPlayCastProvider: CastProviderProtocol {
             return
         }
 
-        if binaryPath == CastExternalBinaryLocator.bundledURL(executableName: "XiaoyaAirPlayHelper").path {
-            startNativeHelper(binaryPath: binaryPath)
-        } else {
-            startLegacyUxPlay(binaryPath: binaryPath)
-        }
+        startNativeHelper(binaryPath: binaryPath)
     }
 
     func stopListening() {
@@ -139,7 +115,6 @@ final class AirPlayCastProvider: CastProviderProtocol {
         videoController.flush(clearLatestFrame: true)
         audioPlayer.stop()
         resetTelemetry()
-        activeMode = .none
 
         if let proc, proc.isRunning {
             let pid = proc.processIdentifier
@@ -173,7 +148,7 @@ final class AirPlayCastProvider: CastProviderProtocol {
         }
         server.onClosed = { [weak self, weak server] in
             Task { @MainActor [weak self, weak server] in
-                guard let self, let server, self.activeSocketServer === server, self.activeMode == .nativeHelper else { return }
+                guard let self, let server, self.activeSocketServer === server else { return }
                 self.videoController.flush(clearLatestFrame: true)
                 self.audioPlayer.stop()
             }
@@ -222,7 +197,6 @@ final class AirPlayCastProvider: CastProviderProtocol {
                 self.videoController.flush(clearLatestFrame: true)
                 self.audioPlayer.stop()
                 self.resetTelemetry()
-                self.activeMode = .none
 
                 let status = terminated.terminationStatus
                 if status == 0 {
@@ -238,13 +212,11 @@ final class AirPlayCastProvider: CastProviderProtocol {
             try proc.run()
             process = proc
             activeSocketServer = server
-            activeMode = .nativeHelper
             onStateChanged?(.listening(endpointHint: "AirPlay 名称「\(receiverName)」"))
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
             outputPipe = nil
             server.stop()
-            activeMode = .none
             onStateChanged?(.error("启动 AirPlay 原生接收引擎失败：\(error.localizedDescription)"))
         }
     }
@@ -284,7 +256,7 @@ final class AirPlayCastProvider: CastProviderProtocol {
     }
 
     private func handleNativeEvent(event: String, clientName: String?, width: Double?, height: Double?) {
-        guard activeMode == .nativeHelper else { return }
+        guard isRunning else { return }
         switch event {
         case "listening":
             if activeStreamStartedAt == nil {
@@ -339,80 +311,6 @@ final class AirPlayCastProvider: CastProviderProtocol {
         return dir.appendingPathComponent("airplay-ed25519.pem").path
     }
 
-    // MARK: - Legacy Phase 1 UxPlay Fallback
-
-    private func startLegacyUxPlay(binaryPath: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: binaryPath)
-        var arguments = ["-n", receiverName, "-nh", "-nc"]
-        if binaryPath == CastExternalBinaryLocator.bundledURL(executableName: "uxplay").path {
-            arguments += ["-rc", "/dev/null", "-m", receiverDeviceID()]
-            let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
-            var environment = ProcessInfo.processInfo.environment
-            environment["GST_PLUGIN_SYSTEM_PATH_1_0"] = contents.appendingPathComponent(
-                "Frameworks/AirPlay/plugins"
-            ).path
-            environment["GST_PLUGIN_PATH_1_0"] = ""
-            environment["GST_PLUGIN_SCANNER_1_0"] = contents.appendingPathComponent(
-                "Helpers/gst-plugin-scanner"
-            ).path
-            #if arch(arm64)
-            let architecture = "arm64"
-            #else
-            let architecture = "x86_64"
-            #endif
-            if let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-                environment["GST_REGISTRY_1_0"] = cache.appendingPathComponent(
-                    "XiaoyaLauncher/AirPlay/registry-\(architecture).bin"
-                ).path
-            }
-            proc.environment = environment
-        }
-        proc.arguments = arguments
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        outputPipe = pipe
-
-        pipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let line = String(data: data, encoding: .utf8) else { return }
-            Task { @MainActor [weak self, weak proc] in
-                guard let self, let proc, self.process === proc else { return }
-                self.parseUxPlayOutput(line)
-            }
-        }
-
-        proc.terminationHandler = { [weak self] terminated in
-            Task { @MainActor [weak self] in
-                guard let self, self.process === terminated else { return }
-                self.outputPipe?.fileHandleForReading.readabilityHandler = nil
-                self.outputPipe = nil
-                self.process = nil
-                self.activeMode = .none
-                let status = terminated.terminationStatus
-                if status == 0 {
-                    self.onStateChanged?(.idle)
-                } else {
-                    self.onStateChanged?(.error("AirPlay 接收引擎已退出（\(status)）"))
-                }
-                self.onUnexpectedExit?(status)
-            }
-        }
-
-        do {
-            try proc.run()
-            process = proc
-            activeMode = .legacyUxPlay
-            onStateChanged?(.listening(endpointHint: "AirPlay 名称「\(receiverName)」"))
-        } catch {
-            pipe.fileHandleForReading.readabilityHandler = nil
-            outputPipe = nil
-            activeMode = .none
-            onStateChanged?(.error("启动 AirPlay 接收引擎失败：\(error.localizedDescription)"))
-        }
-    }
-
     private func receiverDeviceID() -> String {
         let defaults = UserDefaults.standard
         let key = "AirPlayReceiverDeviceID"
@@ -425,22 +323,6 @@ final class AirPlayCastProvider: CastProviderProtocol {
         )
         defaults.set(deviceID, forKey: key)
         return deviceID
-    }
-
-    private func parseUxPlayOutput(_ text: String) {
-        let lower = text.lowercased()
-        if lower.contains("raop_rtp_mirror") || lower.contains("begin video") || lower.contains("client connected") {
-            let stream = CastActiveStream(
-                source: .airPlay,
-                deviceName: "iPad / iPhone",
-                startedAt: Date(),
-                resolutionText: "AirPlay HD",
-                fps: 60
-            )
-            onStateChanged?(.streaming(stream))
-        } else if lower.contains("connection closed") || lower.contains("client disconnected") {
-            onStateChanged?(.listening(endpointHint: "AirPlay 名称「\(receiverName)」"))
-        }
     }
 }
 
