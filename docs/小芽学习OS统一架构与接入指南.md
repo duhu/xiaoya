@@ -41,7 +41,7 @@ flowchart TB
     Sync["PlatformDesktopSync\nSSE 监听 + 10s 队列上行"]
     Kernel["XiaoyaOSKernel.shared"]
     Focus["FocusSessionService\n三态专注钟"]
-    Growth["GrowthLedgerService\n6阶段小树 / 小森林 / growth_ledger.json"]
+    Growth["GrowthLedgerService\n6 阶段小树 / 小森林 / SQLite 成长快照"]
     Dabing["DabingCompanionService\n统一大饼 + 15条离线语音"]
     Widgets["原生桌面小组件\n专注钟 / 我的小树 / 小森林"]
     Bridge["BridgeRouter\ngrowth.emit / pet.emitEvent"]
@@ -73,8 +73,8 @@ flowchart TB
 1. **`FocusSessionService`**：三态专注计时器（`focus` 专注 / `distracted` 走神 / `interrupted` 打断），内置 3 秒防误触合并（`misTapMergeMs`）、按分钟能量格计算、软超时提醒以及远程指令入口 `applyRemoteCommand(_:)`。
 2. **`GrowthLedgerService`（`LittleForestStore`）**：统一成长账本与 2.5D 小森林状态源。
    - **6 阶段树名（与 `dev-xiaoai` 1:1 对齐）**：`破土嫩芽`（0）→ `舒展小苗`（30）→ `枝繁小树`（80）→ `满树开花`（150）→ `青涩挂果`（230）→ `硕果成熟`（300）。
-   - **双轨激励**：完成专注可获得小星星（`starBalance`），点击「喂 1 颗星」为当前主树注入 `+3` 能量；成熟树每累计 15 点循环能量结出熟果，可采摘入果篮或落地育苗（最多 9 棵树）。
-   - **本地持久化与离线队列**：状态实时落盘至 `~/Library/Application Support/XiaoyaLauncher/growth_ledger.json`，每条成长变更生成全局唯一 `eventId` 写入 `pendingEvents`，待平台确认后通过 `markEventsSynced(ids:)` 清理。
+   - 学习奖励的能量自动加给主树。每颗小星星可给指定树加 3 点能量，或给指定果种加 3 点发芽能量。树首次达到 300 点结 1 颗熟果，此后每累计 15 点循环能量触发结果，每棵树最多同时挂 4 颗。熟果可以摘进果篮，也可以落地育苗。果种达到 20 点发芽能量可长成一棵初始 45 能量的 Lv.2 新树，小森林最多 9 棵树。
+   - 本机将成长快照写入 SQLite 的 `native_growth_state`。需同步的事件携带 `eventId` 写入 `native_growth_outbox`，收到平台回执后按事件 ID 清理。旧版 `growth_ledger.json` 用于旧数据迁移和本机存储回退。
 3. **`DabingCompanionService`（`NativeDabingPetController`）**：通过 `DabingPetEventBus.shared` 响应专注开始、走神、完成、外部插件打卡与家长鼓励事件，驱动气泡台词、亲密度与情绪动画。
 4. **`XiaoyaVoicePlayer`**：离线播放 `App/Resources/PetVoices/` 中的 15 条 WAV 语音（`pet_voice_00.wav` ~ `pet_voice_14.wav`）与索引表 `pet_voice_index.json`。
 
@@ -86,10 +86,33 @@ flowchart TB
 ### 3.3 平台实时通道、云端水合与在线态联动
 
 - `HostWindowController` 启动时将 `PlatformDesktopSync` 绑定至 `XiaoyaOSKernel.shared.attachPlatformSync(_:)`。
-- **云端成长快照下行水合**：配对完成、换绑家庭或重装启动后，先上行当前 `PlatformGrowthScope` 的未同步队列，再调用 `GET /api/v1/device/growth` 拉取权威快照并水合至 `LittleForestStore`（保留未上行离线事件，切换家庭时自动隔离）。
+- 配对完成、换绑家庭或重装启动后，桌面先尝试上行当前 `PlatformGrowthScope` 的待同步事件，再调用 `GET /api/v1/device/growth` 拉取家庭快照。同一范围有待同步事件时，桌面暂缓覆盖本机快照。切换范围时，桌面按新范围加载平台快照，待同步队列仍按范围隔离。
 - **Mac → 手机专注态实时回传**：专注开始、三态切换、结束以及运行中每 10 秒，客户端自动调用 `POST /api/v1/device/focus-state` 上报实时专注状态，手机 `/remote` 顶部状态条每 4 秒刷新展示。
 - **真实平台在线态联动**：已配对模式下，桌面状态栏与 `launcher.getStatus` 的 `online` / `platformConnected` 实时跟随 `PlatformDesktopSync` 的 SSE 与心跳连接态。
 - **纯逻辑下沉 `XiaoyaCore`**：专注分段统计、3 秒防误触合并、能量格/星星结算与 6 阶段成长规则已下沉至 `Packages/XiaoyaCore/Sources/XiaoyaCore/OS/OSKernelLogic.swift`，并配套 `OSKernelLogicTests.swift`。
+
+### 3.4 小森林本机与平台结算差异
+
+已摘果子按果种记在果篮里，每种分别保存当前可用库存和累计采摘。采摘时两项各加 1，喂大饼或首次染围巾时只扣可用库存。树上熟果和地上果种逐颗保存，果种还有自己的发芽进度。桌面把这些字段存进同一份 SQLite 成长快照，家庭平台分别存入 `orchard_basket` 和 `orchard_fruits`。 [本机模型](../App/Sources/Host/LittleForest/LittleForestModels.swift#L63) · [平台表结构](../../dev-xiaoya-platform/xiaoya_platform/migrations/009_growth_orchard_remote.sql#L55)
+
+桌面先更新本机快照，再上传成长事件。平台按家庭账本重新结算，桌面收到回执后拉取家庭快照。平台按 `eventId` 对重试去重，两个设备独立发出的操作各有自己的事件 ID。采摘、落地和喂果种的事件未携带果实实例 ID，因此平台可能处理另一颗果实。 [本机事件](../App/Sources/Host/LittleForest/LittleForestStore.swift#L435) · [平台事件处理](../../dev-xiaoya-platform/xiaoya_platform/orchard_service.py#L277) · [桌面回填](../App/Sources/Host/XiaoyaOSServices.swift#L1121)
+
+| 场景 | 本机结算 | 平台结算与可见差异 |
+| --- | --- | --- |
+| 已满级的树一次收到 30 点能量，结果进度从 0 开始 | 本次最多结 1 颗，剩余 15 点留到后续入账处理。 | 树上有两个空位时本次结 2 颗，结果进度归零。两边的挂果上限都是 4 颗，达到上限时已触发的结果机会会消耗。 |
+| 同种熟果有多颗，摘果或选「落地育苗」 | 处理点中的那颗熟果。 | 按果种处理最早的一颗熟果。同种果子挂在多棵树时，同步后可能换成另一棵树少一颗果子。 |
+| 两台设备各摘了最后一颗同种熟果 | 两台设备各以自己的快照判断是否可摘。 | 第二笔即使找不到树上熟果，也会增加库存、累计采摘和亲密度。同一颗果子可能在家庭账本上记为两次采摘。 |
+| 地上有多颗果种，或目标果种已经发芽 | 选中的果种加 3 点。找不到目标时保留星星。 | 先扣 1 星，再为最早落地的果种加 3 点。点中的果种可能没有进度变化。家中已没有落地果种时，平台仍会扣星并返回事件回执。 |
+| 熟果落地，或另一台设备已将森林种满 | 按原树位置计算落点。已有 9 棵树时关闭落地入口。 | 平台沿用生成熟果时的坐标，多颗果种可能在回填后重叠。平台在发芽时检查 9 棵上限，因此其他设备此前发出的落地事件仍可能在满园时生效。 |
+| 两台设备尝试用掉最后一颗库存果子 | 喂大饼或首次染围巾前检查库存。 | 喂食事件可在库存为 0 时增加亲密度，首次染色也可在无库存时解锁围巾。家庭账本可能把同一份库存用于两次奖励。 |
+| 喂指定树时，平台找不到相同槽位的树 | 点中的树加 3 点。找不到目标时保留星星。 | 平台有星星余额时会把 3 点加给主树。目标树只存在于本机快照时可能出现这种变化。 |
+| 使用体验升阶或在小森林摸大饼 | 体验可直接增加累计能量、升阶或触发结果。抚摸给小森林账本亲密度加 1，并单独更新宠物档案。 | 体验和小森林抚摸亲密度只保存本机快照，平台回填后这些字段可能回退。 |
+| 未配对期间积累成长进度，之后首次配对 | 未配对的事件写入 `device-local` 队列。 | 配对后上传当前范围的队列，家庭快照可能覆盖尚未迁入平台的主树、星星和果篮。已配对期间的断网事件属于对应范围，恢复网络后会重试。 |
+| 成长足迹遇到间隔学习、跨周或时区边界 | 按本机星期几更新快照。当前星期格首次点亮时，连学天数加 1。 | 平台按日期记账，根据是否紧接前一天计算连学，并按平台日期重建本周足迹。原生专注事件未传 `sessionDate` 时，平台取 UTC 事件时间的日期部分。回填后连学天数或小花所属日期可能变化。 |
+
+已配对时，作业本、背词和听写会先保存学习进度，平台领奖并回填后，小森林才显示奖励。原生专注结束时先更新本机成长账本，两条路径的反馈时间不同。 [学习记录保存](../Packages/XiaoyaPlatform/Sources/XiaoyaPlatform/Platform/PlatformPairingClient.swift#L364) · [专注入账](../App/Sources/Host/XiaoyaOSServices.swift#L908)
+
+验证依据为桌面 `a271402` 与平台 `d7062a7`。平台既有 8 项成长测试通过，另用临时数据库验证了批量结果、挂果上限、果种坐标重叠、果种选择、无熟果仍入篮、空篮仍可消费、满园仍可落地和无果种仍扣星。桌面行为按 Swift 源码核对，双设备交互和跨午夜表现待实机复核。 [平台回归测试](../../dev-xiaoya-platform/tests/test_growth_remote.py)
 
 ## 4. 平台成长服务、手机遥控与数据库 Schema（`dev-xiaoya-platform`）
 
@@ -104,7 +127,7 @@ flowchart TB
 | `growth_daily_flowers` | 按日聚合的专注轮次与专注时长（用于成长足迹日历） |
 | `orchard_trees` | 小森林树木实例（树种、随机种子、能量、槽位、主树标记、结果循环能量） |
 | `orchard_fruits` | 树上熟果与落地育苗状态 |
-| `orchard_basket` | 果篮按树种统计的累计采摘数与可喂食库存 |
+| `orchard_basket` | 按果种分别保存累计采摘数和当前库存，库存可用于喂大饼或首次染围巾 |
 | `growth_events_applied` | 幂等事件去重表，记录已消费的设备上报事件与迁移标记 |
 | `device_remote_commands` | 家长遥控指令表（`pending` → `acked`） |
 
