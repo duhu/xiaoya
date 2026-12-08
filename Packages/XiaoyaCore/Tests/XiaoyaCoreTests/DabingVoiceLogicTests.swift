@@ -1,0 +1,127 @@
+import Foundation
+import XCTest
+@testable import XiaoyaCore
+
+final class DabingVoiceLogicTests: XCTestCase {
+    func testFastPathMatchesHanziLookupAndPreservesFocusSilence() {
+        let idleDecision = DabingVoiceFastPathMatcher.match(transcript: "大饼，蝴蝶的蝶怎么写呀？", focusActive: false)
+        XCTAssertEqual(idleDecision?.action, .lookupHanzi(query: "蝴蝶的蝶"))
+        XCTAssertEqual(idleDecision?.speak, true)
+        XCTAssertEqual(idleDecision?.route, .localFastPath)
+
+        let focusDecision = DabingVoiceFastPathMatcher.match(transcript: "温暖的温怎么写", focusActive: true)
+        XCTAssertEqual(focusDecision?.action, .lookupHanzi(query: "温暖的温"))
+        XCTAssertEqual(focusDecision?.speak, false)
+    }
+
+    func testFastPathMatchesFocusStartWithChineseAndArabicMinutes() {
+        let cnDecision = DabingVoiceFastPathMatcher.match(transcript: "大饼陪我专注二十分钟写数学作业", focusActive: false)
+        XCTAssertEqual(cnDecision?.action, .focusStart(minutes: 20, goal: "数学学习"))
+        XCTAssertEqual(cnDecision?.speak, true)
+
+        let numDecision = DabingVoiceFastPathMatcher.match(transcript: "开始专注 25 分钟练字", focusActive: false)
+        XCTAssertEqual(numDecision?.action, .focusStart(minutes: 25, goal: "练字学习"))
+
+        let halfHour = DabingVoiceFastPathMatcher.match(transcript: "陪我专注半小时英语", focusActive: false)
+        XCTAssertEqual(halfHour?.action, .focusStart(minutes: 30, goal: "英语学习"))
+    }
+
+    func testFastPathFocusControlsDuringActiveFocus() {
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "暂停一下", focusActive: true)?.action,
+            .focusPause
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "我回来了继续专注", focusActive: true)?.action,
+            .focusResume
+        )
+        let finish = DabingVoiceFastPathMatcher.match(transcript: "我写完了结束专注", focusActive: true)
+        XCTAssertEqual(finish?.action, .focusFinish)
+        XCTAssertEqual(finish?.speak, true)
+    }
+
+    func testFocusGuardrailBlocksPlayAndChatSilently() {
+        let playDuringFocus = DabingVoiceFastPathMatcher.match(transcript: "大饼扔毛线球玩吧", focusActive: true)
+        XCTAssertEqual(playDuringFocus?.action, .chatOnly)
+        XCTAssertEqual(playDuringFocus?.speak, false)
+        XCTAssertEqual(playDuringFocus?.route, .focusGuard)
+
+        let driftedRemoteDecision = DabingVoiceDecision(
+            replyText: "好呀我们去玩球吧！",
+            emotion: .happy,
+            action: .petPlay(kind: .play),
+            speak: true,
+            cacheable: false,
+            route: .cloudFast
+        )
+        let guarded = DabingVoiceFastPathMatcher.enforceFocusGuardrail(driftedRemoteDecision, focusActive: true)
+        XCTAssertEqual(guarded.action, .chatOnly)
+        XCTAssertEqual(guarded.speak, false)
+        XCTAssertEqual(guarded.route, .focusGuard)
+    }
+
+    func testFastPathDefersAmbiguousFollowUpsAndChatToPlatform() {
+        XCTAssertNil(DabingVoiceFastPathMatcher.match(transcript: "那蜜蜂的蜂呢", focusActive: false))
+        XCTAssertNil(DabingVoiceFastPathMatcher.match(transcript: "大饼我今天数学考了一百分！", focusActive: false))
+        XCTAssertNil(DabingVoiceFastPathMatcher.match(transcript: "为什么天空是蓝色的呀", focusActive: false))
+    }
+
+    func testFastPathMatchesPetCarePlayAndStyle() {
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "给你吃零食", focusActive: false)?.action,
+            .petCare(kind: .snack)
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "换苹果红围巾", focusActive: false)?.action,
+            .petStyle(scarfId: "apple", accessory: nil)
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "戴上小眼镜", focusActive: false)?.action,
+            .petStyle(scarfId: nil, accessory: "glasses")
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "打开小树森林", focusActive: false)?.action,
+            .toggleForest(open: true)
+        )
+    }
+
+    func testShortTermMemorySlidingWindowTTLAndStudyBreakCounter() {
+        var memory = DabingVoiceMemoryBuffer(maxExchanges: 4, ttlSeconds: 120)
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+        for i in 1...6 {
+            memory.recordExchange(
+                userText: "聊第\(i)句",
+                assistantText: "回第\(i)句",
+                action: .chatOnly,
+                now: t0.addingTimeInterval(Double(i * 10))
+            )
+        }
+        // Keeps at most 4 exchanges (8 turns)
+        XCTAssertEqual(memory.activeHistory(now: t0.addingTimeInterval(65)).count, 8)
+        XCTAssertEqual(memory.consecutiveChatTurns, 6)
+        XCTAssertTrue(memory.shouldSuggestStudyBreak)
+
+        // Expires automatically after 120s of inactivity
+        XCTAssertTrue(memory.activeHistory(now: t0.addingTimeInterval(200)).isEmpty)
+        XCTAssertEqual(memory.consecutiveChatTurns, 0)
+    }
+
+    func testMemoryClearsOnFarewellAndActionCodableRoundTrip() throws {
+        var memory = DabingVoiceMemoryBuffer()
+        let now = Date()
+        memory.recordExchange(userText: "蝴蝶的蝶怎么写", assistantText: "打开笔顺啦", action: .lookupHanzi(query: "蝴蝶的蝶"), now: now)
+        XCTAssertEqual(memory.activeHistory(now: now).count, 2)
+        memory.recordExchange(userText: "拜拜大饼", assistantText: "拜拜哦", action: .chatOnly, now: now)
+        XCTAssertTrue(memory.activeHistory(now: now).isEmpty)
+
+        let rawJSON = """
+        {"type":"focus_start","params":{"minutes":25,"goal":"语文阅读"}}
+        """
+        let decoded = try JSONDecoder().decode(DabingVoiceAction.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(decoded, .focusStart(minutes: 25, goal: "语文阅读"))
+        let encoded = try JSONEncoder().encode(decoded)
+        let roundTrip = try JSONDecoder().decode(DabingVoiceAction.self, from: encoded)
+        XCTAssertEqual(roundTrip, decoded)
+    }
+}

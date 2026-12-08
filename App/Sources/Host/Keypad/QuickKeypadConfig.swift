@@ -84,6 +84,7 @@ struct QuickKeypadKeyCode: Codable, Hashable, Sendable {
 
 enum QuickKeypadAction: Codable, Equatable, Hashable, Sendable {
     case holdToAskHanzi
+    case holdToTalkDabing
     case returnToDesktop
     case toggleFocusTimer
     case toggleLittleForest
@@ -95,12 +96,13 @@ enum QuickKeypadAction: Codable, Equatable, Hashable, Sendable {
     case openSpecificApp(appId: String, title: String)
 
     var isHoldAction: Bool {
-        self == .holdToAskHanzi
+        self == .holdToAskHanzi || self == .holdToTalkDabing
     }
 
     var displayName: String {
         switch self {
         case .holdToAskHanzi: return "按住语音问生字"
+        case .holdToTalkDabing: return "按住和大饼说话"
         case .returnToDesktop: return "返回学习桌面"
         case .toggleFocusTimer: return "开始 / 暂停专注计时"
         case .toggleLittleForest: return "打开 / 关闭小树森林"
@@ -116,6 +118,7 @@ enum QuickKeypadAction: Codable, Equatable, Hashable, Sendable {
     var iconName: String {
         switch self {
         case .holdToAskHanzi: return "mic.fill"
+        case .holdToTalkDabing: return "waveform.circle.fill"
         case .returnToDesktop: return "house.fill"
         case .toggleFocusTimer: return "timer"
         case .toggleLittleForest: return "tree.fill"
@@ -130,6 +133,7 @@ enum QuickKeypadAction: Codable, Equatable, Hashable, Sendable {
     static var builtInChoices: [QuickKeypadAction] {
         [
             .holdToAskHanzi,
+            .holdToTalkDabing,
             .returnToDesktop,
             .toggleFocusTimer,
             .toggleLittleForest,

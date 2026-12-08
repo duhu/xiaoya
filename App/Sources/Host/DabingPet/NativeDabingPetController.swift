@@ -29,6 +29,8 @@ final class NativeDabingPetController: ObservableObject {
     @Published var menuTab: Int = 0 // 0 = 互动操作, 1 = 宠物设置
     @Published var playCombo: Int = 0
     @Published var focusActive: Bool = false
+    @Published var voiceVisualState: DabingVoiceVisualState = .none
+    @Published var voiceLevel: Double = 0
     @Published var particles: [DabingParticle] = []
     @Published var yarnBall: DabingYarnBall? = nil
     @Published var fetchPhase: DabingFetchPhase = .idle
@@ -174,6 +176,22 @@ final class NativeDabingPetController: ObservableObject {
         profile.lastCheckInDate == Self.todayDateKey()
     }
 
+    var currentStageSize: CGSize {
+        lastStageSize
+    }
+
+    func setVoiceVisual(state: DabingVoiceVisualState, level: Double) {
+        let clamped = min(1.0, max(0.0, level))
+        if voiceVisualState != state {
+            voiceVisualState = state
+        }
+        voiceLevel = clamped
+    }
+
+    func spawnVoiceParticles(_ kind: DabingParticle.Kind, count: Int) {
+        spawnParticles(kind, count: count)
+    }
+
     func persistProfile() {
         profile.save()
     }
@@ -313,14 +331,16 @@ final class NativeDabingPetController: ObservableObject {
         }
     }
 
-    func say(_ text: String, duration: Double = 3.2, interactive: Bool = false) {
-        switch profile.settings.speechMode {
-        case .silent:
-            return
-        case .interactive:
-            guard interactive else { return }
-        case .frequent:
-            break
+    func say(_ text: String, duration: Double = 3.2, interactive: Bool = false, forceDisplay: Bool = false) {
+        if !forceDisplay {
+            switch profile.settings.speechMode {
+            case .silent:
+                return
+            case .interactive:
+                guard interactive else { return }
+            case .frequent:
+                break
+            }
         }
         speechDismissTask?.cancel()
         speechText = text

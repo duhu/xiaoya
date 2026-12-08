@@ -41,6 +41,7 @@ private struct DabingEntityHitShape: Shape {
 @MainActor
 struct NativeDabingPetOverlay: View {
     @ObservedObject var controller: NativeDabingPetController
+    @ObservedObject var voice: DabingVoiceController = XiaoyaOSKernel.shared.dabingVoice
     let isEditingDesktop: Bool
     var isHiddenForLittleForest: Bool = false
     var isSteppedAsideForApp: Bool = false
@@ -53,6 +54,10 @@ struct NativeDabingPetOverlay: View {
     @State private var liveDragDelta: CGSize = .zero
     @State private var lastDragTranslationX: CGFloat = 0
     @State private var lastDragTimestamp: Date = Date()
+    @State private var isMicHovered = false
+    @State private var isMicPressed = false
+    @State private var micHoverGraceActive = false
+    @State private var micHideTask: Task<Void, Never>? = nil
 
     private var shouldStepAside: Bool {
         isSteppedAsideForApp && !controller.isTransitioningForest
@@ -137,10 +142,17 @@ struct NativeDabingPetOverlay: View {
                         controller.showMenuPopover = false
                         controller.isHovered = false
                         rightClickMonitor.isTargetHovered = false
+                        cancelMicHoldIfActive()
+                    }
+                }
+                .onChange(of: showVoiceMicPill) { _, visible in
+                    if !visible {
+                        cancelMicHoldIfActive()
                     }
                 }
                 .onDisappear {
                     rightClickMonitor.stop()
+                    cancelMicHoldIfActive()
                 }
             }
         }
@@ -165,12 +177,59 @@ struct NativeDabingPetOverlay: View {
         return max(8, baseClearance - accessoryHeadroom) * sf
     }
 
+    private var showVoiceMicPill: Bool {
+        controller.profile.settings.enableVoiceInteraction
+            && !isEditingDesktop
+            && !isDragging
+            && !controller.isTransitioningForest
+            && !shouldStepAside
+            && (controller.isHovered || isMicHovered || micHoverGraceActive || isMicPressed || voice.state.isBusy)
+    }
+
+    private func refreshMicHoverGrace() {
+        micHideTask?.cancel()
+        if controller.isHovered || isMicHovered || isMicPressed {
+            micHoverGraceActive = true
+        } else {
+            micHideTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(380))
+                guard !Task.isCancelled else { return }
+                if !controller.isHovered && !isMicHovered && !isMicPressed {
+                    micHoverGraceActive = false
+                }
+            }
+        }
+    }
+
+    private func cancelMicHoldIfActive() {
+        micHideTask?.cancel()
+        micHideTask = nil
+        micHoverGraceActive = false
+        isMicHovered = false
+        if isMicPressed {
+            isMicPressed = false
+            voice.endHoldToTalk(forceCancel: true)
+        }
+    }
+
     private func petCluster(stageSize: CGSize, maxFromRight: Double, maxFromBottom: Double) -> some View {
         let cw = controller.effectiveCanvasWidth
         let ch = controller.effectiveCanvasHeight
 
         return VStack(spacing: 0) {
-            if let speech = controller.speechText, !speech.isEmpty {
+            if voice.state == .listening || voice.state == .preparing {
+                voiceListeningBubble
+                    .offset(y: speechBubbleDownOffset)
+                    .animation(.easeInOut(duration: 0.2), value: speechBubbleDownOffset)
+                    .allowsHitTesting(false)
+                    .zIndex(12)
+            } else if voice.state == .transcribing || voice.state == .thinking {
+                voiceThinkingBubble
+                    .offset(y: speechBubbleDownOffset)
+                    .animation(.easeInOut(duration: 0.2), value: speechBubbleDownOffset)
+                    .allowsHitTesting(false)
+                    .zIndex(12)
+            } else if let speech = controller.speechText, !speech.isEmpty {
                 Text(speech)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(primaryInk)
@@ -217,7 +276,9 @@ struct NativeDabingPetOverlay: View {
                     lookOffset: controller.smoothLook,
                     actionElapsed: controller.currentActionElapsed,
                     snackFlight: controller.snackFlight,
-                    particles: controller.particles
+                    particles: controller.particles,
+                    voiceVisualState: controller.voiceVisualState,
+                    voiceLevel: controller.voiceLevel
                 )
                 .frame(width: cw, height: ch)
                 .contentShape(DabingEntityHitShape(mode: controller.mode, anglePreference: controller.profile.settings.anglePreference))
@@ -226,10 +287,12 @@ struct NativeDabingPetOverlay: View {
                     case .active(let pt):
                         controller.isHovered = true
                         rightClickMonitor.isTargetHovered = true
+                        refreshMicHoverGrace()
                         controller.handleCanvasHoverMove(localPoint: pt, canvasSize: CGSize(width: cw, height: ch))
                     case .ended:
                         controller.isHovered = false
                         rightClickMonitor.isTargetHovered = false
+                        refreshMicHoverGrace()
                         controller.handleCanvasHoverExit()
                     }
                 }
@@ -278,7 +341,125 @@ struct NativeDabingPetOverlay: View {
                         accent: accent
                     )
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if showVoiceMicPill {
+                        voiceHoldPill
+                            .padding(.trailing, 20)
+                            .padding(.bottom, 12)
+                            .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                            .zIndex(15)
+                    }
+                }
+                .animation(XiaoyaMotion.micro, value: showVoiceMicPill)
             }
         }
+    }
+
+    private var voiceListeningBubble: some View {
+        let level = Double(voice.micLevel)
+        let tint: Color = voice.isCancelZone ? .orange : accent
+        return HStack(spacing: 7) {
+            Image(systemName: voice.isCancelZone ? "xmark.circle.fill" : "mic.fill")
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(tint)
+            Text(voice.isCancelZone ? "松手取消" : "大饼在听…")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(voice.isCancelZone ? .orange : primaryInk)
+            if !voice.isCancelZone {
+                HStack(spacing: 2.5) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        let weight = [0.55, 1.0, 0.82, 0.45][idx]
+                        Capsule()
+                            .fill(accent)
+                            .frame(width: 2.5, height: max(4, CGFloat(4 + level * 12 * weight)))
+                    }
+                }
+                .frame(height: 16)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .xiaoyaLiquidGlass(in: Capsule())
+    }
+
+    private var voiceThinkingBubble: some View {
+        HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(voice.state == .transcribing ? "正在听清…" : "大饼在想…")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(primaryInk)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .xiaoyaLiquidGlass(in: Capsule())
+    }
+
+    private var voiceHoldPill: some View {
+        let isRecording = voice.state == .listening || voice.state == .preparing
+        let isSpeaking = voice.state == .speaking
+        let pillAccent: Color = voice.isCancelZone ? .orange : accent
+        let symbolName: String = {
+            if voice.isCancelZone { return "xmark" }
+            if isRecording { return "waveform" }
+            if isSpeaking { return "speaker.wave.2.fill" }
+            return "mic.fill"
+        }()
+
+        return HStack(spacing: 4) {
+            Image(systemName: symbolName)
+                .font(.system(size: 11.5, weight: .bold))
+            if isRecording {
+                Text(voice.isCancelZone ? "松手取消" : "松开发送")
+                    .font(.system(size: 10.5, weight: .semibold))
+            } else if isMicHovered {
+                Text("按住说话")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+        }
+        .foregroundStyle(isRecording ? Color.white : primaryInk)
+        .padding(.horizontal, (isRecording || isMicHovered) ? 10 : 8)
+        .padding(.vertical, 6)
+        .background {
+            if isRecording {
+                Capsule().fill(pillAccent)
+            } else {
+                Capsule().fill(.clear).xiaoyaLiquidGlass(in: Capsule())
+            }
+        }
+        .overlay(
+            Capsule()
+                .stroke(isRecording ? pillAccent.opacity(0.6) : pillAccent.opacity(isMicHovered ? 0.45 : 0.22), lineWidth: 1)
+        )
+        .scaleEffect(isMicPressed ? 0.94 : (isMicHovered ? 1.04 : 1.0))
+        .animation(XiaoyaMotion.press, value: isMicPressed)
+        .onHover { hovering in
+            isMicHovered = hovering
+            refreshMicHoverGrace()
+        }
+        .onDisappear {
+            if isMicPressed {
+                isMicPressed = false
+                voice.endHoldToTalk(forceCancel: true)
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !isMicPressed {
+                        isMicPressed = true
+                        refreshMicHoverGrace()
+                        voice.beginHoldToTalk(source: .petButton)
+                    }
+                    let dist = hypot(value.translation.width, value.translation.height)
+                    voice.updateCancelZone(dist > 56)
+                }
+                .onEnded { _ in
+                    isMicPressed = false
+                    refreshMicHoverGrace()
+                    voice.endHoldToTalk()
+                }
+        )
+        .help("按住和大饼说话，拖出按钮范围松手取消")
     }
 }

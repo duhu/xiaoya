@@ -95,6 +95,9 @@ final class HostWindowController: NSWindowController {
     let examCropTool = ExamCropTool()
     let nativeDock = NativeDockApplications()
     let quickKeypad = QuickKeypadManager()
+    var dabingHotkeyMonitors: [Any] = []
+    var dabingResignObserver: NSObjectProtocol?
+    var isDabingHotkeyHeld = false
     var nativeDockReturnPending = false
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
@@ -324,6 +327,8 @@ final class HostWindowController: NSWindowController {
         nativeDock.stopTracking()
         updateController.stopBackgroundChecks()
         quickKeypad.stop()
+        stopDabingVoiceHotkey()
+        XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()
     }
 
     static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {

@@ -70,6 +70,8 @@ struct DabingSpriteCanvas: View {
     let actionElapsed: Double
     let snackFlight: DabingSnackFlight?
     let particles: [DabingParticle]
+    var voiceVisualState: DabingVoiceVisualState = .none
+    var voiceLevel: Double = 0
 
     /// Shared world-space renderer so Little Forest renders the exact same knitted plush Dabing
     /// (same V-knit stitches, flared boots, folded ears, tasseled scarf, and head accessories).
@@ -167,7 +169,9 @@ struct DabingSpriteCanvas: View {
                 case .sleep:
                     drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
                 case .rest, .curious:
-                    if isPerchedOnFocus {
+                    if voiceVisualState != .none && !isPerchedOnFocus {
+                        drawThreeQuarterSeatedDabing(in: &petCtx, x: cx, y: groundY, scale: 1.0, blissful: false)
+                    } else if isPerchedOnFocus {
                         drawCurledCompanionDabing(in: &petCtx, x: cx, y: groundY, scale: 1.02, flipX: flipX)
                     } else {
                         switch settings.anglePreference {
@@ -974,7 +978,13 @@ struct DabingSpriteCanvas: View {
 
         let gx = settings.enableEyeTracking ? lookOffset.x : 0
         let gy = settings.enableEyeTracking ? lookOffset.y : 0
-        let headTilt = Double(gx) * 0.11 + (blissful ? sin(timeSec * 5.0) * 0.06 : sin(timeSec * 1.3) * 0.025)
+        let voiceTilt: Double = switch voiceVisualState {
+        case .listening: -0.06 + sin(timeSec * 5.0) * 0.025
+        case .thinking: 0.16 + sin(timeSec * 2.1) * 0.035
+        case .speaking: sin(timeSec * 6.5) * (0.03 + voiceLevel * 0.04)
+        case .none: 0
+        }
+        let headTilt = Double(gx) * 0.11 + (blissful ? sin(timeSec * 5.0) * 0.06 : sin(timeSec * 1.3) * 0.025) + voiceTilt
 
         var ctx = rootCtx
         ctx.translateBy(x: x, y: y)
@@ -1030,9 +1040,21 @@ struct DabingSpriteCanvas: View {
         headCtx.translateBy(x: headX, y: headY)
         headCtx.rotate(by: .radians(headTilt))
 
-        let earLift = blissful ? 0.14 : (mode == .curious ? 0.16 : 0.0)
-        drawFoldedEar(in: &headCtx, x: -18 * s, y: -6 * s, s: 37 * s, rot: 0.16 + earLift - Double(gx) * 0.06, dir: -1, strokeW: strokeW)
-        drawFoldedEar(in: &headCtx, x: 18 * s, y: -6 * s, s: 37 * s, rot: -0.16 - earLift - Double(gx) * 0.06, dir: 1, strokeW: strokeW)
+        let baseEarLift = blissful ? 0.14 : (mode == .curious ? 0.16 : 0.0)
+        let leftEarVoiceLift: Double = switch voiceVisualState {
+        case .listening: 0.24 + voiceLevel * 0.24
+        case .thinking: 0.18
+        case .speaking: 0.10 + voiceLevel * 0.12
+        case .none: 0
+        }
+        let rightEarVoiceLift: Double = switch voiceVisualState {
+        case .listening: 0.24 + voiceLevel * 0.24
+        case .thinking: 0.02
+        case .speaking: 0.10 + voiceLevel * 0.12
+        case .none: 0
+        }
+        drawFoldedEar(in: &headCtx, x: -18 * s, y: -6 * s, s: 37 * s, rot: 0.16 + baseEarLift + leftEarVoiceLift - Double(gx) * 0.06, dir: -1, strokeW: strokeW)
+        drawFoldedEar(in: &headCtx, x: 18 * s, y: -6 * s, s: 37 * s, rot: -0.16 - baseEarLift - rightEarVoiceLift - Double(gx) * 0.06, dir: 1, strokeW: strokeW)
 
         let headRect = CGRect(x: -20 * s, y: -20.5 * s, width: 40 * s, height: 39 * s)
         let headPath = Path(ellipseIn: headRect)
@@ -1056,12 +1078,29 @@ struct DabingSpriteCanvas: View {
 
         let ny = my - 4.2 * s
         headCtx.fill(Path(ellipseIn: CGRect(x: mx - 4.0 * s, y: ny - 3.1 * s, width: 8.0 * s, height: 6.2 * s)), with: .color(brown))
-        var smile = Path()
-        smile.move(to: CGPoint(x: mx, y: ny + 3.0 * s))
-        smile.addLine(to: CGPoint(x: mx, y: ny + 8.0 * s))
-        smile.move(to: CGPoint(x: mx - 6.4 * s, y: ny + 6.8 * s))
-        smile.addQuadCurve(to: CGPoint(x: mx + 6.4 * s, y: ny + 6.8 * s), control: CGPoint(x: mx, y: ny + (blissful ? 13.0 : 11.2) * s))
-        headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        if voiceVisualState == .speaking {
+            let levelPulse = max(0.18, min(1.0, voiceLevel + abs(sin(timeSec * 14.0)) * 0.22))
+            let mouthW = (7.2 + levelPulse * 4.4) * s
+            let mouthH = (3.4 + levelPulse * 6.4) * s
+            let mouthRect = CGRect(x: mx - mouthW * 0.5, y: ny + 4.8 * s, width: mouthW, height: mouthH)
+            let mouthPath = Path(ellipseIn: mouthRect)
+            headCtx.fill(mouthPath, with: .color(brown))
+            let tongueRect = CGRect(
+                x: mx - mouthW * 0.34,
+                y: mouthRect.midY,
+                width: mouthW * 0.68,
+                height: mouthH * 0.45
+            )
+            headCtx.fill(Path(ellipseIn: tongueRect), with: .color(tonguePink))
+            headCtx.stroke(mouthPath, with: .color(brown), lineWidth: max(1.1, 1.35 * s))
+        } else {
+            var smile = Path()
+            smile.move(to: CGPoint(x: mx, y: ny + 3.0 * s))
+            smile.addLine(to: CGPoint(x: mx, y: ny + 8.0 * s))
+            smile.move(to: CGPoint(x: mx - 6.4 * s, y: ny + 6.8 * s))
+            smile.addQuadCurve(to: CGPoint(x: mx + 6.4 * s, y: ny + 6.8 * s), control: CGPoint(x: mx, y: ny + (blissful ? 13.0 : 11.2) * s))
+            headCtx.stroke(smile, with: .color(brown), style: StrokeStyle(lineWidth: max(1.2, 1.55 * s), lineCap: .round))
+        }
 
         let cheekColor = blissful ? blushStrong : blush
         headCtx.fill(Path(ellipseIn: CGRect(x: mx - 14.8 * s, y: 1.5 * s, width: 7.6 * s, height: 4.6 * s)), with: .color(cheekColor))

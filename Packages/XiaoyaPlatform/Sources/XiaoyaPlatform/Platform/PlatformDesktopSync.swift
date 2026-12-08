@@ -671,6 +671,48 @@ public actor PlatformDesktopSync {
         return result
     }
 
+    public func requestDabingTurn(_ payload: PlatformDabingTurnRequest) async throws -> PlatformDabingTurnResponse {
+        guard let binding = activeBinding else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先登录小芽家庭账号。")
+        }
+        var request = binding.request(path: "dabing/turn")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        let result = try await load(PlatformDabingTurnResponse.self, request: request, binding: binding)
+        guard activeBinding == binding else { throw CancellationError() }
+        return result
+    }
+
+    public func synthesizeSpeech(_ payload: PlatformSpeechTTSRequest) async throws -> PlatformSpeechTTSResult {
+        guard let binding = activeBinding else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先登录小芽家庭账号。")
+        }
+        var request = binding.request(path: "models/speech/tts")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw PlatformPairingError.invalidResponse
+        }
+        if http.statusCode != 200 {
+            let error = Self.responseError(data)
+            if error.needsNewPairing || http.statusCode == 401 {
+                await setPlatformConnected(false)
+                _ = await markRevoked(binding)
+            }
+            throw error
+        }
+        guard activeBinding == binding else { throw CancellationError() }
+        guard !data.isEmpty else { throw PlatformPairingError.invalidResponse }
+        let mimeType = http.mimeType ?? http.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
+        let voiceId = http.value(forHTTPHeaderField: "X-Xiaoya-Voice-Id")
+        return PlatformSpeechTTSResult(audioData: data, mimeType: mimeType, voiceId: voiceId)
+    }
+
     public func suggestedHanziWords(character: String, pinyin: String, candidates: [String]) async throws -> [String] {
         struct Query: Encodable {
             let character: String

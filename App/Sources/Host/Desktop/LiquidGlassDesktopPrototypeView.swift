@@ -437,6 +437,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                     showCastReceiver = false
                     openLittleForest()
                 }
+            case .openLittleForest:
+                if !showLittleForest {
+                    focusService.minimizeImmersive()
+                    focusService.dismissStandbyClock()
+                    closeTopMenus()
+                    showHanziHelper = false
+                    showFootprints = false
+                    showCastReceiver = false
+                    openLittleForest()
+                }
+            case .closeLittleForest:
+                if showLittleForest {
+                    closeLittleForest()
+                }
             case .dismissAllOverlays:
                 focusService.minimizeImmersive()
                 focusService.dismissStandbyClock()

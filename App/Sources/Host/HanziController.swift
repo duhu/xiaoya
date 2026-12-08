@@ -27,6 +27,7 @@ final class HanziController: ObservableObject {
     private var capture: HanziAudioCapture?
     private var captureDisposition: CaptureDisposition = .held
     private var holdToken: UUID?
+    private var audioLockToken: UUID?
     private var lookupTask: Task<Void, Never>?
     private var pairing: PlatformPairingClient?
 
@@ -83,6 +84,13 @@ final class HanziController: ObservableObject {
 
     func beginHoldToTalk() {
         guard !isBusy, holdToken == nil, capture == nil else { return }
+        guard let lockToken = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .hanzi) else {
+            isStatusError = false
+            statusText = "大饼正在听你说话，稍等一下再问生字哦"
+            return
+        }
+        audioLockToken = lockToken
+        XiaoyaVoicePlayer.shared.stop()
         let token = UUID()
         holdToken = token
         isCancelZone = false
@@ -92,7 +100,10 @@ final class HanziController: ObservableObject {
             let status = AVCaptureDevice.authorizationStatus(for: .audio)
             if status == .notDetermined {
                 let granted = await AVCaptureDevice.requestAccess(for: .audio)
-                if self.holdToken == token { self.holdToken = nil }
+                if self.holdToken == token {
+                    self.holdToken = nil
+                    self.releaseAudioLock()
+                }
                 guard self.holdToken == nil else { return }
                 self.isStatusError = !granted
                 self.statusText = granted ? "麦克风权限已开启，现在可以按住说话啦"
@@ -101,12 +112,19 @@ final class HanziController: ObservableObject {
             }
             guard self.holdToken == token else { return }
             guard status == .authorized else {
+                self.holdToken = nil
+                self.releaseAudioLock()
                 self.isStatusError = true
                 self.statusText = HanziAudioCapture.Failure.permission.localizedDescription
                 return
             }
             self.startCapture(token: token)
         }
+    }
+
+    private func releaseAudioLock() {
+        XiaoyaAudioCaptureCoordinator.shared.release(token: audioLockToken)
+        audioLockToken = nil
     }
 
     func updateHoldCancelZone(_ cancel: Bool) {
@@ -124,7 +142,10 @@ final class HanziController: ObservableObject {
         isCancelZone = false
         isRecording = false
         micLevel = 0
-        guard let capture else { return }
+        guard let capture else {
+            releaseAudioLock()
+            return
+        }
         captureDisposition = cancelled ? .cancel : .submit
         isBusy = !cancelled
         isStatusError = false
@@ -155,6 +176,8 @@ final class HanziController: ObservableObject {
             isStatusError = false
             statusText = "正在准备录音…"
         } catch {
+            holdToken = nil
+            releaseAudioLock()
             isStatusError = true
             statusText = HanziAudioCapture.Failure.unavailable.localizedDescription
         }
@@ -162,7 +185,9 @@ final class HanziController: ObservableObject {
 
     private func captureFinished(_ result: Result<Data, HanziAudioCapture.Failure>) {
         let cancelled = captureDisposition == .cancel || isCancelZone
+        holdToken = nil
         capture = nil
+        releaseAudioLock()
         isCancelZone = false
         isRecording = false
         micLevel = 0

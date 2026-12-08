@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import CryptoKit
 import Foundation
@@ -6,7 +7,7 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
-// MARK: - Offline Dabing Voice Player (15 Clips Reused from Xiaomi Growth)
+// MARK: - Unified Dabing Voice Player (15 Offline Clips + Disk LRU Cache + Metered AVAudioPlayer)
 
 enum DabingVoiceCue: String, Sendable {
     case focusStart
@@ -17,15 +18,35 @@ enum DabingVoiceCue: String, Sendable {
 }
 
 @MainActor
-final class XiaoyaVoicePlayer {
+final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     static let shared = XiaoyaVoicePlayer()
 
     var enabled: Bool = true
     var isMutedForFocus: Bool = false
-    private var activeSound: NSSound?
-    private var textToClip: [String: String] = [:]
 
-    private init() {
+    private static let maxCacheBytes: Int64 = 30 * 1024 * 1024
+    private static let maxCacheFiles: Int = 200
+    private static let defaultVoiceCachePrefix = "dabing_default"
+
+    private var activeSound: NSSound?
+    private var activePlayer: AVAudioPlayer?
+    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var activeUtteranceId: ObjectIdentifier?
+    private var meterTimer: Task<Void, Never>?
+    private var playbackWatchdog: Task<Void, Never>?
+    private var onLevelCallback: ((Double) -> Void)?
+    private var onFinishCallback: (() -> Void)?
+    private var textToClip: [String: String] = [:]
+    private let cacheDirectory: URL
+
+    private override init() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        self.cacheDirectory = appSupport
+            .appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+            .appendingPathComponent("DabingVoiceCache", isDirectory: true)
+        super.init()
+        speechSynthesizer.delegate = self
         loadIndex()
     }
 
@@ -38,9 +59,32 @@ final class XiaoyaVoicePlayer {
         textToClip = map
     }
 
+    var isPlaying: Bool {
+        (activeSound?.isPlaying == true)
+            || (activePlayer?.isPlaying == true)
+            || speechSynthesizer.isSpeaking
+    }
+
     func stop() {
+        let finish = onFinishCallback
+        let level = onLevelCallback
+        meterTimer?.cancel()
+        meterTimer = nil
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        onLevelCallback = nil
+        onFinishCallback = nil
         activeSound?.stop()
         activeSound = nil
+        activePlayer?.delegate = nil
+        activePlayer?.stop()
+        activePlayer = nil
+        activeUtteranceId = nil
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        level?(0)
+        finish?()
     }
 
     func play(cue: DabingVoiceCue) {
@@ -66,12 +110,277 @@ final class XiaoyaVoicePlayer {
         playClip(named: clipName)
     }
 
+    func cachedAudioData(text: String, voiceId: String?) -> Data? {
+        let key = cacheKey(text: text, voiceId: voiceId)
+        for ext in ["mp3", "wav", "m4a"] {
+            let url = cacheDirectory.appendingPathComponent("\(key).\(ext)")
+            if FileManager.default.fileExists(atPath: url.path), let data = try? Data(contentsOf: url) {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+                return data
+            }
+        }
+        return nil
+    }
+
+    func storeCachedAudio(_ data: Data, text: String, voiceId: String?, mimeType: String) {
+        guard !data.isEmpty else { return }
+        let ext: String
+        if mimeType.contains("wav") {
+            ext = "wav"
+        } else if mimeType.contains("m4a") || mimeType.contains("mp4") {
+            ext = "m4a"
+        } else {
+            ext = "mp3"
+        }
+        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let url = cacheDirectory.appendingPathComponent("\(cacheKey(text: text, voiceId: voiceId)).\(ext)")
+        try? data.write(to: url, options: .atomic)
+        pruneCacheIfNeeded()
+    }
+
+    @discardableResult
+    func playAudioData(
+        _ data: Data,
+        bypassFocusMute: Bool = false,
+        onLevel: @escaping (Double) -> Void = { _ in },
+        onFinish: @escaping () -> Void = {}
+    ) -> Bool {
+        guard enabled && (bypassFocusMute || !isMutedForFocus) else {
+            onLevel(0)
+            onFinish()
+            return false
+        }
+        stop()
+        do {
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = self
+            player.isMeteringEnabled = true
+            guard player.prepareToPlay(), player.play() else {
+                NSLog("[XiaoyaVoicePlayer] AVAudioPlayer failed prepareToPlay/play (bytes=%d)", data.count)
+                onLevel(0)
+                onFinish()
+                return false
+            }
+            activePlayer = player
+            onLevelCallback = onLevel
+            onFinishCallback = onFinish
+            startMeteringLoop(for: player)
+            let playerId = ObjectIdentifier(player)
+            let watchdogSec = max(4.0, player.duration + 3.0)
+            startPlaybackWatchdog(after: .seconds(watchdogSec)) { [weak self] in
+                guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
+                self.finishActivePlayer()
+            }
+            return true
+        } catch {
+            NSLog("[XiaoyaVoicePlayer] AVAudioPlayer init error: %@", error.localizedDescription)
+            onLevel(0)
+            onFinish()
+            return false
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let playerId = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
+            self.finishActivePlayer()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        let playerId = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
+            self.finishActivePlayer()
+        }
+    }
+
+    @discardableResult
+    func speakSystemFallback(
+        _ text: String,
+        bypassFocusMute: Bool = false,
+        onLevel: @escaping (Double) -> Void = { _ in },
+        onFinish: @escaping () -> Void = {}
+    ) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, enabled && (bypassFocusMute || !isMutedForFocus) else {
+            onLevel(0)
+            onFinish()
+            return false
+        }
+        stop()
+        let utterance = AVSpeechUtterance(string: trimmed)
+        utterance.voice = Self.preferredChineseVoice()
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
+        utterance.pitchMultiplier = 1.22
+        utterance.volume = 1.0
+        let utteranceId = ObjectIdentifier(utterance)
+        activeUtteranceId = utteranceId
+        onLevelCallback = onLevel
+        onFinishCallback = onFinish
+        startSimulatedSpeechMeteringLoop(utteranceId: utteranceId)
+        let watchdogSec = max(8.0, Double(trimmed.count) * 0.45 + 4.0)
+        startPlaybackWatchdog(after: .seconds(watchdogSec)) { [weak self] in
+            guard let self, self.activeUtteranceId == utteranceId else { return }
+            NSLog("[XiaoyaVoicePlayer] AVSpeechSynthesizer watchdog elapsed, forcing finish")
+            if self.speechSynthesizer.isSpeaking {
+                self.speechSynthesizer.stopSpeaking(at: .immediate)
+            }
+            self.finishActiveSpeech()
+        }
+        speechSynthesizer.speak(utterance)
+        return true
+    }
+
+    private func startPlaybackWatchdog(after duration: Duration, onTimeout: @escaping @MainActor () -> Void) {
+        playbackWatchdog?.cancel()
+        playbackWatchdog = Task { @MainActor in
+            do {
+                try await Task.sleep(for: duration)
+            } catch {
+                return
+            }
+            onTimeout()
+        }
+    }
+
+    private static func preferredChineseVoice() -> AVSpeechSynthesisVoice? {
+        let zhVoices = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased().hasPrefix("zh-cn") || $0.language.lowercased() == "zh_cn"
+        }
+        if let premium = zhVoices.first(where: { $0.quality == .premium }) {
+            return premium
+        }
+        if let enhanced = zhVoices.first(where: { $0.quality == .enhanced }) {
+            return enhanced
+        }
+        return zhVoices.first ?? AVSpeechSynthesisVoice(language: "zh-CN")
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let finishedId = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUtteranceId == finishedId else { return }
+            self.finishActiveSpeech()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let cancelledId = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUtteranceId == cancelledId else { return }
+            self.finishActiveSpeech()
+        }
+    }
+
+    private func startSimulatedSpeechMeteringLoop(utteranceId: ObjectIdentifier) {
+        meterTimer?.cancel()
+        meterTimer = Task { @MainActor [weak self] in
+            var phase = 0.0
+            while !Task.isCancelled {
+                guard let self, self.activeUtteranceId == utteranceId else { break }
+                phase += 0.34
+                let pulse = 0.32 + abs(sin(phase)) * 0.42 + abs(sin(phase * 1.7)) * 0.22
+                self.onLevelCallback?(min(1.0, max(0.0, pulse)))
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+        }
+    }
+
+    private func finishActiveSpeech() {
+        let finish = onFinishCallback
+        let level = onLevelCallback
+        meterTimer?.cancel()
+        meterTimer = nil
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        activeUtteranceId = nil
+        onLevelCallback = nil
+        onFinishCallback = nil
+        level?(0)
+        finish?()
+    }
+
+    private func startMeteringLoop(for player: AVAudioPlayer) {
+        meterTimer?.cancel()
+        meterTimer = Task { @MainActor [weak self, weak player] in
+            while !Task.isCancelled {
+                guard let self, let player, self.activePlayer === player, player.isPlaying else { break }
+                player.updateMeters()
+                let power = Double(player.averagePower(forChannel: 0))
+                let normalized = min(1.0, max(0.0, (power + 46.0) / 36.0))
+                self.onLevelCallback?(normalized)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+        }
+    }
+
+    private func finishActivePlayer() {
+        let finish = onFinishCallback
+        let level = onLevelCallback
+        meterTimer?.cancel()
+        meterTimer = nil
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        activePlayer?.delegate = nil
+        activePlayer = nil
+        onLevelCallback = nil
+        onFinishCallback = nil
+        level?(0)
+        finish?()
+    }
+
+    private func cacheKey(text: String, voiceId: String?) -> String {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = (voiceId?.isEmpty == false) ? voiceId! : Self.defaultVoiceCachePrefix
+        let digest = SHA256.hash(data: Data("\(scope):\(normalized)".utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func pruneCacheIfNeeded() {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: cacheDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        struct Entry {
+            let url: URL
+            let modified: Date
+            let size: Int64
+        }
+
+        var entries: [Entry] = urls.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+                return nil
+            }
+            return Entry(
+                url: url,
+                modified: values.contentModificationDate ?? .distantPast,
+                size: Int64(values.fileSize ?? 0)
+            )
+        }
+        entries.sort { $0.modified < $1.modified }
+
+        var totalBytes = entries.reduce(Int64(0)) { $0 + $1.size }
+        var remainingCount = entries.count
+        for entry in entries {
+            if totalBytes <= Self.maxCacheBytes && remainingCount <= Self.maxCacheFiles {
+                break
+            }
+            try? FileManager.default.removeItem(at: entry.url)
+            totalBytes -= entry.size
+            remainingCount -= 1
+        }
+    }
+
     private func playClip(named clipName: String) {
         guard let url = resolveResourceURL(name: clipName, ext: "wav"),
               let sound = NSSound(contentsOf: url, byReference: true) else {
             return
         }
-        activeSound?.stop()
+        stop()
         activeSound = sound
         sound.play()
     }
@@ -525,6 +834,7 @@ final class XiaoyaOSKernel: ObservableObject {
     let focus: FocusSessionService
     let growth: GrowthLedgerService
     let dabing: DabingCompanionService
+    let dabingVoice: DabingVoiceController
     let environment: DesktopEnvironment
     let models: AIModelRegistryService
     let hanzi: HanziController
@@ -543,6 +853,13 @@ final class XiaoyaOSKernel: ObservableObject {
         self.models = AIModelRegistryService()
         self.hanzi = HanziController()
         self.voice = XiaoyaVoicePlayer.shared
+        self.dabingVoice = DabingVoiceController(
+            dabing: dabing,
+            focus: focus,
+            growth: growth,
+            hanzi: hanzi,
+            voicePlayer: voice
+        )
         wireInternalLoops()
     }
 
@@ -551,8 +868,12 @@ final class XiaoyaOSKernel: ObservableObject {
 
         focus.onStateChanged = { [weak self] state, tag, active in
             guard let self else { return }
+            let wasActive = self.environment.focusActive
             self.environment.focusActive = active
             self.environment.focusMood = state
+            if active != wasActive {
+                self.dabingVoice.clearShortTermMemory()
+            }
             Task { await self.reportFocusStateToPlatform() }
             if active {
                 self.startFocusStateHeartbeat()
@@ -674,6 +995,24 @@ final class XiaoyaOSKernel: ObservableObject {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
         return try await platformSync.transcribeSpeech(audio)
+    }
+
+    func requestDabingTurn(_ request: PlatformDabingTurnRequest) async throws -> PlatformDabingTurnResponse {
+        guard let platformSync else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        return try await platformSync.requestDabingTurn(request)
+    }
+
+    func synthesizeSpeech(_ request: PlatformSpeechTTSRequest) async throws -> PlatformSpeechTTSResult {
+        guard let platformSync else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        return try await platformSync.synthesizeSpeech(request)
+    }
+
+    var hasPlatformTTSConfigured: Bool {
+        models.models.contains { $0.capability == "tts" && $0.isEnabled }
     }
 
     func suggestedHanziWords(character: String, pinyin: String, candidates: [String]) async -> [String] {

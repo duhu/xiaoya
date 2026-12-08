@@ -12,6 +12,132 @@ extension HostWindowController {
             self?.handleQuickKeypadActionUp(action)
         }
         quickKeypad.start()
+        wireDabingVoiceDesktopHooks()
+        startDabingVoiceHotkey()
+    }
+
+    func wireDabingVoiceDesktopHooks() {
+        XiaoyaOSKernel.shared.dabingVoice.desktopHooks = DabingVoiceDesktopHooks(
+            openHanziHelper: { [weak self] in
+                guard let self else { return }
+                self.bringXiaoyaFrontForKeypad()
+                if self.isForegroundAppWindowVisible {
+                    self.handleMinimizeAppWindow()
+                }
+                self.glassDesktopViewModel?.sendOverlayCommand(.openHanziHelper)
+            },
+            setLittleForestOpen: { [weak self] open in
+                guard let self else { return }
+                self.bringXiaoyaFrontForKeypad()
+                if open && self.isForegroundAppWindowVisible {
+                    self.handleMinimizeAppWindow()
+                }
+                self.glassDesktopViewModel?.sendOverlayCommand(open ? .openLittleForest : .closeLittleForest)
+            },
+            openAppByIdOrKeyword: { [weak self] appId, keyword in
+                guard let self else { return false }
+                let options = self.availableKeypadAppOptions()
+                if let appId, options.contains(where: { $0.appId == appId }) {
+                    self.openKeypadTargetApp(appId: appId)
+                    return true
+                }
+                if let keyword {
+                    let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !needle.isEmpty {
+                        if needle.contains("错题") || needle.contains("切图") {
+                            self.handleQuickKeypadActionDown(.openExamCrop)
+                            return true
+                        }
+                        if let matched = options.first(where: {
+                            $0.title.lowercased().contains(needle) || $0.appId.lowercased().contains(needle)
+                        }) {
+                            self.openKeypadTargetApp(appId: matched.appId)
+                            return true
+                        }
+                    }
+                }
+                return false
+            },
+            availableAppsProvider: { [weak self] in
+                guard let self else { return [] }
+                return self.availableKeypadAppOptions().map {
+                    PlatformDabingAppDescriptor(id: $0.appId, name: $0.title)
+                }
+            },
+            stageSizeProvider: { [weak self] in
+                if let size = self?.contentHost.bounds.size, size.width > 200, size.height > 200 {
+                    return size
+                }
+                return XiaoyaOSKernel.shared.dabing.currentStageSize
+            }
+        )
+    }
+
+    func startDabingVoiceHotkey() {
+        stopDabingVoiceHotkey()
+        let keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let settings = XiaoyaOSKernel.shared.dabing.profile.settings
+            guard settings.enableVoiceInteraction, settings.enableVoiceHotkey else { return event }
+            // Spacebar (keyCode 49) + Option (without Command/Control)
+            let mods = event.modifierFlags.intersection([.option, .command, .control, .shift])
+            guard event.keyCode == 49, mods == .option else {
+                // ESC cancels an active voice capture
+                if event.keyCode == 53, self.isDabingHotkeyHeld {
+                    self.isDabingHotkeyHeld = false
+                    XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
+                    return nil
+                }
+                return event
+            }
+            // Yield when a text input field currently has focus.
+            if let responder = self.window?.firstResponder, responder is NSTextView {
+                return event
+            }
+            if !self.isDabingHotkeyHeld && !event.isARepeat {
+                self.isDabingHotkeyHeld = true
+                XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .hotkey)
+            }
+            return nil
+        }
+        let keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            guard let self, self.isDabingHotkeyHeld, event.keyCode == 49 else { return event }
+            self.isDabingHotkeyHeld = false
+            XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
+            return nil
+        }
+        let flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self, self.isDabingHotkeyHeld else { return event }
+            if !event.modifierFlags.contains(.option) {
+                self.isDabingHotkeyHeld = false
+                XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
+            }
+            return event
+        }
+        dabingHotkeyMonitors = [keyDownMonitor, keyUpMonitor, flagsMonitor].compactMap { $0 }
+        dabingResignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isDabingHotkeyHeld else { return }
+                self.isDabingHotkeyHeld = false
+                XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
+            }
+        }
+    }
+
+    func stopDabingVoiceHotkey() {
+        for monitor in dabingHotkeyMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        dabingHotkeyMonitors.removeAll()
+        if let observer = dabingResignObserver {
+            NotificationCenter.default.removeObserver(observer)
+            dabingResignObserver = nil
+        }
+        isDabingHotkeyHeld = false
     }
 
     func availableKeypadAppOptions() -> [QuickKeypadAppOption] {
@@ -45,6 +171,13 @@ extension HostWindowController {
             }
             glassDesktopViewModel?.sendOverlayCommand(.openHanziHelper)
             XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
+
+        case .holdToTalkDabing:
+            bringXiaoyaFrontForKeypad()
+            if isForegroundAppWindowVisible {
+                handleMinimizeAppWindow()
+            }
+            XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .keypad)
 
         case .returnToDesktop:
             bringXiaoyaFrontForKeypad()
@@ -116,8 +249,13 @@ extension HostWindowController {
     }
 
     private func handleQuickKeypadActionUp(_ action: QuickKeypadAction) {
-        if case .holdToAskHanzi = action {
+        switch action {
+        case .holdToAskHanzi:
             XiaoyaOSKernel.shared.hanzi.endHoldToTalk()
+        case .holdToTalkDabing:
+            XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
+        default:
+            break
         }
     }
 

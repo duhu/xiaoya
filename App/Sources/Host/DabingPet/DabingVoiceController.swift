@@ -1,0 +1,673 @@
+import AppKit
+import AVFoundation
+import Foundation
+import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
+
+// MARK: - Dabing Voice Interaction Controller (PTT + L0 Fast Path + Platform /dabing/turn + Cached TTS)
+
+enum DabingVoiceTriggerSource: String, Sendable {
+    case petButton
+    case keypad
+    case hotkey
+}
+
+enum DabingVoiceInteractionState: Equatable, Sendable {
+    case idle
+    case preparing
+    case listening
+    case transcribing
+    case thinking
+    case speaking
+
+    var isBusy: Bool {
+        self != .idle
+    }
+}
+
+struct DabingVoiceDesktopHooks {
+    var openHanziHelper: () -> Void = {}
+    var setLittleForestOpen: (Bool) -> Void = { _ in }
+    var openAppByIdOrKeyword: (_ appId: String?, _ keyword: String?) -> Bool = { _, _ in false }
+    var availableAppsProvider: () -> [PlatformDabingAppDescriptor] = { [] }
+    var stageSizeProvider: () -> CGSize = { CGSize(width: 1180, height: 760) }
+}
+
+@MainActor
+final class DabingVoiceController: ObservableObject {
+    @Published private(set) var state: DabingVoiceInteractionState = .idle
+    @Published private(set) var micLevel: CGFloat = 0
+    @Published private(set) var outputLevel: CGFloat = 0
+    @Published private(set) var isCancelZone: Bool = false
+    @Published private(set) var lastTranscript: String? = nil
+
+    var desktopHooks = DabingVoiceDesktopHooks()
+
+    private enum CaptureDisposition { case held, submit, cancel }
+
+    private unowned let dabing: NativeDabingPetController
+    private unowned let focus: FocusSessionService
+    private unowned let growth: GrowthLedgerService
+    private unowned let hanzi: HanziController
+    private unowned let voicePlayer: XiaoyaVoicePlayer
+
+    private var memory = DabingVoiceMemoryBuffer()
+    private var capture: HanziAudioCapture?
+    private var captureDisposition: CaptureDisposition = .held
+    private var holdToken: UUID?
+    private var audioLockToken: UUID?
+    private var activeTurnToken: UUID?
+    private var turnTask: Task<Void, Never>?
+    private var lastKnownVoiceId: String? = nil
+
+    init(
+        dabing: NativeDabingPetController,
+        focus: FocusSessionService,
+        growth: GrowthLedgerService,
+        hanzi: HanziController,
+        voicePlayer: XiaoyaVoicePlayer
+    ) {
+        self.dabing = dabing
+        self.focus = focus
+        self.growth = growth
+        self.hanzi = hanzi
+        self.voicePlayer = voicePlayer
+    }
+
+    func clearShortTermMemory() {
+        memory.clear()
+    }
+
+    func beginHoldToTalk(source: DabingVoiceTriggerSource) {
+        guard dabing.profile.settings.enableVoiceInteraction else { return }
+        guard holdToken == nil, capture == nil else { return }
+
+        // Interrupt any ongoing TTS or thinking turn immediately when the child starts speaking again.
+        if state == .speaking || state == .thinking || state == .transcribing || turnTask != nil {
+            activeTurnToken = nil
+            turnTask?.cancel()
+            turnTask = nil
+            voicePlayer.stop()
+            resetVisualState()
+        }
+
+        guard let lockToken = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .dabing) else {
+            dabing.say("麦克风正在被问生字使用中，等一下下再和大饼说话哦～", duration: 2.4, interactive: true, forceDisplay: true)
+            return
+        }
+        audioLockToken = lockToken
+        voicePlayer.stop()
+
+        if !dabing.profile.visible {
+            dabing.toggleVisible()
+        }
+        dabing.showMenuPopover = false
+
+        let token = UUID()
+        holdToken = token
+        isCancelZone = false
+        state = .preparing
+        dabing.setVoiceVisual(state: .listening, level: 0.12)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .notDetermined {
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                if self.holdToken == token {
+                    self.holdToken = nil
+                    self.releaseAudioLock()
+                    self.state = .idle
+                    self.resetVisualState()
+                }
+                guard self.holdToken == nil else { return }
+                self.dabing.say(
+                    granted ? "麦克风打开啦！现在可以按住和大饼说话咯～"
+                        : "请爸爸妈妈在「隐私与安全性 → 麦克风」允许小芽录音哦～",
+                    duration: 3.4,
+                    interactive: true,
+                    forceDisplay: true
+                )
+                return
+            }
+            guard self.holdToken == token else { return }
+            guard status == .authorized else {
+                self.holdToken = nil
+                self.releaseAudioLock()
+                self.state = .idle
+                self.resetVisualState()
+                self.dabing.say("还没有麦克风权限呢，请到系统设置开启后再和大饼说话哦～", duration: 3.4, interactive: true, forceDisplay: true)
+                return
+            }
+            self.startCapture(token: token)
+        }
+    }
+
+    func updateCancelZone(_ cancel: Bool) {
+        guard holdToken != nil, capture != nil else { return }
+        if isCancelZone != cancel {
+            isCancelZone = cancel
+            dabing.performHaptic(.alignment)
+        }
+    }
+
+    func endHoldToTalk(forceCancel: Bool = false) {
+        guard holdToken != nil || (forceCancel && capture != nil) else { return }
+        let cancelled = forceCancel || isCancelZone
+        holdToken = nil
+        isCancelZone = false
+        micLevel = 0
+        guard let capture else {
+            releaseAudioLock()
+            state = .idle
+            resetVisualState()
+            return
+        }
+        captureDisposition = cancelled ? .cancel : .submit
+        if cancelled {
+            state = .idle
+            resetVisualState()
+            dabing.say("好哒，取消这次说话啦～", duration: 1.8, interactive: true, forceDisplay: true)
+        } else {
+            state = .transcribing
+            dabing.setVoiceVisual(state: .thinking, level: 0)
+        }
+        capture.stop()
+    }
+
+    func cancelActiveInteraction() {
+        endHoldToTalk(forceCancel: true)
+        activeTurnToken = nil
+        turnTask?.cancel()
+        turnTask = nil
+        voicePlayer.stop()
+        state = .idle
+        resetVisualState()
+    }
+
+    /// Directly submit a text utterance (useful for dev testing or fallback text input).
+    func submitTextUtterance(_ rawText: String) {
+        let transcript = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !transcript.isEmpty else { return }
+        lastTranscript = transcript
+        let turnToken = UUID()
+        activeTurnToken = turnToken
+        turnTask?.cancel()
+        voicePlayer.stop()
+        turnTask = Task { @MainActor [weak self] in
+            await self?.processTranscript(transcript, turnToken: turnToken)
+        }
+    }
+
+    #if DEBUG
+    /// Debug-only helper: previews Dabing's metered mouth-sync speaking animation using a bundled PetVoices WAV
+    /// so developers can visually verify audio-driven speaking motion before Phase 2 platform TTS is deployed.
+    func debugPreviewSpeakingWithBundledVoice() {
+        let turnToken = UUID()
+        activeTurnToken = turnToken
+        turnTask?.cancel()
+        voicePlayer.stop()
+        let clipName = "pet_voice_00"
+        let url = Bundle.main.url(forResource: clipName, withExtension: "wav", subdirectory: "PetVoices")
+            ?? Bundle.main.url(forResource: clipName, withExtension: "wav")
+        guard let url, let data = try? Data(contentsOf: url) else {
+            dabing.say("未找到内置 PetVoices 音频素材呢～", duration: 2.6, interactive: true, forceDisplay: true)
+            return
+        }
+        let line = "听说认真思考的时候，小树的叶子会悄悄长高 1 毫米喔。"
+        lastTranscript = "[Debug 原声试播]"
+        dabing.say(line, duration: 7.5, interactive: true, forceDisplay: true)
+        turnTask = Task { @MainActor [weak self] in
+            await self?.playAudioWithMouthAnimation(data, bypassFocusMute: true, turnToken: turnToken)
+        }
+    }
+    #endif
+
+    // MARK: - Subprocess Capture Wiring
+
+    private func startCapture(token: UUID) {
+        do {
+            let next = try HanziAudioCapture()
+            try next.start { [weak self] level in
+                guard let self, self.holdToken == token else { return }
+                if self.state != .listening {
+                    self.state = .listening
+                    self.dabing.performHaptic(.alignment)
+                }
+                let smoothed = self.micLevel * 0.42 + CGFloat(level) * 0.58
+                self.micLevel = smoothed
+                self.dabing.setVoiceVisual(state: .listening, level: Double(smoothed))
+            } completion: { [weak self] result in
+                self?.captureFinished(result)
+            }
+            capture = next
+            captureDisposition = .held
+        } catch {
+            holdToken = nil
+            releaseAudioLock()
+            state = .idle
+            resetVisualState()
+            dabing.say("哎呀，麦克风暂时启动不了，稍后再试试吧～", duration: 3.0, interactive: true, forceDisplay: true)
+        }
+    }
+
+    private func captureFinished(_ result: Result<Data, HanziAudioCapture.Failure>) {
+        let cancelled = captureDisposition == .cancel || isCancelZone
+        holdToken = nil
+        capture = nil
+        releaseAudioLock()
+        isCancelZone = false
+        micLevel = 0
+        if cancelled {
+            state = .idle
+            resetVisualState()
+            return
+        }
+
+        switch result {
+        case let .success(wavData) where wavData.count > 6400:
+            submitVoiceAudio(wavData)
+        case .success:
+            state = .idle
+            resetVisualState()
+            dabing.say("声音太短没听清呢，按住慢慢再说一遍吧～", duration: 2.6, interactive: true, forceDisplay: true)
+        case let .failure(error):
+            state = .idle
+            resetVisualState()
+            dabing.say(error.localizedDescription, duration: 3.2, interactive: true, forceDisplay: true)
+        }
+    }
+
+    private func releaseAudioLock() {
+        XiaoyaAudioCaptureCoordinator.shared.release(token: audioLockToken)
+        audioLockToken = nil
+    }
+
+    private func resetVisualState() {
+        micLevel = 0
+        outputLevel = 0
+        dabing.setVoiceVisual(state: .none, level: 0)
+    }
+
+    // MARK: - ASR -> L0 Fast Path -> /dabing/turn -> Execute & Speak
+
+    private func submitVoiceAudio(_ wavData: Data) {
+        let turnToken = UUID()
+        activeTurnToken = turnToken
+        turnTask?.cancel()
+        voicePlayer.stop()
+        state = .transcribing
+        dabing.setVoiceVisual(state: .thinking, level: 0)
+
+        turnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let asr = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData)
+                guard !Task.isCancelled, self.activeTurnToken == turnToken else { return }
+                let transcript = asr.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !transcript.isEmpty else {
+                    self.state = .idle
+                    self.resetVisualState()
+                    self.dabing.say("大饼没听清刚刚的话，按住再说一遍好不好？", duration: 2.6, interactive: true, forceDisplay: true)
+                    return
+                }
+                self.lastTranscript = transcript
+                await self.processTranscript(transcript, turnToken: turnToken)
+            } catch {
+                guard !Task.isCancelled, self.activeTurnToken == turnToken else { return }
+                self.state = .idle
+                self.resetVisualState()
+                self.dabing.say("语音识别暂时连不上，检查一下家庭平台连接哦～", duration: 3.2, interactive: true, forceDisplay: true)
+            }
+        }
+    }
+
+    private func processTranscript(_ transcript: String, turnToken: UUID) async {
+        guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+        let isFocusActive = focus.screen == .active
+        state = .thinking
+        dabing.setVoiceVisual(state: .thinking, level: 0)
+
+        var decision: DabingVoiceDecision
+        if let fast = DabingVoiceFastPathMatcher.match(transcript: transcript, focusActive: isFocusActive) {
+            decision = fast
+        } else {
+            let history = memory.activeHistory().map(PlatformDabingHistoryItem.init(turn:))
+            let request = PlatformDabingTurnRequest(
+                transcript: transcript,
+                focusActive: isFocusActive,
+                history: history,
+                deviceContext: buildDeviceContext()
+            )
+            do {
+                let response = try await XiaoyaOSKernel.shared.requestDabingTurn(request)
+                guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+                decision = response.toDecision()
+            } catch {
+                guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+                decision = DabingVoiceFastPathMatcher.offlineFallback(for: transcript, focusActive: isFocusActive)
+            }
+        }
+
+        // Always enforce client-side focus guardrails as a final safety net.
+        decision = DabingVoiceFastPathMatcher.enforceFocusGuardrail(decision, focusActive: isFocusActive)
+
+        // Execute OS/Pet action and refine reply text when dynamic data (like growth stats) is injected.
+        var finalReply = executeAction(decision.action, defaultReply: decision.replyText)
+
+        let focusChangedBoundary = (focus.screen == .active) != isFocusActive
+        if focusChangedBoundary {
+            memory.clear()
+        } else {
+            memory.recordExchange(userText: transcript, assistantText: finalReply, action: decision.action)
+            if !isFocusActive && memory.shouldSuggestStudyBreak {
+                finalReply += " 要不要喝口水、开启一轮小专注给小树攒能量？"
+                memory.clear()
+            }
+        }
+
+        // Visual-first: show bubble & emotion particles immediately before TTS audio starts.
+        applyEmotionReaction(decision.emotion, isFocusActive: isFocusActive)
+        let bubbleDuration = max(3.0, min(6.5, Double(finalReply.count) * 0.14 + 1.8))
+        dabing.say(finalReply, duration: bubbleDuration, interactive: true, forceDisplay: true)
+
+        guard decision.speak, !finalReply.isEmpty else {
+            if activeTurnToken == turnToken {
+                state = .idle
+                resetVisualState()
+            }
+            return
+        }
+
+        let bypassFocusMute: Bool
+        switch decision.action {
+        case .focusStart, .focusFinish:
+            bypassFocusMute = true
+        default:
+            bypassFocusMute = false
+        }
+
+        await speakReply(
+            finalReply,
+            emotion: decision.emotion,
+            cacheable: decision.cacheable,
+            bypassFocusMute: bypassFocusMute,
+            turnToken: turnToken
+        )
+    }
+
+    private func buildDeviceContext() -> PlatformDabingDeviceContext {
+        let dayPeriod: String
+        switch DabingDayPeriod.current() {
+        case .morning: dayPeriod = "morning"
+        case .afternoon: dayPeriod = "afternoon"
+        case .evening: dayPeriod = "evening"
+        case .night: dayPeriod = "night"
+        }
+        return PlatformDabingDeviceContext(
+            childNickname: "小米",
+            dayPeriod: dayPeriod,
+            dabingMode: dabing.mode.rawValue,
+            bondLevel: dabing.bondInfo.level,
+            todayFocusRounds: focus.todayRounds,
+            todayEnergy: focus.todayEnergy,
+            starBalance: growth.snapshot.starBalance,
+            installedApps: desktopHooks.availableAppsProvider()
+        )
+    }
+
+    private func executeAction(_ action: DabingVoiceAction, defaultReply: String) -> String {
+        let stageSize = desktopHooks.stageSizeProvider()
+        switch action {
+        case let .lookupHanzi(query):
+            desktopHooks.openHanziHelper()
+            hanzi.lookupText(query)
+            return defaultReply
+
+        case let .focusStart(minutes, goal):
+            if focus.screen == .active {
+                let elapsedMins = max(1, Int(focus.currentElapsedMs() / 60_000.0))
+                return "已经在专注「\(focus.focusTag)」第 \(elapsedMins) 分钟啦，继续保持哦！"
+            }
+            focus.start(goal: goal, minutes: minutes)
+            return defaultReply
+
+        case .focusPause:
+            if focus.screen == .active {
+                focus.switchState(to: .interrupted)
+            }
+            return defaultReply
+
+        case .focusResume:
+            if focus.screen == .active {
+                focus.switchState(to: .focus)
+            }
+            return defaultReply
+
+        case .focusFinish:
+            if focus.screen == .active {
+                _ = focus.finishAndReview()
+            }
+            return defaultReply
+
+        case let .queryGrowth(metric):
+            let snap = growth.snapshot
+            let tree = growth.primaryTree
+            switch metric {
+            case .today:
+                return "今天已完成 \(focus.todayRounds) 轮专注、收获 \(focus.todayEnergy) 颗小树能量，现在有 \(snap.starBalance) 颗星星哦！"
+            case .stars:
+                return "你现在一共攒了 \(snap.starBalance) 颗星星，小树总能量是 \(snap.totalEnergy) 颗！"
+            case .tree:
+                return "你的「\(tree.species.name)」现在是「\(tree.stageName)」，再攒 \(tree.remainingToNext) 颗能量就能升级啦！"
+            }
+
+        case let .openApp(appId, keyword):
+            if desktopHooks.openAppByIdOrKeyword(appId, keyword) {
+                return defaultReply
+            }
+            return "桌面上暂时没找到这个应用呢，可以在底部 Dock 里看看哦～"
+
+        case let .toggleForest(open):
+            desktopHooks.setLittleForestOpen(open)
+            return defaultReply
+
+        case let .petCare(kind):
+            switch kind {
+            case .snack: dabing.feedSnack()
+            case .drink: dabing.drinkWater()
+            case .groom: dabing.groomCoat()
+            case .checkin: dabing.performDailyCheckIn()
+            }
+            return defaultReply
+
+        case let .petPlay(kind):
+            switch kind {
+            case .play:
+                dabing.throwYarnBall(stageSize: stageSize)
+            case .patrol:
+                if dabing.mode != .patrol {
+                    dabing.togglePatrol(stageSize: stageSize)
+                }
+            case .stopPatrol:
+                if dabing.mode == .patrol {
+                    dabing.togglePatrol(stageSize: stageSize)
+                }
+            case .sleep:
+                if dabing.mode != .sleep {
+                    dabing.toggleSleep()
+                }
+            case .wake:
+                if dabing.mode == .sleep {
+                    dabing.toggleSleep()
+                }
+            }
+            return defaultReply
+
+        case let .petStyle(scarfId, accessory):
+            if let scarfId {
+                dabing.selectScarf(DabingScarfStyle.resolve(scarfId))
+            }
+            if let accessory, let acc = DabingAccessory(rawValue: accessory) {
+                dabing.updateSettings { $0.accessory = acc }
+            }
+            return defaultReply
+
+        case .chatOnly:
+            return defaultReply
+        }
+    }
+
+    private func applyEmotionReaction(_ emotion: DabingVoiceEmotion, isFocusActive: Bool) {
+        guard !isFocusActive else { return }
+        switch emotion {
+        case .happy:
+            dabing.spawnVoiceParticles(.heart, count: 4)
+            dabing.spawnVoiceParticles(.star, count: 3)
+        case .encourage:
+            dabing.spawnVoiceParticles(.star, count: 4)
+        case .curious:
+            dabing.spawnVoiceParticles(.star, count: 2)
+        case .calm, .sleepy:
+            break
+        }
+    }
+
+    private func speakReply(
+        _ text: String,
+        emotion: DabingVoiceEmotion,
+        cacheable: Bool,
+        bypassFocusMute: Bool,
+        turnToken: UUID
+    ) async {
+        guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+        // 1. Check disk audio cache first (zero-latency replay for recurring replies).
+        if let cached = voicePlayer.cachedAudioData(text: text, voiceId: lastKnownVoiceId) {
+            await playAudioWithMouthAnimation(cached, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
+            return
+        }
+
+        // 2. Request platform TTS when configured; fall back to local macOS Chinese speech if unavailable.
+        do {
+            let style: String? = switch emotion {
+            case .happy: "cheerful"
+            case .encourage: "warm"
+            case .calm, .sleepy: "gentle"
+            case .curious: "curious"
+            }
+            let result = try await XiaoyaOSKernel.shared.synthesizeSpeech(
+                PlatformSpeechTTSRequest(text: text, voiceProfile: "dabing_default", style: style, format: "mp3")
+            )
+            guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+            if let voiceId = result.voiceId, !voiceId.isEmpty {
+                lastKnownVoiceId = voiceId
+            }
+            if cacheable {
+                voicePlayer.storeCachedAudio(
+                    result.audioData,
+                    text: text,
+                    voiceId: result.voiceId ?? lastKnownVoiceId,
+                    mimeType: result.mimeType
+                )
+            }
+            await playAudioWithMouthAnimation(result.audioData, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
+        } catch {
+            guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+            // Platform TTS unavailable (e.g. before Phase 2 backend deploy): fall back to local macOS Chinese speech.
+            await playSystemSpeechWithMouthAnimation(text, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
+        }
+    }
+
+    private func playSystemSpeechWithMouthAnimation(_ text: String, bypassFocusMute: Bool, turnToken: UUID) async {
+        guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+        state = .speaking
+        dabing.setVoiceVisual(state: .speaking, level: 0.25)
+
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                var resumed = false
+                let resumeOnce = {
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume()
+                }
+                let started = voicePlayer.speakSystemFallback(
+                    text,
+                    bypassFocusMute: bypassFocusMute,
+                    onLevel: { [weak self] level in
+                        guard let self, self.activeTurnToken == turnToken else { return }
+                        let smoothed = self.outputLevel * 0.35 + CGFloat(level) * 0.65
+                        self.outputLevel = smoothed
+                        self.dabing.setVoiceVisual(state: .speaking, level: Double(smoothed))
+                    },
+                    onFinish: { [weak self] in
+                        if self?.activeTurnToken == turnToken {
+                            self?.outputLevel = 0
+                        }
+                        resumeOnce()
+                    }
+                )
+                if !started {
+                    resumeOnce()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.activeTurnToken == turnToken || self.activeTurnToken == nil else { return }
+                self.voicePlayer.stop()
+            }
+        }
+
+        if !Task.isCancelled, activeTurnToken == turnToken, state == .speaking {
+            state = .idle
+            resetVisualState()
+        }
+    }
+
+    private func playAudioWithMouthAnimation(_ audioData: Data, bypassFocusMute: Bool, turnToken: UUID) async {
+        guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+        state = .speaking
+        dabing.setVoiceVisual(state: .speaking, level: 0.2)
+
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                var resumed = false
+                let resumeOnce = {
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume()
+                }
+                let started = voicePlayer.playAudioData(
+                    audioData,
+                    bypassFocusMute: bypassFocusMute,
+                    onLevel: { [weak self] level in
+                        guard let self, self.activeTurnToken == turnToken else { return }
+                        let smoothed = self.outputLevel * 0.35 + CGFloat(level) * 0.65
+                        self.outputLevel = smoothed
+                        self.dabing.setVoiceVisual(state: .speaking, level: Double(smoothed))
+                    },
+                    onFinish: { [weak self] in
+                        if self?.activeTurnToken == turnToken {
+                            self?.outputLevel = 0
+                        }
+                        resumeOnce()
+                    }
+                )
+                if !started {
+                    resumeOnce()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.activeTurnToken == turnToken || self.activeTurnToken == nil else { return }
+                self.voicePlayer.stop()
+            }
+        }
+
+        if !Task.isCancelled, activeTurnToken == turnToken, state == .speaking {
+            state = .idle
+            resetVisualState()
+        }
+    }
+}

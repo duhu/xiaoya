@@ -9,6 +9,11 @@ struct DabingRightClickMenuPopover: View {
     let stageSize: CGSize
     let accent: Color
 
+    #if DEBUG
+    @ObservedObject private var voiceController = XiaoyaOSKernel.shared.dabingVoice
+    @State private var debugVoiceText: String = ""
+    #endif
+
     private var s: DabingPetSettings { controller.profile.settings }
 
     var body: some View {
@@ -277,6 +282,14 @@ struct DabingRightClickMenuPopover: View {
                         get: { s.enableHaptics },
                         set: { v in controller.updateSettings { $0.enableHaptics = v } }
                     ))
+                    toggleRow("大饼语音互动（悬停显示🎤）", isOn: Binding(
+                        get: { s.enableVoiceInteraction },
+                        set: { v in controller.updateSettings { $0.enableVoiceInteraction = v } }
+                    ))
+                    toggleRow("Option + 空格按住和大饼说话", isOn: Binding(
+                        get: { s.enableVoiceHotkey },
+                        set: { v in controller.updateSettings { $0.enableVoiceHotkey = v } }
+                    ))
                 }
 
                 HStack {
@@ -288,11 +301,99 @@ struct DabingRightClickMenuPopover: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(accent)
                 }
+
+                #if DEBUG
+                Divider()
+                debugVoiceTestSection
+                #endif
             }
             .padding(.trailing, 2)
         }
         .frame(maxHeight: 390)
     }
+
+    #if DEBUG
+    private var debugVoiceTestSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("语音交互调试（仅 Debug）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(debugVoiceStateLabel)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accent)
+            }
+
+            HStack(spacing: 6) {
+                TextField("输入模拟语音，如：专注20分钟数学", text: $debugVoiceText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .onSubmit { submitDebugVoiceText() }
+                Button("发送") {
+                    submitDebugVoiceText()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(debugVoiceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            let samples = ["蝴蝶的蝶怎么写", "专注20分钟数学", "扔毛线球", "今天攒了多少能量"]
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
+                ForEach(samples, id: \.self) { sample in
+                    Button {
+                        controller.showMenuPopover = false
+                        voiceController.submitTextUtterance(sample)
+                    } label: {
+                        Text(sample)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 6)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Button {
+                    controller.showMenuPopover = false
+                    voiceController.debugPreviewSpeakingWithBundledVoice()
+                } label: {
+                    Label("试播原声与嘴部动效", systemImage: "waveform")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .foregroundStyle(accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var debugVoiceStateLabel: String {
+        switch voiceController.state {
+        case .idle: return "idle"
+        case .preparing: return "preparing"
+        case .listening: return "listening"
+        case .transcribing: return "asr"
+        case .thinking: return "thinking"
+        case .speaking: return "speaking"
+        }
+    }
+
+    private func submitDebugVoiceText() {
+        let trimmed = debugVoiceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        debugVoiceText = ""
+        controller.showMenuPopover = false
+        voiceController.submitTextUtterance(trimmed)
+    }
+    #endif
 
     private func miniMeter(_ label: String, value: Double, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {

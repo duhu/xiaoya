@@ -1,0 +1,794 @@
+import Foundation
+
+// MARK: - Dabing Voice Core Domain Models & Pure Guardrail / Fast-Path Logic
+
+public enum DabingVoiceEmotion: String, Codable, Equatable, Sendable {
+    case happy
+    case curious
+    case encourage
+    case calm
+    case sleepy
+}
+
+public enum DabingGrowthMetric: String, Codable, Equatable, Sendable {
+    case today
+    case tree
+    case stars
+}
+
+public enum DabingPetCareKind: String, Codable, Equatable, Sendable {
+    case snack
+    case drink
+    case groom
+    case checkin
+}
+
+public enum DabingPetPlayKind: String, Codable, Equatable, Sendable {
+    case play
+    case patrol
+    case stopPatrol = "stop_patrol"
+    case sleep
+    case wake
+}
+
+public enum DabingVoiceAction: Equatable, Sendable {
+    case lookupHanzi(query: String)
+    case focusStart(minutes: Int?, goal: String?)
+    case focusPause
+    case focusResume
+    case focusFinish
+    case queryGrowth(metric: DabingGrowthMetric)
+    case openApp(appId: String?, keyword: String?)
+    case toggleForest(open: Bool)
+    case petCare(kind: DabingPetCareKind)
+    case petPlay(kind: DabingPetPlayKind)
+    case petStyle(scarfId: String?, accessory: String?)
+    case chatOnly
+
+    public var typeIdentifier: String {
+        switch self {
+        case .lookupHanzi: return "lookup_hanzi"
+        case .focusStart: return "focus_start"
+        case .focusPause: return "focus_pause"
+        case .focusResume: return "focus_resume"
+        case .focusFinish: return "focus_finish"
+        case .queryGrowth: return "query_growth"
+        case .openApp: return "open_app"
+        case .toggleForest: return "toggle_forest"
+        case .petCare: return "pet_care"
+        case .petPlay: return "pet_play"
+        case .petStyle: return "pet_style"
+        case .chatOnly: return "chat_only"
+        }
+    }
+
+    /// Actions permitted to execute while an active focus session is running.
+    public var isAllowedDuringFocus: Bool {
+        switch self {
+        case .lookupHanzi, .focusPause, .focusResume, .focusFinish, .queryGrowth:
+            return true
+        case .petPlay(let kind):
+            return kind == .sleep
+        case .openApp, .focusStart, .toggleForest, .petCare, .petStyle, .chatOnly:
+            return false
+        }
+    }
+}
+
+extension DabingVoiceAction: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case params
+    }
+
+    private struct Params: Codable {
+        var query: String?
+        var minutes: Int?
+        var goal: String?
+        var metric: String?
+        var appId: String?
+        var keyword: String?
+        var open: Bool?
+        var kind: String?
+        var scarfId: String?
+        var accessory: String?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = (try container.decodeIfPresent(String.self, forKey: .type) ?? "chat_only")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let params = try container.decodeIfPresent(Params.self, forKey: .params)
+
+        switch type {
+        case "lookup_hanzi":
+            let query = params?.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self = query.isEmpty ? .chatOnly : .lookupHanzi(query: query)
+        case "focus_start":
+            let minutes = params?.minutes.flatMap { (1...120).contains($0) ? $0 : nil }
+            let goal = params?.goal?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self = .focusStart(minutes: minutes, goal: goal?.isEmpty == false ? goal : nil)
+        case "focus_pause":
+            self = .focusPause
+        case "focus_resume":
+            self = .focusResume
+        case "focus_finish":
+            self = .focusFinish
+        case "query_growth":
+            let metric = params?.metric.flatMap(DabingGrowthMetric.init(rawValue:)) ?? .today
+            self = .queryGrowth(metric: metric)
+        case "open_app":
+            let appId = params?.appId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let keyword = params?.keyword?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (appId?.isEmpty ?? true) && (keyword?.isEmpty ?? true) {
+                self = .chatOnly
+            } else {
+                self = .openApp(
+                    appId: appId?.isEmpty == false ? appId : nil,
+                    keyword: keyword?.isEmpty == false ? keyword : nil
+                )
+            }
+        case "toggle_forest":
+            self = .toggleForest(open: params?.open ?? true)
+        case "pet_care":
+            if let kind = params?.kind.flatMap(DabingPetCareKind.init(rawValue:)) {
+                self = .petCare(kind: kind)
+            } else {
+                self = .chatOnly
+            }
+        case "pet_play":
+            if let kind = params?.kind.flatMap(DabingPetPlayKind.init(rawValue:)) {
+                self = .petPlay(kind: kind)
+            } else {
+                self = .chatOnly
+            }
+        case "pet_style":
+            let scarf = params?.scarfId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let acc = params?.accessory?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (scarf?.isEmpty ?? true) && (acc?.isEmpty ?? true) {
+                self = .chatOnly
+            } else {
+                self = .petStyle(
+                    scarfId: scarf?.isEmpty == false ? scarf : nil,
+                    accessory: acc?.isEmpty == false ? acc : nil
+                )
+            }
+        default:
+            self = .chatOnly
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(typeIdentifier, forKey: .type)
+        var params = Params()
+        switch self {
+        case .lookupHanzi(let query):
+            params.query = query
+        case .focusStart(let minutes, let goal):
+            params.minutes = minutes
+            params.goal = goal
+        case .focusPause, .focusResume, .focusFinish, .chatOnly:
+            break
+        case .queryGrowth(let metric):
+            params.metric = metric.rawValue
+        case .openApp(let appId, let keyword):
+            params.appId = appId
+            params.keyword = keyword
+        case .toggleForest(let open):
+            params.open = open
+        case .petCare(let kind):
+            params.kind = kind.rawValue
+        case .petPlay(let kind):
+            params.kind = kind.rawValue
+        case .petStyle(let scarfId, let accessory):
+            params.scarfId = scarfId
+            params.accessory = accessory
+        }
+        try container.encode(params, forKey: .params)
+    }
+}
+
+public enum DabingVoiceRoute: String, Codable, Equatable, Sendable {
+    case localFastPath = "local_fast_path"
+    case cloudFast = "cloud_fast"
+    case localFallback = "local_fallback"
+    case focusGuard = "focus_guard"
+}
+
+public struct DabingVoiceDecision: Equatable, Sendable {
+    public let replyText: String
+    public let emotion: DabingVoiceEmotion
+    public let action: DabingVoiceAction
+    public let speak: Bool
+    public let cacheable: Bool
+    public let route: DabingVoiceRoute
+
+    public init(
+        replyText: String,
+        emotion: DabingVoiceEmotion,
+        action: DabingVoiceAction,
+        speak: Bool,
+        cacheable: Bool,
+        route: DabingVoiceRoute
+    ) {
+        self.replyText = replyText
+        self.emotion = emotion
+        self.action = action
+        self.speak = speak
+        self.cacheable = cacheable
+        self.route = route
+    }
+}
+
+// MARK: - Short-Term Conversation Memory (Max 4 Turns / 120s TTL)
+
+public struct DabingVoiceTurn: Codable, Equatable, Sendable {
+    public let role: String // "user" | "assistant"
+    public let text: String
+    public let actionType: String?
+    public let timestamp: Date
+
+    public init(role: String, text: String, actionType: String? = nil, timestamp: Date = Date()) {
+        self.role = role
+        self.text = text
+        self.actionType = actionType
+        self.timestamp = timestamp
+    }
+}
+
+public struct DabingVoiceMemoryBuffer: Equatable, Sendable {
+    public static let defaultMaxExchanges = 4
+    public static let defaultTTLSeconds: TimeInterval = 120
+    public static let chatBreakSuggestionThreshold = 6
+
+    public let maxExchanges: Int
+    public let ttlSeconds: TimeInterval
+    public private(set) var entries: [DabingVoiceTurn] = []
+    public private(set) var consecutiveChatTurns: Int = 0
+
+    public init(
+        maxExchanges: Int = defaultMaxExchanges,
+        ttlSeconds: TimeInterval = defaultTTLSeconds
+    ) {
+        self.maxExchanges = max(1, maxExchanges)
+        self.ttlSeconds = max(10, ttlSeconds)
+    }
+
+    public mutating func pruneExpired(now: Date = Date()) {
+        guard let last = entries.last else { return }
+        if now.timeIntervalSince(last.timestamp) > ttlSeconds {
+            entries.removeAll()
+            consecutiveChatTurns = 0
+        }
+    }
+
+    public mutating func activeHistory(now: Date = Date()) -> [DabingVoiceTurn] {
+        pruneExpired(now: now)
+        return entries
+    }
+
+    public mutating func recordExchange(
+        userText: String,
+        assistantText: String,
+        action: DabingVoiceAction,
+        now: Date = Date()
+    ) {
+        pruneExpired(now: now)
+        if Self.isFarewell(userText) {
+            clear()
+            return
+        }
+        entries.append(DabingVoiceTurn(role: "user", text: userText, actionType: nil, timestamp: now))
+        entries.append(DabingVoiceTurn(role: "assistant", text: assistantText, actionType: action.typeIdentifier, timestamp: now))
+        let maxEntries = maxExchanges * 2
+        if entries.count > maxEntries {
+            entries.removeFirst(entries.count - maxEntries)
+        }
+        if case .chatOnly = action {
+            consecutiveChatTurns += 1
+        } else {
+            consecutiveChatTurns = 0
+        }
+    }
+
+    public var shouldSuggestStudyBreak: Bool {
+        consecutiveChatTurns >= Self.chatBreakSuggestionThreshold
+    }
+
+    public mutating func clear() {
+        entries.removeAll()
+        consecutiveChatTurns = 0
+    }
+
+    private static func isFarewell(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let markers = ["拜拜", "再见", "下次再聊", "不聊了", "先这样"]
+        return markers.contains { trimmed.contains($0) }
+    }
+}
+
+// MARK: - L0 Deterministic Fast-Path Intent Matcher & Focus Guardrails
+
+public enum DabingVoiceFastPathMatcher {
+    /// Deterministic fast-path matching for unambiguous high-frequency commands (< 5ms, zero network wait).
+    /// Ambiguous, conversational, or follow-up utterances return nil and route to `/dabing/turn`.
+    public static func match(transcript raw: String, focusActive: Bool) -> DabingVoiceDecision? {
+        let text = normalize(raw)
+        guard !text.isEmpty else { return nil }
+
+        // 1. Hanzi stroke lookup (always allowed, including during focus)
+        if let hanziQuery = extractHanziQuery(from: text) {
+            let decision = DabingVoiceDecision(
+                replyText: "好呀，大饼帮你把笔顺字卡打开啦！",
+                emotion: .curious,
+                action: .lookupHanzi(query: hanziQuery),
+                speak: !focusActive,
+                cacheable: true,
+                route: .localFastPath
+            )
+            return enforceFocusGuardrail(decision, focusActive: focusActive)
+        }
+
+        // 2. Focus controls
+        if focusActive {
+            if containsAny(text, ["暂停", "等一下", "歇一会儿", "先停一下"]) {
+                return DabingVoiceDecision(
+                    replyText: "好哒，先暂停歇一会儿，大饼在这儿等你回来哦。",
+                    emotion: .calm,
+                    action: .focusPause,
+                    speak: false,
+                    cacheable: true,
+                    route: .localFastPath
+                )
+            }
+            if containsAny(text, ["继续专注", "我回来了", "回来继续", "继续计时"]) {
+                return DabingVoiceDecision(
+                    replyText: "欢迎回来，继续专注加油！",
+                    emotion: .encourage,
+                    action: .focusResume,
+                    speak: false,
+                    cacheable: true,
+                    route: .localFastPath
+                )
+            }
+            if containsAny(text, ["结束专注", "写完了", "完成专注", "停止专注", "不计时了"]) {
+                return DabingVoiceDecision(
+                    replyText: "好呀，这就帮你结束本轮专注并结算能量！",
+                    emotion: .happy,
+                    action: .focusFinish,
+                    speak: true,
+                    cacheable: true,
+                    route: .localFastPath
+                )
+            }
+        } else if let focusStart = extractFocusStart(from: text) {
+            let minsPart = focusStart.minutes.map { "\($0)分钟" } ?? ""
+            let goalPart = focusStart.goal.map { "「\($0)」" } ?? "专注"
+            return DabingVoiceDecision(
+                replyText: "好呀，\(minsPart)\(goalPart)开始啦，大饼乖乖陪着你！",
+                emotion: .encourage,
+                action: .focusStart(minutes: focusStart.minutes, goal: focusStart.goal),
+                speak: true,
+                cacheable: focusStart.goal == nil,
+                route: .localFastPath
+            )
+        }
+
+        // 3. Growth & progress queries
+        if containsAny(text, ["多少能量", "攒了多少", "今天专注", "几轮专注"]) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "大饼帮你看看今天的小树能量和专注记录～",
+                    emotion: .happy,
+                    action: .queryGrowth(metric: .today),
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+        if containsAny(text, ["几颗星星", "多少星星", "星星余额"]) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "我来帮你数数攒了多少颗星星！",
+                    emotion: .happy,
+                    action: .queryGrowth(metric: .stars),
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+        if containsAny(text, ["小树长", "快结果了吗", "小树怎么样"]) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "我帮你看看小树现在长到哪一阶段啦！",
+                    emotion: .curious,
+                    action: .queryGrowth(metric: .tree),
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+
+        // 4. Little Forest navigation
+        if containsAny(text, ["打开小树森林", "去小树森林", "看看小树森林", "去小森林", "进小森林"]) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "哒哒哒，一起去小树森林逛逛吧！",
+                    emotion: .happy,
+                    action: .toggleForest(open: true),
+                    speak: true,
+                    cacheable: true,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+        if containsAny(text, ["关闭小树森林", "退出小树森林", "回到桌面", "回桌面"]) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "好哒，大饼陪你回到学习桌面啦！",
+                    emotion: .calm,
+                    action: .toggleForest(open: false),
+                    speak: true,
+                    cacheable: true,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+
+        // 5. Pet care & play commands (short unambiguous commands only)
+        if text.count <= 18 {
+            if containsAny(text, ["吃零食", "喂零食", "给你吃", "吃点心", "吃苹果"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "咔嚓咔嚓！谢谢你喂大饼吃零食，真香呀！",
+                        emotion: .happy,
+                        action: .petCare(kind: .snack),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["喝水", "喝口水", "喝温水"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "咕嘟咕嘟，一起喝口温水润润嗓子吧！",
+                        emotion: .happy,
+                        action: .petCare(kind: .drink),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["梳毛", "梳梳毛", "理毛"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "呼噜呼噜，毛线梳得好蓬松好舒服呀！",
+                        emotion: .happy,
+                        action: .petCare(kind: .groom),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["打卡", "签到"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "叮咚！今日打卡成功，大饼给你比个心！",
+                        emotion: .happy,
+                        action: .petCare(kind: .checkin),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["玩球", "扔球", "毛线球", "玩毛线"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "嗖的一声扔出去啦！看大饼冲去叼毛线球！",
+                        emotion: .happy,
+                        action: .petPlay(kind: .play),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["停下来", "别走了", "别散步", "停下"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "好呀，大饼停下来乖乖坐好啦！",
+                        emotion: .calm,
+                        action: .petPlay(kind: .stopPatrol),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["散步", "巡逻", "溜达", "走一走"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "哒哒哒，大饼去桌面巡逻散个步咯！",
+                        emotion: .happy,
+                        action: .petPlay(kind: .patrol),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if containsAny(text, ["打盹", "睡觉", "去睡吧", "睡一会儿"]) {
+                return DabingVoiceDecision(
+                    replyText: "呼呼，大饼先去角落打个小盹哦…",
+                    emotion: .sleepy,
+                    action: .petPlay(kind: .sleep),
+                    speak: !focusActive,
+                    cacheable: true,
+                    route: .localFastPath
+                )
+            }
+            if containsAny(text, ["醒醒", "起床", "叫醒", "别睡了"]) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "唔…伸个大懒腰，大饼醒过来陪你啦！",
+                        emotion: .happy,
+                        action: .petPlay(kind: .wake),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+            if let style = extractStyleChange(from: text) {
+                return enforceFocusGuardrail(
+                    DabingVoiceDecision(
+                        replyText: "换好新装扮啦，大饼看起来精神吗？",
+                        emotion: .happy,
+                        action: .petStyle(scarfId: style.scarfId, accessory: style.accessory),
+                        speak: true,
+                        cacheable: true,
+                        route: .localFastPath
+                    ),
+                    focusActive: focusActive
+                )
+            }
+        }
+
+        return nil
+    }
+
+    /// Client-side safety net ensuring focus-session guardrails always hold even if a remote model drifts.
+    public static func enforceFocusGuardrail(
+        _ decision: DabingVoiceDecision,
+        focusActive: Bool
+    ) -> DabingVoiceDecision {
+        guard focusActive else { return decision }
+        if decision.action.isAllowedDuringFocus {
+            // During active focus, only ending focus speaks aloud; in-progress learning/pause stays quiet.
+            let allowSpeech: Bool
+            if case .focusFinish = decision.action {
+                allowSpeech = decision.speak
+            } else {
+                allowSpeech = false
+            }
+            return DabingVoiceDecision(
+                replyText: decision.replyText,
+                emotion: decision.emotion,
+                action: decision.action,
+                speak: allowSpeech,
+                cacheable: decision.cacheable,
+                route: decision.route
+            )
+        }
+        return DabingVoiceDecision(
+            replyText: "嘘～专注完这轮大饼再陪你玩和聊哦，加油！",
+            emotion: .calm,
+            action: .chatOnly,
+            speak: false,
+            cacheable: true,
+            route: .focusGuard
+        )
+    }
+
+    /// Graceful offline/unconfigured fallback when `/dabing/turn` is unavailable.
+    public static func offlineFallback(for transcript: String, focusActive: Bool) -> DabingVoiceDecision {
+        if focusActive {
+            return DabingVoiceDecision(
+                replyText: "嘘～专注完这轮大饼再陪你聊哦，加油！",
+                emotion: .calm,
+                action: .chatOnly,
+                speak: false,
+                cacheable: true,
+                route: .focusGuard
+            )
+        }
+        let cleaned = normalize(transcript)
+        if containsAny(cleaned, ["累", "难", "不想写", "烦", "写不完"]) {
+            return DabingVoiceDecision(
+                replyText: "先深呼吸歇一分钟，挑最容易的一道题开始，大饼一直陪着你！",
+                emotion: .encourage,
+                action: .chatOnly,
+                speak: true,
+                cacheable: true,
+                route: .localFallback
+            )
+        }
+        if containsAny(cleaned, ["你好", "早上好", "晚上好", "在吗", "哈喽"]) {
+            return DabingVoiceDecision(
+                replyText: "我在呀！今天想先查生字、开启专注，还是陪大饼玩会儿？",
+                emotion: .happy,
+                action: .chatOnly,
+                speak: true,
+                cacheable: true,
+                route: .localFallback
+            )
+        }
+        return DabingVoiceDecision(
+            replyText: "大饼听到啦！现在离线模式可以帮你查生字、开专注或陪你玩球哦～",
+            emotion: .curious,
+            action: .chatOnly,
+            speak: true,
+            cacheable: true,
+            route: .localFallback
+        )
+    }
+
+    // MARK: - Extractors
+
+    private static func normalize(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "，", with: "")
+            .replacingOccurrences(of: "。", with: "")
+            .replacingOccurrences(of: "？", with: "")
+            .replacingOccurrences(of: "！", with: "")
+            .replacingOccurrences(of: "?", with: "")
+            .replacingOccurrences(of: "!", with: "")
+            .replacingOccurrences(of: " ", with: "")
+    }
+
+    private static func containsAny(_ text: String, _ keywords: [String]) -> Bool {
+        keywords.contains { text.contains($0) }
+    }
+
+    private static func extractHanziQuery(from text: String) -> String? {
+        // Skip short ambiguous follow-ups like "那蜂呢" so the LLM can use conversation history.
+        let triggers = ["怎么写", "笔顺", "查字", "查一下字", "查生字", "笔画"]
+        guard triggers.contains(where: { text.contains($0) }) else { return nil }
+        var cleaned = text
+        for prefix in ["大饼", "小芽", "帮我", "请问", "查一下", "查查", "我想问", "问一下"] {
+            cleaned = cleaned.replacingOccurrences(of: prefix, with: "")
+        }
+        for suffix in ["怎么写呀", "怎么写啊", "怎么写呢", "怎么写", "的笔顺是什么", "的笔顺", "笔顺", "怎么画", "的笔画", "笔画", "字"] {
+            if cleaned.hasSuffix(suffix), cleaned.count > suffix.count {
+                cleaned = String(cleaned.dropLast(suffix.count))
+            }
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? text : cleaned
+    }
+
+    private static func extractFocusStart(from text: String) -> (minutes: Int?, goal: String?)? {
+        guard containsAny(text, ["开始专注", "陪我专注", "专注计时", "计时", "写作业", "番茄钟"]) ||
+            (text.contains("专注") && parseMinutes(from: text) != nil) else {
+            return nil
+        }
+        // Avoid hijacking questions like "今天专注了多久"
+        if containsAny(text, ["多久", "多少", "几轮", "结束", "暂停", "取消"]) {
+            return nil
+        }
+        let minutes = parseMinutes(from: text)
+        let subjects = ["数学", "语文", "英语", "练字", "阅读", "背诵", "作文", "听写", "口算", "科学", "画画"]
+        let goal = subjects.first { text.contains($0) }.map { "\($0)学习" }
+        return (minutes, goal)
+    }
+
+    static func parseMinutes(from text: String) -> Int? {
+        // Arabic digits + 分钟/分
+        if let regex = try? NSRegularExpression(pattern: "(\\d{1,3})\\s*分"),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let range = Range(match.range(at: 1), in: text),
+           let value = Int(text[range]),
+           (1...120).contains(value) {
+            return value
+        }
+        // Common Chinese spoken numerals + 分钟/分
+        if let regex = try? NSRegularExpression(pattern: "([一二两三四五六七八九十半]{1,4})\\s*分"),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let range = Range(match.range(at: 1), in: text) {
+            let token = String(text[range])
+            if let value = parseChineseMinutes(token), (1...120).contains(value) {
+                return value
+            }
+        }
+        if text.contains("半小时") || text.contains("半个小时") {
+            return 30
+        }
+        if text.contains("一小时") || text.contains("一个小时") {
+            return 60
+        }
+        return nil
+    }
+
+    private static func parseChineseMinutes(_ s: String) -> Int? {
+        let digits: [Character: Int] = [
+            "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+        ]
+        if s == "十" { return 10 }
+        let chars = Array(s)
+        if chars.count == 1, let v = digits[chars[0]] {
+            return v
+        }
+        if let tenIndex = chars.firstIndex(of: "十") {
+            let tens: Int
+            if tenIndex == 0 {
+                tens = 1
+            } else if tenIndex == 1, let d = digits[chars[0]] {
+                tens = d
+            } else {
+                return nil
+            }
+            let ones: Int
+            if tenIndex == chars.count - 1 {
+                ones = 0
+            } else if tenIndex == chars.count - 2, let d = digits[chars[chars.count - 1]] {
+                ones = d
+            } else {
+                return nil
+            }
+            return tens * 10 + ones
+        }
+        return nil
+    }
+
+    private static func extractStyleChange(from text: String) -> (scarfId: String?, accessory: String?)? {
+        let wantsStyle = containsAny(text, ["换", "戴", "摘", "围巾", "眼镜", "蝴蝶结", "睡帽", "嫩芽"])
+        guard wantsStyle else { return nil }
+
+        var scarfId: String? = nil
+        if text.contains("灰蓝") || text.contains("原版") { scarfId = "classic" }
+        else if text.contains("苹果红") || (text.contains("红") && text.contains("围巾")) { scarfId = "apple" }
+        else if text.contains("蜜桃") || text.contains("粉") { scarfId = "peach" }
+        else if text.contains("橙") || text.contains("橘") { scarfId = "orange" }
+        else if text.contains("雪梨") || text.contains("黄") { scarfId = "pear" }
+        else if text.contains("樱桃") { scarfId = "cherry" }
+        else if text.contains("星光") || text.contains("金") { scarfId = "starfruit" }
+
+        var accessory: String? = nil
+        if text.contains("摘") && containsAny(text, ["头饰", "眼镜", "蝴蝶结", "睡帽", "嫩芽"]) {
+            accessory = "none"
+        } else if text.contains("眼镜") {
+            accessory = "glasses"
+        } else if text.contains("蝴蝶结") {
+            accessory = "bow"
+        } else if text.contains("睡帽") {
+            accessory = "sleepCap"
+        } else if text.contains("嫩芽") || text.contains("小草") {
+            accessory = "sprout"
+        }
+
+        if scarfId == nil && accessory == nil { return nil }
+        return (scarfId, accessory)
+    }
+}

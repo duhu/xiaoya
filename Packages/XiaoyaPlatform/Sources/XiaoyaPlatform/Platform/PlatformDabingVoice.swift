@@ -1,0 +1,193 @@
+import Foundation
+import XiaoyaCore
+
+// MARK: - Platform Wire Contracts for Dabing Voice (/dabing/turn & /models/speech/tts)
+
+public struct PlatformDabingAppDescriptor: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public struct PlatformDabingHistoryItem: Codable, Equatable, Sendable {
+    public let role: String
+    public let text: String
+    public let actionType: String?
+
+    public init(role: String, text: String, actionType: String? = nil) {
+        self.role = role
+        self.text = text
+        self.actionType = actionType
+    }
+
+    public init(turn: DabingVoiceTurn) {
+        self.role = turn.role
+        self.text = turn.text
+        self.actionType = turn.actionType
+    }
+}
+
+public struct PlatformDabingDeviceContext: Codable, Equatable, Sendable {
+    public let childNickname: String
+    public let dayPeriod: String
+    public let dabingMode: String
+    public let bondLevel: Int
+    public let todayFocusRounds: Int
+    public let todayEnergy: Int
+    public let starBalance: Int
+    public let installedApps: [PlatformDabingAppDescriptor]
+
+    public init(
+        childNickname: String = "小米",
+        dayPeriod: String,
+        dabingMode: String,
+        bondLevel: Int,
+        todayFocusRounds: Int,
+        todayEnergy: Int,
+        starBalance: Int,
+        installedApps: [PlatformDabingAppDescriptor]
+    ) {
+        self.childNickname = childNickname
+        self.dayPeriod = dayPeriod
+        self.dabingMode = dabingMode
+        self.bondLevel = bondLevel
+        self.todayFocusRounds = todayFocusRounds
+        self.todayEnergy = todayEnergy
+        self.starBalance = starBalance
+        self.installedApps = installedApps
+    }
+}
+
+public struct PlatformDabingTurnRequest: Codable, Equatable, Sendable {
+    public let transcript: String
+    public let focusActive: Bool
+    public let history: [PlatformDabingHistoryItem]
+    public let deviceContext: PlatformDabingDeviceContext
+
+    public init(
+        transcript: String,
+        focusActive: Bool,
+        history: [PlatformDabingHistoryItem],
+        deviceContext: PlatformDabingDeviceContext
+    ) {
+        self.transcript = transcript
+        self.focusActive = focusActive
+        self.history = history
+        self.deviceContext = deviceContext
+    }
+}
+
+public struct PlatformDabingSpeechHint: Codable, Equatable, Sendable {
+    public let speak: Bool
+    public let cacheable: Bool
+    public let style: String?
+
+    public init(speak: Bool = true, cacheable: Bool = false, style: String? = nil) {
+        self.speak = speak
+        self.cacheable = cacheable
+        self.style = style
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        speak = try c.decodeIfPresent(Bool.self, forKey: .speak) ?? true
+        cacheable = try c.decodeIfPresent(Bool.self, forKey: .cacheable) ?? false
+        style = try c.decodeIfPresent(String.self, forKey: .style)
+    }
+}
+
+public struct PlatformDabingTurnMeta: Codable, Equatable, Sendable {
+    public let route: String?
+    public let model: String?
+    public let latencyMs: Int?
+
+    public init(route: String? = nil, model: String? = nil, latencyMs: Int? = nil) {
+        self.route = route
+        self.model = model
+        self.latencyMs = latencyMs
+    }
+}
+
+public struct PlatformDabingTurnResponse: Codable, Equatable, Sendable {
+    public let replyText: String
+    public let emotion: DabingVoiceEmotion
+    public let action: DabingVoiceAction
+    public let speech: PlatformDabingSpeechHint
+    public let meta: PlatformDabingTurnMeta?
+
+    public init(
+        replyText: String,
+        emotion: DabingVoiceEmotion = .happy,
+        action: DabingVoiceAction = .chatOnly,
+        speech: PlatformDabingSpeechHint = PlatformDabingSpeechHint(),
+        meta: PlatformDabingTurnMeta? = nil
+    ) {
+        self.replyText = replyText
+        self.emotion = emotion
+        self.action = action
+        self.speech = speech
+        self.meta = meta
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        replyText = try c.decode(String.self, forKey: .replyText)
+        emotion = try c.decodeIfPresent(DabingVoiceEmotion.self, forKey: .emotion) ?? .happy
+        action = try c.decodeIfPresent(DabingVoiceAction.self, forKey: .action) ?? .chatOnly
+        speech = try c.decodeIfPresent(PlatformDabingSpeechHint.self, forKey: .speech) ?? PlatformDabingSpeechHint()
+        meta = try c.decodeIfPresent(PlatformDabingTurnMeta.self, forKey: .meta)
+    }
+
+    public func toDecision() -> DabingVoiceDecision {
+        let route: DabingVoiceRoute
+        switch meta?.route {
+        case "local_fallback": route = .localFallback
+        case "focus_guard": route = .focusGuard
+        case "local_fast_path": route = .localFastPath
+        default: route = .cloudFast
+        }
+        return DabingVoiceDecision(
+            replyText: replyText.trimmingCharacters(in: .whitespacesAndNewlines),
+            emotion: emotion,
+            action: action,
+            speak: speech.speak,
+            cacheable: speech.cacheable,
+            route: route
+        )
+    }
+}
+
+public struct PlatformSpeechTTSRequest: Codable, Equatable, Sendable {
+    public let text: String
+    public let voiceProfile: String
+    public let style: String?
+    public let format: String
+
+    public init(
+        text: String,
+        voiceProfile: String = "dabing_default",
+        style: String? = nil,
+        format: String = "mp3"
+    ) {
+        self.text = text
+        self.voiceProfile = voiceProfile
+        self.style = style
+        self.format = format
+    }
+}
+
+public struct PlatformSpeechTTSResult: Equatable, Sendable {
+    public let audioData: Data
+    public let mimeType: String
+    public let voiceId: String?
+
+    public init(audioData: Data, mimeType: String, voiceId: String?) {
+        self.audioData = audioData
+        self.mimeType = mimeType
+        self.voiceId = voiceId
+    }
+}

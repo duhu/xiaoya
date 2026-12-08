@@ -51,7 +51,7 @@ targets:
         NSBonjourServices:
           - _airplay._tcp
           - _raop._tcp
-        NSMicrophoneUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如语音问生字）请求时使用麦克风。"
+        NSMicrophoneUsageDescription: "小芽学习桌面仅在你使用「问生字」或「大饼语音互动」等受控语音功能时使用麦克风。"
         XiaoyaRequiredTeamIdentifier: "$(XIAOYA_REQUIRED_TEAM_ID)"
         XiaoyaAllowAdHocRelease: "$(XIAOYA_ALLOW_ADHOC_RELEASE)"
         XiaoyaUpdatePublicKey: "$(XIAOYA_UPDATE_PUBLIC_KEY)"
@@ -227,7 +227,7 @@ targets:
     info:
       path: AudioCapture/Resources/Info.plist
       properties:
-        NSMicrophoneUsageDescription: "小芽学习桌面仅在你使用「问生字」的语音功能时录音。"
+        NSMicrophoneUsageDescription: "小芽学习桌面仅在你使用「问生字」或「大饼语音互动」的语音功能时录音。"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.audio-capture

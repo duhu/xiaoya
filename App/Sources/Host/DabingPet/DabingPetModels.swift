@@ -224,11 +224,14 @@ struct DabingPetSettings: Codable, Equatable, Sendable {
     var enableHoverPetting: Bool = true
     var enableParticles: Bool = true
     var enableHaptics: Bool = true
+    var enableVoiceInteraction: Bool = true
+    var enableVoiceHotkey: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case scalePreset, anglePreference, activityLevel, roamZone, moveSpeed
         case speechMode, focusBehavior, accessory, reminderInterval, enableCircadianRhythm
         case enablePhysics, enableEyeTracking, enableHoverPetting, enableParticles, enableHaptics
+        case enableVoiceInteraction, enableVoiceHotkey
     }
 
     init() {}
@@ -250,6 +253,8 @@ struct DabingPetSettings: Codable, Equatable, Sendable {
         enableHoverPetting = try c.decodeIfPresent(Bool.self, forKey: .enableHoverPetting) ?? true
         enableParticles = try c.decodeIfPresent(Bool.self, forKey: .enableParticles) ?? true
         enableHaptics = try c.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? true
+        enableVoiceInteraction = try c.decodeIfPresent(Bool.self, forKey: .enableVoiceInteraction) ?? true
+        enableVoiceHotkey = try c.decodeIfPresent(Bool.self, forKey: .enableVoiceHotkey) ?? false
     }
 }
 
@@ -399,4 +404,11 @@ struct DabingSnackFlight {
     let emoji: String
     let line: String
     var progress: Double = 0
+}
+
+enum DabingVoiceVisualState: String, Equatable, Sendable {
+    case none
+    case listening
+    case thinking
+    case speaking
 }
