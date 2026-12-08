@@ -76,7 +76,7 @@ package_name="XiaoyaLauncher-${version}-universal"
 ```
 
 - 如已配备 Apple Developer ID 证书，追加 `--sign 'Developer ID Application: ...' --team-id <TEAM_ID>`。
-- 如需内置 AirPlay，追加 `--airplay-runtime <universal-airplay-dir>`，并将后续校验的 `package_name` 改为 `XiaoyaLauncher-${version}-universal-airplay`。确认所选运行库包含预期的 `Helpers/uxplay` 和 GStreamer，或包含以 UxPlay 源码构建的 `Helpers/XiaoyaAirPlayHelper`。打包后核对对应组件确实在成品中。
+- 如需内置 AirPlay，先在最新 `main` 上用 `./Ops/build-airplay-runtime.sh build/airplay-runtime-native` 编译新版零 GStreamer 原生运行库（产出单文件 Universal `Helpers/XiaoyaAirPlayHelper` 与 `Resources/AirPlay-Licenses/`），再追加 `--airplay-runtime "$PWD/build/airplay-runtime-native"`，并将后续校验的 `package_name` 改为 `XiaoyaLauncher-${version}-universal-airplay`。**严禁复用旧版 `Helpers/uxplay` + GStreamer 目录**（`package-release.sh` 会直接拒绝）。打包后核对 `Contents/Helpers/XiaoyaAirPlayHelper` 存在于成品且为 Universal，且无残留 `Helpers/uxplay` 或 `Frameworks/AirPlay`。
 - 仅在刚刚跑完 `npm --prefix Web run build` 且未改动 `Web/` 时才可加 `--skip-web-build`。
 - 脚本内置防线会拒绝已废弃的 `App/Resources/BundledWeb` 残留目录，并自动校验 4 个二进制均为 `arm64 + x86_64` Universal、`codesign --verify --deep --strict`、相机/麦克风/ExamCrop 沙盒 entitlements 与隐私描述。
 
