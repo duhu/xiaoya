@@ -13,6 +13,18 @@ public struct PlatformDabingAppDescriptor: Codable, Equatable, Sendable {
     }
 }
 
+public struct PlatformDabingHomeworkItem: Codable, Equatable, Sendable {
+    public let id: String
+    public let subject: String
+    public let title: String
+
+    public init(id: String, subject: String, title: String) {
+        self.id = id
+        self.subject = subject
+        self.title = title
+    }
+}
+
 public struct PlatformDabingHistoryItem: Codable, Equatable, Sendable {
     public let role: String
     public let text: String
@@ -40,6 +52,7 @@ public struct PlatformDabingDeviceContext: Codable, Equatable, Sendable {
     public let todayEnergy: Int
     public let starBalance: Int
     public let installedApps: [PlatformDabingAppDescriptor]
+    public let pendingHomeworks: [PlatformDabingHomeworkItem]?
 
     public init(
         childNickname: String = "小米",
@@ -49,7 +62,8 @@ public struct PlatformDabingDeviceContext: Codable, Equatable, Sendable {
         todayFocusRounds: Int,
         todayEnergy: Int,
         starBalance: Int,
-        installedApps: [PlatformDabingAppDescriptor]
+        installedApps: [PlatformDabingAppDescriptor],
+        pendingHomeworks: [PlatformDabingHomeworkItem]? = nil
     ) {
         self.childNickname = childNickname
         self.dayPeriod = dayPeriod
@@ -59,6 +73,7 @@ public struct PlatformDabingDeviceContext: Codable, Equatable, Sendable {
         self.todayEnergy = todayEnergy
         self.starBalance = starBalance
         self.installedApps = installedApps
+        self.pendingHomeworks = pendingHomeworks
     }
 }
 

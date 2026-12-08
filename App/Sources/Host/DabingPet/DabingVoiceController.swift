@@ -31,6 +31,12 @@ struct DabingVoiceDesktopHooks {
     var setLittleForestOpen: (Bool) -> Void = { _ in }
     var openAppByIdOrKeyword: (_ appId: String?, _ keyword: String?) -> Bool = { _, _ in false }
     var availableAppsProvider: () -> [PlatformDabingAppDescriptor] = { [] }
+    var isHomeworkAvailable: () -> Bool = { false }
+    var pendingHomeworksProvider: () -> [PlatformDabingHomeworkItem] = { [] }
+    var addHomework: (_ subject: String, _ title: String) async throws -> Void = { _, _ in
+        throw PlatformPairingError.rejected(code: "NOT_FOUND", message: "当前未连接家庭作业服务。")
+    }
+    var completeHomeworkByKeyword: (_ keyword: String) -> String? = { _ in nil }
     var stageSizeProvider: () -> CGSize = { CGSize(width: 1180, height: 760) }
 }
 
@@ -353,8 +359,9 @@ final class DabingVoiceController: ObservableObject {
         // Always enforce client-side focus guardrails as a final safety net.
         decision = DabingVoiceFastPathMatcher.enforceFocusGuardrail(decision, focusActive: isFocusActive)
 
-        // Execute OS/Pet action and refine reply text when dynamic data (like growth stats) is injected.
-        var finalReply = executeAction(decision.action, defaultReply: decision.replyText)
+        // Execute OS/Pet action and refine reply text when dynamic data (like growth/homework) is injected.
+        var finalReply = await executeAction(decision.action, defaultReply: decision.replyText)
+        guard !Task.isCancelled, activeTurnToken == turnToken else { return }
 
         let focusChangedBoundary = (focus.screen == .active) != isFocusActive
         if focusChangedBoundary {
@@ -413,17 +420,47 @@ final class DabingVoiceController: ObservableObject {
             todayFocusRounds: focus.todayRounds,
             todayEnergy: focus.todayEnergy,
             starBalance: growth.snapshot.starBalance,
-            installedApps: desktopHooks.availableAppsProvider()
+            installedApps: desktopHooks.availableAppsProvider(),
+            pendingHomeworks: desktopHooks.pendingHomeworksProvider()
         )
     }
 
-    private func executeAction(_ action: DabingVoiceAction, defaultReply: String) -> String {
+    private func executeAction(_ action: DabingVoiceAction, defaultReply: String) async -> String {
         let stageSize = desktopHooks.stageSizeProvider()
         switch action {
         case let .lookupHanzi(query):
             desktopHooks.openHanziHelper()
             hanzi.lookupText(query)
             return defaultReply
+
+        case let .addHomework(subject, title):
+            guard desktopHooks.isHomeworkAvailable() else {
+                return "请先连接小芽家庭平台，连上后大饼就能帮你记今日作业啦～"
+            }
+            do {
+                try await desktopHooks.addHomework(subject, title)
+                return "好呀，大饼已经把「\(subject) · \(title)」记到今日作业塔里啦！"
+            } catch {
+                return "记作业暂时没同步成功，可以在顶部栏「今日作业」手动记一下哦～"
+            }
+
+        case .queryHomework:
+            let pending = desktopHooks.pendingHomeworksProvider()
+            guard desktopHooks.isHomeworkAvailable() || !pending.isEmpty else {
+                return "还没有连接今日作业列表呢，连上家庭平台就能一起看作业啦～"
+            }
+            if pending.isEmpty {
+                return "太棒啦！今天的作业已经全部清零完成咯！"
+            }
+            let preview = pending.prefix(3).map { "\($0.subject)\($0.title)" }.joined(separator: "、")
+            let suffix = pending.count > 3 ? "等" : ""
+            return "今天还有 \(pending.count) 项待完成作业：\(preview)\(suffix)。"
+
+        case let .completeHomework(keyword):
+            if let matchedTitle = desktopHooks.completeHomeworkByKeyword(keyword) {
+                return "太棒啦！大饼帮你划掉「\(matchedTitle)」啦，3 秒内还可以撤销哦！"
+            }
+            return "没在今天的待完成作业里找到「\(keyword)」，可以在右侧作业塔直接点一下划掉哦～"
 
         case let .focusStart(minutes, goal):
             if focus.screen == .active {

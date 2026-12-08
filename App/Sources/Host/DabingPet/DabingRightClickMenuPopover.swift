@@ -339,7 +339,7 @@ struct DabingRightClickMenuPopover: View {
                 .disabled(debugVoiceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            let samples = ["蝴蝶的蝶怎么写", "专注20分钟数学", "扔毛线球", "今天攒了多少能量"]
+            let samples = ["蝴蝶的蝶怎么写", "记一条数学作业口算20题", "今天还有什么作业", "扔毛线球"]
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                 ForEach(samples, id: \.self) { sample in
                     Button {

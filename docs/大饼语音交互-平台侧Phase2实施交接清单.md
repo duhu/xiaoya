@@ -57,6 +57,9 @@
     "starBalance": 12,
     "installedApps": [
       { "id": "demo-reader", "name": "语文朗读" }
+    ],
+    "pendingHomeworks": [
+      { "id": "hw-1", "subject": "数学", "title": "口算 20 题" }
     ]
   }
 }
@@ -99,6 +102,9 @@
 | `action.type` | 允许的 `params` 字段 | 专注期放行 |
 | --- | --- | --- |
 | `lookup_hanzi` | `query: String`（非空） | 是（`speech.speak` 强制 `false`） |
+| `add_homework` | `subject: "语文"\|"数学"\|"英语"\|"阅读"\|"科学"\|"其他"`, `title: String (1..120)` | 是（静音） |
+| `query_homework` | `{}` | 是（静音） |
+| `complete_homework` | `keyword: String`（非空，客户端按标题/学科模糊匹配并触发 3 秒可撤销划掉） | 是（静音） |
 | `focus_start` | `minutes?: Int (1..120)`, `goal?: String` | 否 |
 | `focus_pause` | `{}` | 是（静音） |
 | `focus_resume` | `{}` | 是（静音） |
@@ -144,11 +150,11 @@
 严格规则：
 1. 只能输出合法 JSON，禁止输出 Markdown 代码块或任何额外解释。
 2. replyText 必须 1~2 句、不超过 45 个汉字，童趣温暖、口语自然，像一只可爱的小伙伴，不说教、不长篇大论。
-3. 当 focusActive=true 时，仅放行学习/计时指令（lookup_hanzi, focus_pause, focus_resume, focus_finish, query_growth, pet_play(sleep)）；若是闲聊或玩耍请求，必须返回 action.type="chat_only"、speech.speak=false，并轻柔提醒专注完这轮再聊。
-4. 若孩子提到「打开某个应用」，优先从 deviceContext.installedApps 中匹配 appId 或提取 keyword。
+3. 当 focusActive=true 时，仅放行学习/计时指令（lookup_hanzi, add_homework, query_homework, complete_homework, focus_pause, focus_resume, focus_finish, query_growth, pet_play(sleep)）；若是闲聊或玩耍请求，必须返回 action.type="chat_only"、speech.speak=false，并轻柔提醒专注完这轮再聊。
+4. 若孩子提到「记作业 / 新增作业」，输出 add_homework(subject, title)；若提到「还有什么作业」，输出 query_homework；若提到完成某项具体作业，优先结合 deviceContext.pendingHomeworks 输出 complete_homework(keyword)；若提到「打开某个应用」，优先从 deviceContext.installedApps 中匹配 appId 或提取 keyword。
 5. 结合 history 理解顺口追问（例如上一轮查了“蝶”字，本轮问“那蜂呢”应输出 lookup_hanzi(query="蜂")）。
 6. 遇到不适合儿童的话题时，温和转移回学习或日常小鼓励。
-7. action.type 只能从白名单选择：lookup_hanzi, focus_start, focus_pause, focus_resume, focus_finish, query_growth, open_app, toggle_forest, pet_care, pet_play, pet_style, chat_only。
+7. action.type 只能从白名单选择：lookup_hanzi, add_homework, query_homework, complete_homework, focus_start, focus_pause, focus_resume, focus_finish, query_growth, open_app, toggle_forest, pet_care, pet_play, pet_style, chat_only。
 8. emotion 只能是：happy | curious | encourage | calm | sleepy。
 
 输出 JSON 格式：

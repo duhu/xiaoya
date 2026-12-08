@@ -64,6 +64,40 @@ extension HostWindowController {
                     PlatformDabingAppDescriptor(id: $0.appId, name: $0.title)
                 }
             },
+            isHomeworkAvailable: { [weak self] in
+                self?.homeworkController.isAvailable ?? false
+            },
+            pendingHomeworksProvider: { [weak self] in
+                guard let self else { return [] }
+                return self.homeworkController.paperTasks.map {
+                    PlatformDabingHomeworkItem(id: $0.id, subject: $0.subject, title: $0.body)
+                }
+            },
+            addHomework: { [weak self] subject, title in
+                guard let self else { return }
+                try await self.homeworkController.add(id: UUID().uuidString, title: title, subject: subject)
+                self.glassDesktopViewModel?.showNotice("大饼已记作业：\(subject) · \(title)")
+            },
+            completeHomeworkByKeyword: { [weak self] keyword in
+                guard let self else { return nil }
+                let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !needle.isEmpty else { return nil }
+                let tasks = self.homeworkController.paperTasks
+                let matched = tasks.first { task in
+                    let combined = "\(task.subject)\(task.body)".lowercased()
+                    return combined.contains(needle)
+                        || task.body.lowercased().contains(needle)
+                        || needle.contains(task.body.lowercased())
+                } ?? tasks.first { task in
+                    let subj = task.subject.lowercased()
+                    return !subj.isEmpty && needle.contains(subj)
+                }
+                guard let matched else { return nil }
+                self.homeworkController.scheduleComplete(id: matched.id) { [weak self] error in
+                    self?.glassDesktopViewModel?.showNotice(error, isError: true)
+                }
+                return matched.title
+            },
             stageSizeProvider: { [weak self] in
                 if let size = self?.contentHost.bounds.size, size.width > 200, size.height > 200 {
                     return size

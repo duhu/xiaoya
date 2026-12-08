@@ -33,6 +33,9 @@ public enum DabingPetPlayKind: String, Codable, Equatable, Sendable {
 
 public enum DabingVoiceAction: Equatable, Sendable {
     case lookupHanzi(query: String)
+    case addHomework(subject: String, title: String)
+    case queryHomework
+    case completeHomework(keyword: String)
     case focusStart(minutes: Int?, goal: String?)
     case focusPause
     case focusResume
@@ -48,6 +51,9 @@ public enum DabingVoiceAction: Equatable, Sendable {
     public var typeIdentifier: String {
         switch self {
         case .lookupHanzi: return "lookup_hanzi"
+        case .addHomework: return "add_homework"
+        case .queryHomework: return "query_homework"
+        case .completeHomework: return "complete_homework"
         case .focusStart: return "focus_start"
         case .focusPause: return "focus_pause"
         case .focusResume: return "focus_resume"
@@ -65,7 +71,8 @@ public enum DabingVoiceAction: Equatable, Sendable {
     /// Actions permitted to execute while an active focus session is running.
     public var isAllowedDuringFocus: Bool {
         switch self {
-        case .lookupHanzi, .focusPause, .focusResume, .focusFinish, .queryGrowth:
+        case .lookupHanzi, .addHomework, .queryHomework, .completeHomework,
+             .focusPause, .focusResume, .focusFinish, .queryGrowth:
             return true
         case .petPlay(let kind):
             return kind == .sleep
@@ -83,6 +90,8 @@ extension DabingVoiceAction: Codable {
 
     private struct Params: Codable {
         var query: String?
+        var subject: String?
+        var title: String?
         var minutes: Int?
         var goal: String?
         var metric: String?
@@ -104,6 +113,16 @@ extension DabingVoiceAction: Codable {
         case "lookup_hanzi":
             let query = params?.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             self = query.isEmpty ? .chatOnly : .lookupHanzi(query: query)
+        case "add_homework":
+            let rawTitle = params?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = String(rawTitle.unicodeScalars.prefix(120))
+            let subject = DabingVoiceFastPathMatcher.normalizeHomeworkSubject(params?.subject)
+            self = title.isEmpty ? .chatOnly : .addHomework(subject: subject, title: title)
+        case "query_homework":
+            self = .queryHomework
+        case "complete_homework":
+            let keyword = params?.keyword?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self = keyword.isEmpty ? .chatOnly : .completeHomework(keyword: keyword)
         case "focus_start":
             let minutes = params?.minutes.flatMap { (1...120).contains($0) ? $0 : nil }
             let goal = params?.goal?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -165,6 +184,13 @@ extension DabingVoiceAction: Codable {
         switch self {
         case .lookupHanzi(let query):
             params.query = query
+        case .addHomework(let subject, let title):
+            params.subject = subject
+            params.title = title
+        case .queryHomework:
+            break
+        case .completeHomework(let keyword):
+            params.keyword = keyword
         case .focusStart(let minutes, let goal):
             params.minutes = minutes
             params.goal = goal
@@ -330,7 +356,35 @@ public enum DabingVoiceFastPathMatcher {
             return enforceFocusGuardrail(decision, focusActive: focusActive)
         }
 
-        // 2. Focus controls
+        // 2. Homework voice actions (unified voice entry replacing old composer button)
+        if let hw = extractAddHomework(from: raw) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "好呀，大饼帮你把「\(hw.subject) · \(hw.title)」记到今日作业里啦！",
+                    emotion: .happy,
+                    action: .addHomework(subject: hw.subject, title: hw.title),
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+        if containsAny(text, ["还有什么作业", "今天有什么作业", "今日作业", "还有几项作业", "几项作业", "剩下什么作业", "看看作业", "查一下作业", "有哪些作业", "作业清单"]) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "大饼帮你看看今天还有哪些作业哦～",
+                    emotion: .curious,
+                    action: .queryHomework,
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
+        }
+
+        // 3. Focus controls
         if focusActive {
             if containsAny(text, ["暂停", "等一下", "歇一会儿", "先停一下"]) {
                 return DabingVoiceDecision(
@@ -352,7 +406,8 @@ public enum DabingVoiceFastPathMatcher {
                     route: .localFastPath
                 )
             }
-            if containsAny(text, ["结束专注", "写完了", "完成专注", "停止专注", "不计时了"]) {
+            if containsAny(text, ["结束专注", "完成专注", "停止专注", "不计时了"])
+                || text == "写完了" || text == "我写完了" || text == "大饼我写完了" {
                 return DabingVoiceDecision(
                     replyText: "好呀，这就帮你结束本轮专注并结算能量！",
                     emotion: .happy,
@@ -372,6 +427,21 @@ public enum DabingVoiceFastPathMatcher {
                 speak: true,
                 cacheable: focusStart.goal == nil,
                 route: .localFastPath
+            )
+        }
+
+        // 3b. Complete specific homework item (e.g. "数学口算写完了" / "把抄写词语勾掉")
+        if let completedKeyword = extractCompleteHomework(from: text) {
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "太棒啦！大饼帮你把这项作业划掉哦～",
+                    emotion: .happy,
+                    action: .completeHomework(keyword: completedKeyword),
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
             )
         }
 
@@ -655,6 +725,117 @@ public enum DabingVoiceFastPathMatcher {
     }
 
     // MARK: - Extractors
+
+    public static let homeworkSubjects = ["语文", "数学", "英语", "阅读", "科学", "其他"]
+
+    public static func normalizeHomeworkSubject(_ raw: String?) -> String {
+        guard let raw else { return "其他" }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return homeworkSubjects.first { $0 == trimmed } ?? "其他"
+    }
+
+    private static func extractAddHomework(from raw: String) -> (subject: String, title: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let compact = normalize(trimmed)
+        let addTriggers = ["记一条", "记一个", "记个", "记作业", "新增作业", "添加作业", "加一条", "加个", "帮我记", "记录作业", "新建作业"]
+        guard addTriggers.contains(where: { compact.contains($0) }) else { return nil }
+        let namedSubjects = ["语文", "数学", "英语", "阅读", "科学"]
+        guard compact.contains("作业") || namedSubjects.contains(where: { compact.contains($0) }) else { return nil }
+
+        // Strip leading wake words and trigger phrases while preserving readable spacing in the title.
+        var body = trimmed
+        let sepChars = CharacterSet(charactersIn: "，。？！?!：:、, ").union(.whitespacesAndNewlines)
+        let leadingPrefixes = [
+            "大饼", "小芽", "请帮我", "帮我", "给我", "我要", "我想",
+            "新增一条", "新增一个", "新增", "添加一条", "添加一个", "添加",
+            "记录一条", "记录一个", "记录", "新建一条", "新建",
+            "记一条", "记一个", "记个", "加一条", "加一个", "加个", "记",
+        ]
+        var changed = true
+        while changed {
+            changed = false
+            body = body.trimmingCharacters(in: sepChars)
+            for prefix in leadingPrefixes {
+                if body.hasPrefix(prefix), body.count > prefix.count {
+                    body = String(body.dropFirst(prefix.count))
+                    changed = true
+                    break
+                }
+            }
+        }
+        body = body.trimmingCharacters(in: sepChars)
+
+        var detectedSubject = "其他"
+        if body.hasPrefix("今日作业") {
+            body = String(body.dropFirst("今日作业".count)).trimmingCharacters(in: sepChars)
+        } else if body.hasPrefix("作业") {
+            body = String(body.dropFirst("作业".count)).trimmingCharacters(in: sepChars)
+        }
+
+        for subj in namedSubjects {
+            if body.hasPrefix(subj) {
+                detectedSubject = subj
+                body = String(body.dropFirst(subj.count)).trimmingCharacters(in: sepChars)
+                if body.hasPrefix("作业") {
+                    body = String(body.dropFirst("作业".count)).trimmingCharacters(in: sepChars)
+                }
+                break
+            }
+        }
+
+        // Handle phrasing like "作业数学口算20题" where subject appeared right after stripping "作业"
+        if detectedSubject == "其他" {
+            for subj in namedSubjects {
+                if body.contains(subj) {
+                    detectedSubject = subj
+                    break
+                }
+            }
+        }
+
+        // Remove trailing polite filler particles
+        for suffix in ["吧", "呀", "哦", "啊"] {
+            if body.hasSuffix(suffix), body.count > 2 {
+                body = String(body.dropLast(suffix.count))
+            }
+        }
+        body = body.trimmingCharacters(in: sepChars)
+        guard !body.isEmpty else { return nil }
+        let safeTitle = String(body.unicodeScalars.prefix(120))
+        return (detectedSubject, safeTitle)
+    }
+
+    private static func extractCompleteHomework(from text: String) -> String? {
+        guard !containsAny(text, ["专注", "计时", "番茄"]) else { return nil }
+        let completionSuffixes = ["作业写完了", "作业做完了", "作业完成了", "写完了", "做完了", "完成了", "搞定了"]
+        var candidate: String? = nil
+
+        for suffix in completionSuffixes {
+            if text.hasSuffix(suffix), text.count > suffix.count {
+                candidate = String(text.dropLast(suffix.count))
+                break
+            }
+        }
+        if candidate == nil, containsAny(text, ["划掉", "勾掉", "完成作业"]) {
+            var cleaned = text
+            for token in ["大饼", "帮我", "把", "这项", "这个", "今天的", "今日", "划掉", "勾掉", "完成", "作业", "吧", "啦", "了"] {
+                cleaned = cleaned.replacingOccurrences(of: token, with: "")
+            }
+            if !cleaned.isEmpty {
+                candidate = cleaned
+            }
+        }
+        guard var rawKeyword = candidate else { return nil }
+        for prefix in ["大饼", "小芽", "我的", "我把", "我", "今天的", "今日", "这个", "那个", "把"] {
+            if rawKeyword.hasPrefix(prefix), rawKeyword.count > prefix.count {
+                rawKeyword = String(rawKeyword.dropFirst(prefix.count))
+            }
+        }
+        rawKeyword = rawKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rawKeyword.count >= 2 else { return nil }
+        return rawKeyword
+    }
 
     private static func normalize(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)

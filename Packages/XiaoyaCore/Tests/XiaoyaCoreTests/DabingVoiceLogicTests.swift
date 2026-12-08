@@ -124,4 +124,34 @@ final class DabingVoiceLogicTests: XCTestCase {
         let roundTrip = try JSONDecoder().decode(DabingVoiceAction.self, from: encoded)
         XCTAssertEqual(roundTrip, decoded)
     }
+
+    func testFastPathMatchesAddQueryAndCompleteHomework() throws {
+        let addMath = DabingVoiceFastPathMatcher.match(transcript: "大饼，记一条数学作业，口算 20 题", focusActive: false)
+        XCTAssertEqual(addMath?.action, .addHomework(subject: "数学", title: "口算 20 题"))
+        XCTAssertEqual(addMath?.speak, true)
+
+        let addChinese = DabingVoiceFastPathMatcher.match(transcript: "帮我记个语文作业抄写词语两遍", focusActive: false)
+        XCTAssertEqual(addChinese?.action, .addHomework(subject: "语文", title: "抄写词语两遍"))
+
+        let addDefaultSubject = DabingVoiceFastPathMatcher.match(transcript: "记一条作业，背诵古诗一首", focusActive: true)
+        XCTAssertEqual(addDefaultSubject?.action, .addHomework(subject: "其他", title: "背诵古诗一首"))
+        XCTAssertEqual(addDefaultSubject?.speak, false)
+
+        let query = DabingVoiceFastPathMatcher.match(transcript: "今天还有什么作业呀？", focusActive: false)
+        XCTAssertEqual(query?.action, .queryHomework)
+
+        let completeTask = DabingVoiceFastPathMatcher.match(transcript: "数学口算写完了", focusActive: false)
+        XCTAssertEqual(completeTask?.action, .completeHomework(keyword: "数学口算"))
+
+        // During active focus, "我写完了结束专注" must still finish focus instead of completing a homework item.
+        let finishFocus = DabingVoiceFastPathMatcher.match(transcript: "我写完了结束专注", focusActive: true)
+        XCTAssertEqual(finishFocus?.action, .focusFinish)
+
+        // Codable round-trip for add_homework and complete_homework
+        let addJSON = #"{"type":"add_homework","params":{"subject":"英语","title":"跟读课文两遍"}}"#
+        let decodedAdd = try JSONDecoder().decode(DabingVoiceAction.self, from: Data(addJSON.utf8))
+        XCTAssertEqual(decodedAdd, .addHomework(subject: "英语", title: "跟读课文两遍"))
+        let reencoded = try JSONEncoder().encode(decodedAdd)
+        XCTAssertEqual(try JSONDecoder().decode(DabingVoiceAction.self, from: reencoded), decodedAdd)
+    }
 }
