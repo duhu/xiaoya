@@ -50,8 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         if allowDirectQuit {
+            #if DEBUG
+            let quitTitle = "退出 XiaoyaLauncher（开发模式）"
+            #else
+            let quitTitle = "退出 XiaoyaLauncher"
+            #endif
             appMenu.addItem(
-                withTitle: "退出 XiaoyaLauncher（开发模式）",
+                withTitle: quitTitle,
                 action: #selector(NSApplication.terminate(_:)),
                 keyEquivalent: "q"
             )

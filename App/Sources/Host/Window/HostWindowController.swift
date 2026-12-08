@@ -183,7 +183,7 @@ final class HostWindowController: NSWindowController {
             ? (NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 800))
             : NSRect(x: 120, y: 120, width: 1180, height: 760)
         let window = KioskWindow(contentRect: initialRect, styleMask: styleMask, backing: .buffered, defer: false)
-        window.title = launchConfig.isKioskMode ? "XiaoyaLauncher" : "XiaoyaLauncher (Dev)"
+        window.title = launchConfig.isDevFeaturesEnabled ? "XiaoyaLauncher (Dev)" : "XiaoyaLauncher"
         window.minSize = NSSize(width: 900, height: 600)
         window.collectionBehavior = [.fullScreenNone]
         super.init(window: window)
