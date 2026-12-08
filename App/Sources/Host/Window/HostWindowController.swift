@@ -38,6 +38,7 @@ final class HostWindowController: NSWindowController {
     let assetsLayout: BundledAssetsLayout
     let installedAppManager = InstalledAppManager()
     let platformPairingClient: PlatformPairingClient
+    lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
     let updateController: LauncherUpdateController
     let pinVerifier: ParentPinVerifier
     let launchAgentManager = LaunchAgentServiceManager()

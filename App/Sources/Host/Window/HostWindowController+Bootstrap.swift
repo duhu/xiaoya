@@ -88,9 +88,10 @@ extension HostWindowController {
                         XiaoyaOSKernel.shared.handleRemoteCommand(command)
                     }
                 },
-                onGrowthScopeChanged: { scope in
+                onGrowthScopeChanged: { [weak self] scope in
                     await MainActor.run {
                         XiaoyaOSKernel.shared.handleGrowthScopeChanged(scope)
+                        self?.homeworkController.setScope(scope)
                     }
                 }
             )

@@ -517,6 +517,65 @@ public actor PlatformPairingClient {
         }
     }
 
+    public func fetchHomework(day: String, scope: PlatformGrowthScope) async throws -> PlatformHomeworkDay {
+        let binding = try homeworkBinding(scope)
+        var request = binding.request(path: "homework")
+        guard var url = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
+            throw PlatformPairingError.invalidAddress
+        }
+        url.queryItems = [URLQueryItem(name: "date", value: day)]
+        request.url = url.url
+        return try await homeworkResponse(request, binding: binding, as: PlatformHomeworkDay.self)
+    }
+
+    public func addHomework(
+        id: String, title: String, subject: String, day: String, scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkTask {
+        try await saveHomework([
+            "action": .string("add"), "id": .string(id), "title": .string(title),
+            "subject": .string(subject), "assignedDate": .string(day),
+        ], scope: scope)
+    }
+
+    public func completeHomework(
+        _ task: PlatformHomeworkTask, scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkTask {
+        try await saveHomework([
+            "action": .string("complete"), "id": .string(task.id), "revision": .number(Double(task.revision)),
+        ], scope: scope)
+    }
+
+    private func saveHomework(
+        _ payload: [String: JSONValue], scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkTask {
+        let binding = try homeworkBinding(scope)
+        var request = binding.request(path: "homework")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        return try await homeworkResponse(request, binding: binding, as: PlatformHomeworkTask.self)
+    }
+
+    private func homeworkBinding(_ scope: PlatformGrowthScope) throws -> PlatformDeviceBinding {
+        guard let binding = try deviceBinding(), binding.growthScope == scope else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        return binding
+    }
+
+    private func homeworkResponse<Value: Decodable>(
+        _ request: URLRequest, binding: PlatformDeviceBinding, as type: Value.Type
+    ) async throws -> Value {
+        let (data, response) = try await self.request(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let error = Self.responseError(data)
+            if error.needsNewPairing { try invalidateBinding(binding) }
+            throw error
+        }
+        return try JSONDecoder().decode(type, from: data)
+    }
+
     private func studyCacheFile(_ appId: String) throws -> DeviceCredentialFile {
         guard StudyProgressOperation.appIDs.contains(appId), let studyCacheDirectory else {
             throw PlatformPairingError.invalidResponse

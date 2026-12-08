@@ -31,7 +31,11 @@ extension LiquidGlassDesktopPrototypeView {
                     : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)
 
                 dockTile(id: app.id, title: title, dotColor: dotColor, isRunning: isRunningWindow) {
-                    onOpenApp(app.id, nil)
+                    if app.id == "homework-2" && canUseNativeHomework {
+                        openHomeworkComposer()
+                    } else {
+                        onOpenApp(app.id, nil)
+                    }
                 } icon: {
                     if let iconURL = app.iconFileURL, let img = NSImage(contentsOf: iconURL) {
                         Image(nsImage: img).resizable().scaledToFit().frame(width: 34, height: 34)

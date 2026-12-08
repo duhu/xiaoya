@@ -25,6 +25,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     @ObservedObject var nativeDock: NativeDockApplications
     @ObservedObject var updateController: LauncherUpdateController
+    @ObservedObject var homework: NativeHomeworkController
+    let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
     let onOpenExamCrop: () -> Void
@@ -47,6 +49,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showFootprints = false
     @State var showHanziHelper = false
     @State var showCastReceiver = false
+    @State var homeworkMotionPreview = HomeworkMotionPreviewState()
+    @State var showHomeworkComposer = false
     @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State var activeTopMenu: TopBarMenuKind? = nil
     @State var controlCenterPage: ControlCenterPage = .main
@@ -101,6 +105,24 @@ struct LiquidGlassDesktopPrototypeView: View {
         return viewModel.customWallpaperImage()
     }
 
+    private var canShowHomeworkOnDesktop: Bool {
+        !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
+            && !showHanziHelper && !showLittleForest && !showFootprints && !showCastReceiver
+    }
+
+    var canShowHomeworkMotionPreview: Bool { allowsHomeworkMotionPreview && canShowHomeworkOnDesktop }
+
+    var canUseNativeHomework: Bool {
+        homework.isAvailable && canShowHomeworkOnDesktop
+            && !viewModel.apps.contains { $0.id == "homework-2" && !$0.isEnabled }
+    }
+
+    func openHomeworkComposer() {
+        guard canUseNativeHomework else { return }
+        closeTopMenus()
+        showHomeworkComposer = true
+    }
+
     var body: some View {
         ZStack {
             VStack(spacing: 12) {
@@ -130,6 +152,17 @@ struct LiquidGlassDesktopPrototypeView: View {
             )
             .allowsHitTesting(!showLittleForest && !isAppOverlayOpen)
             .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
+
+            if canShowHomeworkMotionPreview && (!homeworkMotionPreview.samples.isEmpty || !canUseNativeHomework) {
+                NativeHomeworkMotionPreview(state: $homeworkMotionPreview, accent: effectiveAccent, ink: effectivePrimaryInk)
+                    .zIndex(46)
+            } else if canUseNativeHomework {
+                NativeHomeworkMotionPreview(samples: homework.paperTasks, latestInsertedID: homework.latestInsertedID,
+                                            accent: effectiveAccent, ink: effectivePrimaryInk) { task in
+                    homework.complete(id: task.id) { error in viewModel.showNotice(error, isError: true) }
+                }
+                .zIndex(46)
+            }
 
             FocusCompanionPreviewCard(companion: osKernel.focus.companion)
                 .padding(.trailing, 20)
@@ -248,6 +281,10 @@ struct LiquidGlassDesktopPrototypeView: View {
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
         .foregroundStyle(effectivePrimaryInk)
         .tint(effectiveAccent)
+        .sheet(isPresented: $showHomeworkComposer) {
+            NativeHomeworkComposer(homework: homework)
+        }
+        .onChange(of: homework.scope) { _, _ in showHomeworkComposer = false }
         .onAppear {
             DabingPetEventBus.shared.attach(dabingPet)
         }

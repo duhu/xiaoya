@@ -44,6 +44,61 @@ private actor PairingFixture {
 
 @Suite("Platform device pairing")
 struct PlatformPairingTests {
+    @Test("Native homework sends the local day and the current revision under the active device binding")
+    func nativeHomeworkRequests() async throws {
+        let address = "http://127.0.0.1:8087"
+        let day = "2026-12-08"
+        let row = #"{"id":"task-1","subject":"语文","title":"读诗","assignedDate":"2026-12-08","status":"pending","revision":1}"#
+        let client = PlatformPairingClient(persistence: MemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            let isLogin = url.path == "/api/v1/device/login"
+            let result: String
+            if isLogin {
+                result = #"{"deviceId":"dev_homework","deviceName":"桌面","pairedAt":"2026-12-08T05:00:00Z","studyScope":"study_homework"}"#
+            } else {
+                #expect(url.path == "/api/v1/device/homework")
+                #expect(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
+                if request.httpMethod == "GET" {
+                    #expect(url.query == "date=\(day)")
+                    result = #"{"date":"2026-12-08","tasks":[\#(row)]}"#
+                } else {
+                    #expect(request.httpMethod == "POST")
+                    let body = try #require(request.httpBody)
+                    let values = try JSONDecoder().decode([String: JSONValue].self, from: body)
+                    #expect(values["id"] == .string("task-1"))
+                    if values["action"] == .string("add") {
+                        #expect(values["assignedDate"] == .string(day))
+                        #expect(values["title"] == .string("读诗"))
+                        result = row
+                    } else {
+                        #expect(values["action"] == .string("complete"))
+                        #expect(values["revision"] == .number(1))
+                        result = row.replacingOccurrences(of: #""pending","revision":1"#, with: #""completed","revision":2"#)
+                    }
+                }
+            }
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: isLogin ? 201 : 200, httpVersion: nil, headerFields: nil
+            ))
+            return (Data(result.utf8), response)
+        }
+        _ = try await client.login(address: address, username: "parent", password: "test-only",
+                                   deviceName: "桌面", launcherVersion: "1.0")
+        let binding = try await client.deviceBinding()
+        let scope = try #require(binding?.growthScope)
+        let other = PlatformGrowthScope(serviceURL: scope.serviceURL, deviceId: scope.deviceId, studyScope: "other")
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.fetchHomework(day: day, scope: other)
+        }
+        let list = try await client.fetchHomework(day: day, scope: scope)
+        let task = try #require(list.tasks.first)
+        #expect(list.date == day)
+        #expect(try await client.addHomework(id: task.id, title: task.title, subject: task.subject, day: day, scope: scope) == task)
+        let completed = try await client.completeHomework(task, scope: scope)
+        #expect(completed.status == .completed)
+        #expect(completed.revision == 2)
+    }
+
     @Test("A restarted client resumes login without persisting the password and clears the credential on revocation")
     func resumesPairing() async throws {
         let persistence = MemoryPairingStore()

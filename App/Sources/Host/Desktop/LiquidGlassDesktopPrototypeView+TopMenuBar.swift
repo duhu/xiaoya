@@ -17,6 +17,15 @@ extension LiquidGlassDesktopPrototypeView {
             .opacity(0)
             .allowsHitTesting(false)
 
+            if canShowHomeworkMotionPreview {
+                Button("") { addHomeworkMotionSample() }
+                    .keyboardShortcut("j", modifiers: [.option, .command])
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
             if viewModel.isEditing {
                 HStack(spacing: 6) {
                     Image(systemName: "square.grid.3x3.topleft.filled")
@@ -144,6 +153,11 @@ extension LiquidGlassDesktopPrototypeView {
         }
     }
 
+    private func addHomeworkMotionSample() {
+        closeTopMenus()
+        homeworkMotionPreview.addSample()
+    }
+
     @ViewBuilder
     func menuPanelContent(_ menu: TopBarMenuKind) -> some View {
         switch menu {
@@ -232,6 +246,28 @@ extension LiquidGlassDesktopPrototypeView {
                 .font(.system(size: 12.5, weight: .bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
+
+            if canUseNativeHomework {
+                menuActionRow(
+                    title: "记作业",
+                    subtitle: "语音或键盘录入今日作业",
+                    symbol: "checklist",
+                    tint: effectiveAccent,
+                    trailingBadge: nil
+                ) { openHomeworkComposer() }
+            }
+
+            if canShowHomeworkMotionPreview {
+                menuActionRow(
+                    title: "作业本动效预览",
+                    subtitle: "每次模拟录入一项作业",
+                    symbol: "checklist",
+                    tint: effectiveAccent,
+                    trailingBadge: "⌥⌘J"
+                ) {
+                    addHomeworkMotionSample()
+                }
+            }
 
             menuActionRow(
                 title: "问生字 · 学笔顺",
