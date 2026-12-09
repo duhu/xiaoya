@@ -11,6 +11,7 @@ public final class ExamCompanionController: ObservableObject {
     @Published public var activeQuestionContext: ExamCompanionQuestionContext?
     @Published public var turns: [ExamCompanionTurn] = []
     @Published public var isStreaming: Bool = false
+    @Published public var isHardwarePTTHeld: Bool = false
     @Published public var config: ExamCompanionConfig = ExamCompanionConfig.load()
     @Published public var errorMessage: String?
     @Published public var routeNoticeMessage: String?
@@ -561,6 +562,7 @@ public struct ExamCompanionView: View {
                 isHoldingPTT = false
                 isCancelingPTT = false
                 pttPressStartedAt = nil
+                companion.isHardwarePTTHeld = false
             }
         }
         .onDisappear {
@@ -1039,7 +1041,7 @@ public struct ExamCompanionView: View {
             }
 
             HStack(spacing: 8) {
-                if isHoldingPTT || voice.isListening {
+                if isHoldingPTT || companion.isHardwarePTTHeld || voice.isListening {
                     listeningVoiceBar
                 } else if voice.isTranscribing {
                     HStack(spacing: 10) {
@@ -1106,6 +1108,7 @@ public struct ExamCompanionView: View {
             }
             .padding(.horizontal, 14)
             .animation(XiaoyaStudioMotion.micro, value: isHoldingPTT)
+            .animation(XiaoyaStudioMotion.micro, value: companion.isHardwarePTTHeld)
             .animation(XiaoyaStudioMotion.micro, value: voice.isListening)
         }
         .padding(.vertical, 11)
@@ -1113,7 +1116,7 @@ public struct ExamCompanionView: View {
     }
 
     private var micPTTButton: some View {
-        let active = isHoldingPTT || voice.isListening
+        let active = isHoldingPTT || companion.isHardwarePTTHeld || voice.isListening
         let canceling = active && isCancelingPTT
         let pillWidth: CGFloat = 88
         let pillHeight: CGFloat = 34

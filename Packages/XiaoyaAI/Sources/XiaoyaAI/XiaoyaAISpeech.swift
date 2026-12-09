@@ -256,3 +256,14 @@ public enum XiaoyaAIWAVEncoder {
         withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
     }
 }
+
+// MARK: - OS-Level Hardware Push-to-Talk Notifications (Sandbox-Safe, Nil UserInfo)
+
+public enum XiaoyaHardwareVoicePTT {
+    /// Posted via `DistributedNotificationCenter.default()` (nil userInfo) when the dedicated physical voice key is pressed down.
+    public static let downNotification = Notification.Name("cn.pang.xiaoya.hardwareVoicePTT.down")
+    /// Posted via `DistributedNotificationCenter.default()` (nil userInfo) when the dedicated physical voice key is released.
+    public static let upNotification = Notification.Name("cn.pang.xiaoya.hardwareVoicePTT.up")
+    /// Posted via `DistributedNotificationCenter.default()` (nil userInfo) to cancel an active physical voice hold.
+    public static let cancelNotification = Notification.Name("cn.pang.xiaoya.hardwareVoicePTT.cancel")
+}

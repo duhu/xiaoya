@@ -14,6 +14,14 @@ final class ExamCropTool {
     private var isLaunching = false
     private var isShuttingDown = false
 
+    /// Returns true if XiaoyaExamCrop (小芽作业台) is currently running.
+    var isRunning: Bool {
+        if let application, !application.isTerminated {
+            return true
+        }
+        return !NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty
+    }
+
     func open(
         inKiosk: Bool,
         examExtractCredentials: (url: URL, authorization: String)? = nil,

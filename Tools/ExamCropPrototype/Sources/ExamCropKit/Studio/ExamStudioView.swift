@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import XiaoyaAI
 
 /// Product-grade Xiaoya Workbench (`小芽作业台`):
 /// - Single airy 54pt Morning-Paper top bar with ONLY 2 primary modes (`伴读答疑` | `作业批改`)
@@ -187,6 +188,15 @@ public struct ExamStudioView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .examCropDidReceiveExternalFiles)) { _ in
             drainExternalInbox()
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.downNotification)) { _ in
+            handleHardwareVoicePTTDown()
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.upNotification)) { _ in
+            handleHardwareVoicePTTUp()
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.cancelNotification)) { _ in
+            handleHardwareVoicePTTCancel()
         }
         .fileImporter(
             isPresented: $isPickingFiles,
@@ -782,5 +792,60 @@ public struct ExamStudioView: View {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+    }
+
+    // MARK: - OS-Level Hardware Voice PTT (e.g. Logi POP Mouse Top Button)
+
+    private func handleHardwareVoicePTTDown() {
+        guard !companion.isStreaming, !companion.voice.isTranscribing, !companion.isHardwarePTTHeld else { return }
+        if workspaceMode != .companionTutor {
+            withAnimation(XiaoyaStudioMotion.panel) {
+                workspaceMode = .companionTutor
+            }
+        }
+        companion.isHardwarePTTHeld = true
+        coordinator.statusMessage = "已按住鼠标语音键，请直接说话，松开自动发送…"
+        companion.voice.startListening { transcript in
+            let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let stageImg: CGImage?
+            if case .inspectSheet(let sid) = coordinator.stageMode,
+               let sheet = coordinator.sheets.first(where: { $0.id == sid }) {
+                stageImg = sheet.page.image
+            } else {
+                stageImg = camera.latestUprightFrameForCompanion()
+            }
+            let isLive = camera.isRunning && coordinator.stageMode == .liveCamera
+            companion.sendQuestion(
+                text: trimmed,
+                scenario: nil,
+                freshImageForCheck: nil,
+                fallbackStageImage: stageImg,
+                isLiveCameraSource: isLive,
+                apiKey: coordinator.volcConfig.apiKey,
+                onUsage: recordCompanionUsage,
+                onStatusMessage: { coordinator.statusMessage = $0 }
+            )
+        }
+    }
+
+    private func handleHardwareVoicePTTUp() {
+        guard companion.isHardwarePTTHeld else { return }
+        companion.isHardwarePTTHeld = false
+        if companion.voice.isListening {
+            let committed = companion.voice.stopListeningAndCommit()
+            if !committed {
+                coordinator.statusMessage = "说话时间太短，请按住鼠标语音键讲话、松开即可发送"
+            }
+        } else {
+            companion.voice.cancelListening()
+        }
+    }
+
+    private func handleHardwareVoicePTTCancel() {
+        guard companion.isHardwarePTTHeld || companion.voice.isListening else { return }
+        companion.isHardwarePTTHeld = false
+        companion.voice.cancelListening()
+        coordinator.statusMessage = "已取消语音提问"
     }
 }

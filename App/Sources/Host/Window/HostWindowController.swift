@@ -39,6 +39,7 @@ final class HostWindowController: NSWindowController {
     let installedAppManager = InstalledAppManager()
     let platformPairingClient: PlatformPairingClient
     lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
+    lazy var chineseStudyController = ChineseStudyController(pairing: platformPairingClient, homework: homeworkController)
     let updateController: LauncherUpdateController
     let pinVerifier: ParentPinVerifier
     let launchAgentManager = LaunchAgentServiceManager()
@@ -92,9 +93,16 @@ final class HostWindowController: NSWindowController {
     var platformWakeTask: Task<Void, Never>?
     var parentGrantExpiryTask: Task<Void, Never>?
     var appInstallInProgress = false
+    enum PopMousePTTTarget {
+        case examCrop
+        case dabing
+    }
+
     let examCropTool = ExamCropTool()
     let nativeDock = NativeDockApplications()
     let quickKeypad = QuickKeypadManager()
+    let logiPopMousePTT = LogiPopMousePTTMonitor()
+    var activePopMousePTTTarget: PopMousePTTTarget?
     var dabingHotkeyMonitors: [Any] = []
     var dabingResignObserver: NSObjectProtocol?
     var isDabingHotkeyHeld = false
@@ -327,6 +335,7 @@ final class HostWindowController: NSWindowController {
         nativeDock.stopTracking()
         updateController.stopBackgroundChecks()
         quickKeypad.stop()
+        logiPopMousePTT.stop()
         stopDabingVoiceHotkey()
         XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()
     }

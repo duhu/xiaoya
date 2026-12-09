@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import XiaoyaAI
 import XiaoyaCore
 import XiaoyaPlatform
 
@@ -14,6 +15,68 @@ extension HostWindowController {
         quickKeypad.start()
         wireDabingVoiceDesktopHooks()
         startDabingVoiceHotkey()
+        startLogiPopMousePTT()
+    }
+
+    func startLogiPopMousePTT() {
+        logiPopMousePTT.onButtonDown = { [weak self] in
+            self?.handlePopMousePTTDown()
+        }
+        logiPopMousePTT.onButtonUp = { [weak self] in
+            self?.handlePopMousePTTUp()
+        }
+        logiPopMousePTT.onButtonCancel = { [weak self] in
+            self?.handlePopMousePTTCancel()
+        }
+        logiPopMousePTT.start()
+    }
+
+    private func handlePopMousePTTDown() {
+        guard !quickKeypad.isPausedForParentUI else { return }
+        if examCropTool.isRunning {
+            activePopMousePTTTarget = .examCrop
+            DistributedNotificationCenter.default().postNotificationName(
+                XiaoyaHardwareVoicePTT.downNotification,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+        } else {
+            activePopMousePTTTarget = .dabing
+            XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .keypad)
+        }
+    }
+
+    private func handlePopMousePTTUp() {
+        guard let target = activePopMousePTTTarget else { return }
+        activePopMousePTTTarget = nil
+        switch target {
+        case .examCrop:
+            DistributedNotificationCenter.default().postNotificationName(
+                XiaoyaHardwareVoicePTT.upNotification,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+        case .dabing:
+            XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
+        }
+    }
+
+    private func handlePopMousePTTCancel() {
+        guard let target = activePopMousePTTTarget else { return }
+        activePopMousePTTTarget = nil
+        switch target {
+        case .examCrop:
+            DistributedNotificationCenter.default().postNotificationName(
+                XiaoyaHardwareVoicePTT.cancelNotification,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+        case .dabing:
+            XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
+        }
     }
 
     func wireDabingVoiceDesktopHooks() {
