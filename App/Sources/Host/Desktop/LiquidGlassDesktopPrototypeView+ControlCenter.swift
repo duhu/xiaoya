@@ -53,30 +53,86 @@ extension LiquidGlassDesktopPrototypeView {
         .padding(.vertical, 10)
     }
 
+    private var isDebugBuild: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    private var controlCenterVersionHelpText: String {
+        let edition = isDebugBuild ? "调试版 (Debug)" : "正式版 (Release)"
+        let bundleID = Bundle.main.bundleIdentifier ?? "cn.pang.xiaoya.launcher"
+        return "小芽学习桌面 v\(updateController.currentVersion) (Build \(updateController.currentBuild)) · \(edition)\n\(bundleID)"
+    }
+
     var controlCenterMainPage: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // System Connection Status Strip
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(viewModel.isOnline ? Color.green : Color.orange)
-                    .frame(width: 7.5, height: 7.5)
-                Text(viewModel.isOnline ? "系统在线" : "离线模式")
-                    .font(.system(size: 11.5, weight: .semibold))
-                if viewModel.pendingSyncCount > 0 {
-                    Text("· 待同步 \(viewModel.pendingSyncCount)")
-                        .font(.system(size: 11, weight: .medium))
+            // System Connection & Build Info Strip
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(viewModel.isOnline ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(viewModel.isOnline ? "在线" : "离线")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+
+                    Text("·")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+
+                    Text(updateController.currentVersion)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Text(isDebugBuild ? "调试" : "正式")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(isDebugBuild ? Color.orange : Color(nsColor: .systemGreen))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            (isDebugBuild ? Color.orange : Color.green).opacity(isDebugBuild ? 0.16 : 0.12),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    (isDebugBuild ? Color.orange : Color.green).opacity(isDebugBuild ? 0.35 : 0.24),
+                                    lineWidth: 0.6
+                                )
+                        )
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
+                        Text(FocusClockEngine.formatChineseDate(timeline.date, wideWeekday: false))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
-                Spacer()
-                TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
-                    Text(FocusClockEngine.formatChineseDate(timeline.date, wideWeekday: false))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+
+                if viewModel.pendingSyncCount > 0 {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.orange)
+                        Text("待同步 \(viewModel.pendingSyncCount) 条学习记录")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .help(controlCenterVersionHelpText)
 
             // Row 1: Two macOS Control Center Style Tiles (Edit Desktop & Parent Portal)
             HStack(spacing: 8) {
