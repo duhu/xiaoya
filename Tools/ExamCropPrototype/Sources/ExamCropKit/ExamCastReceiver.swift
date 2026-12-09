@@ -3,6 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Darwin
 import Foundation
+import ImageIO
 import Network
 
 // MARK: - LAN Network & QR Utilities for Exam Scan-Cast
@@ -66,17 +67,72 @@ public enum ExamCastNetworkHelper {
 /// Lets parents scan a QR code on Android/iOS (no app install) to shoot or pick multi-page exam photos directly into the workbench.
 final class ExamCastLANServer: @unchecked Sendable {
     static let defaultPort: UInt16 = 19821
-    static let maxFrameBytes: Int = 12 * 1024 * 1024
+    static let maxFrameBytes: Int = 20 * 1024 * 1024
     private static let maxHeaderBytes = 32 * 1024
 
     private let queue = DispatchQueue(label: "cn.pang.xiaoya.exam-crop.cast-server", qos: .userInitiated)
+    private let commandLock = NSLock()
+    private var captureCommandSeq: Int = 0
+    private var debugFramesReceived: Int = 0
+    private var debugLastMode: String = ""
+    private var debugLastDevice: String = ""
+    private var debugLastClientError: String = ""
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private(set) var listenPort: UInt16
 
     var onStateChanged: (@Sendable (Bool, UInt16, String) -> Void)?
-    var onFrameReceived: (@Sendable (Data, String, Bool) -> Void)?
+    /// `(jpegData, deviceName, mode, resolutionLabel)` where mode is `"photo"`, `"live"`, `"usb-desk"`, or `"usb-capture"`.
+    var onFrameReceived: (@Sendable (Data, String, String, String) -> Void)?
     var onClientDisconnected: (@Sendable () -> Void)?
+
+    func triggerRemoteCapture() -> Int {
+        commandLock.lock()
+        defer { commandLock.unlock() }
+        captureCommandSeq += 1
+        return captureCommandSeq
+    }
+
+    private func currentCaptureCommandSeq() -> Int {
+        commandLock.lock()
+        defer { commandLock.unlock() }
+        return captureCommandSeq
+    }
+
+    private func recordDebugFrame(mode: String, device: String) {
+        commandLock.lock()
+        debugFramesReceived += 1
+        debugLastMode = mode
+        debugLastDevice = device
+        commandLock.unlock()
+    }
+
+    private func recordDebugError(_ message: String) {
+        commandLock.lock()
+        debugLastClientError = message
+        commandLock.unlock()
+    }
+
+    private func debugSnapshotJSON() -> String {
+        commandLock.lock()
+        let count = debugFramesReceived
+        let mode = debugLastMode
+        let dev = debugLastDevice
+        let err = debugLastClientError
+        commandLock.unlock()
+        let obj: [String: Any] = [
+            "ok": true,
+            "framesReceived": count,
+            "lastMode": mode,
+            "lastDevice": dev,
+            "lastClientError": err,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{\"ok\":true}"
+        }
+        return str
+    }
 
     init(port: UInt16 = ExamCastLANServer.defaultPort) {
         self.listenPort = port
@@ -91,15 +147,15 @@ final class ExamCastLANServer: @unchecked Sendable {
     }
 
     private func tryBind(address: String, candidatePort: UInt16, attemptsRemaining: Int) {
-        guard let nwPort = NWEndpoint.Port(rawValue: candidatePort), let ip = IPv4Address(address) else {
+        guard let nwPort = NWEndpoint.Port(rawValue: candidatePort) else {
             onStateChanged?(false, candidatePort, "局域网地址或端口无效")
             return
         }
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            params.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: nwPort)
-            let listener = try NWListener(using: params)
+            // Bind across all interfaces (0.0.0.0) so both LAN Wi-Fi QR and USB `adb reverse` (127.0.0.1) work simultaneously.
+            let listener = try NWListener(using: params, on: nwPort)
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, let listener, self.listener === listener else { return }
                 switch state {
@@ -219,7 +275,9 @@ final class ExamCastLANServer: @unchecked Sendable {
                 let bodyRemainder = state.data.subdata(in: headerRange.upperBound..<state.data.endIndex)
                 state.data = bodyRemainder
 
-                let headerText = String(data: headerData, encoding: .utf8) ?? ""
+                let headerText = String(data: headerData, encoding: .utf8)
+                    ?? String(data: headerData, encoding: .isoLatin1)
+                    ?? ""
                 let lines = headerText.components(separatedBy: "\r\n")
                 let requestLine = lines.first ?? ""
                 let parts = requestLine.split(separator: " ")
@@ -357,9 +415,26 @@ final class ExamCastLANServer: @unchecked Sendable {
             let html = Self.mobileExamScanHTML()
             sendResponse(on: connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8))
 
+        case ("GET", "/desk"):
+            let html = Self.androidUSBDeskCamHTML()
+            sendResponse(on: connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8))
+
         case ("GET", "/api/scan/status"):
             let payload = "{\"ok\":true,\"receiver\":\"小芽试卷拍切\",\"port\":\(listenPort)}"
             sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(payload.utf8))
+
+        case ("GET", "/api/desk/command"):
+            let seq = currentCaptureCommandSeq()
+            let payload = "{\"ok\":true,\"seq\":\(seq)}"
+            sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(payload.utf8))
+
+        case ("GET", "/api/desk/debug"):
+            sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(debugSnapshotJSON().utf8))
+
+        case ("POST", "/api/desk/log"):
+            let msg = String(data: body, encoding: .utf8) ?? ""
+            recordDebugError(msg)
+            sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":true}".utf8))
 
         case ("POST", "/api/scan/frame"), ("POST", "/api/cast/frame"):
             guard !body.isEmpty else {
@@ -368,8 +443,10 @@ final class ExamCastLANServer: @unchecked Sendable {
             }
             let rawDevice = headers["x-device-name"]?.removingPercentEncoding ?? "手机拍卷"
             let deviceName = rawDevice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "手机拍卷" : rawDevice
-            let isLive = (headers["x-cast-mode"]?.lowercased() == "live")
-            onFrameReceived?(body, deviceName, isLive)
+            let mode = (headers["x-cast-mode"] ?? "photo").lowercased()
+            let resolution = headers["x-resolution"] ?? ""
+            recordDebugFrame(mode: mode, device: deviceName)
+            onFrameReceived?(body, deviceName, mode, resolution)
             sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8))
 
         case ("POST", "/api/scan/disconnect"), ("POST", "/api/cast/disconnect"):
@@ -607,6 +684,426 @@ final class ExamCastLANServer: @unchecked Sendable {
         </html>
         """
     }
+
+    // MARK: - Android USB Fixed-Mount Desk Camera Page (`http://127.0.0.1:19821/desk`)
+
+    private static func androidUSBDeskCamHTML() -> String {
+        """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+          <title>小芽 USB 高拍机位</title>
+          <style>
+            :root { color-scheme: dark; --accent: #22c55e; --bg: #0c0f12; --panel: #161b21; --ink: #f1f5f9; --muted: #94a3b8; }
+            * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+            html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; overflow: hidden; }
+            .wrap { display: flex; flex-direction: column; height: 100%; }
+            .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid rgba(255,255,255,0.08); gap: 8px; }
+            .title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
+            .dot { width: 9px; height: 9px; border-radius: 50%; background: #f59e0b; display: inline-block; }
+            .dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+            .pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,0.09); color: var(--muted); font-variant-numeric: tabular-nums; }
+            .stage { position: relative; flex: 1; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+            video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+            .start-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(12,15,18,0.88); padding: 24px; text-align: center; }
+            .start-btn { background: var(--accent); color: #052e16; border: none; border-radius: 16px; padding: 16px 28px; font-size: 17px; font-weight: 800; cursor: pointer; }
+            .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity 0.14s ease; }
+            .flash.on { opacity: 0.75; }
+            .controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid rgba(255,255,255,0.08); }
+            button.ctl { background: rgba(255,255,255,0.10); color: var(--ink); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 10px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+            button.ctl.active { background: rgba(34,197,94,0.22); border-color: var(--accent); color: #86efac; }
+            button.shutter { background: var(--accent); color: #052e16; border: none; border-radius: 999px; padding: 11px 22px; font-size: 14px; font-weight: 800; cursor: pointer; }
+            .status-bar { font-size: 12px; color: var(--muted); padding: 6px 14px; background: #101419; display: flex; justify-content: space-between; }
+            .dim-curtain { position: fixed; inset: 0; background: rgba(0,0,0,0.94); z-index: 99; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: rgba(255,255,255,0.45); font-size: 13px; }
+            .dim-curtain.on { display: flex; }
+          </style>
+        </head>
+        <body>
+          <div class="wrap">
+            <div class="topbar">
+              <div class="title"><span id="dot" class="dot"></span> USB 高拍机位</div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span id="resPill" class="pill">未连接</span>
+                <span id="cntPill" class="pill">已拍 0 页</span>
+              </div>
+            </div>
+            <div class="stage">
+              <video id="video" autoplay playsinline muted></video>
+              <div id="flash" class="flash"></div>
+              <div id="startOverlay" class="start-overlay">
+                <div style="font-size:15px;font-weight:700;">将手机固定在支架上对准试卷</div>
+                <div style="font-size:12px;color:#94a3b8;max-width:280px;line-height:1.5;">通过 USB 直连 Mac 工作台，支持电脑按空格键远程触发后置高清对焦拍照</div>
+                <button id="startBtn" class="start-btn">开启高拍镜头</button>
+                <div id="errText" style="font-size:12px;color:#fca5a5;"></div>
+              </div>
+            </div>
+            <div class="status-bar">
+              <span id="statusText">等待开启摄像头…</span>
+              <span id="fpsText"></span>
+            </div>
+            <div class="controls">
+              <button id="dimBtn" class="ctl">暗屏省电</button>
+              <button id="torchBtn" class="ctl" style="display:none;">补光灯</button>
+              <button id="zoomBtn" class="ctl" style="display:none;">1.0×</button>
+              <button id="shutterBtn" class="shutter">立即拍照</button>
+            </div>
+          </div>
+          <div id="dimCurtain" class="dim-curtain">
+            <div>🌙 USB 高拍机位运行中（防反光省电）</div>
+            <div id="dimInfo" style="font-size:11px;">电脑按空格键可直接拍照 · 轻触屏幕唤醒画面</div>
+          </div>
+          <script>
+            const video = document.getElementById('video');
+            const startOverlay = document.getElementById('startOverlay');
+            const startBtn = document.getElementById('startBtn');
+            const errText = document.getElementById('errText');
+            const dot = document.getElementById('dot');
+            const resPill = document.getElementById('resPill');
+            const cntPill = document.getElementById('cntPill');
+            const statusText = document.getElementById('statusText');
+            const fpsText = document.getElementById('fpsText');
+            const flash = document.getElementById('flash');
+            const dimBtn = document.getElementById('dimBtn');
+            const dimCurtain = document.getElementById('dimCurtain');
+            const dimInfo = document.getElementById('dimInfo');
+            const torchBtn = document.getElementById('torchBtn');
+            const zoomBtn = document.getElementById('zoomBtn');
+            const shutterBtn = document.getElementById('shutterBtn');
+
+            let stream = null;
+            let videoTrack = null;
+            let imageCapture = null;
+            let running = false;
+            let loopToken = 0;
+            let capturingHighRes = false;
+            let capturedCount = 0;
+            let lastCommandSeq = -1;
+            let torchOn = false;
+            let zoomSteps = [1.0];
+            let zoomIdx = 0;
+            let wakeLock = null;
+            let deviceLabel = 'Android USB 机位';
+
+            const previewCanvas = document.createElement('canvas');
+            const previewCtx = previewCanvas.getContext('2d');
+            const fullCanvas = document.createElement('canvas');
+            const fullCtx = fullCanvas.getContext('2d');
+
+            function guessModel() {
+              try {
+                const p = new URLSearchParams(window.location.search).get('device');
+                if (p && p.trim()) return p.trim() + ' (USB)';
+              } catch (_) {}
+              const ua = navigator.userAgent || '';
+              const m = ua.match(/Android[^;]*;\\s*([^;)\\]]+)/i);
+              if (m && m[1] && m[1].trim().length > 2) return m[1].trim() + ' (USB)';
+              return 'Android USB 机位';
+            }
+            deviceLabel = guessModel();
+
+            async function requestWakeLock() {
+              try {
+                if ('wakeLock' in navigator) {
+                  wakeLock = await navigator.wakeLock.request('screen');
+                }
+              } catch (_) {}
+            }
+            function stopCamera(notifyServer) {
+              running = false;
+              loopToken += 1;
+              if (stream) {
+                try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+              }
+              stream = null;
+              videoTrack = null;
+              imageCapture = null;
+              video.srcObject = null;
+              dot.classList.remove('live');
+              if (wakeLock) {
+                try { wakeLock.release(); } catch (_) {}
+                wakeLock = null;
+              }
+              if (notifyServer) {
+                navigator.sendBeacon('/api/scan/disconnect');
+              }
+            }
+
+            async function reportClientError(msg) {
+              try {
+                await fetch('/api/desk/log', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+                  body: String(msg || '')
+                });
+              } catch (_) {}
+            }
+
+            document.addEventListener('visibilitychange', () => {
+              if (document.visibilityState === 'hidden') {
+                stopCamera(false);
+              } else if (document.visibilityState === 'visible') {
+                startCamera();
+              }
+            });
+
+            function flashScreen() {
+              flash.classList.add('on');
+              setTimeout(() => flash.classList.remove('on'), 150);
+            }
+
+            async function syncInitialSeq() {
+              try {
+                const r = await fetch('/api/desk/command', { cache: 'no-store' });
+                const j = await r.json();
+                if (typeof j.seq === 'number') lastCommandSeq = j.seq;
+              } catch (_) {}
+            }
+
+            let startingCamera = false;
+            async function startCamera() {
+              if (startingCamera || running) return;
+              startingCamera = true;
+              stopCamera(false);
+              errText.textContent = '';
+              statusText.textContent = '正在启动后置高清镜头…';
+              try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                  throw new Error('当前浏览器不支持实时摄像头，请确认通过 Chrome 访问 http://127.0.0.1:19821/desk');
+                }
+                const attempts = [
+                  { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } },
+                  { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+                  { audio: false, video: { facingMode: 'environment' } },
+                  { audio: false, video: true }
+                ];
+                let lastErr = null;
+                for (const c of attempts) {
+                  try {
+                    stream = await navigator.mediaDevices.getUserMedia(c);
+                    break;
+                  } catch (e) {
+                    lastErr = e;
+                  }
+                }
+                if (!stream) {
+                  throw lastErr || new Error('无法打开手机摄像头');
+                }
+                video.srcObject = stream;
+                try {
+                  await video.play();
+                } catch (playErr) {
+                  if (!playErr || playErr.name !== 'AbortError') throw playErr;
+                }
+                // Wait briefly for video dimensions if metadata hasn't settled yet
+                for (let w = 0; w < 15 && (!video.videoWidth || video.readyState < 2); w++) {
+                  await new Promise(r => setTimeout(r, 80));
+                }
+
+                videoTrack = stream.getVideoTracks()[0];
+                if (videoTrack) {
+                  try {
+                    const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+                    const adv = [];
+                    if (caps.focusMode && caps.focusMode.includes('continuous')) adv.push({ focusMode: 'continuous' });
+                    if (caps.exposureMode && caps.exposureMode.includes('continuous')) adv.push({ exposureMode: 'continuous' });
+                    if (adv.length > 0 && videoTrack.applyConstraints) {
+                      await videoTrack.applyConstraints({ advanced: adv }).catch(() => {});
+                    }
+                    if (caps.torch) {
+                      torchBtn.style.display = 'inline-block';
+                    }
+                    if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+                      const steps = [1.0, 1.5, 2.0].filter(v => v >= caps.zoom.min && v <= caps.zoom.max);
+                      if (caps.zoom.min < 0.8) steps.unshift(Number(caps.zoom.min.toFixed(1)));
+                      if (steps.length > 1) {
+                        zoomSteps = steps;
+                        zoomIdx = Math.max(0, steps.indexOf(1.0));
+                        zoomBtn.textContent = zoomSteps[zoomIdx] + '×';
+                        zoomBtn.style.display = 'inline-block';
+                      }
+                    }
+                  } catch (_) {}
+                  if (typeof ImageCapture !== 'undefined') {
+                    try { imageCapture = new ImageCapture(videoTrack); } catch (_) {}
+                  }
+                }
+
+                await requestWakeLock();
+                await syncInitialSeq();
+                startOverlay.style.display = 'none';
+                dot.classList.add('live');
+                running = true;
+                const vw = video.videoWidth || 1920;
+                const vh = video.videoHeight || 1080;
+                resPill.textContent = vw + 'x' + vh;
+                statusText.textContent = 'USB 直连就绪 · 电脑按空格键远程高清拍照';
+                reportClientError('');
+                const myToken = ++loopToken;
+                previewLoop(myToken);
+                commandPollLoop(myToken);
+              } catch (e) {
+                const msg = e && e.message ? (e.name + ': ' + e.message) : String(e);
+                errText.textContent = msg;
+                startOverlay.style.display = 'flex';
+                statusText.textContent = '开启失败，请先关闭手机上多余的旧标签页后点击重试';
+                reportClientError(msg);
+              } finally {
+                startingCamera = false;
+              }
+            }
+
+            async function previewLoop(token) {
+              let sentFrames = 0;
+              let windowStart = performance.now();
+              while (running && token === loopToken) {
+                const t0 = performance.now();
+                if (!capturingHighRes && video.readyState >= 2 && video.videoWidth > 0) {
+                  try {
+                    const vw = video.videoWidth;
+                    const vh = video.videoHeight;
+                    const maxW = 1080;
+                    const scale = vw > maxW ? (maxW / vw) : 1;
+                    const tw = Math.max(2, Math.round(vw * scale));
+                    const th = Math.max(2, Math.round(vh * scale));
+                    if (previewCanvas.width !== tw || previewCanvas.height !== th) {
+                      previewCanvas.width = tw;
+                      previewCanvas.height = th;
+                    }
+                    previewCtx.drawImage(video, 0, 0, tw, th);
+                    const blob = await new Promise(res => previewCanvas.toBlob(res, 'image/jpeg', 0.72));
+                    if (blob && running && !capturingHighRes) {
+                      const res = await fetch('/api/scan/frame', {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'image/jpeg',
+                          'X-Cast-Mode': 'usb-desk',
+                          'X-Device-Name': encodeURIComponent(deviceLabel),
+                          'X-Resolution': vw + 'x' + vh
+                        },
+                        body: blob
+                      });
+                      if (!res.ok) {
+                        fpsText.textContent = 'HTTP ' + res.status;
+                      } else {
+                        sentFrames += 1;
+                        const now = performance.now();
+                        if (now - windowStart >= 1500) {
+                          const fps = (sentFrames * 1000 / (now - windowStart)).toFixed(1);
+                          fpsText.textContent = fps + ' fps';
+                          sentFrames = 0;
+                          windowStart = now;
+                        }
+                      }
+                    }
+                  } catch (err) {
+                    fpsText.textContent = '重连中…';
+                    await new Promise(r => setTimeout(r, 300));
+                  }
+                }
+                const elapsed = performance.now() - t0;
+                await new Promise(r => setTimeout(r, Math.max(20, 85 - elapsed)));
+              }
+            }
+
+            async function captureHighResAndSend() {
+              if (!running || capturingHighRes) return;
+              capturingHighRes = true;
+              statusText.textContent = '📸 正在高分辨率对焦拍摄…';
+              flashScreen();
+              try {
+                let blob = null;
+                if (imageCapture && imageCapture.takePhoto) {
+                  try {
+                    blob = await imageCapture.takePhoto();
+                  } catch (_) {
+                    blob = null;
+                  }
+                }
+                if (!blob && video.videoWidth > 0) {
+                  fullCanvas.width = video.videoWidth;
+                  fullCanvas.height = video.videoHeight;
+                  fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
+                  blob = await new Promise(res => fullCanvas.toBlob(res, 'image/jpeg', 0.94));
+                }
+                if (blob) {
+                  const r = await fetch('/api/scan/frame', {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'image/jpeg',
+                      'X-Cast-Mode': 'usb-capture',
+                      'X-Device-Name': encodeURIComponent(deviceLabel),
+                      'X-Resolution': (video.videoWidth || 0) + 'x' + (video.videoHeight || 0)
+                    },
+                    body: blob
+                  });
+                  if (r.ok) {
+                    capturedCount += 1;
+                    cntPill.textContent = '已拍 ' + capturedCount + ' 页';
+                    statusText.textContent = '✅ 已传送第 ' + capturedCount + ' 页高清原图 (' + Math.round(blob.size / 1024) + ' KB)';
+                    dimInfo.textContent = '已拍 ' + capturedCount + ' 页 · 电脑按空格继续拍下一页 · 轻触唤醒';
+                  }
+                }
+              } catch (e) {
+                statusText.textContent = '拍摄失败：' + (e && e.message ? e.message : String(e));
+              } finally {
+                capturingHighRes = false;
+              }
+            }
+
+            async function commandPollLoop(token) {
+              while (running && token === loopToken) {
+                try {
+                  const r = await fetch('/api/desk/command', { cache: 'no-store' });
+                  if (r.ok) {
+                    const j = await r.json();
+                    if (typeof j.seq === 'number') {
+                      if (lastCommandSeq < 0) {
+                        lastCommandSeq = j.seq;
+                      } else if (j.seq > lastCommandSeq) {
+                        lastCommandSeq = j.seq;
+                        await captureHighResAndSend();
+                      }
+                    }
+                  }
+                } catch (_) {}
+                await new Promise(r => setTimeout(r, 140));
+              }
+            }
+
+            startBtn.addEventListener('click', startCamera);
+            shutterBtn.addEventListener('click', captureHighResAndSend);
+            dimBtn.addEventListener('click', () => dimCurtain.classList.add('on'));
+            dimCurtain.addEventListener('click', () => dimCurtain.classList.remove('on'));
+            torchBtn.addEventListener('click', async () => {
+              if (!videoTrack || !videoTrack.applyConstraints) return;
+              torchOn = !torchOn;
+              try {
+                await videoTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+                torchBtn.classList.toggle('active', torchOn);
+              } catch (_) { torchOn = false; }
+            });
+            zoomBtn.addEventListener('click', async () => {
+              if (!videoTrack || !videoTrack.applyConstraints) return;
+              zoomIdx = (zoomIdx + 1) % zoomSteps.length;
+              const z = zoomSteps[zoomIdx];
+              try {
+                await videoTrack.applyConstraints({ advanced: [{ zoom: z }] });
+                zoomBtn.textContent = z + '×';
+              } catch (_) {}
+            });
+            window.addEventListener('pagehide', () => {
+              stopCamera(true);
+            });
+
+            // Auto-start immediately when launched on 127.0.0.1 over USB
+            startCamera();
+          </script>
+        </body>
+        </html>
+        """
+    }
 }
 
 // MARK: - SwiftUI Observable Exam Scan-Cast Session
@@ -614,14 +1111,21 @@ final class ExamCastLANServer: @unchecked Sendable {
 @MainActor
 public final class ExamCastSession: ObservableObject {
     @Published public private(set) var isRunning = false
+    @Published public private(set) var listenPort: UInt16 = ExamCastLANServer.defaultPort
     @Published public private(set) var lanURLString = ""
+    @Published public private(set) var usbDeskURLString = "http://127.0.0.1:19821/desk"
     @Published public private(set) var qrCodeImage: NSImage?
     @Published public private(set) var livePreviewImage: NSImage?
     @Published public private(set) var connectedDeviceName: String?
+    @Published public private(set) var isUSBDeskActive = false
+    @Published public private(set) var usbDeskResolution = ""
     @Published public private(set) var statusText = "正在启动局域网扫码服务…"
     @Published public private(set) var receivedCount = 0
 
     public var onPhotoCaptured: ((Data, String) -> Void)?
+    public var onUSBDeskLiveFrame: ((CGImage, String, String) -> Void)?
+    public var onUSBDeskHighResCaptured: ((Data, String) -> Void)?
+    public var onUSBDeskDisconnected: (() -> Void)?
 
     private let server = ExamCastLANServer()
     private var lanAddress = "127.0.0.1"
@@ -636,12 +1140,50 @@ public final class ExamCastSession: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isRunning = running
+                self.listenPort = port
+                self.usbDeskURLString = "http://127.0.0.1:\(port)/desk"
                 self.statusText = message
                 self.updateEndpointUI(port: port)
             }
         }
 
-        server.onFrameReceived = { [weak self] data, deviceName, isLive in
+        server.onFrameReceived = { [weak self] data, deviceName, mode, resolution in
+            if mode == "usb-desk" {
+                let decodedCG: CGImage? = {
+                    guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+                    return CGImageSourceCreateImageAtIndex(src, 0, nil)
+                }()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.connectedDeviceName = deviceName
+                    self.isUSBDeskActive = true
+                    self.usbDeskResolution = resolution
+                    self.latestLiveFrameData = data
+                    self.statusText = "USB 高拍机位 · \(deviceName)"
+                    if let decodedCG {
+                        self.onUSBDeskLiveFrame?(decodedCG, deviceName, resolution)
+                    }
+                }
+                return
+            }
+
+            if mode == "usb-capture" {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.connectedDeviceName = deviceName
+                    self.isUSBDeskActive = true
+                    self.receivedCount += 1
+                    self.statusText = "已收到 USB 高清原图第 \(self.receivedCount) 页 · \(deviceName)"
+                    if let handler = self.onUSBDeskHighResCaptured {
+                        handler(data, deviceName)
+                    } else {
+                        self.onPhotoCaptured?(data, deviceName)
+                    }
+                }
+                return
+            }
+
+            let isLive = (mode == "live")
             let preview = NSImage(data: data)
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -663,9 +1205,15 @@ public final class ExamCastSession: ObservableObject {
         server.onClientDisconnected = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let wasUSB = self.isUSBDeskActive
+                self.isUSBDeskActive = false
+                self.usbDeskResolution = ""
                 self.livePreviewImage = nil
                 self.latestLiveFrameData = nil
                 self.statusText = self.isRunning ? "扫码拍卷就绪" : "服务未启动"
+                if wasUSB {
+                    self.onUSBDeskDisconnected?()
+                }
             }
         }
     }
@@ -692,8 +1240,15 @@ public final class ExamCastSession: ObservableObject {
     public func stop() {
         server.stop()
         isRunning = false
+        isUSBDeskActive = false
         livePreviewImage = nil
         latestLiveFrameData = nil
+    }
+
+    /// Triggers a full-resolution autofocus capture on the connected USB Android `/desk` camera.
+    @discardableResult
+    public func requestUSBDeskRemoteCapture() -> Int {
+        server.triggerRemoteCapture()
     }
 
     /// Freezes the latest live camera frame and dispatches it as a captured exam sheet.

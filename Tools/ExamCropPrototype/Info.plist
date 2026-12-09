@@ -25,6 +25,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>试卷拍切工作台需要访问外接或内置摄像头以实时预览并拍摄试卷和作业。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>试卷逐题切图需要局域网权限以接收手机扫码拍卷投屏，并连接小芽家庭后台调用识别模型。</string>
 </dict>

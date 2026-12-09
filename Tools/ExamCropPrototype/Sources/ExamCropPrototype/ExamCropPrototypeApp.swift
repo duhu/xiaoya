@@ -16,11 +16,11 @@ struct ExamCropPrototypeApp: App {
 
     var body: some Scene {
         Window("试卷拍切工作台", id: "exam-crop") {
-            ExamCropView(initialFile: initialFile, revealExportsInFinder: !delegate.isKiosk)
+            ExamCropRootView(initialFile: initialFile, revealExportsInFinder: !delegate.isKiosk)
                 .windowMinimizeBehavior(delegate.isKiosk ? .disabled : .automatic)
                 .windowFullScreenBehavior(delegate.isKiosk ? .disabled : .automatic)
         }
-        .defaultSize(width: 1340, height: 800)
+        .defaultSize(width: 1360, height: 820)
     }
 
     private static func scan(_ arguments: [String]) -> Never {
@@ -93,5 +93,46 @@ final class ExamCropAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+}
+
+private struct ExamCropRootView: View {
+    let initialFile: URL?
+    let revealExportsInFinder: Bool
+
+    @State private var useLegacyPrototype = false
+
+    var body: some View {
+        if useLegacyPrototype {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Label("当前正在使用旧版测试原型界面", systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        useLegacyPrototype = false
+                    } label: {
+                        Label("返回新版采集工作台", systemImage: "camera.viewfinder")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.08))
+                Divider()
+                ExamCropView(initialFile: initialFile, revealExportsInFinder: revealExportsInFinder)
+            }
+        } else {
+            ExamStudioView(
+                initialFile: initialFile,
+                revealExportsInFinder: revealExportsInFinder,
+                onSwitchToLegacyPrototype: {
+                    useLegacyPrototype = true
+                }
+            )
+        }
     }
 }
