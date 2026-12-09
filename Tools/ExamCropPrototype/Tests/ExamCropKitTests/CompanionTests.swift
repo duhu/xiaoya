@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import XiaoyaAI
 @testable import ExamCropKit
 
 private final class RecordingMockCompanionTransport: ExamCompanionTransport, @unchecked Sendable {
@@ -37,7 +38,7 @@ private final class RecordingMockCompanionTransport: ExamCompanionTransport, @un
     }
 }
 
-private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage {
+private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0) throws -> CGImage {
     let cs = CGColorSpaceCreateDeviceRGB()
     let ctx = try #require(CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -47,6 +48,11 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
     ctx.setFillColor(CGColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1))
     ctx.fill(CGRect(x: width / 4, y: height / 4, width: width / 2, height: height / 3))
+    if variant != 0 {
+        // Simulate a hand/finger or newly written dark block entering the desk frame
+        ctx.setFillColor(CGColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1))
+        ctx.fill(CGRect(x: width / 8, y: height / 2, width: width * 3 / 4, height: height / 3))
+    }
     return try #require(ctx.makeImage())
 }
 
@@ -61,8 +67,19 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     ))
     #expect(!packet.annotatedContextJPEG.isEmpty)
     #expect(!packet.closeupJPEG.isEmpty)
-    #expect(max(packet.contextSize.width, packet.contextSize.height) <= 1024)
-    #expect(max(packet.closeupSize.width, packet.closeupSize.height) <= 1280)
+    #expect(max(packet.contextSize.width, packet.contextSize.height) <= 640)
+    #expect(max(packet.closeupSize.width, packet.closeupSize.height) <= 960)
+    #expect(packet.visualFingerprint.count == 256)
+
+    let singleCloseup = try #require(ExamVisualPromptPackager.packageSingleCloseup(fullImage: full, normalizedRect: box))
+    #expect(singleCloseup.isSingleCloseupOnly == true)
+    #expect(singleCloseup.annotatedContextJPEG.isEmpty)
+    #expect(!singleCloseup.closeupJPEG.isEmpty)
+    #expect(max(singleCloseup.closeupSize.width, singleCloseup.closeupSize.height) <= 896)
+
+    let fullFrame = try #require(ExamVisualPromptPackager.packageFullFrame(fullImage: full))
+    #expect(fullFrame.isFullFrameOnly == true)
+    #expect(max(fullFrame.contextSize.width, fullFrame.contextSize.height) <= 1024)
 
     let pngData = try #require(ExamVisualPromptPackager.renderClipboardPNGData(
         fullImage: full,
@@ -302,10 +319,16 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
 
     #expect(controller.activeQuestionContext == ctx)
     #expect(controller.activeAnchor?.normalizedRect == qBox)
+    #expect(controller.activeAnchor?.packaged.isSingleCloseupOnly == true)
     #expect(mock.lastScenario == .questionTutor(stage: .understand, context: ctx))
     #expect(controller.turns.count == 2)
     #expect(controller.turns[1].isGuidedTutor == true)
     #expect(controller.turns[1].scenarioBadgeLabel == "错题引导")
+
+    // Verify bound question sends ONLY 1 crisp close-up image + text (2 parts, ~70% fewer vision tokens)
+    let boundMsgs = ExamCompanionPromptBuilder.buildOpenAIMessages(turns: [controller.turns[0]], scenario: .questionTutor(stage: .understand, context: ctx))
+    let boundParts = try #require(boundMsgs[1]["content"] as? [[String: Any]])
+    #expect(boundParts.count == 2)
 
     // Unbinding cleanly returns to freeDesk mode
     controller.unbindQuestionContext()
@@ -320,10 +343,10 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
         usage: ExamCompanionUsage(promptTokens: 580, completionTokens: 16, totalTokens: 596)
     )
     let controller = ExamCompanionController(transport: mock)
-    let frame1 = try makeSyntheticExamCGImage(width: 1280, height: 960)
-    let frame2 = try makeSyntheticExamCGImage(width: 1280, height: 960)
+    let frame1 = try makeSyntheticExamCGImage(width: 1280, height: 960, variant: 0)
+    let frame2Changed = try makeSyntheticExamCGImage(width: 1280, height: 960, variant: 1)
 
-    // Turn 1 on live camera
+    // Turn 1 on live camera -> attaches frame1
     controller.sendQuestion(
         text: "桌面上是什么？",
         scenario: nil,
@@ -335,11 +358,11 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     )
     try? await Task.sleep(nanoseconds: 100_000_000)
 
-    // Turn 2 on live camera -> MUST auto-capture fresh frame2!
+    // Turn 2 on live camera with IDENTICAL unchanged desk -> MUST skip duplicate image (0 extra vision tokens + KV cache hit!)
     controller.sendQuestion(
-        text: "我手指的是几？",
+        text: "再解释一下刚才说的",
         scenario: nil,
-        fallbackStageImage: frame2,
+        fallbackStageImage: frame1,
         isLiveCameraSource: true,
         apiKey: "sk-test",
         onUsage: { _ in },
@@ -347,17 +370,33 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     )
     try? await Task.sleep(nanoseconds: 100_000_000)
 
-    #expect(controller.turns.count == 4)
-    #expect(controller.turns[0].visualPacket != nil)
-    #expect(controller.turns[2].visualPacket != nil)
+    // Turn 3 on live camera with VISUALLY CHANGED desk (finger/hand entered) -> MUST auto-capture fresh frame2Changed!
+    controller.sendQuestion(
+        text: "我手指的是几？",
+        scenario: nil,
+        fallbackStageImage: frame2Changed,
+        isLiveCameraSource: true,
+        apiKey: "sk-test",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 100_000_000)
 
-    // In freeDesk mode, OpenAI payload prunes stale Turn 1 image to text and sends ONLY Turn 2's fresh image!
-    let msgs = ExamCompanionPromptBuilder.buildOpenAIMessages(turns: [controller.turns[0], controller.turns[1], controller.turns[2]], scenario: .freeDesk)
-    #expect(msgs.count == 4)
+    #expect(controller.turns.count == 6)
+    #expect(controller.turns[0].visualPacket != nil)
+    #expect(controller.turns[2].visualPacket == nil) // static-frame dedup!
+    #expect(controller.turns[4].visualPacket != nil) // finger entered -> fresh capture!
+
+    // In freeDesk mode, OpenAI payload prunes stale Turn 1 image to text and sends ONLY Turn 3's fresh image!
+    let msgs = ExamCompanionPromptBuilder.buildOpenAIMessages(
+        turns: [controller.turns[0], controller.turns[1], controller.turns[2], controller.turns[3], controller.turns[4]],
+        scenario: .freeDesk
+    )
+    #expect(msgs.count == 6)
     let turn1Pruned = try #require(msgs[1]["content"] as? String)
     #expect(turn1Pruned.contains("该轮桌面画面已审阅"))
-    let turn2Parts = try #require(msgs[3]["content"] as? [[String: Any]])
-    #expect(turn2Parts.count == 2) // 1 fresh image + 1 text
+    let turn3Parts = try #require(msgs[5]["content"] as? [[String: Any]])
+    #expect(turn3Parts.count == 2) // 1 fresh image + 1 text
 
     // Meanwhile, static imported sheet (`isLiveCameraSource: false`) sends image ONLY on Turn 1!
     let staticController = ExamCompanionController(transport: mock)
@@ -374,7 +413,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     staticController.sendQuestion(
         text: "第2轮追问静态图",
         scenario: nil,
-        fallbackStageImage: frame1,
+        fallbackStageImage: frame2Changed,
         isLiveCameraSource: false,
         apiKey: "sk-test",
         onUsage: { _ in },
@@ -383,4 +422,90 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     try? await Task.sleep(nanoseconds: 100_000_000)
     #expect(staticController.turns[0].visualPacket != nil)
     #expect(staticController.turns[2].visualPacket == nil)
+}
+
+@Test @MainActor func companionTransportRoutesThroughPlatformManagedAndFallsBackOn404() async throws {
+    struct StubAITransport: XiaoyaAIChatTransport {
+        let outcome: Result<[XiaoyaAIStreamEvent], Error>
+        func streamChat(_ request: XiaoyaAIChatRequest) -> AsyncThrowingStream<XiaoyaAIStreamEvent, Error> {
+            let outcome = self.outcome
+            return AsyncThrowingStream { cont in
+                switch outcome {
+                case .success(let evs):
+                    for e in evs { cont.yield(e) }
+                    cont.finish()
+                case .failure(let err):
+                    cont.finish(throwing: err)
+                }
+            }
+        }
+    }
+
+    let platformEP = XiaoyaAIEndpointConfig.platformManaged(
+        chatCompletionsURL: URL(string: "http://127.0.0.1:8087/api/v1/device/models/chat/completions")!,
+        authorization: "Bearer device-token-xyz"
+    )
+    final class CallCounter: @unchecked Sendable {
+        var platformCalls = 0
+        var directCalls = 0
+    }
+    let counter = CallCounter()
+    let transport = ArkDirectCompanionTransport(
+        platformConfigProvider: { platformEP },
+        transportFactory: { ep in
+            if ep.isPlatformManaged {
+                counter.platformCalls += 1
+                return StubAITransport(outcome: .failure(XiaoyaAIChatError.platformEndpointNotDeployed))
+            }
+            counter.directCalls += 1
+            return StubAITransport(outcome: .success([.delta("本地百炼兜底成功"), .finished]))
+        }
+    )
+
+    let controller = ExamCompanionController(
+        transport: transport,
+        platformAvailabilityProvider: { true }
+    )
+    controller.config = ExamCompanionConfig(
+        preferPlatformManaged: true,
+        visionModelId: "qwen3-vl-plus",
+        customBaseURL: ExamCompanionConfig.dashScopeBaseURL,
+        customAPIKey: "sk-local-backup"
+    )
+
+    #expect(controller.isPlatformManagedAvailable == true)
+    #expect(controller.isReadyToChat(fallbackAPIKey: "") == true)
+
+    let deskImg = try makeSyntheticExamCGImage(width: 800, height: 600)
+    var statusLog: [String] = []
+    controller.sendQuestion(
+        text: "测试双通道自动兜底",
+        scenario: .freeDesk,
+        fallbackStageImage: deskImg,
+        apiKey: "",
+        onUsage: { _ in },
+        onStatusMessage: { statusLog.append($0) }
+    )
+    try? await Task.sleep(nanoseconds: 140_000_000)
+
+    #expect(controller.activeRouteOrigin == .fallbackDirectOpenAI)
+    #expect(controller.turns.count == 2)
+    #expect(controller.turns[1].text == "本地百炼兜底成功")
+    #expect(statusLog.contains(where: { $0.contains("自动切换本地直连模型") }))
+    #expect(counter.platformCalls == 1)
+    #expect(counter.directCalls == 1)
+
+    // Second consecutive turn within 60s cooldown skips redundant 404 platform probe and routes straight to direct!
+    controller.sendQuestion(
+        text: "第二轮追问",
+        scenario: .freeDesk,
+        fallbackStageImage: deskImg,
+        apiKey: "",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 140_000_000)
+    #expect(counter.platformCalls == 1)
+    #expect(counter.directCalls == 2)
+    #expect(controller.activeRouteOrigin == .directOpenAI)
 }

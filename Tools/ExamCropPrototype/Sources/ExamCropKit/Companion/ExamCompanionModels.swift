@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import XiaoyaAI
 
 // MARK: - Right-Panel Mode Switcher
 
@@ -181,35 +182,43 @@ public struct ExamCompanionVisualAnchor: Identifiable, Sendable {
     }
 }
 
-/// Visual payload sent on demand to the multimodal Socratic tutor.
-/// Supports both:
-/// - Focused region mode (`isFullFrameOnly == false`): annotated full-page context + zoomed close-up.
-/// - Direct full-desk mode (`isFullFrameOnly == true`): single clean full-page image when the user asks directly without drawing a red box.
+/// Visual payload sent on demand to the multimodal Companion.
+/// Supports three cost-optimized modes:
+/// - Focused region dual mode (`!isFullFrameOnly && !isSingleCloseupOnly`): compact full-page red-box context (`<=640px`) + sharp close-up (`<=960px`).
+/// - Bound-question single-closeup mode (`isSingleCloseupOnly == true`): single sharp question crop (`<=896px`) when structured stem context is already known (~70% token savings).
+/// - Direct full-desk mode (`isFullFrameOnly == true`): single clean full-page image (`<=1024px`) for open-ended desk Q&A.
 public struct ExamCompanionVisualPacket: Sendable {
     public let isFullFrameOnly: Bool
-    /// Annotated full-page context JPEG (`<= 1024px` with red box) OR clean full-desk JPEG (`<= 1440px`).
+    public let isSingleCloseupOnly: Bool
+    /// Annotated full-page context JPEG (`<=640px`) OR clean full-desk JPEG (`<=1024px`); empty when `isSingleCloseupOnly == true`.
     public let annotatedContextJPEG: Data
     public let contextSize: CGSize
-    /// High-resolution cropped close-up JPEG (`<= 1280px` long edge, +6% safety margin); empty when `isFullFrameOnly == true`.
+    /// High-resolution cropped close-up JPEG (`<=960px` or `<=896px`); empty when `isFullFrameOnly == true`.
     public let closeupJPEG: Data
     public let closeupSize: CGSize
     /// Lightweight preview image shown in the chat bubble / anchor header.
     public let closeupPreview: CGImage
+    /// Fast 16x16 luma fingerprint of the source frame used to skip redundant re-uploads when live camera desk hasn't moved.
+    public let visualFingerprint: [UInt8]
 
     public init(
         isFullFrameOnly: Bool = false,
+        isSingleCloseupOnly: Bool = false,
         annotatedContextJPEG: Data,
         contextSize: CGSize,
         closeupJPEG: Data,
         closeupSize: CGSize,
-        closeupPreview: CGImage
+        closeupPreview: CGImage,
+        visualFingerprint: [UInt8] = []
     ) {
         self.isFullFrameOnly = isFullFrameOnly
+        self.isSingleCloseupOnly = isSingleCloseupOnly
         self.annotatedContextJPEG = annotatedContextJPEG
         self.contextSize = contextSize
         self.closeupJPEG = closeupJPEG
         self.closeupSize = closeupSize
         self.closeupPreview = closeupPreview
+        self.visualFingerprint = visualFingerprint
     }
 }
 
@@ -267,7 +276,9 @@ public struct ExamCompanionUsage: Equatable, Sendable {
 // MARK: - Companion Model Configuration (Persisted in UserDefaults)
 
 public struct ExamCompanionConfig: Equatable, Sendable {
-    /// Multimodal VLM model or endpoint ID (e.g. `qwen-vl-max`, `doubao-1-5-vision-pro-32k-250115`, or `ep-...`).
+    /// When launched from paired `XiaoyaLauncher`, prefer family `/admin/models` managed proxy first.
+    public var preferPlatformManaged: Bool
+    /// Multimodal VLM model or endpoint ID (e.g. `qwen3-vl-plus`, `doubao-1-5-vision-pro-32k-250115`, or `ep-...`).
     public var visionModelId: String
     /// Optional custom OpenAI-compatible chat completions base URL (defaults to Ark `/api/v3`).
     public var customBaseURL: String
@@ -277,18 +288,32 @@ public struct ExamCompanionConfig: Equatable, Sendable {
     public static let defaultBaseURL = "https://ark.cn-beijing.volces.com/api/v3"
     public static let dashScopeBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
+    private static let preferPlatformKey = "xiaoya.examStudio.companion.preferPlatformManaged.v1"
     private static let modelIdKey = "xiaoya.examStudio.companion.visionModelId.v1"
     private static let baseURLKey = "xiaoya.examStudio.companion.baseURL.v1"
     private static let apiKeyKey = "xiaoya.examStudio.companion.apiKey.v1"
 
-    public init(visionModelId: String = "", customBaseURL: String = "", customAPIKey: String = "") {
+    public init(
+        preferPlatformManaged: Bool = true,
+        visionModelId: String = "",
+        customBaseURL: String = "",
+        customAPIKey: String = ""
+    ) {
+        self.preferPlatformManaged = preferPlatformManaged
         self.visionModelId = visionModelId
         self.customBaseURL = customBaseURL
         self.customAPIKey = customAPIKey
     }
 
     public static func load(defaults: UserDefaults = .standard) -> ExamCompanionConfig {
-        ExamCompanionConfig(
+        let preferPlatform: Bool
+        if defaults.object(forKey: preferPlatformKey) == nil {
+            preferPlatform = true
+        } else {
+            preferPlatform = defaults.bool(forKey: preferPlatformKey)
+        }
+        return ExamCompanionConfig(
+            preferPlatformManaged: preferPlatform,
             visionModelId: defaults.string(forKey: modelIdKey) ?? "",
             customBaseURL: defaults.string(forKey: baseURLKey) ?? "",
             customAPIKey: defaults.string(forKey: apiKeyKey) ?? ""
@@ -296,6 +321,7 @@ public struct ExamCompanionConfig: Equatable, Sendable {
     }
 
     public func save(defaults: UserDefaults = .standard) {
+        defaults.set(preferPlatformManaged, forKey: Self.preferPlatformKey)
         defaults.set(visionModelId.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.modelIdKey)
         defaults.set(customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.baseURLKey)
         defaults.set(customAPIKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.apiKeyKey)

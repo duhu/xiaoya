@@ -1,8 +1,10 @@
 import Foundation
+import XiaoyaAI
 
 // MARK: - Streaming Events, Errors & Transport Protocol
 
 public enum ExamCompanionStreamEvent: Equatable, Sendable {
+    case routeSelected(XiaoyaAIRouteOrigin)
     case delta(String)
     case usage(ExamCompanionUsage)
     case finished
@@ -12,27 +14,45 @@ public enum ExamCompanionError: LocalizedError, Equatable, Sendable {
     case missingAPIKey
     case missingVisionModelId
     case invalidEndpointURL
+    case platformEndpointNotDeployed
+    case deviceAuthRequired(String)
     case httpStatus(Int, String)
     case networkFailure(String)
 
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "请先在顶部配置识别服务的 API Key。"
+            return "请先登录小芽家庭账号，或在顶部设置中配置伴读服务的 API Key。"
         case .missingVisionModelId:
-            return "请先在顶部「识别与批改服务配置」中填写「伴读视觉模型 ID」（例如视觉推理接入点或视觉模型名）。"
+            return "请先在顶部「服务与模型设置」中填写「伴读视觉模型 ID」（或连接家庭后台托管模型）。"
         case .invalidEndpointURL:
             return "伴读视觉服务地址格式无效，请检查配置。"
+        case .platformEndpointNotDeployed:
+            return "家庭后台暂未开启统一对话代理接口，且本地未配置兜底模型；请在设置中填写本地模型或升级家庭后台。"
+        case .deviceAuthRequired(let detail):
+            return detail.isEmpty ? "家庭设备登录状态已失效，请重新登录小芽家庭账号。" : detail
         case .httpStatus(let code, let detail):
             return detail.isEmpty ? "伴读服务返回异常状态码（HTTP \(code)）。" : "伴读服务返回错误（HTTP \(code)）：\(detail)"
         case .networkFailure(let detail):
             return "网络连接异常：\(detail)"
         }
     }
+
+    static func from(_ aiError: XiaoyaAIChatError) -> ExamCompanionError {
+        switch aiError {
+        case .missingEndpoint: return .invalidEndpointURL
+        case .missingCredential: return .missingAPIKey
+        case .missingModelId: return .missingVisionModelId
+        case .platformEndpointNotDeployed: return .platformEndpointNotDeployed
+        case .deviceAuthRequired(let detail): return .deviceAuthRequired(detail)
+        case .httpStatus(let code, let detail): return .httpStatus(code, detail)
+        case .networkFailure(let detail): return .networkFailure(detail)
+        }
+    }
 }
 
-/// Abstract multimodal chat transport — decoupled from any single pedagogical prompt.
-/// Step B can lift this protocol into `XiaoyaPlatform` to back all desktop OS AI scenes via `admin/models`.
+/// Companion transport protocol consumed by `ExamCompanionController`.
+/// Concrete production implementation delegates to OS-shared `XiaoyaAIRoutingChatTransport`.
 public protocol ExamCompanionTransport: Sendable {
     func streamReply(
         turns: [ExamCompanionTurn],
@@ -42,26 +62,48 @@ public protocol ExamCompanionTransport: Sendable {
     ) -> AsyncThrowingStream<ExamCompanionStreamEvent, Error>
 }
 
-// MARK: - Foundation Prompt Guardrails & Pluggable Scenario Profiles (Unit-Testable)
+// MARK: - ExamCompanionScenario as an OS-Level XiaoyaAIPromptProfile
+
+extension ExamCompanionScenario: XiaoyaAIPromptProfile {
+    public var scenarioId: String {
+        switch self {
+        case .freeDesk:
+            return "exam.freeDesk"
+        case .questionTutor(let stage, let ctx):
+            if ctx?.gradingStatus == .wrong {
+                return "exam.questionTutor.wrong.\(stage.rawValue)"
+            }
+            return "exam.questionTutor.\(stage.rawValue)"
+        }
+    }
+
+    public var capability: XiaoyaAICapability { .vision }
+
+    public var maxTokens: Int {
+        isGuidedTutor ? 480 : 1024
+    }
+
+    public var temperature: Double { 0.4 }
+
+    public func buildSystemPrompt() -> String {
+        ExamCompanionPromptBuilder.systemPrompt(for: self)
+    }
+}
+
+// MARK: - Scenario Prompt Builder & History Image Pruning (Backed by XiaoyaAI)
 
 public enum ExamCompanionPromptBuilder {
-    public static let maxHistoryTurns = 8
-
-    /// Shared OS-level safety & formatting guardrails applied across ALL desktop AI scenarios.
-    private static let foundationGuardrails = """
-    【通用基础规范】
-    1. 【严格防编造】你只能依据当前对话中真实附带的桌面/试卷图片与文字上下文作答；若未附带任何图片而用户询问画面内容，请如实友好提示打开摄像头或导入试卷，严禁凭空编造题目或虚构画面内容。
-    2. 【图像约定】当消息附带 2 张图时，图 1 是带红框标注的整页上下文，图 2 是红框区域的高清局部特写；当附带 1 张整页图时，直接观察完整桌面/试卷画面。
-    3. 【自然可读排版】严禁输出任何原始 LaTeX 代码（禁止出现 $、\\frac、\\times、\\div 等符号），统一使用自然中文数学符号（×、÷、=、○、（））。
-    """
+    public static let maxHistoryTurns = 6
 
     public static func systemPrompt(for scenario: ExamCompanionScenario) -> String {
+        let guardrails = XiaoyaAIFoundationGuardrails.visionAntiHallucinationAndFormatting
+
         switch scenario {
         case .freeDesk:
             return """
             你是「小芽智能助手」，正通过书桌俯拍摄像头陪用户（孩子或家长）查看桌面与试卷。
 
-            \(foundationGuardrails)
+            \(guardrails)
 
             【当前场景：自由看桌面 / 开放问答】
             1. 请完全顺应用户的真实提问意图，直接、清晰、实事求是地回答（例如：帮看整张试卷有什么错误或印刷/排版问题、概括整页进度、辨认文字、解答概念或家长提问）。
@@ -127,7 +169,7 @@ public enum ExamCompanionPromptBuilder {
             return """
             你是「小芽伴读老师」，正在书桌台灯旁陪一名中小学生专注攻克当前这道题目。
 
-            \(foundationGuardrails)
+            \(guardrails)
 
             【当前场景：单题启发式引导】
             1. 采用启发式苏格拉底讲题：在孩子自己想出来或算出来之前，不要直接给出最终答案数字、最终选项字母或完整可抄写的解答。
@@ -138,45 +180,45 @@ public enum ExamCompanionPromptBuilder {
         }
     }
 
-    /// Builds OpenAI-compatible multimodal chat messages with automatic image pruning:
-    /// retains images only on the FIRST visual turn and LATEST visual turn,
-    /// replacing older intermediate images with concise text markers so multi-turn token cost never snowballs.
-    public static func buildOpenAIMessages(
+    /// Builds a unified `XiaoyaAIChatRequest` with scenario-aware history image pruning:
+    /// - `freeDesk`: retains ONLY the latest visual frame so stale desk snapshots never confuse live pointing.
+    /// - `questionTutor`: retains FIRST (original question) + LATEST (fresh handwriting/pointing), pruning intermediate frames.
+    public static func buildChatRequest(
         turns: [ExamCompanionTurn],
-        scenario: ExamCompanionScenario
-    ) -> [[String: Any]] {
+        scenario: ExamCompanionScenario,
+        modelId: String? = nil
+    ) -> XiaoyaAIChatRequest {
         let recent = Array(turns.suffix(maxHistoryTurns))
 
         let visualIndices = recent.indices.filter { recent[$0].visualPacket != nil }
         let firstVisualIdx = visualIndices.first
         let latestVisualIdx = visualIndices.last
 
-        var messages: [[String: Any]] = [
-            ["role": "system", "content": systemPrompt(for: scenario)]
+        var messages: [XiaoyaAIMessage] = [
+            XiaoyaAIMessage(role: .system, text: scenario.buildSystemPrompt())
         ]
 
         for (idx, turn) in recent.enumerated() {
-            let role = (turn.role == .child) ? "user" : "assistant"
-            // In `freeDesk` mode, keep ONLY the latest frame so stale desk snapshots never confuse live pointing/updates.
-            // In `questionTutor` mode, keep FIRST (original problem) + LATEST (fresh handwriting/pointing) while pruning middle frames.
+            let role: XiaoyaAIRole = (turn.role == .child) ? .user : .assistant
             let keepImages: Bool
             if turn.visualPacket != nil {
-                if scenario.isGuidedTutor {
-                    keepImages = (idx == firstVisualIdx || idx == latestVisualIdx)
-                } else {
-                    keepImages = (idx == latestVisualIdx)
-                }
+                keepImages = scenario.isGuidedTutor
+                    ? (idx == firstVisualIdx || idx == latestVisualIdx)
+                    : (idx == latestVisualIdx)
             } else {
                 keepImages = false
             }
 
-            if role == "user", let packet = turn.visualPacket, keepImages {
-                let contextDataURL = "data:image/jpeg;base64,\(packet.annotatedContextJPEG.base64EncodedString())"
-                var contentParts: [[String: Any]] = [
-                    ["type": "image_url", "image_url": ["url": contextDataURL]]
-                ]
+            if role == .user, let packet = turn.visualPacket, keepImages {
+                var parts: [XiaoyaAIContentPart] = []
                 let textPrefix: String
-                if packet.isFullFrameOnly {
+                if packet.isSingleCloseupOnly {
+                    parts.append(.imageJPEG(packet.closeupJPEG))
+                    textPrefix = turn.isFreshHandwritingCheck
+                        ? "【当前题最新笔迹特写】请核对孩子在这道题上刚写下的步骤。"
+                        : "【当前绑定题目高清特写】请结合这道题的高清裁图与老师备课参考进行引导。"
+                } else if packet.isFullFrameOnly {
+                    parts.append(.imageJPEG(packet.annotatedContextJPEG))
                     if turn.isFreshHandwritingCheck {
                         textPrefix = "【最新桌面整页实景】请观察这张最新的完整桌面/试卷画面，核对刚刚写下的内容。"
                     } else if scenario.isGuidedTutor {
@@ -185,8 +227,8 @@ public enum ExamCompanionPromptBuilder {
                         textPrefix = "【当前桌面整页实景】请直接观察这张完整的桌面/试卷画面回答问题。"
                     }
                 } else {
-                    let closeupDataURL = "data:image/jpeg;base64,\(packet.closeupJPEG.base64EncodedString())"
-                    contentParts.append(["type": "image_url", "image_url": ["url": closeupDataURL]])
+                    parts.append(.imageJPEG(packet.annotatedContextJPEG))
+                    parts.append(.imageJPEG(packet.closeupJPEG))
                     if turn.isFreshHandwritingCheck {
                         textPrefix = "【最新纸笔追帧】刚在同一个红框区域写下了新步骤（图1是最新整页红框上下文，图2是最新局部特写）。"
                     } else {
@@ -202,69 +244,104 @@ public enum ExamCompanionPromptBuilder {
                 } else {
                     combinedText = "\(textPrefix)\n\(trimmed)"
                 }
-                contentParts.append(["type": "text", "text": combinedText])
-                messages.append(["role": "user", "content": contentParts])
+                parts.append(.text(combinedText))
+                messages.append(XiaoyaAIMessage(role: .user, parts: parts))
             } else {
                 let prunedText: String
-                if turn.visualPacket != nil && role == "user" {
+                if turn.visualPacket != nil && role == .user {
                     prunedText = "[该轮桌面画面已审阅] \(turn.text)"
                 } else {
                     prunedText = turn.text
                 }
-                messages.append(["role": role, "content": prunedText])
+                messages.append(XiaoyaAIMessage(role: role, text: prunedText))
             }
         }
-        return messages
+
+        return XiaoyaAIChatRequest(
+            capability: scenario.capability,
+            scenarioId: scenario.scenarioId,
+            messages: messages,
+            modelId: modelId,
+            temperature: scenario.temperature,
+            maxTokens: scenario.maxTokens,
+            metadata: ["client": "XiaoyaExamCrop"]
+        )
+    }
+
+    /// Convenience bridge returning OpenAI-encoded JSON dictionaries (reused by unit tests).
+    public static func buildOpenAIMessages(
+        turns: [ExamCompanionTurn],
+        scenario: ExamCompanionScenario
+    ) -> [[String: Any]] {
+        let req = buildChatRequest(turns: turns, scenario: scenario)
+        return XiaoyaAIWireBuilder.encodeMessages(req.messages)
     }
 }
 
-// MARK: - SSE Line Parser (Unit-Testable)
+// MARK: - SSE Line Parser (Delegates to Shared XiaoyaAISSEParser)
 
 public enum ExamCompanionSSEParser {
     public static func parseLine(_ rawLine: String) -> [ExamCompanionStreamEvent] {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("data:") else { return [] }
-        let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-        if payload.isEmpty { return [] }
-        if payload == "[DONE]" { return [.finished] }
-
-        guard let data = payload.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return []
-        }
-
-        var events: [ExamCompanionStreamEvent] = []
-        if let choices = json["choices"] as? [[String: Any]],
-           let first = choices.first,
-           let delta = first["delta"] as? [String: Any],
-           let content = delta["content"] as? String,
-           !content.isEmpty {
-            events.append(.delta(content))
-        }
-
-        if let usage = json["usage"] as? [String: Any] {
-            let prompt = (usage["prompt_tokens"] as? Int) ?? 0
-            let completion = (usage["completion_tokens"] as? Int) ?? 0
-            let total = (usage["total_tokens"] as? Int) ?? (prompt + completion)
-            if total > 0 || prompt > 0 || completion > 0 {
-                // Conservative ballpark estimate (~¥0.003 / 1K input, ~¥0.009 / 1K output for Ark Vision Pro)
-                let est = Double(prompt) * 0.000003 + Double(completion) * 0.000009
-                events.append(.usage(ExamCompanionUsage(
-                    promptTokens: prompt,
-                    completionTokens: completion,
-                    totalTokens: total,
-                    estimatedCostYuan: est
-                )))
+        XiaoyaAISSEParser.parseLine(rawLine).map { event in
+            switch event {
+            case .delta(let chunk):
+                return .delta(chunk)
+            case .usage(let u):
+                return .usage(ExamCompanionUsage(
+                    promptTokens: u.promptTokens,
+                    completionTokens: u.completionTokens,
+                    totalTokens: u.totalTokens,
+                    estimatedCostYuan: u.estimatedCostYuan
+                ))
+            case .finished:
+                return .finished
             }
         }
-        return events
     }
 }
 
-// MARK: - Ark Direct OpenAI-Compatible SSE Transport
+/// Thread-safe 60-second cooldown tracker so an undeployed platform endpoint (`404`/`501`)
+/// doesn't add a wasted round-trip on every consecutive turn, while still auto-recovering once deployed.
+private final class PlatformFallbackCooldown: @unchecked Sendable {
+    private let lock = NSLock()
+    private var unavailableUntil: Date?
+
+    func isCoolingDown(now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let until = unavailableUntil else { return false }
+        if now >= until {
+            unavailableUntil = nil
+            return false
+        }
+        return true
+    }
+
+    func markUnavailable(for seconds: TimeInterval = 60, now: Date = Date()) {
+        lock.lock()
+        unavailableUntil = now.addingTimeInterval(seconds)
+        lock.unlock()
+    }
+}
+
+// MARK: - Dual-Channel Companion Transport (XiaoyaPlatform Managed -> Local Direct Fallback)
 
 public struct ArkDirectCompanionTransport: ExamCompanionTransport {
-    public init() {}
+    private let platformConfigProvider: @Sendable () -> XiaoyaAIEndpointConfig?
+    private let transportFactory: XiaoyaAIRoutingChatTransport.TransportFactory
+    private let cooldown = PlatformFallbackCooldown()
+
+    public init(
+        platformConfigProvider: @escaping @Sendable () -> XiaoyaAIEndpointConfig? = {
+            XiaoyaAIHelperEnvironment.loadPlatformConfig()
+        },
+        transportFactory: @escaping XiaoyaAIRoutingChatTransport.TransportFactory = {
+            XiaoyaAIOpenAIChatTransport(endpoint: $0)
+        }
+    ) {
+        self.platformConfigProvider = platformConfigProvider
+        self.transportFactory = transportFactory
+    }
 
     public func streamReply(
         turns: [ExamCompanionTurn],
@@ -272,92 +349,79 @@ public struct ArkDirectCompanionTransport: ExamCompanionTransport {
         apiKey: String,
         config: ExamCompanionConfig
     ) -> AsyncThrowingStream<ExamCompanionStreamEvent, Error> {
-        AsyncThrowingStream { continuation in
+        let platformEndpoint = platformConfigProvider()
+        let directEndpoint: XiaoyaAIEndpointConfig? = {
+            let cleanKey = config.effectiveAPIKey(fallback: apiKey)
+            let cleanModel = config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanKey.isEmpty, !cleanModel.isEmpty, let url = config.resolvedChatCompletionsURL else {
+                return nil
+            }
+            return .directOpenAI(chatCompletionsURL: url, apiKey: cleanKey, modelId: cleanModel)
+        }()
+
+        // Pre-validate local errors with crisp user-facing messages when platform route is unavailable
+        let hasUsablePlatform = config.preferPlatformManaged && platformEndpoint != nil
+        if !hasUsablePlatform && directEndpoint == nil {
+            let cleanKey = config.effectiveAPIKey(fallback: apiKey)
+            let cleanModel = config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let preError: ExamCompanionError
+            if cleanKey.isEmpty {
+                preError = .missingAPIKey
+            } else if cleanModel.isEmpty {
+                preError = .missingVisionModelId
+            } else {
+                preError = .invalidEndpointURL
+            }
+            return AsyncThrowingStream { continuation in
+                continuation.finish(throwing: preError)
+            }
+        }
+
+        let chatRequest = ExamCompanionPromptBuilder.buildChatRequest(
+            turns: turns,
+            scenario: scenario,
+            modelId: nil
+        )
+        let factory = self.transportFactory
+        let cooldown = self.cooldown
+        let shouldTryPlatform = config.preferPlatformManaged && !(cooldown.isCoolingDown() && directEndpoint != nil)
+
+        return AsyncThrowingStream { continuation in
+            let router = XiaoyaAIRoutingChatTransport(
+                platformEndpoint: platformEndpoint,
+                directEndpoint: directEndpoint,
+                preferPlatform: shouldTryPlatform,
+                onRouteSelected: { origin in
+                    if origin == .fallbackDirectOpenAI {
+                        cooldown.markUnavailable(for: 60)
+                    }
+                    continuation.yield(.routeSelected(origin))
+                },
+                transportFactory: factory
+            )
             let task = Task {
                 do {
-                    let cleanKey = config.effectiveAPIKey(fallback: apiKey)
-                    guard !cleanKey.isEmpty else {
-                        throw ExamCompanionError.missingAPIKey
-                    }
-                    let modelId = config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !modelId.isEmpty else {
-                        throw ExamCompanionError.missingVisionModelId
-                    }
-                    guard let endpoint = config.resolvedChatCompletionsURL else {
-                        throw ExamCompanionError.invalidEndpointURL
-                    }
-                    if endpoint.host?.contains("dashscope.aliyuncs.com") == true,
-                       cleanKey.hasPrefix("LTAI") {
-                        throw ExamCompanionError.httpStatus(
-                            401,
-                            "当前填入的是阿里云 AccessKey（LTAI 开头）；百炼多模态接口需使用 sk- 开头的「百炼 API-KEY」（百炼控制台 → API-KEY 管理）。"
-                        )
-                    }
-
-                    let messages = ExamCompanionPromptBuilder.buildOpenAIMessages(
-                        turns: turns,
-                        scenario: scenario
-                    )
-                    var payload: [String: Any] = [
-                        "model": modelId,
-                        "messages": messages,
-                        "stream": true,
-                        "stream_options": ["include_usage": true],
-                        "temperature": 0.4,
-                        "max_tokens": scenario.isGuidedTutor ? 480 : 1024,
-                    ]
-                    // Keep hybrid-reasoning Ark Seed 1.6 models snappy (<2s TTFT) for interactive kid tutoring
-                    if (endpoint.host?.contains("volces.com") == true),
-                       modelId.lowercased().contains("seed") {
-                        payload["thinking"] = ["type": "disabled"]
-                    }
-                    let bodyData = try JSONSerialization.data(withJSONObject: payload)
-
-                    var req = URLRequest(url: endpoint)
-                    req.httpMethod = "POST"
-                    req.setValue("Bearer \(cleanKey)", forHTTPHeaderField: "Authorization")
-                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    req.httpBody = bodyData
-
-                    let sessionCfg = URLSessionConfiguration.ephemeral
-                    sessionCfg.httpShouldSetCookies = false
-                    sessionCfg.urlCache = nil
-                    sessionCfg.timeoutIntervalForRequest = 45
-                    sessionCfg.timeoutIntervalForResource = 120
-                    let session = URLSession(configuration: sessionCfg)
-                    defer { session.invalidateAndCancel() }
-
-                    let (bytes, response) = try await session.bytes(for: req)
-                    guard let http = response as? HTTPURLResponse else {
-                        throw ExamCompanionError.networkFailure("未收到有效 HTTP 响应")
-                    }
-                    guard (200...299).contains(http.statusCode) else {
-                        var errSnippet = ""
-                        for try await line in bytes.lines {
-                            errSnippet += line
-                            if errSnippet.count >= 240 { break }
-                        }
-                        throw ExamCompanionError.httpStatus(http.statusCode, errSnippet)
-                    }
-
-                    var emittedFinish = false
-                    for try await line in bytes.lines {
+                    for try await event in router.streamChat(chatRequest) {
                         if Task.isCancelled { break }
-                        let events = ExamCompanionSSEParser.parseLine(line)
-                        for event in events {
-                            if event == .finished { emittedFinish = true }
-                            continuation.yield(event)
+                        switch event {
+                        case .delta(let chunk):
+                            continuation.yield(.delta(chunk))
+                        case .usage(let u):
+                            continuation.yield(.usage(ExamCompanionUsage(
+                                promptTokens: u.promptTokens,
+                                completionTokens: u.completionTokens,
+                                totalTokens: u.totalTokens,
+                                estimatedCostYuan: u.estimatedCostYuan
+                            )))
+                        case .finished:
+                            continuation.yield(.finished)
                         }
-                    }
-                    if !emittedFinish && !Task.isCancelled {
-                        continuation.yield(.finished)
                     }
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
-                } catch let compErr as ExamCompanionError {
-                    continuation.finish(throwing: compErr)
+                } catch let aiErr as XiaoyaAIChatError {
+                    continuation.finish(throwing: ExamCompanionError.from(aiErr))
                 } catch {
                     continuation.finish(throwing: ExamCompanionError.networkFailure(error.localizedDescription))
                 }

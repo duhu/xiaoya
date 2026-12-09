@@ -1,5 +1,7 @@
 import AppKit
+import CryptoKit
 import OSLog
+import XiaoyaAI
 
 /// Launches the bundled tool without loading its UI or image-processing code into the desktop.
 @MainActor
@@ -7,6 +9,7 @@ final class ExamCropTool {
     private let bundleIdentifier = "cn.pang.xiaoya.exam-crop"
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "exam-crop")
     private var application: NSRunningApplication?
+    private var launchedCredentialsFingerprint: String?
     private var terminationObserver: NSObjectProtocol?
     private var isLaunching = false
     private var isShuttingDown = false
@@ -14,29 +17,38 @@ final class ExamCropTool {
     func open(
         inKiosk: Bool,
         examExtractCredentials: (url: URL, authorization: String)? = nil,
+        aiChatCredentials: XiaoyaAIEndpointConfig? = nil,
         initialFile: URL? = nil,
         onFailure: @escaping (String) -> Void
     ) {
         guard !isLaunching, !isShuttingDown else { return }
         let url = Bundle.main.bundleURL.appending(path: "Contents/Helpers/XiaoyaExamCrop.app", directoryHint: .isDirectory)
 
+        let incomingFingerprint = Self.credentialsFingerprint(
+            examExtractCredentials: examExtractCredentials,
+            aiChatCredentials: aiChatCredentials
+        )
         if let application, !application.isTerminated {
-            if let initialFile {
-                let openConfig = NSWorkspace.OpenConfiguration()
-                openConfig.activates = true
-                openConfig.addsToRecentItems = false
-                Task { @MainActor [self] in
-                    do {
-                        _ = try await NSWorkspace.shared.open([initialFile], withApplicationAt: url, configuration: openConfig)
-                    } catch {
-                        self.logger.error("Unable to forward cast image to exam crop: \(error.localizedDescription, privacy: .public)")
-                        onFailure("无法将投屏图片发送到试卷切图，请重试。")
+            if launchedCredentialsFingerprint == incomingFingerprint {
+                if let initialFile {
+                    let openConfig = NSWorkspace.OpenConfiguration()
+                    openConfig.activates = true
+                    openConfig.addsToRecentItems = false
+                    Task { @MainActor [self] in
+                        do {
+                            _ = try await NSWorkspace.shared.open([initialFile], withApplicationAt: url, configuration: openConfig)
+                        } catch {
+                            self.logger.error("Unable to forward cast image to exam crop: \(error.localizedDescription, privacy: .public)")
+                            onFailure("无法将投屏图片发送到试卷切图，请重试。")
+                        }
                     }
+                } else if !application.activate(options: [.activateAllWindows]) {
+                    onFailure("暂时无法切换到试卷逐题切图，请重试。")
                 }
-            } else if !application.activate(options: [.activateAllWindows]) {
-                onFailure("暂时无法切换到试卷逐题切图，请重试。")
+                return
             }
-            return
+            // Family account or device token changed since launch -> restart helper cleanly so stale tokens are never reused.
+            application.terminate()
         }
         clearApplication()
 
@@ -52,11 +64,22 @@ final class ExamCropTool {
         configuration.addsToRecentItems = false
         configuration.arguments = ["--xiaoya-host-pid=\(ProcessInfo.processInfo.processIdentifier)"]
         if inKiosk { configuration.arguments.append("--xiaoya-kiosk") }
+        var helperEnv: [String: String] = [:]
         if let creds = examExtractCredentials {
-            configuration.environment = [
-                "XIAOYA_EXAM_EXTRACT_URL": creds.url.absoluteString,
-                "XIAOYA_EXAM_EXTRACT_AUTH": creds.authorization,
-            ]
+            helperEnv["XIAOYA_EXAM_EXTRACT_URL"] = creds.url.absoluteString
+            helperEnv["XIAOYA_EXAM_EXTRACT_AUTH"] = creds.authorization
+        }
+        if case let .platformManaged(chatURL, auth, modelsURL)? = aiChatCredentials {
+            for (k, v) in XiaoyaAIHelperEnvironment.makeEnvironment(
+                chatURL: chatURL,
+                authorization: auth,
+                modelsURL: modelsURL
+            ) {
+                helperEnv[k] = v
+            }
+        }
+        if !helperEnv.isEmpty {
+            configuration.environment = helperEnv
         }
         isLaunching = true
         Task { [self] in
@@ -79,6 +102,7 @@ final class ExamCropTool {
                     return
                 }
                 application = opened
+                launchedCredentialsFingerprint = incomingFingerprint
                 let workspace = NSWorkspace.shared.notificationCenter
                 terminationObserver = workspace.addObserver(
                     forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
@@ -107,6 +131,7 @@ final class ExamCropTool {
         _ image: NSImage,
         inKiosk: Bool,
         examExtractCredentials: (url: URL, authorization: String)? = nil,
+        aiChatCredentials: XiaoyaAIEndpointConfig? = nil,
         onFailure: @escaping (String) -> Void
     ) {
         guard let tiff = image.tiffRepresentation,
@@ -122,7 +147,13 @@ final class ExamCropTool {
             let stamp = Int(Date().timeIntervalSince1970 * 1000)
             let fileURL = handoffDir.appending(path: "投屏试卷-\(stamp).png")
             try png.write(to: fileURL, options: .atomic)
-            open(inKiosk: inKiosk, examExtractCredentials: examExtractCredentials, initialFile: fileURL, onFailure: onFailure)
+            open(
+                inKiosk: inKiosk,
+                examExtractCredentials: examExtractCredentials,
+                aiChatCredentials: aiChatCredentials,
+                initialFile: fileURL,
+                onFailure: onFailure
+            )
         } catch {
             onFailure("无法暂存投屏图片：\(error.localizedDescription)")
         }
@@ -182,11 +213,28 @@ final class ExamCropTool {
         return true
     }
 
+    private static func credentialsFingerprint(
+        examExtractCredentials: (url: URL, authorization: String)?,
+        aiChatCredentials: XiaoyaAIEndpointConfig?
+    ) -> String {
+        var material = ""
+        if let extract = examExtractCredentials {
+            material += "extract|\(extract.url.absoluteString)|\(extract.authorization)|"
+        }
+        if case let .platformManaged(chatURL, auth, modelsURL)? = aiChatCredentials {
+            material += "chat|\(chatURL.absoluteString)|\(auth)|\(modelsURL?.absoluteString ?? "")|"
+        }
+        if material.isEmpty { return "none" }
+        let digest = SHA256.hash(data: Data(material.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     private func clearApplication() {
         if let terminationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver)
             self.terminationObserver = nil
         }
         application = nil
+        launchedCredentialsFingerprint = nil
     }
 }

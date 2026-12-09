@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import OSLog
+import XiaoyaAI
 import XiaoyaCore
 
 struct PlatformDesktopSnapshot: Codable, Equatable, Sendable {
@@ -650,6 +651,76 @@ public actor PlatformDesktopSync {
             return nil
         }
         return (url, auth)
+    }
+
+    /// Returns authenticated platform-managed multimodal chat credentials (`/api/v1/device/models/chat/completions`)
+    /// so both the host desktop OS and sandboxed helpers can reuse family `/admin/models` routing without client keys.
+    public func helperAIChatCredentials() -> XiaoyaAIEndpointConfig? {
+        guard let binding = activeBinding else { return nil }
+        let chatReq = binding.request(path: "models/chat/completions")
+        let modelsReq = binding.request(path: "models")
+        guard let chatURL = chatReq.url,
+              let auth = chatReq.value(forHTTPHeaderField: "Authorization"),
+              !auth.isEmpty else {
+            return nil
+        }
+        return .platformManaged(
+            chatCompletionsURL: chatURL,
+            authorization: auth,
+            modelsRegistryURL: modelsReq.url
+        )
+    }
+
+    /// Creates a platform-authenticated streaming AI chat transport backed by family `/admin/models`.
+    public func makePlatformAIChatTransport() -> XiaoyaAIOpenAIChatTransport? {
+        guard let config = helperAIChatCredentials() else { return nil }
+        return XiaoyaAIOpenAIChatTransport(endpoint: config)
+    }
+
+    /// Streams a unified OS-level multimodal/text chat turn through `POST /api/v1/device/models/chat/completions`.
+    /// Enforces binding staleness checks and marks the device binding revoked on HTTP 401 consistently with other platform APIs.
+    public func streamAIChat(_ request: XiaoyaAIChatRequest) throws -> AsyncThrowingStream<XiaoyaAIStreamEvent, Error> {
+        guard let binding = activeBinding,
+              let config = helperAIChatCredentials() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先登录小芽家庭账号。")
+        }
+        let transport = XiaoyaAIOpenAIChatTransport(endpoint: config)
+        return AsyncThrowingStream { continuation in
+            let task = Task { [weak self] in
+                do {
+                    for try await event in transport.streamChat(request) {
+                        if Task.isCancelled { break }
+                        guard let self, await self.isActiveBinding(binding) else {
+                            throw CancellationError()
+                        }
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch let aiError as XiaoyaAIChatError {
+                    if case .deviceAuthRequired = aiError, let self {
+                        await self.handlePlatformAuthRevocation(for: binding)
+                    }
+                    continuation.finish(throwing: aiError)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    private func isActiveBinding(_ binding: PlatformDeviceBinding) -> Bool {
+        activeBinding == binding
+    }
+
+    private func handlePlatformAuthRevocation(for binding: PlatformDeviceBinding) async {
+        guard activeBinding == binding else { return }
+        await setPlatformConnected(false)
+        _ = await markRevoked(binding)
     }
 
     public struct SpeechTranscription: Decodable, Sendable {

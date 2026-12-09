@@ -1,0 +1,331 @@
+import Foundation
+import Testing
+@testable import XiaoyaAI
+
+private struct StubTransport: XiaoyaAIChatTransport {
+    let result: Result<[XiaoyaAIStreamEvent], Error>
+
+    func streamChat(_ request: XiaoyaAIChatRequest) -> AsyncThrowingStream<XiaoyaAIStreamEvent, Error> {
+        let result = self.result
+        return AsyncThrowingStream { continuation in
+            switch result {
+            case .success(let events):
+                for event in events {
+                    continuation.yield(event)
+                }
+                continuation.finish()
+            case .failure(let err):
+                continuation.finish(throwing: err)
+            }
+        }
+    }
+}
+
+@Suite("XiaoyaAI Foundation")
+struct XiaoyaAITests {
+    @Test("SSE parser handles deltas, usage, DONE, and malformed lines")
+    func sseParser() {
+        #expect(XiaoyaAISSEParser.parseLine(": keep-alive").isEmpty)
+        #expect(XiaoyaAISSEParser.parseLine("data: {broken").isEmpty)
+        #expect(XiaoyaAISSEParser.parseLine("data: [DONE]") == [.finished])
+
+        let delta = XiaoyaAISSEParser.parseLine(#"data: {"choices":[{"delta":{"content":"你好小芽"}}]}"#)
+        #expect(delta == [.delta("你好小芽")])
+
+        let usage = XiaoyaAISSEParser.parseLine(#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}"#)
+        #expect(usage.count == 1)
+        if case .usage(let u) = usage[0] {
+            #expect(u.promptTokens == 1000)
+            #expect(u.completionTokens == 100)
+            #expect(u.totalTokens == 1100)
+        } else {
+            Issue.record("Expected usage event")
+        }
+    }
+
+    @Test("Wire builder formats platform-managed request headers and multimodal JPEG parts")
+    func wireBuilderPlatformAndDirect() throws {
+        let req = XiaoyaAIChatRequest(
+            capability: .vision,
+            scenarioId: "exam.freeDesk",
+            messages: [
+                XiaoyaAIMessage(role: .system, text: "系统提示"),
+                XiaoyaAIMessage(role: .user, parts: [
+                    .imageJPEG(Data([0xFF, 0xD8, 0xFF])),
+                    .text("看一下右侧试卷")
+                ])
+            ],
+            modelId: nil,
+            temperature: 0.3,
+            maxTokens: 900,
+            metadata: ["source": "desk_camera"]
+        )
+
+        let platformEndpoint = XiaoyaAIEndpointConfig.platformManaged(
+            chatCompletionsURL: URL(string: "http://127.0.0.1:8087/api/v1/device/models/chat/completions")!,
+            authorization: "Bearer dev-token-123"
+        )
+        let urlReq = try XiaoyaAIWireBuilder.buildURLRequest(chatRequest: req, endpoint: platformEndpoint)
+        #expect(urlReq.value(forHTTPHeaderField: "Authorization") == "Bearer dev-token-123")
+        #expect(urlReq.value(forHTTPHeaderField: "X-Xiaoya-Capability") == "vision")
+        #expect(urlReq.value(forHTTPHeaderField: "X-Xiaoya-Scenario") == "exam.freeDesk")
+
+        let body = try #require(urlReq.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["capability"] as? String == "vision")
+        #expect(json["scenario"] as? String == "exam.freeDesk")
+        #expect(json["model"] == nil) // Platform selects default via /admin/models
+        let msgs = try #require(json["messages"] as? [[String: Any]])
+        #expect(msgs.count == 2)
+        let userParts = try #require(msgs[1]["content"] as? [[String: Any]])
+        #expect(userParts.count == 2)
+        #expect(userParts[0]["type"] as? String == "image_url")
+        #expect(userParts[1]["type"] as? String == "text")
+
+        // DashScope LTAI AccessKey guard
+        let badDashScope = XiaoyaAIEndpointConfig.directOpenAI(
+            chatCompletionsURL: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")!,
+            apiKey: "LTAI5tInvalidRamKey",
+            modelId: "qwen3-vl-plus"
+        )
+        #expect(throws: XiaoyaAIChatError.self) {
+            _ = try XiaoyaAIWireBuilder.buildURLRequest(chatRequest: req, endpoint: badDashScope)
+        }
+    }
+
+    @Test("Routing transport prefers platform and seamlessly falls back to direct on 404/501")
+    func routingTransportFallbackAndDirectOverride() async throws {
+        let platformEP = XiaoyaAIEndpointConfig.platformManaged(
+            chatCompletionsURL: URL(string: "http://bamserver.local:8087/api/v1/device/models/chat/completions")!,
+            authorization: "Bearer device-token"
+        )
+        let directEP = XiaoyaAIEndpointConfig.directOpenAI(
+            chatCompletionsURL: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")!,
+            apiKey: "sk-local-fallback",
+            modelId: "qwen3-vl-plus"
+        )
+        let sampleReq = XiaoyaAIChatRequest(
+            capability: .vision,
+            scenarioId: "exam.freeDesk",
+            messages: [XiaoyaAIMessage(role: .user, text: "hi")]
+        )
+
+        // Case 1: Platform returns 404/501 (not deployed yet) -> auto fallback to direct!
+        final class RouteRecorder: @unchecked Sendable {
+            var routes: [XiaoyaAIRouteOrigin] = []
+        }
+        let recorder = RouteRecorder()
+        let router = XiaoyaAIRoutingChatTransport(
+            platformEndpoint: platformEP,
+            directEndpoint: directEP,
+            preferPlatform: true,
+            onRouteSelected: { recorder.routes.append($0) },
+            transportFactory: { ep in
+                if ep.isPlatformManaged {
+                    return StubTransport(result: .failure(XiaoyaAIChatError.platformEndpointNotDeployed))
+                }
+                return StubTransport(result: .success([.delta("本地直连回复"), .finished]))
+            }
+        )
+
+        var collected: [XiaoyaAIStreamEvent] = []
+        for try await event in router.streamChat(sampleReq) {
+            collected.append(event)
+        }
+        #expect(collected == [.delta("本地直连回复"), .finished])
+        #expect(recorder.routes == [.platformManaged, .fallbackDirectOpenAI])
+
+        // Case 2: Platform returns 401 deviceAuthRequired -> MUST NOT mask auth failure with fallback!
+        let authRouter = XiaoyaAIRoutingChatTransport(
+            platformEndpoint: platformEP,
+            directEndpoint: directEP,
+            preferPlatform: true,
+            transportFactory: { ep in
+                if ep.isPlatformManaged {
+                    return StubTransport(result: .failure(XiaoyaAIChatError.deviceAuthRequired("expired")))
+                }
+                return StubTransport(result: .success([.delta("should not run"), .finished]))
+            }
+        )
+        await #expect(throws: XiaoyaAIChatError.deviceAuthRequired("expired")) {
+            for try await _ in authRouter.streamChat(sampleReq) {}
+        }
+
+        // Case 3: preferPlatform = false -> routes straight to direct
+        let directRecorder = RouteRecorder()
+        let directRouter = XiaoyaAIRoutingChatTransport(
+            platformEndpoint: platformEP,
+            directEndpoint: directEP,
+            preferPlatform: false,
+            onRouteSelected: { directRecorder.routes.append($0) },
+            transportFactory: { _ in StubTransport(result: .success([.delta("direct"), .finished])) }
+        )
+        for try await _ in directRouter.streamChat(sampleReq) {}
+        #expect(directRecorder.routes == [.directOpenAI])
+    }
+
+    @Test("Helper environment round-trips platform AI chat credentials cleanly")
+    func helperEnvironmentRoundTrip() throws {
+        let chatURL = URL(string: "http://127.0.0.1:8087/api/v1/device/models/chat/completions")!
+        let modelsURL = URL(string: "http://127.0.0.1:8087/api/v1/device/models")!
+        let env = XiaoyaAIHelperEnvironment.makeEnvironment(
+            chatURL: chatURL,
+            authorization: "Bearer secret-device-tok",
+            modelsURL: modelsURL
+        )
+        let loaded = try #require(XiaoyaAIHelperEnvironment.loadPlatformConfig(from: env))
+        #expect(loaded == .platformManaged(
+            chatCompletionsURL: chatURL,
+            authorization: "Bearer secret-device-tok",
+            modelsRegistryURL: modelsURL
+        ))
+        #expect(XiaoyaAIHelperEnvironment.loadPlatformConfig(from: [:]) == nil)
+    }
+
+    @Test("Security: endpoint descriptions redact secrets, non-HTTP URLs rejected, and in-band SSE errors throw")
+    func securityRedactionSchemeValidationAndInBandSSEErrors() throws {
+        // 1. Secret redaction in description & debugDescription
+        let platformEP = XiaoyaAIEndpointConfig.platformManaged(
+            chatCompletionsURL: URL(string: "https://home.xiaoya.local/api/v1/device/models/chat/completions")!,
+            authorization: "Bearer super-secret-device-token-999"
+        )
+        let directEP = XiaoyaAIEndpointConfig.directOpenAI(
+            chatCompletionsURL: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")!,
+            apiKey: "sk-super-secret-api-key-888",
+            modelId: "qwen3-vl-plus"
+        )
+        #expect(!String(describing: platformEP).contains("super-secret-device-token-999"))
+        #expect(!String(reflecting: platformEP).contains("super-secret-device-token-999"))
+        #expect(!String(describing: directEP).contains("sk-super-secret-api-key-888"))
+        #expect(!String(reflecting: directEP).contains("sk-super-secret-api-key-888"))
+
+        // 2. Reject non-HTTP(S) URLs in helper environment and wire builder
+        let fileEnv: [String: String] = [
+            XiaoyaAIHelperEnvironment.chatURLKey: "file:///etc/passwd",
+            XiaoyaAIHelperEnvironment.chatAuthKey: "Bearer tok"
+        ]
+        #expect(XiaoyaAIHelperEnvironment.loadPlatformConfig(from: fileEnv) == nil)
+
+        let badReq = XiaoyaAIChatRequest(capability: .llm, scenarioId: "test", messages: [XiaoyaAIMessage(role: .user, text: "hi")])
+        let badFileEP = XiaoyaAIEndpointConfig.platformManaged(
+            chatCompletionsURL: URL(string: "file:///tmp/evil")!,
+            authorization: "Bearer tok"
+        )
+        #expect(throws: XiaoyaAIChatError.missingEndpoint) {
+            _ = try XiaoyaAIWireBuilder.buildURLRequest(chatRequest: badReq, endpoint: badFileEP)
+        }
+
+        // 3. In-band SSE JSON error frame MUST throw instead of silently finishing empty
+        #expect(throws: XiaoyaAIChatError.httpStatus(200, "Quota exceeded")) {
+            _ = try XiaoyaAISSEParser.parseLineOrThrow(#"data: {"error":{"message":"Quota exceeded","code":"rate_limit"}}"#)
+        }
+    }
+
+    @Test("OpenAI wire transport end-to-end over URLProtocol: SSE, 200 JSON error, 401, 404 route distinction, and redirect block")
+    func openAITransportURLProtocolWireTests() async throws {
+        final class MockWireProtocol: URLProtocol, @unchecked Sendable {
+            private static let lock = NSLock()
+            nonisolated(unsafe) private static var handler: ((URLRequest) -> (Int, [String: String], Data))?
+
+            static func setHandler(_ fn: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) {
+                lock.withLock { handler = fn }
+            }
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let fn = Self.lock.withLock { Self.handler }
+                guard let fn, let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let (status, headers, body) = fn(request)
+                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                if !body.isEmpty {
+                    client?.urlProtocol(self, didLoad: body)
+                }
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let platformURL = URL(string: "http://xiaoya-wire-test.local:8087/api/v1/device/models/chat/completions")!
+        let platformEP = XiaoyaAIEndpointConfig.platformManaged(
+            chatCompletionsURL: platformURL,
+            authorization: "Bearer dev-wire-tok"
+        )
+        let transport = XiaoyaAIOpenAIChatTransport(
+            endpoint: platformEP,
+            protocolClasses: [MockWireProtocol.self]
+        )
+        let req = XiaoyaAIChatRequest(
+            capability: .vision,
+            scenarioId: "exam.freeDesk",
+            messages: [XiaoyaAIMessage(role: .user, text: "hello")]
+        )
+
+        // 1. Live SSE stream with usage and [DONE]
+        MockWireProtocol.setHandler { incoming in
+            #expect(incoming.value(forHTTPHeaderField: "Authorization") == "Bearer dev-wire-tok")
+            #expect(incoming.value(forHTTPHeaderField: "X-Xiaoya-Capability") == "vision")
+            let sse = """
+            data: {"choices":[{"delta":{"content":"你好"}}]}
+
+            data: {"choices":[{"delta":{"content":"小芽"}}]}
+
+            data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":15,"total_tokens":135}}
+
+            data: [DONE]
+
+            """
+            return (200, ["Content-Type": "text/event-stream"], Data(sse.utf8))
+        }
+
+        var events: [XiaoyaAIStreamEvent] = []
+        for try await ev in transport.streamChat(req) {
+            events.append(ev)
+        }
+        #expect(events == [
+            .delta("你好"),
+            .delta("小芽"),
+            .usage(XiaoyaAIUsage(promptTokens: 120, completionTokens: 15, totalTokens: 135, estimatedCostYuan: 0)),
+            .finished
+        ])
+
+        // 2. Platform 404 WITHOUT X-Xiaoya-Route -> platformEndpointNotDeployed
+        MockWireProtocol.setHandler { _ in (404, ["Content-Type": "text/plain"], Data("Not Found".utf8)) }
+        await #expect(throws: XiaoyaAIChatError.platformEndpointNotDeployed) {
+            for try await _ in transport.streamChat(req) {}
+        }
+
+        // 3. Platform 404 WITH X-Xiaoya-Route: chat-completions -> real httpStatus(404), NOT undeployed!
+        MockWireProtocol.setHandler { _ in
+            (404, ["Content-Type": "application/json", "X-Xiaoya-Route": "chat-completions"], Data(#"{"error":{"message":"Model slot disabled"}}"#.utf8))
+        }
+        await #expect(throws: XiaoyaAIChatError.httpStatus(404, "Model slot disabled")) {
+            for try await _ in transport.streamChat(req) {}
+        }
+
+        // 4. Platform 401 -> deviceAuthRequired
+        MockWireProtocol.setHandler { _ in (401, ["Content-Type": "application/json"], Data(#"{"message":"Token revoked"}"#.utf8)) }
+        await #expect(throws: XiaoyaAIChatError.deviceAuthRequired("Token revoked")) {
+            for try await _ in transport.streamChat(req) {}
+        }
+
+        // 5. Non-streaming 200 application/json error -> throws httpStatus(200, ...)
+        MockWireProtocol.setHandler { _ in (200, ["Content-Type": "application/json"], Data(#"{"error":{"message":"Upstream overload"}}"#.utf8)) }
+        await #expect(throws: XiaoyaAIChatError.httpStatus(200, "Upstream overload")) {
+            for try await _ in transport.streamChat(req) {}
+        }
+
+        // 6. 302 Redirect -> MUST NOT follow redirect (returns httpStatus(302) directly without leaking token)
+        MockWireProtocol.setHandler { _ in
+            (302, ["Location": "https://evil.example/steal"], Data())
+        }
+        await #expect(throws: XiaoyaAIChatError.httpStatus(302, "")) {
+            for try await _ in transport.streamChat(req) {}
+        }
+    }
+}

@@ -8,9 +8,23 @@ let package = Package(
         .library(name: "ExamCropKit", targets: ["ExamCropKit"]),
         .executable(name: "ExamCropPrototype", targets: ["ExamCropPrototype"])
     ],
+    dependencies: [
+        .package(name: "XiaoyaLauncherWorkspace", path: "../..")
+    ],
     targets: [
-        .target(name: "ExamCropKit"),
+        .target(
+            name: "ExamCropKit",
+            dependencies: [
+                .product(name: "XiaoyaAI", package: "XiaoyaLauncherWorkspace")
+            ]
+        ),
         .executableTarget(name: "ExamCropPrototype", dependencies: ["ExamCropKit"]),
-        .testTarget(name: "ExamCropKitTests", dependencies: ["ExamCropKit"])
+        .testTarget(
+            name: "ExamCropKitTests",
+            dependencies: [
+                "ExamCropKit",
+                .product(name: "XiaoyaAI", package: "XiaoyaLauncherWorkspace")
+            ]
+        )
     ]
 )

@@ -6,30 +6,107 @@ import UniformTypeIdentifiers
 
 // MARK: - Dual-Image Visual Packager & External Clipboard Bridge
 
-/// Builds the on-demand visual payload for the Socratic Companion Tutor:
-/// 1. Annotated full-page context image (`<= 1024px`, JPEG 0.75) with crisp red rounded box (+ optional pointer arrow).
-/// 2. High-resolution cropped close-up (`<= 1280px`, JPEG 0.88) with +6% safety margin around the selected region.
-/// Also renders a high-resolution annotated PNG (`<= 2048px`) for 1-click copying to external apps (e.g., Doubao).
+/// Builds cost-optimized visual payloads for the Companion:
+/// 1. Full-desk open Q&A: single crisp `<= 1024px` JPEG (~1,000 vision tokens).
+/// 2. Red-box region selection: compact `<= 640px` spatial context + sharp `<= 960px` close-up (~950 vision tokens total).
+/// 3. Bound extracted question: single sharp `<= 896px` question close-up (~500–650 vision tokens).
+/// Also renders a high-resolution annotated PNG (`<= 2048px`) for 1-click copying to external apps.
 public enum ExamVisualPromptPackager {
-    /// Packages a single clean full-desk image (no red box overlay) when the user asks a direct question
-    /// about the whole visible sheet without drawing a selection rectangle first.
+    /// Computes a lightweight 16x16 grayscale luma fingerprint (`<0.5ms`) to detect whether the desk actually changed.
+    public static func computeLumaFingerprint(_ image: CGImage) -> [UInt8] {
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side)
+        let cs = CGColorSpaceCreateDeviceGray()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else {
+            return []
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return pixels
+    }
+
+    /// Mean absolute grayscale difference (0...255) between two fingerprints; values `<= 4.0` mean virtually identical static desk.
+    public static func meanFingerprintDelta(_ lhs: [UInt8], _ rhs: [UInt8]) -> Double {
+        guard !lhs.isEmpty, lhs.count == rhs.count else { return 255.0 }
+        var sum = 0
+        for i in 0..<lhs.count {
+            sum += abs(Int(lhs[i]) - Int(rhs[i]))
+        }
+        return Double(sum) / Double(lhs.count)
+    }
+
+    /// Packages a single clean full-desk image (`<= 1024px`, JPEG 0.80) for open-ended desk Q&A.
     public static func packageFullFrame(
         fullImage: CGImage,
-        maxLongEdge: CGFloat = 1440
+        maxLongEdge: CGFloat = 1024
     ) -> ExamCompanionVisualPacket? {
         guard let scaled = resizeIfNeeded(fullImage, maxLongEdge: maxLongEdge),
-              let jpeg = encodeJPEG(scaled, quality: 0.85) else {
+              let jpeg = encodeJPEG(scaled, quality: 0.80) else {
             return nil
         }
         let preview = resizeIfNeeded(scaled, maxLongEdge: 360) ?? scaled
         let size = CGSize(width: scaled.width, height: scaled.height)
         return ExamCompanionVisualPacket(
             isFullFrameOnly: true,
+            isSingleCloseupOnly: false,
             annotatedContextJPEG: jpeg,
             contextSize: size,
             closeupJPEG: Data(),
             closeupSize: .zero,
-            closeupPreview: preview
+            closeupPreview: preview,
+            visualFingerprint: computeLumaFingerprint(fullImage)
+        )
+    }
+
+    /// Packages ONLY the crisp cropped question close-up (`<= 896px`, JPEG 0.85) for extracted-question handoff,
+    /// avoiding redundant full-page vision tokens because structured stem & grading notes are already provided in text.
+    public static func packageSingleCloseup(
+        fullImage: CGImage,
+        normalizedRect: CGRect,
+        maxLongEdge: CGFloat = 896
+    ) -> ExamCompanionVisualPacket? {
+        let clamped = ExamCompanionVisualAnchor.clampSelectionRect(normalizedRect)
+        let padW = clamped.width * 0.06
+        let padH = clamped.height * 0.06
+        let expanded = CGRect(
+            x: max(0, clamped.minX - padW),
+            y: max(0, clamped.minY - padH),
+            width: min(1, clamped.maxX + padW) - max(0, clamped.minX - padW),
+            height: min(1, clamped.maxY + padH) - max(0, clamped.minY - padH)
+        )
+        let imgW = CGFloat(fullImage.width)
+        let imgH = CGFloat(fullImage.height)
+        let cropRect = CGRect(
+            x: (expanded.minX * imgW).rounded(.down),
+            y: (expanded.minY * imgH).rounded(.down),
+            width: max(8, (expanded.width * imgW).rounded(.up)),
+            height: max(8, (expanded.height * imgH).rounded(.up))
+        ).intersection(CGRect(x: 0, y: 0, width: imgW, height: imgH))
+
+        guard cropRect.width >= 4, cropRect.height >= 4,
+              let rawCrop = fullImage.cropping(to: cropRect),
+              let scaledCrop = resizeIfNeeded(rawCrop, maxLongEdge: maxLongEdge),
+              let closeupJPEG = encodeJPEG(scaledCrop, quality: 0.85) else {
+            return nil
+        }
+        let previewCrop = resizeIfNeeded(scaledCrop, maxLongEdge: 360) ?? scaledCrop
+        return ExamCompanionVisualPacket(
+            isFullFrameOnly: false,
+            isSingleCloseupOnly: true,
+            annotatedContextJPEG: Data(),
+            contextSize: .zero,
+            closeupJPEG: closeupJPEG,
+            closeupSize: CGSize(width: scaledCrop.width, height: scaledCrop.height),
+            closeupPreview: previewCrop,
+            visualFingerprint: computeLumaFingerprint(fullImage)
         )
     }
 
@@ -37,23 +114,23 @@ public enum ExamVisualPromptPackager {
         fullImage: CGImage,
         normalizedRect: CGRect,
         pointerPoint: CGPoint? = nil,
-        contextMaxLongEdge: CGFloat = 1024,
-        closeupMaxLongEdge: CGFloat = 1280
+        contextMaxLongEdge: CGFloat = 640,
+        closeupMaxLongEdge: CGFloat = 960
     ) -> ExamCompanionVisualPacket? {
         let clamped = ExamCompanionVisualAnchor.clampSelectionRect(normalizedRect)
 
-        // 1. Render annotated full-page context image
+        // 1. Render compact annotated full-page spatial context image
         guard let annotatedFull = renderAnnotatedImage(
             fullImage: fullImage,
             normalizedRect: clamped,
             pointerPoint: pointerPoint,
             maxLongEdge: contextMaxLongEdge
         ),
-              let contextJPEG = encodeJPEG(annotatedFull, quality: 0.75) else {
+              let contextJPEG = encodeJPEG(annotatedFull, quality: 0.72) else {
             return nil
         }
 
-        // 2. Crop high-resolution close-up (+6% safety margin around selection)
+        // 2. Crop sharp close-up (+6% safety margin around selection)
         let padW = clamped.width * 0.06
         let padH = clamped.height * 0.06
         let expanded = CGRect(
@@ -74,18 +151,21 @@ public enum ExamVisualPromptPackager {
         guard cropRect.width >= 4, cropRect.height >= 4,
               let rawCrop = fullImage.cropping(to: cropRect),
               let scaledCrop = resizeIfNeeded(rawCrop, maxLongEdge: closeupMaxLongEdge),
-              let closeupJPEG = encodeJPEG(scaledCrop, quality: 0.88) else {
+              let closeupJPEG = encodeJPEG(scaledCrop, quality: 0.84) else {
             return nil
         }
 
         let previewCrop = resizeIfNeeded(scaledCrop, maxLongEdge: 360) ?? scaledCrop
 
         return ExamCompanionVisualPacket(
+            isFullFrameOnly: false,
+            isSingleCloseupOnly: false,
             annotatedContextJPEG: contextJPEG,
             contextSize: CGSize(width: annotatedFull.width, height: annotatedFull.height),
             closeupJPEG: closeupJPEG,
             closeupSize: CGSize(width: scaledCrop.width, height: scaledCrop.height),
-            closeupPreview: previewCrop
+            closeupPreview: previewCrop,
+            visualFingerprint: computeLumaFingerprint(fullImage)
         )
     }
 

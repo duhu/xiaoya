@@ -93,7 +93,7 @@ public struct ExamStudioView: View {
                                     companion: companion,
                                     isLiveCameraAvailable: camera.isRunning,
                                     isLiveStageActive: camera.isRunning && coordinator.stageMode == .liveCamera,
-                                    isAPIKeyReady: !companion.config.effectiveAPIKey(fallback: coordinator.volcConfig.apiKey).isEmpty,
+                                    isAPIKeyReady: companion.isReadyToChat(fallbackAPIKey: coordinator.volcConfig.apiKey),
                                     apiKeyProvider: { coordinator.volcConfig.apiKey },
                                     freshFrameProvider: {
                                         if case .inspectSheet(let sid) = coordinator.stageMode,
@@ -379,8 +379,7 @@ public struct ExamStudioView: View {
 
     private var isActiveModeReady: Bool {
         if workspaceMode == .companionTutor {
-            return companion.isVisionModelConfigured
-                && !companion.config.effectiveAPIKey(fallback: coordinator.volcConfig.apiKey).isEmpty
+            return companion.isReadyToChat(fallbackAPIKey: coordinator.volcConfig.apiKey)
         }
         return coordinator.isCutReady
     }
@@ -404,13 +403,21 @@ public struct ExamStudioView: View {
                 }
             }
 
-            // Section 1: Companion Tutor Model
+            // Section 1: Companion Tutor Model (Dual-Channel: Platform Managed /admin/models + Local Direct Fallback)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("伴读答疑视觉模型")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(XiaoyaStudioPalette.forestDeep)
                     Spacer()
+                    if companion.isPlatformManagedAvailable {
+                        Text(companion.config.preferPlatformManaged ? "家庭后台托管" : "本地直连")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(companion.config.preferPlatformManaged ? XiaoyaStudioPalette.forestDeep : XiaoyaStudioPalette.inkSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(XiaoyaStudioPalette.forestLight, in: Capsule())
+                    }
                     Button("百炼预设") {
                         companion.config.customBaseURL = ExamCompanionConfig.dashScopeBaseURL
                         if companion.config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -427,6 +434,18 @@ public struct ExamStudioView: View {
                     .buttonStyle(.borderless)
                     .font(.caption2)
                     .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                }
+
+                if companion.isPlatformManagedAvailable {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle("优先使用小芽家庭后台托管模型（/admin/models）", isOn: $companion.config.preferPlatformManaged)
+                            .font(.caption)
+                        Text("免填本地 Key；若后台暂未开启统一对话代理，将自动回退下方本地直连配置。")
+                            .font(.caption2)
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    }
+                    .padding(8)
+                    .background(XiaoyaStudioPalette.cardSoftSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 VStack(alignment: .leading, spacing: 3) {

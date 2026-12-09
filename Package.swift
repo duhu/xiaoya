@@ -8,6 +8,10 @@ let package = Package(
     ],
     products: [
         .library(
+            name: "XiaoyaAI",
+            targets: ["XiaoyaAI"]
+        ),
+        .library(
             name: "XiaoyaCore",
             targets: ["XiaoyaCore"]
         ),
@@ -21,6 +25,13 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "XiaoyaAI",
+            path: "Packages/XiaoyaAI/Sources/XiaoyaAI",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .target(
             name: "XiaoyaCore",
             path: "Packages/XiaoyaCore/Sources/XiaoyaCore",
             swiftSettings: [
@@ -30,10 +41,19 @@ let package = Package(
         .target(
             name: "XiaoyaPlatform",
             dependencies: [
+                "XiaoyaAI",
                 "XiaoyaCore",
                 .product(name: "GRDB", package: "GRDB.swift")
             ],
             path: "Packages/XiaoyaPlatform/Sources/XiaoyaPlatform",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .testTarget(
+            name: "XiaoyaAITests",
+            dependencies: ["XiaoyaAI"],
+            path: "Packages/XiaoyaAI/Tests/XiaoyaAITests",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

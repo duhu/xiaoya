@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import SwiftUI
+import XiaoyaAI
 
 // MARK: - Companion Tutor Controller
 
@@ -12,16 +13,37 @@ public final class ExamCompanionController: ObservableObject {
     @Published public var isStreaming: Bool = false
     @Published public var config: ExamCompanionConfig = ExamCompanionConfig.load()
     @Published public var errorMessage: String?
+    @Published public private(set) var activeRouteOrigin: XiaoyaAIRouteOrigin?
 
     private let transport: ExamCompanionTransport
+    private let platformAvailabilityProvider: () -> Bool
     private var streamTask: Task<Void, Never>?
 
-    public init(transport: ExamCompanionTransport = ArkDirectCompanionTransport()) {
+    public init(
+        transport: ExamCompanionTransport = ArkDirectCompanionTransport(),
+        platformAvailabilityProvider: @escaping () -> Bool = {
+            XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil
+        }
+    ) {
         self.transport = transport
+        self.platformAvailabilityProvider = platformAvailabilityProvider
+    }
+
+    public var isPlatformManagedAvailable: Bool {
+        platformAvailabilityProvider()
     }
 
     public var isVisionModelConfigured: Bool {
-        !config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (isPlatformManagedAvailable && config.preferPlatformManaged)
+            || !config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public func isReadyToChat(fallbackAPIKey: String) -> Bool {
+        if isPlatformManagedAvailable && config.preferPlatformManaged {
+            return true
+        }
+        return !config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !config.effectiveAPIKey(fallback: fallbackAPIKey).isEmpty
     }
 
     public func saveConfig() {
@@ -79,10 +101,9 @@ public final class ExamCompanionController: ObservableObject {
         errorMessage = nil
 
         if let box = context.normalizedBox,
-           let packet = ExamVisualPromptPackager.package(
+           let packet = ExamVisualPromptPackager.packageSingleCloseup(
             fullImage: sheetImage,
-            normalizedRect: box,
-            pointerPoint: nil
+            normalizedRect: box
            ) {
             activeAnchor = ExamCompanionVisualAnchor(
                 normalizedRect: box,
@@ -95,8 +116,7 @@ public final class ExamCompanionController: ObservableObject {
             activeAnchor = nil
         }
 
-        let effectiveKey = config.effectiveAPIKey(fallback: apiKey)
-        guard autoStart, isVisionModelConfigured, !effectiveKey.isEmpty else {
+        guard autoStart, isReadyToChat(fallbackAPIKey: apiKey) else {
             onStatusMessage("已载入 \(context.displayNumber)，可直接提问或点击下方快捷引导")
             return
         }
@@ -204,13 +224,17 @@ public final class ExamCompanionController: ObservableObject {
         var packetForTurn: ExamCompanionVisualPacket?
         var isFreshCheck = false
 
+        let lastVisualFingerprint = turns.last(where: { $0.visualPacket != nil })?.visualPacket?.visualFingerprint
+
         if let freshImageForCheck {
             if let existing = activeAnchor,
-               let freshPacket = ExamVisualPromptPackager.package(
-                fullImage: freshImageForCheck,
-                normalizedRect: existing.normalizedRect,
-                pointerPoint: existing.pointerPoint
-               ) {
+               let freshPacket = activeQuestionContext != nil
+                ? ExamVisualPromptPackager.packageSingleCloseup(fullImage: freshImageForCheck, normalizedRect: existing.normalizedRect)
+                : ExamVisualPromptPackager.package(
+                    fullImage: freshImageForCheck,
+                    normalizedRect: existing.normalizedRect,
+                    pointerPoint: existing.pointerPoint
+                ) {
                 activeAnchor = ExamCompanionVisualAnchor(
                     normalizedRect: existing.normalizedRect,
                     pointerPoint: existing.pointerPoint,
@@ -225,31 +249,48 @@ public final class ExamCompanionController: ObservableObject {
                 isFreshCheck = true
             }
         } else if let anchor = activeAnchor {
-            // Attach dual-image packet on first visual turn, OR refresh the same red box from live camera on every turn
+            // Attach visual packet on first visual turn; on subsequent live-camera turns, refresh ONLY if the desk visually changed!
             let hasSentVisual = turns.contains(where: { $0.visualPacket != nil })
-            if isLiveCameraSource, let liveImg = fallbackStageImage, hasSentVisual,
-               let refreshed = ExamVisualPromptPackager.package(
-                fullImage: liveImg,
-                normalizedRect: anchor.normalizedRect,
-                pointerPoint: anchor.pointerPoint
-               ) {
-                activeAnchor = ExamCompanionVisualAnchor(
-                    normalizedRect: anchor.normalizedRect,
-                    pointerPoint: anchor.pointerPoint,
-                    sourceDescription: anchor.sourceDescription,
-                    fullImage: liveImg,
-                    packaged: refreshed
-                )
-                packetForTurn = refreshed
+            if isLiveCameraSource, let liveImg = fallbackStageImage, hasSentVisual {
+                let nextFP = ExamVisualPromptPackager.computeLumaFingerprint(liveImg)
+                let changed = lastVisualFingerprint.map {
+                    ExamVisualPromptPackager.meanFingerprintDelta(nextFP, $0) > 4.0
+                } ?? true
+                if changed,
+                   let refreshed = activeQuestionContext != nil
+                    ? ExamVisualPromptPackager.packageSingleCloseup(fullImage: liveImg, normalizedRect: anchor.normalizedRect)
+                    : ExamVisualPromptPackager.package(
+                        fullImage: liveImg,
+                        normalizedRect: anchor.normalizedRect,
+                        pointerPoint: anchor.pointerPoint
+                    ) {
+                    activeAnchor = ExamCompanionVisualAnchor(
+                        normalizedRect: anchor.normalizedRect,
+                        pointerPoint: anchor.pointerPoint,
+                        sourceDescription: anchor.sourceDescription,
+                        fullImage: liveImg,
+                        packaged: refreshed
+                    )
+                    packetForTurn = refreshed
+                }
             } else if !hasSentVisual {
                 packetForTurn = anchor.packaged
             }
         } else if let stageImg = fallbackStageImage {
-            // Live camera: always capture the freshest frame at send time so pointing/writing/page-flips are seen immediately!
-            // Static imported sheet: attach once on the first visual turn to save tokens on follow-ups.
+            // Live camera: snap fresh frame on Turn 1, and on follow-up turns ONLY when desk visually changed
+            // (static desk = 0 extra vision tokens + keeps KV Prompt Cache prefix warm!).
+            // Static imported sheet: attach once on Turn 1.
             let hasSentVisual = turns.contains(where: { $0.visualPacket != nil })
-            if isLiveCameraSource || !hasSentVisual || turnStage == .checkWork {
+            if !hasSentVisual || turnStage == .checkWork {
                 packetForTurn = ExamVisualPromptPackager.packageFullFrame(fullImage: stageImg)
+            } else if isLiveCameraSource {
+                let nextFP = ExamVisualPromptPackager.computeLumaFingerprint(stageImg)
+                let changed = lastVisualFingerprint.map {
+                    ExamVisualPromptPackager.meanFingerprintDelta(nextFP, $0) > 4.0
+                } ?? true
+                if changed {
+                    packetForTurn = ExamVisualPromptPackager.packageFullFrame(fullImage: stageImg)
+                }
             }
         }
 
@@ -309,6 +350,11 @@ public final class ExamCompanionController: ObservableObject {
                     await MainActor.run { [weak self] in
                         guard let self, let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }) else { return }
                         switch event {
+                        case .routeSelected(let origin):
+                            self.activeRouteOrigin = origin
+                            if origin == .fallbackDirectOpenAI {
+                                onStatusMessage("家庭后台暂未开放对话代理，已自动切换本地直连模型")
+                            }
                         case .delta(let chunk):
                             self.turns[idx].text += chunk
                         case .usage(let usage):

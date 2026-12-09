@@ -247,7 +247,8 @@ extension HostWindowController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
-                self.examCropTool.open(inKiosk: self.isKioskMode, examExtractCredentials: creds) { [weak self] message in
+                let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
+                self.examCropTool.open(inKiosk: self.isKioskMode, examExtractCredentials: creds, aiChatCredentials: aiCreds) { [weak self] message in
                     self?.glassDesktopViewModel?.showNotice(message, isError: true)
                 }
             }

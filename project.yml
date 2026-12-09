@@ -185,6 +185,8 @@ targets:
           printf '%s' "${EXPECTED_STAMP}" > "${STAMP_FILE}"
     dependencies:
       - package: XiaoyaLauncherWorkspace
+        product: XiaoyaAI
+      - package: XiaoyaLauncherWorkspace
         product: XiaoyaCore
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaPlatform
