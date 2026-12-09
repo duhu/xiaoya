@@ -75,6 +75,7 @@ enum ForestTreeRenderer {
             case "orange": return Self(spread: 0.98, reach: 0.9, leader: 0.5)
             case "cherry": return Self(spread: 1.28, reach: 1.06, leader: 0.48)
             case "starfruit": return Self(spread: 1.16, reach: 1.09, leader: 0.6)
+            case "christmas": return Self(spread: 0.85, reach: 0.92, leader: 0.72)
             default: return .original
             }
         }
@@ -341,7 +342,9 @@ enum ForestTreeRenderer {
         ripeFruits: [ForestFruitInstance],
         timeSec: Double,
         wind: Double,
-        showLabel: Bool = true
+        showLabel: Bool = true,
+        thirsty: Bool = false,
+        activePestCount: Int = 0
     ) {
         let sp = tree.species
         let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
@@ -352,6 +355,9 @@ enum ForestTreeRenderer {
         var ctx = rawCtx
         ctx.translateBy(x: x, y: y)
         ctx.scaleBy(x: sc, y: sc)
+        if thirsty {
+            ctx.opacity = 0.84
+        }
 
         // Ground shadow
         oval(ctx, at: CGPoint(x: 0, y: potted ? 26 : 4), rx: potted ? 148 : 118, ry: potted ? 20 : 28,
@@ -366,43 +372,47 @@ enum ForestTreeRenderer {
             ctx.fill(Path(ellipseIn: CGRect(x: -50, y: -17, width: 100, height: 34)), with: .color(Color(red: 0.482, green: 0.345, blue: 0.239)))
         }
 
-        // Procedural Organic Tree (1:1 Xiaomi Growth OrchardDrawing)
+        // Procedural Organic Tree or Bespoke 6-Stage Christmas Star-Wish Pine Tree
         let rootY: CGFloat = potted ? -78 : -2
         var tCtx = ctx
         tCtx.translateBy(x: 0, y: rootY)
-        tCtx.scaleBy(x: CGFloat(eval.zoom), y: CGFloat(eval.zoom))
+        if tree.speciesId == "christmas" {
+            drawChristmasPineTree(in: tCtx, stage: tree.stage, energy: tree.energy, timeSec: timeSec, wind: wind)
+        } else {
+            tCtx.scaleBy(x: CGFloat(eval.zoom), y: CGFloat(eval.zoom))
 
-        let leafTint = rgbHex(sp.leafTintHex, fallback: 0x1B8A5A)
-        drawLeaves(tCtx, blueprint: blueprint, live: eval.live, layer: 0, tint: leafTint, energy: eval.energy, wind: windF, time: time)
-        for branch in eval.live.compactMap({ $0 }) {
-            drawWood(tCtx, branch, energy: eval.energy)
-        }
-        for layer in 1...2 {
-            drawLeaves(tCtx, blueprint: blueprint, live: eval.live, layer: layer, tint: leafTint, energy: eval.energy, wind: windF, time: time)
-        }
+            let leafTint = rgbHex(sp.leafTintHex, fallback: 0x1B8A5A)
+            drawLeaves(tCtx, blueprint: blueprint, live: eval.live, layer: 0, tint: leafTint, energy: eval.energy, wind: windF, time: time)
+            for branch in eval.live.compactMap({ $0 }) {
+                drawWood(tCtx, branch, energy: eval.energy)
+            }
+            for layer in 1...2 {
+                drawLeaves(tCtx, blueprint: blueprint, live: eval.live, layer: layer, tint: leafTint, energy: eval.energy, wind: windF, time: time)
+            }
 
-        // Lv.4+ 5-petal blossoms
-        let petal = rgbHex(sp.petalHex, fallback: 0xFFF1F2)
-        for bloom in blueprint.flowers {
-            guard let branch = eval.live[bloom.branch] else { continue }
-            let opening = smooth(bloom.birth, bloom.birth + 22, eval.energy)
-            guard opening > 0.02 else { continue }
-            let position = branch.curve.at(bloom.t).point + bloom.offset
-            let opacity = Double(1 - smooth(255, 298, eval.energy) * blueprint.profile.flowerFade)
-            drawFlower(tCtx, position, radius: bloom.size * opening * blueprint.profile.flowerSize,
-                       angle: bloom.angle + branch.sway * 2,
-                       petal: blendHex(petal, 0xFFFFFF, bloom.light ? 0.45 : 0), opacity: opacity)
-        }
+            // Lv.4+ 5-petal blossoms
+            let petal = rgbHex(sp.petalHex, fallback: 0xFFF1F2)
+            for bloom in blueprint.flowers {
+                guard let branch = eval.live[bloom.branch] else { continue }
+                let opening = smooth(bloom.birth, bloom.birth + 22, eval.energy)
+                guard opening > 0.02 else { continue }
+                let position = branch.curve.at(bloom.t).point + bloom.offset
+                let opacity = Double(1 - smooth(255, 298, eval.energy) * blueprint.profile.flowerFade)
+                drawFlower(tCtx, position, radius: bloom.size * opening * blueprint.profile.flowerSize,
+                           angle: bloom.angle + branch.sway * 2,
+                           petal: blendHex(petal, 0xFFFFFF, bloom.light ? 0.45 : 0), opacity: opacity)
+            }
 
-        // Lv.5 immature green fruit buds (also shown at Lv.6 while waiting for next ripe fruit)
-        if tree.stage == 5 || (tree.stage >= 6 && ripeFruits.isEmpty) {
-            for bud in blueprint.buds {
-                guard let branch = eval.live[bud.branch] else { continue }
-                let opening = smooth(bud.birth, bud.birth + 24, eval.energy)
-                guard opening > 0.04 else { continue }
-                let position = branch.curve.at(bud.t).point + V(bud.offset.x, bud.offset.y * opening)
-                drawFruitGlyph(in: tCtx, x: CGFloat(position.x), y: CGFloat(position.y), r: CGFloat(bud.size * opening),
-                               shape: .round, color: hexColor(0x7EC868), highlight: hexColor(0xD9F99D))
+            // Lv.5 immature green fruit buds (also shown at Lv.6 while waiting for next ripe fruit)
+            if tree.stage == 5 || (tree.stage >= 6 && ripeFruits.isEmpty) {
+                for bud in blueprint.buds {
+                    guard let branch = eval.live[bud.branch] else { continue }
+                    let opening = smooth(bud.birth, bud.birth + 24, eval.energy)
+                    guard opening > 0.04 else { continue }
+                    let position = branch.curve.at(bud.t).point + V(bud.offset.x, bud.offset.y * opening)
+                    drawFruitGlyph(in: tCtx, x: CGFloat(position.x), y: CGFloat(position.y), r: CGFloat(bud.size * opening),
+                                   shape: .round, color: hexColor(0x7EC868), highlight: hexColor(0xD9F99D))
+                }
             }
         }
 
@@ -435,6 +445,14 @@ enum ForestTreeRenderer {
             drawFruitGlyph(in: tCtx, x: fx, y: fy, r: fruitRadius, species: sp, rotation: rot, glow: pulse)
         }
 
+        if activePestCount > 0 && tree.isPrimary {
+            drawCaterpillarPest(in: ctx, count: activePestCount, potted: potted, timeSec: timeSec)
+        }
+        if thirsty && tree.isPrimary {
+            let bob = CGFloat(sin(timeSec * 2.4) * 3.0)
+            ctx.draw(Text("💧").font(.system(size: 20)), at: CGPoint(x: 52, y: (potted ? -210 : -150) + bob))
+        }
+
         if showLabel {
             let tagText = "\(sp.emoji) \(String(sp.name.prefix(4))) Lv.\(tree.stage)"
             let pillW: CGFloat = 112
@@ -445,6 +463,99 @@ enum ForestTreeRenderer {
             ctx.stroke(pill, with: .color(Color(red: 0.086, green: 0.220, blue: 0.188).opacity(0.16)), lineWidth: 1.4)
             ctx.draw(Text(tagText).font(.system(size: 13, weight: .bold)).foregroundStyle(Color(red: 0.176, green: 0.318, blue: 0.259)), at: CGPoint(x: 0, y: py + pillH * 0.5))
         }
+    }
+
+    private static func drawChristmasPineTree(in rawCtx: GraphicsContext, stage: Int, energy: Int, timeSec: Double, wind: Double) {
+        var ctx = rawCtx
+        let growth = min(1.0, max(0.28, Double(energy + 45) / 345.0))
+        let sway = CGFloat(wind * 4.0)
+
+        // Sturdy trunk
+        let trunkH = CGFloat(38 + growth * 28)
+        let trunkW = CGFloat(14 + growth * 12)
+        let trunk = Path(roundedRect: CGRect(x: -trunkW * 0.5, y: -trunkH, width: trunkW, height: trunkH + 4), cornerRadius: 4)
+        ctx.fill(trunk, with: .linearGradient(Gradient(colors: [hexColor(0x8D5B34), hexColor(0x5C3A1E)]), startPoint: CGPoint(x: -trunkW * 0.5, y: 0), endPoint: CGPoint(x: trunkW * 0.5, y: 0)))
+
+        // Layered pine tiers (2 tiers at Lv.1 -> 5 lush tiers at Lv.6)
+        let tierCount = min(5, max(2, stage))
+        let totalH = CGFloat(92 + growth * 145)
+        let baseW = CGFloat(44 + growth * 68)
+        let pineLight = hexColor(0x1E8449)
+        let pineMid = hexColor(0x145A32)
+        let pineDark = hexColor(0x0E3E23)
+
+        for i in 0..<tierCount {
+            let frac = CGFloat(i) / CGFloat(max(1, tierCount))
+            let bottomY = -trunkH * 0.65 - frac * (totalH * 0.72)
+            let topY = bottomY - (totalH * 0.42) * (1.0 - frac * 0.22)
+            let halfW = baseW * (1.0 - frac * 0.62)
+            let xOff = sway * (0.25 + frac * 0.75)
+
+            var tier = Path()
+            tier.move(to: CGPoint(x: xOff, y: topY))
+            tier.addQuadCurve(to: CGPoint(x: xOff + halfW, y: bottomY), control: CGPoint(x: xOff + halfW * 0.48, y: (topY + bottomY) * 0.56))
+            tier.addQuadCurve(to: CGPoint(x: xOff, y: bottomY + 10), control: CGPoint(x: xOff + halfW * 0.45, y: bottomY + 12))
+            tier.addQuadCurve(to: CGPoint(x: xOff - halfW, y: bottomY), control: CGPoint(x: xOff - halfW * 0.45, y: bottomY + 12))
+            tier.addQuadCurve(to: CGPoint(x: xOff, y: topY), control: CGPoint(x: xOff - halfW * 0.48, y: (topY + bottomY) * 0.56))
+            tier.closeSubpath()
+
+            ctx.fill(tier, with: .linearGradient(Gradient(colors: [pineLight, pineMid, pineDark]), startPoint: CGPoint(x: xOff, y: topY), endPoint: CGPoint(x: xOff, y: bottomY + 10)))
+
+            // Snow frosting on tips (Lv.2+)
+            if stage >= 2 {
+                var snow = Path()
+                snow.move(to: CGPoint(x: xOff - halfW * 0.92, y: bottomY + 1))
+                snow.addQuadCurve(to: CGPoint(x: xOff + halfW * 0.92, y: bottomY + 1), control: CGPoint(x: xOff, y: bottomY + 12))
+                ctx.stroke(snow, with: .color(.white.opacity(0.68)), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+            }
+
+            // Warm twinkling fairy lights & glass baubles (Lv.3+)
+            if stage >= 3 {
+                let bulbs = max(2, 5 - i)
+                let colors: [Color] = [hexColor(0xFDE047), hexColor(0xEF4444), hexColor(0x38BDF8), hexColor(0xF472B6)]
+                for b in 0..<bulbs {
+                    let bf = (CGFloat(b) + 0.5) / CGFloat(bulbs)
+                    let bx = xOff - halfW * 0.68 + bf * halfW * 1.36
+                    let by = bottomY - 4 + sin(bf * .pi) * 6
+                    let pulse = 0.55 + 0.45 * sin(timeSec * 3.6 + Double(i * 3 + b) * 1.3)
+                    let col = colors[(i + b) % colors.count]
+                    oval(ctx, at: CGPoint(x: bx, y: by), rx: 7.5, ry: 7.5, color: col.opacity(0.24 * pulse))
+                    oval(ctx, at: CGPoint(x: bx, y: by), rx: 4.2, ry: 4.2, color: col)
+                    oval(ctx, at: CGPoint(x: bx - 1.2, y: by - 1.2), rx: 1.3, ry: 1.3, color: .white.opacity(0.85))
+                }
+            }
+        }
+
+        // Glowing golden 5-point star topper (Lv.4+)
+        if stage >= 4 {
+            let starY = -trunkH * 0.65 - CGFloat(tierCount - 1) / CGFloat(max(1, tierCount)) * (totalH * 0.72) - (totalH * 0.42) * (1.0 - CGFloat(tierCount - 1) / CGFloat(max(1, tierCount)) * 0.22) - 4
+            let pulse = 0.7 + 0.3 * sin(timeSec * 3.0)
+            oval(ctx, at: CGPoint(x: sway, y: starY), rx: 22, ry: 22, color: hexColor(0xFDE047).opacity(0.32 * pulse))
+            drawFruitGlyph(in: ctx, x: sway, y: starY, r: 14, shape: .star, color: hexColor(0xF59E0B), highlight: hexColor(0xFEF08A), glow: pulse)
+        }
+    }
+
+    private static func drawCaterpillarPest(in ctx: GraphicsContext, count: Int, potted: Bool, timeSec: Double) {
+        let baseX: CGFloat = 54
+        let baseY: CGFloat = potted ? -168 : -112
+        let wiggle = CGFloat(sin(timeSec * 5.2) * 3.5)
+        let segColor = Color(red: 0.48, green: 0.78, blue: 0.24)
+        let segDark = Color(red: 0.28, green: 0.54, blue: 0.14)
+        for i in 0..<4 {
+            let sx = baseX - CGFloat(i) * 9.5
+            let sy = baseY + CGFloat(sin(timeSec * 5.2 + Double(i) * 0.9)) * 2.5
+            let r: CGFloat = i == 0 ? 7.5 : 6.0
+            let seg = Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2))
+            ctx.fill(seg, with: .color(i == 0 ? Color(red: 0.62, green: 0.86, blue: 0.30) : segColor))
+            ctx.stroke(seg, with: .color(segDark), lineWidth: 1.2)
+        }
+        // Cute eyes on head segment
+        oval(ctx, at: CGPoint(x: baseX + 2.5, y: baseY - 2), rx: 1.6, ry: 1.6, color: .black)
+        // Badge pill
+        let pill = Path(roundedRect: CGRect(x: baseX - 42, y: baseY - 30 + wiggle * 0.3, width: 78, height: 20), cornerRadius: 10)
+        ctx.fill(pill, with: .color(Color(red: 0.996, green: 0.933, blue: 0.918).opacity(0.95)))
+        ctx.stroke(pill, with: .color(Color(red: 0.85, green: 0.28, blue: 0.22).opacity(0.55)), lineWidth: 1.2)
+        ctx.draw(Text("🐛 错字虫 ×\(count)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Color(red: 0.72, green: 0.16, blue: 0.14)), at: CGPoint(x: baseX - 3, y: baseY - 20 + wiggle * 0.3))
     }
 
     private static func drawSmilingPot(_ ctx: GraphicsContext) {

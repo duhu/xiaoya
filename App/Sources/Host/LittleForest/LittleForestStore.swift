@@ -196,6 +196,45 @@ final class LittleForestStore: ObservableObject {
         let nextTreeId = (mappedTrees.map(\.id).max() ?? 1) + 1
         let nextFruitId = (mappedFruits.map(\.id).max() ?? 0) + 1
         let scarves = remote.unlockedScarves.isEmpty ? ["classic"] : remote.unlockedScarves
+        let mappedPests = remote.activePests.map {
+            ForestPestItem(id: $0.id, pestType: $0.pestType, refKey: $0.refKey, label: $0.label, sourceAppId: $0.sourceAppId, wrongCount: $0.wrongCount)
+        }
+        let mappedOutfits = remote.outfitCatalog.isEmpty
+            ? ForestOutfitOption.defaultCatalog
+            : remote.outfitCatalog.map {
+                ForestOutfitOption(id: $0.id, name: $0.name, description: $0.description, ticketCost: $0.ticketCost, theme: $0.theme, emoji: $0.emoji)
+            }
+        let mappedCampaigns = remote.campaigns.map { c in
+            ForestCampaignItem(
+                id: c.id,
+                title: c.title,
+                subtitle: c.subtitle,
+                themeCode: c.themeCode,
+                startDate: c.startDate,
+                endDate: c.endDate,
+                isActive: c.isActive,
+                quests: c.quests.map { q in
+                    ForestQuestItem(
+                        id: q.id,
+                        title: q.title,
+                        description: q.description,
+                        metricType: q.metricType,
+                        currentValue: q.currentValue,
+                        targetValue: q.targetValue,
+                        completed: q.completed,
+                        claimed: q.claimed,
+                        claimable: q.claimable,
+                        reward: ForestQuestReward(
+                            fertilizer: q.reward.fertilizer ?? 0,
+                            tickets: q.reward.tickets ?? 0,
+                            outfitId: q.reward.outfitId,
+                            seedSpeciesId: q.reward.seedSpeciesId,
+                            badge: q.reward.badge
+                        )
+                    )
+                }
+            )
+        }
 
         snapshot = LittleForestSnapshot(
             trees: mappedTrees,
@@ -212,7 +251,18 @@ final class LittleForestStore: ObservableObject {
             weekDays: mappedWeekDays,
             nextTreeId: nextTreeId,
             nextFruitId: nextFruitId,
-            hasStudyActivity: remote.hasStudyActivity
+            hasStudyActivity: remote.hasStudyActivity,
+            fertilizerBalance: remote.fertilizerBalance,
+            outfitTickets: remote.outfitTickets,
+            equippedOutfit: remote.equippedOutfit.isEmpty ? "none" : remote.equippedOutfit,
+            unlockedOutfits: remote.unlockedOutfits.isEmpty ? ["none"] : remote.unlockedOutfits,
+            seedInventory: remote.seedInventory,
+            activePests: mappedPests,
+            pestSlowdownActive: remote.pestSlowdownActive,
+            isThirsty: remote.isThirsty,
+            daysInactive: remote.daysInactive,
+            outfitCatalog: mappedOutfits,
+            campaigns: mappedCampaigns
         )
         UserDefaults.standard.set(scopeKey, forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
         save()
@@ -557,5 +607,122 @@ final class LittleForestStore: ObservableObject {
     func petDabingInYard() {
         snapshot.affection += 1
         save()
+    }
+
+    // MARK: - Growth Engine v4 Actions (Fertilizer, Outfits, Themed Seeds, Quests)
+
+    static let fertilizerEnergy = 15
+
+    var claimableQuestCount: Int {
+        snapshot.campaigns.flatMap(\.quests).filter(\.claimable).count
+    }
+
+    var totalSeedCount: Int {
+        snapshot.seedInventory.values.reduce(0, +)
+    }
+
+    @discardableResult
+    func applyFertilizer(toTreeId id: Int? = nil) -> Bool {
+        guard snapshot.fertilizerBalance >= 1 else {
+            showToast("还没有成长肥料，认真完成今日默写或写字就能赚肥料啦！")
+            return false
+        }
+        let targetId = id ?? primaryTree.id
+        guard let idx = snapshot.trees.firstIndex(where: { $0.id == targetId }) else { return false }
+        snapshot.fertilizerBalance -= 1
+        snapshot.affection += 2
+        let prevStage = snapshot.trees[idx].stage
+        grantEnergy(Self.fertilizerEnergy, toTreeAt: idx)
+        let updated = snapshot.trees[idx]
+        if updated.stage > prevStage {
+            showToast("撒肥料升级啦！「\(updated.species.name)」升到 Lv.\(updated.stage) \(updated.stageName)！")
+        } else {
+            showToast("给「\(updated.species.name)」撒了 1 袋肥料，+\(Self.fertilizerEnergy) 能量！")
+        }
+        enqueueEvent(kind: "apply_fertilizer", sourceAppId: "os.forest", payload: [
+            "treeSlot": String(updated.slot),
+            "speciesId": updated.speciesId,
+        ])
+        return true
+    }
+
+    @discardableResult
+    func buyOrEquipOutfit(_ outfit: ForestOutfitOption) -> (equipped: Bool, unlockedNow: Bool) {
+        if snapshot.unlockedOutfits.contains(outfit.id) {
+            snapshot.equippedOutfit = outfit.id
+            enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id])
+            showToast("大饼换上「\(outfit.name)」啦！")
+            return (true, false)
+        }
+        guard snapshot.outfitTickets >= outfit.ticketCost else {
+            showToast("装扮礼券还差 \(outfit.ticketCost - snapshot.outfitTickets) 张，默写优秀或完成圣诞任务可赚礼券！")
+            return (false, false)
+        }
+        snapshot.outfitTickets -= outfit.ticketCost
+        snapshot.unlockedOutfits.append(outfit.id)
+        snapshot.equippedOutfit = outfit.id
+        snapshot.affection += 3
+        enqueueEvent(kind: "buy_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id])
+        showToast("兑换成功！大饼穿上「\(outfit.name)」啦！亲密 +3")
+        return (true, true)
+    }
+
+    @discardableResult
+    func plantSeed(speciesId: String) -> ForestTreeSpecies? {
+        guard (snapshot.seedInventory[speciesId] ?? 0) >= 1 else {
+            showToast("暂时没有这棵树的稀有树苗哦")
+            return nil
+        }
+        guard snapshot.trees.count < Self.maxTrees else {
+            showToast("小森林已经种满 9 棵树啦！")
+            return nil
+        }
+        let nextCount = (snapshot.seedInventory[speciesId] ?? 1) - 1
+        if nextCount <= 0 {
+            snapshot.seedInventory.removeValue(forKey: speciesId)
+        } else {
+            snapshot.seedInventory[speciesId] = nextCount
+        }
+        let usedSlots = Set(snapshot.trees.map(\.slot))
+        let openSlot = (0..<Self.maxTrees).first { !usedSlots.contains($0) } ?? snapshot.trees.count
+        let newTree = ForestTreeInstance(
+            id: snapshot.nextTreeId,
+            speciesId: speciesId,
+            seed: 104729 + snapshot.nextTreeId * 7919,
+            energy: 30,
+            slot: openSlot,
+            isPrimary: false,
+            fruitCycleEnergy: 0
+        )
+        snapshot.nextTreeId += 1
+        snapshot.trees.append(newTree)
+        snapshot.affection += 4
+        enqueueEvent(kind: "plant_seed", sourceAppId: "os.forest", payload: ["speciesId": speciesId])
+        showToast("种下「\(newTree.species.name)」啦！撒肥料可以让它飞快长大！")
+        return newTree.species
+    }
+
+    @discardableResult
+    func claimQuestReward(questId: String) -> ForestQuestReward? {
+        for cIdx in snapshot.campaigns.indices {
+            if let qIdx = snapshot.campaigns[cIdx].quests.firstIndex(where: { $0.id == questId && $0.claimable }) {
+                let quest = snapshot.campaigns[cIdx].quests[qIdx]
+                snapshot.campaigns[cIdx].quests[qIdx].claimed = true
+                snapshot.campaigns[cIdx].quests[qIdx].claimable = false
+                let reward = quest.reward
+                snapshot.fertilizerBalance += max(0, reward.fertilizer)
+                snapshot.outfitTickets += max(0, reward.tickets)
+                if let oid = reward.outfitId, !oid.isEmpty, !snapshot.unlockedOutfits.contains(oid) {
+                    snapshot.unlockedOutfits.append(oid)
+                }
+                if let sp = reward.seedSpeciesId, !sp.isEmpty {
+                    snapshot.seedInventory[sp, default: 0] += 1
+                }
+                enqueueEvent(kind: "claim_quest_reward", sourceAppId: "os.forest", payload: ["questId": questId])
+                showToast("领取任务奖励「\(quest.title)」成功！")
+                return reward
+            }
+        }
+        return nil
     }
 }

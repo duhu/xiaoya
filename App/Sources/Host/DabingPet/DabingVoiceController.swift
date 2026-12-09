@@ -33,6 +33,7 @@ struct DabingVoiceDesktopHooks {
     var availableAppsProvider: () -> [PlatformDabingAppDescriptor] = { [] }
     var isHomeworkAvailable: () -> Bool = { false }
     var pendingHomeworksProvider: () -> [PlatformDabingHomeworkItem] = { [] }
+    var addDictationWords: (_ words: [String]) async throws -> Int = { _ in 0 }
     var addHomework: (_ subject: String, _ title: String) async throws -> Void = { _, _ in
         throw PlatformPairingError.rejected(code: "NOT_FOUND", message: "当前未连接家庭作业服务。")
     }
@@ -432,6 +433,15 @@ final class DabingVoiceController: ObservableObject {
             desktopHooks.openHanziHelper()
             hanzi.lookupText(query)
             return defaultReply
+
+        case let .addDictationWords(words):
+            do {
+                let added = try await desktopHooks.addDictationWords(words)
+                let preview = words.prefix(4).joined(separator: "、")
+                return "好呀，大饼已经把「\(preview)」（共 \(max(added, words.count)) 词）加入今日默写词库啦！"
+            } catch {
+                return "大饼暂时没同步到云端，已经帮你先记在本机默写词库里啦～"
+            }
 
         case let .addHomework(subject, title):
             guard desktopHooks.isHomeworkAvailable() else {

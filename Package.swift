@@ -12,6 +12,10 @@ let package = Package(
             targets: ["XiaoyaAI"]
         ),
         .library(
+            name: "XiaoyaDeskCapture",
+            targets: ["XiaoyaDeskCapture"]
+        ),
+        .library(
             name: "XiaoyaCore",
             targets: ["XiaoyaCore"]
         ),
@@ -27,6 +31,13 @@ let package = Package(
         .target(
             name: "XiaoyaAI",
             path: "Packages/XiaoyaAI/Sources/XiaoyaAI",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .target(
+            name: "XiaoyaDeskCapture",
+            path: "Packages/XiaoyaDeskCapture/Sources/XiaoyaDeskCapture",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

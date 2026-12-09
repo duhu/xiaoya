@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XiaoyaCore
+import XiaoyaDeskCapture
 import XiaoyaPlatform
 
 /// Pure-kid floating Liquid Glass native overlay for 「小芽语文 · 默写与练字」.
@@ -39,6 +40,8 @@ struct NativeChineseStudyOverlay: View {
                             dictationView
                         case .handwriting:
                             handwritingView
+                        case .wordBank:
+                            wordBankView
                         }
                     }
                     .padding(.horizontal, 26)
@@ -62,6 +65,40 @@ struct NativeChineseStudyOverlay: View {
                         .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
                         .padding(.bottom, 40)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .overlay {
+                if controller.isRunningAI {
+                    ZStack {
+                        Color.black.opacity(0.28).clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        VStack(spacing: 12) {
+                            ProgressView()
+                                .controlSize(.large)
+                            Text(controller.aiStatusText.isEmpty ? "小芽 AI 正在思考…" : controller.aiStatusText)
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                        }
+                        .padding(28)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    }
+                } else if let mode = controller.activeCaptureMode {
+                    ZStack {
+                        Color.black.opacity(0.32).clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        XiaoyaDeskCaptureSheet(
+                            title: captureTitle(for: mode),
+                            subtitle: captureSubtitle(for: mode),
+                            allowROICrop: mode == .extractWords,
+                            confirmButtonTitle: mode == .extractWords ? "识别框选词语" : "交给小芽 AI 批改",
+                            onCaptured: { photo in
+                                controller.handleCapturedPhoto(photo, mode: mode)
+                            },
+                            onCancel: {
+                                controller.activeCaptureMode = nil
+                            }
+                        )
+                    }
+                } else if controller.showWordEntrySheet {
+                    wordEntryModalView
                 }
             }
         }
@@ -151,6 +188,37 @@ struct NativeChineseStudyOverlay: View {
 
             Spacer()
 
+            if controller.screen == .home {
+                Button {
+                    controller.extractedWordCandidates = []
+                    controller.selectedExtractedWords = []
+                    controller.manualWordsInput = ""
+                    controller.showWordEntrySheet = true
+                } label: {
+                    Label("加新词", systemImage: "plus.circle.fill")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(forestGreen)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(forestGreen.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+
+                Button {
+                    controller.screen = .wordBank
+                } label: {
+                    Label("我的词库 (\(controller.snapshot.words.filter { $0.status != .ignored }.count))", systemImage: "books.vertical.fill")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.76), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+            }
+
             Text(controller.snapshot.day.rawValue)
                 .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(muted)
@@ -216,6 +284,9 @@ struct NativeChineseStudyOverlay: View {
             .padding(18)
             .background(Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(forestGreen.opacity(0.24), lineWidth: 1.5))
+
+            // Compact Growth Engine v4 Christmas Quest + Fertilizer Strip & Pest Alert
+            growthCampaignAndPestStrip
 
             // Parent encouragement card if parent reviewed today
             if controller.snapshot.todayHandwriting.parentReviewed,
@@ -511,9 +582,48 @@ struct NativeChineseStudyOverlay: View {
                 )
             }
 
+            // AI Dictation Sheet Photo Grading Action Bar (Shared XiaoyaDeskCaptureSheet)
+            HStack(spacing: 12) {
+                Button {
+                    controller.activeCaptureMode = .gradeDictation
+                } label: {
+                    Label("📷 拍默写纸让小芽 AI 批改", systemImage: "camera.viewfinder")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(
+                            LinearGradient(colors: [forestGreen, Color(red: 0.10, green: 0.58, blue: 0.44)], startPoint: .leading, endPoint: .trailing),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+
+                if let aiGrade = controller.aiDictationGrade {
+                    Text("AI 总评：\(aiGrade.overallComment)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                        .lineLimit(2)
+                } else {
+                    Text("也可以直接轻点下方词语卡片手动勾选错词")
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                Spacer()
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            let aiItemsByText = Dictionary(
+                (controller.aiDictationGrade?.items ?? []).map { ($0.text, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12)], spacing: 12) {
                 ForEach(controller.dictationQueue) { item in
                     let isWrong = controller.wrongSelections.contains(item.text)
+                    let aiItem = aiItemsByText[item.text]
                     VStack(spacing: 6) {
                         Text(isWrong ? "✗ 写错了" : "✓ 写对啦")
                             .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -529,6 +639,14 @@ struct NativeChineseStudyOverlay: View {
                         Text(item.pinyin)
                             .font(.system(size: 12.5, weight: .medium, design: .rounded))
                             .foregroundStyle(muted)
+
+                        if let aiItem, !aiItem.reason.isEmpty {
+                            Text(aiItem.reason)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(isWrong ? coralRed : muted)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
 
                         if isWrong {
                             Button("看怎么写") {
@@ -569,16 +687,20 @@ struct NativeChineseStudyOverlay: View {
                 .font(.system(size: 24, weight: .heavy, design: .rounded))
                 .foregroundStyle(ink)
 
-            Text("一共写了 \(summary.totalCount) 个词，写对了 \(summary.rightCount) 个！小芽长大啦！")
+            Text("一共写了 \(summary.totalCount) 个词，写对了 \(summary.rightCount) 个！")
                 .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(muted)
 
+            if let reward = controller.lastDictationReward {
+                growthRewardCard(reward)
+            }
+
             if !summary.wrongWords.isEmpty {
-                Text("这 \(summary.wrongWords.count) 个词明天小芽再陪你练一遍，点一下看看怎么写：")
+                Text("这 \(summary.wrongWords.count) 个词点一下可以看笔顺，也可以立刻翻盘重默：")
                     .font(.system(size: 13.5, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
                 HStack(spacing: 8) {
-                    ForEach(summary.wrongWords, id: \.self) { w in
+                    ForEach(summary.wrongWords.prefix(6), id: \.self) { w in
                         Button("看「\(w)」怎么写") {
                             controller.inspectingStrokeWord = w
                         }
@@ -586,6 +708,13 @@ struct NativeChineseStudyOverlay: View {
                         .tint(warmAmber)
                     }
                 }
+                Button("🔥 只重默这 \(summary.wrongWords.count) 个错词（翻盘挑战）") {
+                    controller.startComebackDictation(wrongWords: summary.wrongWords)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(coralRed)
+                .controlSize(.large)
+                .xiaoyaPointerHover()
             }
 
             Button("回到今日小事") {
@@ -618,6 +747,9 @@ struct NativeChineseStudyOverlay: View {
                     Text("你给自己打了 \(total) / 25 分（5 分制 \(String(format: "%.1f", draft.selfScores.fivePointScale)) 分）")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundStyle(forestGreen)
+                    if let reward = controller.lastHandwritingReward {
+                        growthRewardCard(reward)
+                    }
                     if !draft.kidFixChar.char.isEmpty {
                         HStack(spacing: 14) {
                             TianzigeBadge(char: draft.kidFixChar.char, size: 50)
@@ -702,9 +834,46 @@ struct NativeChineseStudyOverlay: View {
             .padding(16)
             .background(LinearGradient(colors: [forestGreen, Color(red: 0.08, green: 0.42, blue: 0.31)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
+            // AI Handwriting 25-Point Direct Scoring Bar (Shared XiaoyaDeskCaptureSheet)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Button {
+                        controller.activeCaptureMode = .scoreHandwriting
+                    } label: {
+                        Label("📷 拍今天的作业本，让 AI 帮打分", systemImage: "camera.viewfinder")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(Color(red: 0.16, green: 0.46, blue: 0.78), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+
+                    if let aiTotal = draft.aiTotal {
+                        let anchors = draft.aiFeedback?.anchorCountUsed ?? 0
+                        pillTag("AI 评分 \(aiTotal)/25 分" + (anchors > 0 ? "（对齐 \(anchors) 份家长标杆）" : ""), tint: Color(red: 0.16, green: 0.46, blue: 0.78))
+                    } else {
+                        Text("拍下作业本，AI 当场给出 25 分五维点评和好字/待改字建议")
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                    Spacer()
+                }
+                if let comment = draft.aiFeedback?.overallComment, !comment.isEmpty {
+                    Text("AI 老师总评：\(comment)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                }
+            }
+            .padding(12)
+            .background(Color(red: 0.93, green: 0.97, blue: 1.0), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
             ForEach(HandwritingDimension.allCases, id: \.self) { dim in
                 let score = draft.selfScores.score(for: dim)
                 let expanded = controller.expandedDimension == dim
+                let aiDimKey = dim == .mainStroke ? "mainStroke" : dim.rawValue
+                let aiDimComment = draft.aiFeedback?.dimensionComments[aiDimKey] ?? ""
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -712,6 +881,14 @@ struct NativeChineseStudyOverlay: View {
                                 Text(dim.displayName)
                                     .font(.system(size: 16, weight: .heavy, design: .rounded))
                                     .foregroundStyle(ink)
+                                if let aiDimScore = draft.aiScores?.score(for: dim) {
+                                    Text("AI \(aiDimScore)分")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color(red: 0.16, green: 0.46, blue: 0.78))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color(red: 0.90, green: 0.95, blue: 1.0), in: Capsule())
+                                }
                                 Button(expanded ? "收起 ▴" : "小检查 ▾") {
                                     controller.expandedDimension = expanded ? nil : dim
                                 }
@@ -719,9 +896,9 @@ struct NativeChineseStudyOverlay: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(muted)
                             }
-                            Text(kidHint(for: dim))
+                            Text(aiDimComment.isEmpty ? kidHint(for: dim) : "AI 点评：\(aiDimComment)")
                                 .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(muted)
+                                .foregroundStyle(aiDimComment.isEmpty ? muted : Color(red: 0.14, green: 0.36, blue: 0.62))
                         }
                         Spacer()
                         HStack(spacing: 6) {
@@ -1050,6 +1227,351 @@ struct NativeChineseStudyOverlay: View {
         case .spacing: return ["字和字中间空半个字", "一排字底部对齐", "笔画不粘连"]
         case .structure: return ["左偏旁收窄到 1/3", "重心压竖中线", "上紧下松不头重"]
         case .mainStroke, .neatness: return ["长横/底横拉长一截", "撇和捺舒展写开", "中间一竖写直"]
+        }
+    }
+
+    // MARK: - v2 Growth Strip, Read-Only Word Bank, Word Entry & Growth Receipt Cards
+
+    private func captureTitle(for mode: ChineseStudyCaptureMode) -> String {
+        switch mode {
+        case .extractWords: return "📷 拍一页课本或作业，框选生字词语"
+        case .gradeDictation: return "📷 拍下默写纸，让小芽 AI 逐字批改"
+        case .scoreHandwriting: return "📷 拍今天的作业本，AI 当场 25 分点评"
+        }
+    }
+
+    private func captureSubtitle(for mode: ChineseStudyCaptureMode) -> String {
+        switch mode {
+        case .extractWords: return "拍好后可以直接拖框圈出词语表，小芽帮你识别加入词库"
+        case .gradeDictation: return "请把刚才手写的默写纸平放拍清，AI 会对照本次词语表逐词批改"
+        case .scoreHandwriting: return "照片也会同步给爸爸妈妈，AI 按 25 分五维标准给你打分和练字建议"
+        }
+    }
+
+    @ViewBuilder
+    private var growthCampaignAndPestStrip: some View {
+        let g = XiaoyaOSKernel.shared.growth.snapshot
+        let activeCamp = g.campaigns.first(where: \.isActive)
+        let nextQuest = activeCamp?.quests.first(where: { !$0.claimed })
+
+        VStack(spacing: 8) {
+            if !g.activePests.isEmpty {
+                HStack(spacing: 10) {
+                    Text("🐛").font(.system(size: 18))
+                    VStack(alignment: .leading, spacing: 2) {
+                        let names = g.activePests.prefix(4).map(\.label).joined(separator: "、")
+                        Text("小森林发现 \(g.activePests.count) 只顽固错字虫：\(names)")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(coralRed)
+                        Text("已优先排进今日听写！默对即可捉走虫子，拿双倍肥料 + 装扮礼券！")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                    Spacer()
+                    Button("去捉虫") {
+                        controller.startDictation()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(coralRed)
+                    .controlSize(.small)
+                }
+                .padding(12)
+                .background(Color(red: 1.0, green: 0.94, blue: 0.93), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+
+            HStack(spacing: 10) {
+                if let camp = activeCamp, let q = nextQuest {
+                    Text("🎄").font(.system(size: 16))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(camp.title) · \(q.title)")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                        Text("进度 \(q.currentValue)/\(q.targetValue) · 完成今日默写或写字就能推进任务！")
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                } else {
+                    Text("🌿").font(.system(size: 16))
+                    Text("认真默写 ≥60%、写字 ≥12 分即可收获成长肥料与大饼装扮礼券")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                }
+                Spacer()
+                pillTag("🌿 肥料 \(g.fertilizerBalance)", tint: forestGreen)
+                pillTag("🎟️ 礼券 \(g.outfitTickets)", tint: warmAmber)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(red: 0.996, green: 0.96, blue: 0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    private func growthRewardCard(_ reward: ChineseStudyGrowthRewardReceipt) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(reward.qualified ? "🎉 小森林成长入账" : "💪 再冲一把就能拿奖")
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(reward.qualified ? forestGreen : warmAmber)
+                Spacer()
+                if reward.fertilizer > 0 {
+                    pillTag("🌿 肥料 +\(reward.fertilizer)", tint: forestGreen)
+                }
+                if reward.tickets > 0 {
+                    pillTag("🎟️ 礼券 +\(reward.tickets)", tint: warmAmber)
+                }
+                if reward.energy > 0 {
+                    pillTag("⚡ 能量 +\(reward.energy)", tint: Color(red: 0.16, green: 0.46, blue: 0.78))
+                }
+            }
+            if !reward.message.isEmpty {
+                Text(reward.message)
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ink)
+            }
+            if reward.slowedByPests {
+                Text("提示：果园里还有顽固错字虫，能量暂时减半，捉走虫子就恢复全速！")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(coralRed)
+            }
+            if !reward.questUpdates.isEmpty {
+                ForEach(reward.questUpdates, id: \.questId) { qu in
+                    Text("🎄 任务「\(qu.title)」进度 \(qu.currentValue)/\(qu.targetValue)" + (qu.justCompleted ? "（可去小森林领奖啦！）" : ""))
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.72, green: 0.16, blue: 0.20))
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            reward.qualified ? Color(red: 0.93, green: 0.985, blue: 0.955) : Color(red: 1.0, green: 0.97, blue: 0.92),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke((reward.qualified ? forestGreen : warmAmber).opacity(0.32), lineWidth: 1.4)
+        )
+    }
+
+    private var wordBankView: some View {
+        let visibleWords = controller.snapshot.words.filter { $0.status != .ignored }
+        let pestKeys = Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey))
+        let newCount = visibleWords.filter { $0.status == .active && $0.srsStage == 0 }.count
+        let reviewCount = visibleWords.filter { $0.status == .active && $0.srsStage > 0 }.count
+        let masteredCount = visibleWords.filter { $0.status == .mastered }.count
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("我的默写词库（只读）")
+                        .font(.system(size: 20, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ink)
+                    Text("点击任意词语可看笔顺动画；问生字查过的字也会自动收入这里")
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                Spacer()
+                Button("+ 加新词") {
+                    controller.extractedWordCandidates = []
+                    controller.selectedExtractedWords = []
+                    controller.manualWordsInput = ""
+                    controller.showWordEntrySheet = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(forestGreen)
+            }
+
+            HStack(spacing: 10) {
+                pillTag("🌱 新学待练 \(newCount)", tint: warmAmber)
+                pillTag("🔁 巩固中 \(reviewCount)", tint: Color(red: 0.16, green: 0.46, blue: 0.78))
+                pillTag("⭐ 已掌握 \(masteredCount)", tint: forestGreen)
+                if !pestKeys.isEmpty {
+                    pillTag("🐛 错字虫 \(pestKeys.count)", tint: coralRed)
+                }
+            }
+
+            if visibleWords.isEmpty {
+                VStack(spacing: 10) {
+                    Text("词库还是空的，点右上角「+ 加新词」拍一页课本或让大饼语音记词吧！")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(34)
+                .background(Color.white.opacity(0.84), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
+                    ForEach(visibleWords) { w in
+                        let isPest = pestKeys.contains(w.text)
+                        Button {
+                            controller.inspectingStrokeWord = w.text
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(w.text)
+                                        .font(.custom("STKaiti", size: 22).weight(.bold))
+                                        .foregroundStyle(ink)
+                                    Spacer()
+                                    if isPest {
+                                        Text("🐛")
+                                    } else if w.status == .mastered {
+                                        Text("⭐")
+                                    } else {
+                                        Text("Lv.\(w.srsStage)")
+                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(forestGreen)
+                                    }
+                                }
+                                if !w.pinyin.isEmpty {
+                                    Text(w.pinyin)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(muted)
+                                }
+                                Text(w.status == .mastered ? "已掌握" : "下次复习：\(w.nextReviewDay?.rawValue ?? "今天") · 错\(w.wrongCount)次")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(isPest ? coralRed : muted)
+                                    .lineLimit(1)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(isPest ? Color(red: 1.0, green: 0.94, blue: 0.93) : Color.white.opacity(0.90), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(isPest ? coralRed.opacity(0.45) : forestGreen.opacity(0.16), lineWidth: 1.2)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+                }
+            }
+        }
+    }
+
+    private var wordEntryModalView: some View {
+        ZStack {
+            Color.black.opacity(0.30)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .onTapGesture { controller.showWordEntrySheet = false }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("添加新的默写词语")
+                            .font(.system(size: 17, weight: .heavy, design: .rounded))
+                            .foregroundStyle(ink)
+                        Text("拍课本/作业页自动识词，或者直接输入词语（也可以直接对大饼说「把蝴蝶、奶酪加入默写」）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(muted)
+                    }
+                    Spacer()
+                    Button {
+                        controller.showWordEntrySheet = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(muted)
+                            .frame(width: 28, height: 28)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        controller.showWordEntrySheet = false
+                        controller.activeCaptureMode = .extractWords
+                    } label: {
+                        Label("📷 拍一页课本/作业圈选识词", systemImage: "camera.viewfinder")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .background(forestGreen, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+
+                    Spacer()
+                }
+
+                if !controller.extractedWordCandidates.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AI 识取到的候选词语（点按取消/勾选）：")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(ink)
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 8)], spacing: 8) {
+                                ForEach(controller.extractedWordCandidates) { cand in
+                                    let picked = controller.selectedExtractedWords.contains(cand.text)
+                                    Button {
+                                        if picked {
+                                            controller.selectedExtractedWords.remove(cand.text)
+                                        } else {
+                                            controller.selectedExtractedWords.insert(cand.text)
+                                        }
+                                    } label: {
+                                        VStack(spacing: 2) {
+                                            Text((picked ? "✓ " : "") + cand.text)
+                                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                                .foregroundStyle(picked ? .white : ink)
+                                            if !cand.pinyin.isEmpty {
+                                                Text(cand.pinyin)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(picked ? .white.opacity(0.85) : muted)
+                                            }
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .frame(maxWidth: .infinity)
+                                        .background(picked ? forestGreen : Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 190)
+
+                        HStack {
+                            Spacer()
+                            Button("将选中的 \(controller.selectedExtractedWords.count) 个词加入词库") {
+                                let words = Array(controller.selectedExtractedWords)
+                                controller.showWordEntrySheet = false
+                                Task { _ = await controller.addWordsFromKid(words, note: "拍照识词加入") }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(forestGreen)
+                            .disabled(controller.selectedExtractedWords.isEmpty)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("或手动输入词语（用逗号、顿号或空格分隔）：")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(ink)
+                    HStack(spacing: 8) {
+                        TextField("例如：蝴蝶、奶酪、犹豫、墙壁", text: $controller.manualWordsInput)
+                            .textFieldStyle(.roundedBorder)
+                        Button("加入词库") {
+                            let raw = controller.manualWordsInput
+                            controller.manualWordsInput = ""
+                            controller.showWordEntrySheet = false
+                            Task { _ = await controller.addWordsFromKid([raw], note: "孩子手动录入") }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(forestGreen)
+                        .disabled(controller.manualWordsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 580)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1.2))
+            .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
         }
     }
 }

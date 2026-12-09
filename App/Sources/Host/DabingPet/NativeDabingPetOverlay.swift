@@ -266,6 +266,7 @@ struct NativeDabingPetOverlay: View {
                     isPerchedOnFocus: controller.isPerchedOnFocusCard,
                     settings: controller.profile.settings,
                     scarf: controller.scarfStyle,
+                    outfitId: controller.profile.outfitId,
                     flipX: displayFlipX,
                     isDragging: isDragging,
                     forestWalkPhase: controller.isTransitioningForest ? (controller.forestWalkPhase ?? 0.0) : nil,

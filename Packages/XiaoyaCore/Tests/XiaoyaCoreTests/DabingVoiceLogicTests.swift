@@ -154,4 +154,20 @@ final class DabingVoiceLogicTests: XCTestCase {
         let reencoded = try JSONEncoder().encode(decodedAdd)
         XCTAssertEqual(try JSONDecoder().decode(DabingVoiceAction.self, from: reencoded), decodedAdd)
     }
+
+    func testFastPathMatchesAddDictationWordsAndRoundTrips() throws {
+        let m1 = DabingVoiceFastPathMatcher.match(transcript: "大饼把蝴蝶、奶酪加入默写", focusActive: false)
+        XCTAssertEqual(m1?.action, .addDictationWords(words: ["蝴蝶", "奶酪"]))
+        XCTAssertEqual(m1?.speak, true)
+
+        let m2 = DabingVoiceFastPathMatcher.match(transcript: "记一下默写词 宣布 犹豫", focusActive: true)
+        XCTAssertEqual(m2?.action, .addDictationWords(words: ["宣布", "犹豫"]))
+        XCTAssertEqual(m2?.speak, false)
+
+        let raw = #"{"type":"add_dictation_words","params":{"words":["蝴蝶","墙壁"]}}"#
+        let decoded = try JSONDecoder().decode(DabingVoiceAction.self, from: Data(raw.utf8))
+        XCTAssertEqual(decoded, .addDictationWords(words: ["蝴蝶", "墙壁"]))
+        let reencoded = try JSONEncoder().encode(decoded)
+        XCTAssertEqual(try JSONDecoder().decode(DabingVoiceAction.self, from: reencoded), decoded)
+    }
 }

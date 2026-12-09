@@ -33,6 +33,7 @@ public enum DabingPetPlayKind: String, Codable, Equatable, Sendable {
 
 public enum DabingVoiceAction: Equatable, Sendable {
     case lookupHanzi(query: String)
+    case addDictationWords(words: [String])
     case addHomework(subject: String, title: String)
     case queryHomework
     case completeHomework(keyword: String)
@@ -51,6 +52,7 @@ public enum DabingVoiceAction: Equatable, Sendable {
     public var typeIdentifier: String {
         switch self {
         case .lookupHanzi: return "lookup_hanzi"
+        case .addDictationWords: return "add_dictation_words"
         case .addHomework: return "add_homework"
         case .queryHomework: return "query_homework"
         case .completeHomework: return "complete_homework"
@@ -71,7 +73,7 @@ public enum DabingVoiceAction: Equatable, Sendable {
     /// Actions permitted to execute while an active focus session is running.
     public var isAllowedDuringFocus: Bool {
         switch self {
-        case .lookupHanzi, .addHomework, .queryHomework, .completeHomework,
+        case .lookupHanzi, .addDictationWords, .addHomework, .queryHomework, .completeHomework,
              .focusPause, .focusResume, .focusFinish, .queryGrowth:
             return true
         case .petPlay(let kind):
@@ -90,6 +92,7 @@ extension DabingVoiceAction: Codable {
 
     private struct Params: Codable {
         var query: String?
+        var words: [String]?
         var subject: String?
         var title: String?
         var minutes: Int?
@@ -113,6 +116,11 @@ extension DabingVoiceAction: Codable {
         case "lookup_hanzi":
             let query = params?.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             self = query.isEmpty ? .chatOnly : .lookupHanzi(query: query)
+        case "add_dictation_words":
+            let words = (params?.words ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            self = words.isEmpty ? .chatOnly : .addDictationWords(words: words)
         case "add_homework":
             let rawTitle = params?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let title = String(rawTitle.unicodeScalars.prefix(120))
@@ -184,6 +192,8 @@ extension DabingVoiceAction: Codable {
         switch self {
         case .lookupHanzi(let query):
             params.query = query
+        case .addDictationWords(let words):
+            params.words = words
         case .addHomework(let subject, let title):
             params.subject = subject
             params.title = title
@@ -354,6 +364,22 @@ public enum DabingVoiceFastPathMatcher {
                 route: .localFastPath
             )
             return enforceFocusGuardrail(decision, focusActive: focusActive)
+        }
+
+        // 1.5 Add dictation words to 小芽语文 ("把蝴蝶、奶酪加入默写", "记一下默写词 宣布 犹豫")
+        if let dictWords = extractDictationWords(from: raw), !dictWords.isEmpty {
+            let joined = dictWords.prefix(4).joined(separator: "、")
+            return enforceFocusGuardrail(
+                DabingVoiceDecision(
+                    replyText: "好呀，大饼帮你把「\(joined)」加入今日默写词库啦！",
+                    emotion: .happy,
+                    action: .addDictationWords(words: dictWords),
+                    speak: !focusActive,
+                    cacheable: false,
+                    route: .localFastPath
+                ),
+                focusActive: focusActive
+            )
         }
 
         // 2. Homework voice actions (unified voice entry replacing old composer button)
@@ -727,6 +753,40 @@ public enum DabingVoiceFastPathMatcher {
     // MARK: - Extractors
 
     public static let homeworkSubjects = ["语文", "数学", "英语", "阅读", "科学", "其他"]
+
+    public static func extractDictationWords(from raw: String) -> [String]? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let triggers = ["加入默写", "加到默写", "加进默写", "加入听写", "加到听写", "加进听写", "默写词", "听写词"]
+        guard triggers.contains(where: { trimmed.contains($0) }) else { return nil }
+
+        var payload = trimmed
+        if let baRange = payload.range(of: "把"),
+           let endRange = payload.range(of: "加入默写")
+                ?? payload.range(of: "加到默写")
+                ?? payload.range(of: "加进默写")
+                ?? payload.range(of: "加入听写")
+                ?? payload.range(of: "加到听写")
+                ?? payload.range(of: "加进听写"),
+           baRange.upperBound < endRange.lowerBound {
+            payload = String(payload[baRange.upperBound..<endRange.lowerBound])
+        } else if let marker = payload.range(of: "默写词") ?? payload.range(of: "听写词") {
+            payload = String(payload[marker.upperBound...])
+        } else {
+            return nil
+        }
+
+        let cleaned = payload
+            .replacingOccurrences(of: "和", with: "、")
+            .replacingOccurrences(of: "还有", with: "、")
+            .replacingOccurrences(of: "以及", with: "、")
+            .replacingOccurrences(of: "这几个词", with: "")
+            .replacingOccurrences(of: "这个词", with: "")
+            .replacingOccurrences(of: "词库", with: "")
+        let tokens = BulkWordParser.parse(cleaned)
+            .filter { $0.count >= 1 && $0.count <= 12 }
+        return tokens.isEmpty ? nil : tokens
+    }
 
     public static func normalizeHomeworkSubject(_ raw: String?) -> String {
         guard let raw else { return "其他" }

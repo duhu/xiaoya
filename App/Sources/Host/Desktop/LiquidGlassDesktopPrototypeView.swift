@@ -354,6 +354,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                             showFootprints = true
                         }
                     },
+                    onOpenChineseStudy: {
+                        closeLittleForest()
+                        openChineseStudy()
+                    },
                     onClose: {
                         closeLittleForest()
                     }

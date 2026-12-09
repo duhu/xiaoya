@@ -187,7 +187,7 @@ public struct ExamCameraDuplicateGuard: Sendable {
            let prevHash = lastCapturedDHash,
            let prevAt = lastCapturedAt,
            now.timeIntervalSince(prevAt) <= cooldownSeconds {
-            let dist = ExamQuestionFingerprint.hammingDistance(dHash, prevHash)
+            let dist = ExamDeskCameraAnalysis.hammingDistance(dHash, prevHash)
             if dist <= maxHammingDistance {
                 if let warnedAt = pendingWarningAt, now.timeIntervalSince(warnedAt) <= overrideWindowSeconds {
                     // Explicit second press within override window -> allow forced re-shoot
@@ -217,6 +217,42 @@ public struct ExamCameraDuplicateGuard: Sendable {
 // MARK: - Pure Image Transform & Vision Sharpness / Document Helpers (Unit-Testable)
 
 public enum ExamDeskCameraAnalysis {
+    /// 64-bit difference hash (9x8 grayscale) used for duplicate-shot protection without external dependencies.
+    public static func computeDHash(for cgImage: CGImage) -> UInt64? {
+        let width = 9
+        let height = 8
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var hash: UInt64 = 0
+        var bit: UInt64 = 1
+        for y in 0..<height {
+            let row = y * width
+            for x in 0..<(width - 1) {
+                if pixels[row + x] > pixels[row + x + 1] {
+                    hash |= bit
+                }
+                bit <<= 1
+            }
+        }
+        return hash
+    }
+
+    public static func hammingDistance(_ a: UInt64, _ b: UInt64) -> Int {
+        (a ^ b).nonzeroBitCount
+    }
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     public static func decodeUprightCGImage(from data: Data) -> CGImage? {
@@ -810,7 +846,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
             return .unavailable("画面裁剪失败，请重置工作区框后重试。")
         }
 
-        let dHash = ExamQuestionFingerprint.computeDHash(for: cropped)
+        let dHash = ExamDeskCameraAnalysis.computeDHash(for: cropped)
         switch duplicateGuard.evaluate(dHash: dHash, force: force) {
         case .likelyDuplicate:
             let msg = "与刚拍的上一页画面几乎相同 · 再按一次空格可强制重拍"

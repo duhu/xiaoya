@@ -59,6 +59,7 @@ struct DabingSpriteCanvas: View {
     var isPerchedOnFocus: Bool = false
     let settings: DabingPetSettings
     let scarf: DabingScarfStyle
+    var outfitId: String = "none"
     let flipX: Bool
     let isDragging: Bool
     var forestWalkPhase: Double? = nil
@@ -1484,6 +1485,13 @@ struct DabingSpriteCanvas: View {
     }
 
     private func drawHeadAccessory(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        // Growth Engine v4 Seasonal & Achievement Outfits (rendered over head/crown)
+        if outfitId != "none" {
+            drawSeasonalOutfitOverlay(in: &ctx, cx: cx, eyeY: eyeY, topY: topY, scale: s, isSide: isSide)
+            if outfitId == "santa_suit" || outfitId == "star_crown" {
+                return
+            }
+        }
         switch activeAccessory {
         case .none:
             return
@@ -1578,6 +1586,106 @@ struct DabingSpriteCanvas: View {
             sCtx.fill(leafR, with: .color(leafLight))
             sCtx.stroke(leafL, with: .color(stemColor), lineWidth: 1.0 * s)
             sCtx.stroke(leafR, with: .color(stemColor), lineWidth: 1.0 * s)
+        }
+    }
+
+    private func drawSeasonalOutfitOverlay(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        switch outfitId {
+        case "santa_suit":
+            // Festive red Santa hat with plush white fur trim, drooping tail & golden jingle bell
+            var hCtx = ctx
+            hCtx.translateBy(x: cx, y: topY + 2.5 * s)
+            let santaRed = Color(red: 0.84, green: 0.14, blue: 0.18)
+            let santaDark = Color(red: 0.62, green: 0.08, blue: 0.12)
+            var cone = Path()
+            cone.move(to: CGPoint(x: -16.5 * s, y: 1.5 * s))
+            cone.addQuadCurve(to: CGPoint(x: 16.5 * s, y: 1.5 * s), control: CGPoint(x: -1 * s, y: -24 * s))
+            cone.addQuadCurve(to: CGPoint(x: -16.5 * s, y: 1.5 * s), control: CGPoint(x: 0, y: 5 * s))
+            cone.closeSubpath()
+            hCtx.fill(cone, with: .linearGradient(Gradient(colors: [Color(red: 0.94, green: 0.24, blue: 0.24), santaRed, santaDark]), startPoint: CGPoint(x: -14 * s, y: -16 * s), endPoint: CGPoint(x: 15 * s, y: 5 * s)))
+            hCtx.stroke(cone, with: .color(santaDark), lineWidth: 1.1 * s)
+
+            // Drooping hat tail swaying gently
+            let tailSway = sin(timeSec * 3.0) * 1.4 * s
+            var tail = Path()
+            tail.move(to: CGPoint(x: 2 * s, y: -14 * s))
+            tail.addQuadCurve(to: CGPoint(x: (isSide ? -20 : 20) * s, y: -5 * s + tailSway), control: CGPoint(x: (isSide ? -12 : 13) * s, y: -21 * s))
+            hCtx.stroke(tail, with: .color(santaRed), style: StrokeStyle(lineWidth: 6.2 * s, lineCap: .round))
+
+            // Fluffy white fur cuff
+            let cuff = Path(roundedRect: CGRect(x: -18 * s, y: -2.2 * s, width: 36 * s, height: 7.2 * s), cornerRadius: 3.6 * s)
+            hCtx.fill(cuff, with: .color(whiteMain))
+            hCtx.stroke(cuff, with: .color(greyStroke.opacity(0.65)), lineWidth: 1.0 * s)
+
+            // Fluffy white pom-pom at tip
+            let pomX: CGFloat = (isSide ? -23.5 : 16.5) * s
+            let pom = Path(ellipseIn: CGRect(x: pomX, y: -9 * s + tailSway, width: 8.8 * s, height: 8.8 * s))
+            hCtx.fill(pom, with: .color(whiteMain))
+            hCtx.stroke(pom, with: .color(greyStroke.opacity(0.6)), lineWidth: 1.0 * s)
+
+            // Tiny festive red-white cape collar accent beneath chin
+            let collarY = (eyeY - topY) + 18 * s
+            var cape = Path()
+            cape.move(to: CGPoint(x: -15 * s, y: collarY))
+            cape.addQuadCurve(to: CGPoint(x: 15 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 11 * s))
+            cape.addQuadCurve(to: CGPoint(x: -15 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 3 * s))
+            cape.closeSubpath()
+            hCtx.fill(cape, with: .color(santaRed.opacity(0.92)))
+            hCtx.stroke(cape, with: .color(whiteMain), lineWidth: 1.6 * s)
+            // Golden jingle bell
+            let bell = Path(ellipseIn: CGRect(x: -2.6 * s, y: collarY + 2.4 * s, width: 5.2 * s, height: 5.2 * s))
+            hCtx.fill(bell, with: .color(Color(red: 0.98, green: 0.80, blue: 0.20)))
+            hCtx.stroke(bell, with: .color(Color(red: 0.68, green: 0.45, blue: 0.06)), lineWidth: 0.9 * s)
+
+        case "winter_cape":
+            // Cozy sky-blue knit winter beret + snowflake emblem + sparkling ice cape trim
+            var wCtx = ctx
+            wCtx.translateBy(x: cx, y: topY + 2.5 * s)
+            let iceTop = Color(red: 0.45, green: 0.78, blue: 0.96)
+            let iceDeep = Color(red: 0.20, green: 0.50, blue: 0.78)
+            let beret = Path(ellipseIn: CGRect(x: -16 * s, y: -11 * s, width: 32 * s, height: 14 * s))
+            wCtx.fill(beret, with: .linearGradient(Gradient(colors: [iceTop, iceDeep]), startPoint: CGPoint(x: -12 * s, y: -11 * s), endPoint: CGPoint(x: 12 * s, y: 4 * s)))
+            wCtx.stroke(beret, with: .color(whiteMain), lineWidth: 1.2 * s)
+            // Little pom on top
+            let topPom = Path(ellipseIn: CGRect(x: -3.5 * s, y: -15.5 * s, width: 7 * s, height: 7 * s))
+            wCtx.fill(topPom, with: .color(whiteMain))
+            // Snowflake collar trim
+            let collarY = (eyeY - topY) + 18 * s
+            var cape = Path()
+            cape.move(to: CGPoint(x: -15 * s, y: collarY))
+            cape.addQuadCurve(to: CGPoint(x: 15 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 10 * s))
+            cape.addQuadCurve(to: CGPoint(x: -15 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 3 * s))
+            cape.closeSubpath()
+            wCtx.fill(cape, with: .color(iceDeep.opacity(0.90)))
+            wCtx.stroke(cape, with: .color(whiteMain), lineWidth: 1.5 * s)
+            wCtx.draw(Text("❄").font(.system(size: max(6, 7.5 * s), weight: .bold)).foregroundStyle(.white), at: CGPoint(x: 0, y: -4.2 * s))
+
+        case "star_crown":
+            // Golden 3-point star crown with sparkling jewels
+            var kCtx = ctx
+            let floatY = sin(timeSec * 3.8) * 1.0 * s
+            kCtx.translateBy(x: cx, y: topY - 1.5 * s + floatY)
+            var crown = Path()
+            crown.move(to: CGPoint(x: -13 * s, y: 2 * s))
+            crown.addLine(to: CGPoint(x: -15 * s, y: -11 * s))
+            crown.addLine(to: CGPoint(x: -6 * s, y: -5 * s))
+            crown.addLine(to: CGPoint(x: 0, y: -15 * s))
+            crown.addLine(to: CGPoint(x: 6 * s, y: -5 * s))
+            crown.addLine(to: CGPoint(x: 15 * s, y: -11 * s))
+            crown.addLine(to: CGPoint(x: 13 * s, y: 2 * s))
+            crown.closeSubpath()
+            kCtx.fill(crown, with: .linearGradient(Gradient(colors: [Color(red: 1.0, green: 0.92, blue: 0.44), Color(red: 0.92, green: 0.67, blue: 0.12)]), startPoint: CGPoint(x: 0, y: -15 * s), endPoint: CGPoint(x: 0, y: 3 * s)))
+            kCtx.stroke(crown, with: .color(Color(red: 0.65, green: 0.43, blue: 0.05)), lineWidth: 1.15 * s)
+            // Center ruby gem
+            kCtx.fill(Path(ellipseIn: CGRect(x: -2.5 * s, y: -4.5 * s, width: 5 * s, height: 5 * s)), with: .color(Color(red: 0.90, green: 0.20, blue: 0.34)))
+            // Twinkle sparkle
+            let tw = 0.55 + 0.45 * sin(timeSec * 5.2)
+            var spCtx = kCtx
+            spCtx.opacity = tw
+            spCtx.draw(Text("✦").font(.system(size: max(6, 8 * s), weight: .bold)).foregroundStyle(Color(red: 1.0, green: 0.95, blue: 0.55)), at: CGPoint(x: 0, y: -19 * s))
+
+        default:
+            break
         }
     }
 

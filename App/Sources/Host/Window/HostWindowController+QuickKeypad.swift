@@ -137,6 +137,12 @@ extension HostWindowController {
                     PlatformDabingHomeworkItem(id: $0.id, subject: $0.subject, title: $0.body)
                 }
             },
+            addDictationWords: { [weak self] words in
+                guard let self else { return 0 }
+                let added = await self.chineseStudyController.addWordsFromKid(words, note: "大饼语音加入")
+                self.glassDesktopViewModel?.showNotice("大饼已加默写词：\(words.prefix(4).joined(separator: "、"))")
+                return added
+            },
             addHomework: { [weak self] subject, title in
                 guard let self else { return }
                 try await self.homeworkController.add(id: UUID().uuidString, title: title, subject: subject)

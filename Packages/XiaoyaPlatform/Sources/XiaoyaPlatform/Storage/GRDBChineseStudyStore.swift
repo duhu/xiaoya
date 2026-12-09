@@ -28,6 +28,130 @@ public struct ChineseStudyYesterdayFixState: Codable, Equatable, Sendable {
     }
 }
 
+public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
+    public var dimensionComments: [String: String]
+    public var bestChars: [ChineseStudyBestChar]
+    public var suggestedFixChar: HandwritingFixChar?
+    public var overallComment: String
+    public var anchorCountUsed: Int
+
+    public init(
+        dimensionComments: [String: String] = [:],
+        bestChars: [ChineseStudyBestChar] = [],
+        suggestedFixChar: HandwritingFixChar? = nil,
+        overallComment: String = "",
+        anchorCountUsed: Int = 0
+    ) {
+        self.dimensionComments = dimensionComments
+        self.bestChars = bestChars
+        self.suggestedFixChar = suggestedFixChar
+        self.overallComment = overallComment
+        self.anchorCountUsed = anchorCountUsed
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case dimensionComments, bestChars, suggestedFixChar, overallComment, anchorCountUsed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
+        bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
+        suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
+        overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
+        anchorCountUsed = try c.decodeIfPresent(Int.self, forKey: .anchorCountUsed) ?? 0
+    }
+}
+
+public struct ChineseStudyExtractedWordCandidate: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { text }
+    public let text: String
+    public let pinyin: String
+    public let contextWord: String
+    public let confidence: Double
+
+    public init(text: String, pinyin: String = "", contextWord: String = "", confidence: Double = 0.9) {
+        self.text = text
+        self.pinyin = pinyin
+        self.contextWord = contextWord
+        self.confidence = confidence
+    }
+}
+
+public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { text }
+    public let text: String
+    public let isWrong: Bool
+    public let recognizedText: String
+    public let errorType: String
+    public let reason: String
+}
+
+public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable {
+    public let items: [ChineseStudyDictationAIGradeItem]
+    public let totalCount: Int
+    public let wrongCount: Int
+    public let correctCount: Int
+    public let overallComment: String
+}
+
+public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendable {
+    public let aiScores: HandwritingScores
+    public let aiTotal: Int
+    public let fivePointScale: Double
+    public let dimensionComments: [String: String]
+    public let bestChars: [ChineseStudyBestChar]
+    public let suggestedFixChar: HandwritingFixChar?
+    public let overallComment: String
+    public let anchorCountUsed: Int
+}
+
+public struct ChineseStudyGrowthQuestUpdate: Codable, Equatable, Sendable {
+    public let questId: String
+    public let title: String
+    public let currentValue: Int
+    public let targetValue: Int
+    public let justCompleted: Bool
+}
+
+public struct ChineseStudyGrowthRewardReceipt: Codable, Equatable, Sendable {
+    public let qualified: Bool
+    public let tier: String
+    public let energy: Int
+    public let stars: Int
+    public let fertilizer: Int
+    public let tickets: Int
+    public let inviteComeback: Bool
+    public let hydratedOrchard: Bool
+    public let slowedByPests: Bool
+    public let questUpdates: [ChineseStudyGrowthQuestUpdate]
+    public let message: String
+    public let fertilizerBalance: Int
+    public let outfitTickets: Int
+
+    enum CodingKeys: String, CodingKey {
+        case qualified, tier, energy, stars, fertilizer, tickets, inviteComeback
+        case hydratedOrchard, slowedByPests, questUpdates, message, fertilizerBalance, outfitTickets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        qualified = try c.decodeIfPresent(Bool.self, forKey: .qualified) ?? false
+        tier = try c.decodeIfPresent(String.self, forKey: .tier) ?? "qualified"
+        energy = try c.decodeIfPresent(Int.self, forKey: .energy) ?? 0
+        stars = try c.decodeIfPresent(Int.self, forKey: .stars) ?? 0
+        fertilizer = try c.decodeIfPresent(Int.self, forKey: .fertilizer) ?? 0
+        tickets = try c.decodeIfPresent(Int.self, forKey: .tickets) ?? 0
+        inviteComeback = try c.decodeIfPresent(Bool.self, forKey: .inviteComeback) ?? false
+        hydratedOrchard = try c.decodeIfPresent(Bool.self, forKey: .hydratedOrchard) ?? false
+        slowedByPests = try c.decodeIfPresent(Bool.self, forKey: .slowedByPests) ?? false
+        questUpdates = try c.decodeIfPresent([ChineseStudyGrowthQuestUpdate].self, forKey: .questUpdates) ?? []
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        fertilizerBalance = try c.decodeIfPresent(Int.self, forKey: .fertilizerBalance) ?? 0
+        outfitTickets = try c.decodeIfPresent(Int.self, forKey: .outfitTickets) ?? 0
+    }
+}
+
 public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
     public let checkId: String
     public let checkDay: StudyDay
@@ -39,7 +163,16 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
     public var parentReviewed: Bool
     public var parentTotal: Int?
     public var parentNote: String
+    public var aiScores: HandwritingScores?
+    public var aiTotal: Int?
+    public var aiFeedback: ChineseStudyAIFeedback?
     public var photoURLs: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case checkId, checkDay, homeworkTypes, selfScores, bestChars, kidFixChar
+        case selfSubmitted, parentReviewed, parentTotal, parentNote
+        case aiScores, aiTotal, aiFeedback, photoURLs
+    }
 
     public init(
         checkId: String = UUID().uuidString,
@@ -61,6 +194,9 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
         parentReviewed: Bool = false,
         parentTotal: Int? = nil,
         parentNote: String = "",
+        aiScores: HandwritingScores? = nil,
+        aiTotal: Int? = nil,
+        aiFeedback: ChineseStudyAIFeedback? = nil,
         photoURLs: [String] = []
     ) {
         self.checkId = checkId
@@ -73,7 +209,28 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
         self.parentReviewed = parentReviewed
         self.parentTotal = parentTotal
         self.parentNote = parentNote
+        self.aiScores = aiScores
+        self.aiTotal = aiTotal
+        self.aiFeedback = aiFeedback
         self.photoURLs = photoURLs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        checkId = try c.decode(String.self, forKey: .checkId)
+        checkDay = try c.decode(StudyDay.self, forKey: .checkDay)
+        homeworkTypes = try c.decodeIfPresent([HomeworkTypeTag].self, forKey: .homeworkTypes) ?? [.copy]
+        selfScores = try c.decode(HandwritingScores.self, forKey: .selfScores)
+        bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
+        kidFixChar = try c.decode(HandwritingFixChar.self, forKey: .kidFixChar)
+        selfSubmitted = try c.decodeIfPresent(Bool.self, forKey: .selfSubmitted) ?? false
+        parentReviewed = try c.decodeIfPresent(Bool.self, forKey: .parentReviewed) ?? false
+        parentTotal = try c.decodeIfPresent(Int.self, forKey: .parentTotal)
+        parentNote = try c.decodeIfPresent(String.self, forKey: .parentNote) ?? ""
+        aiScores = try c.decodeIfPresent(HandwritingScores.self, forKey: .aiScores)
+        aiTotal = try c.decodeIfPresent(Int.self, forKey: .aiTotal)
+        aiFeedback = try c.decodeIfPresent(ChineseStudyAIFeedback.self, forKey: .aiFeedback)
+        photoURLs = try c.decodeIfPresent([String].self, forKey: .photoURLs) ?? []
     }
 }
 
@@ -164,17 +321,20 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
     public let day: StudyDay
     public let lessonIds: [String]
     public let attempts: [ChineseStudyDictationAttemptPayload]
+    public let isComeback: Bool?
 
     public init(
         sessionId: String,
         day: StudyDay,
         lessonIds: [String],
-        attempts: [ChineseStudyDictationAttemptPayload]
+        attempts: [ChineseStudyDictationAttemptPayload],
+        isComeback: Bool? = nil
     ) {
         self.sessionId = sessionId
         self.day = day
         self.lessonIds = lessonIds
         self.attempts = attempts
+        self.isComeback = isComeback
     }
 }
 

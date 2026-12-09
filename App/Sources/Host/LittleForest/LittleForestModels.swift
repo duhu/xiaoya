@@ -36,6 +36,7 @@ struct ForestTreeSpecies: Identifiable, Codable, Equatable, Sendable {
         ForestTreeSpecies(id: "pear", name: "清露雪梨树", fruitName: "清露雪梨", emoji: "🍐", snackName: "雪梨润喉糖", petalHex: "#F8FAFC", fruitHex: "#EAB308", highlightHex: "#FEF08A", leafTintHex: "#229963", shape: .pear, rare: false),
         ForestTreeSpecies(id: "cherry", name: "红霞樱桃树", fruitName: "红霞樱桃", emoji: "🍒", snackName: "樱桃果酱饼", petalHex: "#FECDD3", fruitHex: "#BE123C", highlightHex: "#FDA4AF", leafTintHex: "#198754", shape: .twin, rare: false),
         ForestTreeSpecies(id: "starfruit", name: "星光果树", fruitName: "稀有星光果", emoji: "⭐", snackName: "星光脆酥", petalHex: "#FEF3C7", fruitHex: "#EAB308", highlightHex: "#FFFBEB", leafTintHex: "#0F766E", shape: .star, rare: true),
+        ForestTreeSpecies(id: "christmas", name: "圣诞星愿树", fruitName: "圣诞星愿果", emoji: "🎄", snackName: "圣诞姜饼星", petalHex: "#FEF08A", fruitHex: "#DC2626", highlightHex: "#FDE047", leafTintHex: "#145A32", shape: .star, rare: true),
     ]
 
     static func resolve(_ id: String) -> ForestTreeSpecies {
@@ -116,6 +117,63 @@ struct ForestScarfOption: Identifiable, Equatable, Sendable {
     }
 }
 
+struct ForestPestItem: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let pestType: String
+    let refKey: String
+    let label: String
+    let sourceAppId: String
+    let wrongCount: Int
+}
+
+struct ForestOutfitOption: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let ticketCost: Int
+    let theme: String
+    let emoji: String
+
+    static let defaultCatalog: [ForestOutfitOption] = [
+        ForestOutfitOption(id: "none", name: "自然小毛发", description: "原版可爱的小肥狗大饼", ticketCost: 0, theme: "classic", emoji: "🐶"),
+        ForestOutfitOption(id: "santa_suit", name: "圣诞小红帽套装", description: "圣诞红白绒毛帽 + 暖暖圣诞斗篷", ticketCost: 8, theme: "christmas", emoji: "🎅"),
+        ForestOutfitOption(id: "winter_cape", name: "冬日雪花斗篷", description: "天蓝色绒边雪花小披风", ticketCost: 5, theme: "winter", emoji: "🧣"),
+        ForestOutfitOption(id: "star_crown", name: "星光小皇冠", description: "闪闪发光的小学霸金色皇冠", ticketCost: 6, theme: "star", emoji: "👑"),
+    ]
+}
+
+struct ForestQuestReward: Codable, Equatable, Sendable {
+    let fertilizer: Int
+    let tickets: Int
+    let outfitId: String?
+    let seedSpeciesId: String?
+    let badge: String?
+}
+
+struct ForestQuestItem: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let description: String
+    let metricType: String
+    var currentValue: Int
+    let targetValue: Int
+    var completed: Bool
+    var claimed: Bool
+    var claimable: Bool
+    let reward: ForestQuestReward
+}
+
+struct ForestCampaignItem: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let themeCode: String
+    let startDate: String
+    let endDate: String
+    let isActive: Bool
+    var quests: [ForestQuestItem]
+}
+
 struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var trees: [ForestTreeInstance]
     var fruits: [ForestFruitInstance]
@@ -132,6 +190,110 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var nextTreeId: Int
     var nextFruitId: Int
     var hasStudyActivity: Bool
+    var fertilizerBalance: Int = 0
+    var outfitTickets: Int = 0
+    var equippedOutfit: String = "none"
+    var unlockedOutfits: [String] = ["none"]
+    var seedInventory: [String: Int] = [:]
+    var activePests: [ForestPestItem] = []
+    var pestSlowdownActive: Bool = false
+    var isThirsty: Bool = false
+    var daysInactive: Int = 0
+    var outfitCatalog: [ForestOutfitOption] = ForestOutfitOption.defaultCatalog
+    var campaigns: [ForestCampaignItem] = []
+
+    enum CodingKeys: String, CodingKey {
+        case trees, fruits, basket, starBalance, totalEnergy, totalSessions, totalFocusMinutes
+        case streakDays, affection, equippedScarf, unlockedScarves, weekDays, nextTreeId, nextFruitId, hasStudyActivity
+        case fertilizerBalance, outfitTickets, equippedOutfit, unlockedOutfits, seedInventory
+        case activePests, pestSlowdownActive, isThirsty, daysInactive, outfitCatalog, campaigns
+    }
+
+    init(
+        trees: [ForestTreeInstance],
+        fruits: [ForestFruitInstance],
+        basket: [String: ForestBasketItem],
+        starBalance: Int,
+        totalEnergy: Int,
+        totalSessions: Int,
+        totalFocusMinutes: Int,
+        streakDays: Int,
+        affection: Int,
+        equippedScarf: String,
+        unlockedScarves: [String],
+        weekDays: [ForestWeekDayRecord],
+        nextTreeId: Int,
+        nextFruitId: Int,
+        hasStudyActivity: Bool,
+        fertilizerBalance: Int = 0,
+        outfitTickets: Int = 0,
+        equippedOutfit: String = "none",
+        unlockedOutfits: [String] = ["none"],
+        seedInventory: [String: Int] = [:],
+        activePests: [ForestPestItem] = [],
+        pestSlowdownActive: Bool = false,
+        isThirsty: Bool = false,
+        daysInactive: Int = 0,
+        outfitCatalog: [ForestOutfitOption] = ForestOutfitOption.defaultCatalog,
+        campaigns: [ForestCampaignItem] = []
+    ) {
+        self.trees = trees
+        self.fruits = fruits
+        self.basket = basket
+        self.starBalance = starBalance
+        self.totalEnergy = totalEnergy
+        self.totalSessions = totalSessions
+        self.totalFocusMinutes = totalFocusMinutes
+        self.streakDays = streakDays
+        self.affection = affection
+        self.equippedScarf = equippedScarf
+        self.unlockedScarves = unlockedScarves
+        self.weekDays = weekDays
+        self.nextTreeId = nextTreeId
+        self.nextFruitId = nextFruitId
+        self.hasStudyActivity = hasStudyActivity
+        self.fertilizerBalance = fertilizerBalance
+        self.outfitTickets = outfitTickets
+        self.equippedOutfit = equippedOutfit
+        self.unlockedOutfits = unlockedOutfits
+        self.seedInventory = seedInventory
+        self.activePests = activePests
+        self.pestSlowdownActive = pestSlowdownActive
+        self.isThirsty = isThirsty
+        self.daysInactive = daysInactive
+        self.outfitCatalog = outfitCatalog
+        self.campaigns = campaigns
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trees = try c.decode([ForestTreeInstance].self, forKey: .trees)
+        fruits = try c.decode([ForestFruitInstance].self, forKey: .fruits)
+        basket = try c.decode([String: ForestBasketItem].self, forKey: .basket)
+        starBalance = try c.decode(Int.self, forKey: .starBalance)
+        totalEnergy = try c.decode(Int.self, forKey: .totalEnergy)
+        totalSessions = try c.decode(Int.self, forKey: .totalSessions)
+        totalFocusMinutes = try c.decode(Int.self, forKey: .totalFocusMinutes)
+        streakDays = try c.decode(Int.self, forKey: .streakDays)
+        affection = try c.decode(Int.self, forKey: .affection)
+        equippedScarf = try c.decode(String.self, forKey: .equippedScarf)
+        unlockedScarves = try c.decode([String].self, forKey: .unlockedScarves)
+        weekDays = try c.decode([ForestWeekDayRecord].self, forKey: .weekDays)
+        nextTreeId = try c.decode(Int.self, forKey: .nextTreeId)
+        nextFruitId = try c.decode(Int.self, forKey: .nextFruitId)
+        hasStudyActivity = try c.decode(Bool.self, forKey: .hasStudyActivity)
+        fertilizerBalance = try c.decodeIfPresent(Int.self, forKey: .fertilizerBalance) ?? 0
+        outfitTickets = try c.decodeIfPresent(Int.self, forKey: .outfitTickets) ?? 0
+        equippedOutfit = try c.decodeIfPresent(String.self, forKey: .equippedOutfit) ?? "none"
+        unlockedOutfits = try c.decodeIfPresent([String].self, forKey: .unlockedOutfits) ?? ["none"]
+        seedInventory = try c.decodeIfPresent([String: Int].self, forKey: .seedInventory) ?? [:]
+        activePests = try c.decodeIfPresent([ForestPestItem].self, forKey: .activePests) ?? []
+        pestSlowdownActive = try c.decodeIfPresent(Bool.self, forKey: .pestSlowdownActive) ?? !activePests.isEmpty
+        isThirsty = try c.decodeIfPresent(Bool.self, forKey: .isThirsty) ?? false
+        daysInactive = try c.decodeIfPresent(Int.self, forKey: .daysInactive) ?? 0
+        outfitCatalog = try c.decodeIfPresent([ForestOutfitOption].self, forKey: .outfitCatalog) ?? ForestOutfitOption.defaultCatalog
+        campaigns = try c.decodeIfPresent([ForestCampaignItem].self, forKey: .campaigns) ?? []
+    }
 
     /// Clean blank ledger for a new child account (0 sessions, 0 minutes, 1 Lv.1 starter sprout).
     static func fresh() -> LittleForestSnapshot {

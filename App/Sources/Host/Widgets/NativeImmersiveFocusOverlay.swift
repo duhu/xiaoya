@@ -367,6 +367,7 @@ struct NativeImmersiveFocusOverlay: View {
                         isPerchedOnFocus: isCurledOnSpot,
                         settings: poseSettings,
                         scarf: dabing.scarfStyle,
+                        outfitId: dabing.profile.outfitId,
                         flipX: poseFlipX,
                         isDragging: false,
                         forestWalkPhase: nil,

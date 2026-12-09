@@ -269,4 +269,44 @@ struct ChineseStudyLogicTests {
         #expect(HandwritingScoringEngine.calibrationStatus(anchorCount: 2) == .calibrating(currentAnchors: 2, requiredAnchors: 5))
         #expect(HandwritingScoringEngine.calibrationStatus(anchorCount: 5) == .ready(anchorCount: 5))
     }
+
+    @Test("Daily auto dictation queue prioritizes active pests and auto-fills within 10..20 target")
+    func dailyAutoQueueTenToTwentyAndPestPriority() {
+        var words: [DictationWord] = []
+        for idx in 0..<25 {
+            words.append(DictationWord(
+                id: "w\(idx)",
+                text: String(format: "词语%02d", idx),
+                sources: [.homeworkPinyin],
+                status: .active,
+                srsStage: idx % 4,
+                nextReviewDay: idx < 2 ? today : today.addingDays(10),
+                wrongCount: idx == 12 ? 4 : 0
+            ))
+        }
+        let rules = DictationRules(dailyReviewLimit: 25, dailyTargetMin: 10, dailyTargetMax: 20)
+        let queue = EbbinghausScheduler.buildTodayDictationQueue(
+            lessons: [],
+            words: words,
+            today: today,
+            rules: rules,
+            activePestKeys: ["词语12"]
+        )
+        #expect(queue.count == 10)
+        #expect(queue.first?.text == "词语12")
+
+        // When all 25 words are due today, capped at dailyTargetMax = 20
+        let allDue = words.map { w -> DictationWord in
+            var copy = w
+            copy.nextReviewDay = today
+            return copy
+        }
+        let capped = EbbinghausScheduler.buildTodayDictationQueue(
+            lessons: [],
+            words: allDue,
+            today: today,
+            rules: rules
+        )
+        #expect(capped.count == 20)
+    }
 }

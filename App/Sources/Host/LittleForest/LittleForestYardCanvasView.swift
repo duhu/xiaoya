@@ -10,6 +10,7 @@ struct LittleForestYardCanvasView: View {
     let onTapRipeFruit: (ForestFruitInstance) -> Void
     let onTapFallenSeed: (ForestFruitInstance) -> Void
     let onTapTree: (ForestTreeInstance) -> Void
+    var onTapPest: (() -> Void)? = nil
     let onDismissDrawers: () -> Void
 
     @State private var lastDragTranslation: CGSize = .zero
@@ -84,6 +85,19 @@ struct LittleForestYardCanvasView: View {
             dabingPet.applyLittleForestInteraction(bondDelta: 1, moodDelta: 4)
             dabingPet.performHaptic(.alignment)
             return
+        }
+
+        // 1.5 Tap Caterpillar Pest on Primary Tree -> jump to Chinese Study
+        if !store.snapshot.activePests.isEmpty,
+           let primary = store.snapshot.trees.first(where: \.isPrimary) ?? store.snapshot.trees.first {
+            let pos = ForestYardGeometry.treeSlotPosition(primary.slot)
+            let sc = ForestYardGeometry.depthScale(y: pos.y) * pos.scale
+            let pestWorldX = pos.x + 48 * sc
+            let pestWorldY = pos.y + (pos.potted ? -168 : -112) * sc
+            if hypot(Double(wp.x) - pestWorldX, Double(wp.y) - pestWorldY) <= 58 * sc {
+                onTapPest?()
+                return
+            }
         }
 
         // 2. Tap Ripe Fruit
@@ -504,7 +518,9 @@ struct LittleForestYardCanvasView: View {
             ripeFruits: ripeFruits,
             timeSec: timeSec,
             wind: wind,
-            showLabel: true
+            showLabel: true,
+            thirsty: store.snapshot.isThirsty,
+            activePestCount: store.snapshot.activePests.count
         )
     }
 
@@ -581,6 +597,7 @@ struct LittleForestYardCanvasView: View {
             focusActive: dabingPet.focusActive,
             settings: dabingPet.profile.settings,
             scarf: dabingPet.scarfStyle,
+            outfitId: dabingPet.profile.outfitId,
             flipX: facingLeft,
             isDragging: false,
             dragSwingAngle: 0,

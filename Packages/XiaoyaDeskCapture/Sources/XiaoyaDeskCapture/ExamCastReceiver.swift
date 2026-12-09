@@ -65,8 +65,8 @@ public enum ExamCastNetworkHelper {
 
 /// Zero-dependency Network.framework LAN receiver dedicated to the ExamCrop workbench.
 /// Lets parents scan a QR code on Android/iOS (no app install) to shoot or pick multi-page exam photos directly into the workbench.
-final class ExamCastLANServer: @unchecked Sendable {
-    static let defaultPort: UInt16 = 19821
+public final class ExamCastLANServer: @unchecked Sendable {
+    public static let defaultPort: UInt16 = 19821
     static let maxFrameBytes: Int = 20 * 1024 * 1024
     private static let maxHeaderBytes = 32 * 1024
 
@@ -208,7 +208,7 @@ final class ExamCastLANServer: @unchecked Sendable {
 
     // MARK: - HTTP/1.1 Handling
 
-    enum ChunkedDecodeResult: Equatable {
+    public enum ChunkedDecodeResult: Equatable, Sendable {
         case incomplete
         case complete(Data)
         case payloadTooLarge
@@ -363,7 +363,7 @@ final class ExamCastLANServer: @unchecked Sendable {
         }
     }
 
-    static func decodeChunkedBody(_ data: Data, maxBytes: Int) -> ChunkedDecodeResult {
+    public static func decodeChunkedBody(_ data: Data, maxBytes: Int) -> ChunkedDecodeResult {
         let crlf = Data("\r\n".utf8)
         let doubleCRLF = Data("\r\n\r\n".utf8)
         var offset = data.startIndex

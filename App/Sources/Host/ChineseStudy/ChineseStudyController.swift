@@ -3,12 +3,22 @@ import AVFoundation
 import Foundation
 import SwiftUI
 import XiaoyaCore
+import XiaoyaDeskCapture
 import XiaoyaPlatform
 
 enum ChineseStudyScreen: Equatable {
     case home
     case dictation
     case handwriting
+    case wordBank
+}
+
+enum ChineseStudyCaptureMode: String, Identifiable, Equatable {
+    case extractWords
+    case gradeDictation
+    case scoreHandwriting
+
+    var id: String { rawValue }
 }
 
 enum ChineseStudyDictationPhase: Equatable {
@@ -51,6 +61,19 @@ final class ChineseStudyController: ObservableObject {
     @Published var pauseCountdownSeconds: Int = 0
     @Published var wrongSelections: Set<String> = []
     @Published var lastDictationSummary: ChineseStudyDictationSummary?
+    @Published var isComebackSession: Bool = false
+
+    // v2 AI Vision, Word Entry & Growth Receipts
+    @Published var activeCaptureMode: ChineseStudyCaptureMode? = nil
+    @Published var showWordEntrySheet: Bool = false
+    @Published var isRunningAI: Bool = false
+    @Published var aiStatusText: String = ""
+    @Published var aiDictationGrade: ChineseStudyDictationAIGradeResponse? = nil
+    @Published var lastDictationReward: ChineseStudyGrowthRewardReceipt? = nil
+    @Published var lastHandwritingReward: ChineseStudyGrowthRewardReceipt? = nil
+    @Published var extractedWordCandidates: [ChineseStudyExtractedWordCandidate] = []
+    @Published var selectedExtractedWords: Set<String> = []
+    @Published var manualWordsInput: String = ""
 
     // Handwriting 3-step wizard runtime
     @Published var handwritingStep: Int = 1 // 1...4
@@ -134,11 +157,13 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Derived Kid-Friendly State
 
     var todayDictationItems: [ChineseStudyDictationItem] {
+        let pestKeys = Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey))
         let prompts = EbbinghausScheduler.buildTodayDictationQueue(
             lessons: snapshot.lessons,
             words: snapshot.words,
             today: snapshot.day,
-            rules: snapshot.rules
+            rules: snapshot.rules,
+            activePestKeys: pestKeys
         )
         let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -224,8 +249,169 @@ final class ChineseStudyController: ObservableObject {
         currentIndex = 0
         isWordMasked = true
         wrongSelections = []
+        aiDictationGrade = nil
+        lastDictationReward = nil
+        isComebackSession = false
         dictationPhase = .speak
         screen = .dictation
+    }
+
+    func startComebackDictation(wrongWords: [String]) {
+        stopDictationPlayback()
+        let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        dictationQueue = wrongWords.map { text in
+            let pool = wordByText[text]
+            let py = (pool?.pinyin.isEmpty == false) ? pool!.pinyin : Self.lookupPinyin(for: text)
+            let ctx = (pool?.contextWord.isEmpty == false) ? pool!.contextWord : Self.lookupContextWord(for: text)
+            return ChineseStudyDictationItem(
+                text: text,
+                pinyin: py,
+                contextWord: ctx,
+                poolWordId: pool?.id,
+                lessonId: pool?.lessonId
+            )
+        }
+        guard !dictationQueue.isEmpty else { return }
+        currentIndex = 0
+        isWordMasked = true
+        wrongSelections = []
+        aiDictationGrade = nil
+        lastDictationReward = nil
+        isComebackSession = true
+        dictationPhase = .speak
+        screen = .dictation
+    }
+
+    /// Adds words from kid voice / photo extraction / manual input into local pool + platform backend.
+    @discardableResult
+    func addWordsFromKid(_ rawWords: [String], note: String = "孩子端录入") async -> Int {
+        let cleaned = BulkWordParser.parse(rawWords.joined(separator: "、"))
+        guard !cleaned.isEmpty else { return 0 }
+        let existingTexts = Set(snapshot.words.map(\.text))
+        var newlyAdded = 0
+        for token in cleaned {
+            if let idx = snapshot.words.firstIndex(where: { $0.text == token }) {
+                if snapshot.words[idx].status != .active {
+                    snapshot.words[idx].status = .active
+                    snapshot.words[idx].nextReviewDay = snapshot.day
+                    newlyAdded += 1
+                }
+            } else if !existingTexts.contains(token) {
+                let word = DictationWord(
+                    id: "dw_\(UUID().uuidString.prefix(12).lowercased())",
+                    text: token,
+                    pinyin: Self.lookupPinyin(for: token),
+                    contextWord: Self.lookupContextWord(for: token),
+                    sources: [.homeworkPinyin],
+                    status: .active,
+                    srsStage: 0,
+                    nextReviewDay: snapshot.day
+                )
+                snapshot.words.append(word)
+                newlyAdded += 1
+            }
+        }
+        persistSnapshot()
+
+        if scope != nil {
+            do {
+                _ = try await pairing.addChineseStudyWords(words: cleaned, day: snapshot.day, note: note)
+                if let activeScope = scope,
+                   let remote = try? await pairing.fetchChineseStudyToday(day: snapshot.day, scope: activeScope) {
+                    snapshot = Self.rolloverToTodayIfNeeded(remote, today: snapshot.day)
+                    persistSnapshot()
+                }
+            } catch {
+                showBanner("已先加入本机词库，联网后自动同步")
+            }
+        }
+        showBanner("已加入 \(cleaned.count) 个词到今日默写词库 ✨")
+        return max(newlyAdded, cleaned.count)
+    }
+
+    func handleCapturedPhoto(_ photo: XiaoyaDeskCapturedPhoto, mode: ChineseStudyCaptureMode) {
+        activeCaptureMode = nil
+        isRunningAI = true
+        switch mode {
+        case .extractWords:
+            aiStatusText = "小芽正在从照片中识取生字词语…"
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isRunningAI = false; self.aiStatusText = "" }
+                do {
+                    let candidates = try await self.pairing.extractChineseStudyWords(imageData: photo.jpegData, mimeType: photo.mimeType)
+                    self.extractedWordCandidates = candidates
+                    self.selectedExtractedWords = Set(candidates.map(\.text))
+                    self.showWordEntrySheet = true
+                    if candidates.isEmpty {
+                        self.showBanner("照片里没有识别到明显词语，可以换个角度或直接输入")
+                    } else {
+                        self.showBanner("识取到 \(candidates.count) 个候选词语，勾选后一键加入！")
+                    }
+                } catch {
+                    self.showBanner("识词失败：\(error.localizedDescription)")
+                }
+            }
+
+        case .gradeDictation:
+            aiStatusText = "小芽正在逐字批改你的默写纸…"
+            let targets = dictationQueue.map(\.text)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isRunningAI = false; self.aiStatusText = "" }
+                do {
+                    let graded = try await self.pairing.aiGradeChineseDictation(imageData: photo.jpegData, targetWords: targets)
+                    self.aiDictationGrade = graded
+                    self.wrongSelections = Set(graded.items.filter(\.isWrong).map(\.text))
+                    self.showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，可轻点微调后提交！")
+                } catch {
+                    self.showBanner("AI 批改暂不可用（\(error.localizedDescription)），可直接手动勾选错词")
+                }
+            }
+
+        case .scoreHandwriting:
+            aiStatusText = "小芽正在按 25 分五维量表批改作业本…"
+            let checkId = snapshot.todayHandwriting.checkId
+            let day = snapshot.day
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isRunningAI = false; self.aiStatusText = "" }
+                do {
+                    // Upload photo first so parents can inspect the exact page in Admin too
+                    if let uploadedURL = try? await self.pairing.uploadChineseHandwritingPhoto(
+                        checkId: checkId, day: day, imageData: photo.jpegData, mimeType: photo.mimeType
+                    ) {
+                        if !self.snapshot.todayHandwriting.photoURLs.contains(uploadedURL) {
+                            self.snapshot.todayHandwriting.photoURLs.append(uploadedURL)
+                        }
+                    }
+                    let scored = try await self.pairing.aiScoreChineseHandwriting(
+                        checkId: checkId, day: day, imageData: photo.jpegData, mimeType: photo.mimeType
+                    )
+                    self.snapshot.todayHandwriting.aiScores = scored.aiScores
+                    self.snapshot.todayHandwriting.aiTotal = scored.aiTotal
+                    self.snapshot.todayHandwriting.aiFeedback = ChineseStudyAIFeedback(
+                        dimensionComments: scored.dimensionComments,
+                        bestChars: scored.bestChars,
+                        suggestedFixChar: scored.suggestedFixChar,
+                        overallComment: scored.overallComment,
+                        anchorCountUsed: scored.anchorCountUsed
+                    )
+                    // Pre-fill selfScores, bestChars, and kidFixChar from AI so kid reviews & confirms smoothly
+                    self.snapshot.todayHandwriting.selfScores = scored.aiScores
+                    if !scored.bestChars.isEmpty {
+                        self.snapshot.todayHandwriting.bestChars = scored.bestChars
+                    }
+                    if let fix = scored.suggestedFixChar, !fix.char.isEmpty {
+                        self.snapshot.todayHandwriting.kidFixChar = fix
+                    }
+                    self.persistSnapshot()
+                    self.showBanner("AI 打分完成：\(scored.aiTotal)/25 分！看看点评再确认提交吧 ✨")
+                } catch {
+                    self.showBanner("AI 写字评分暂不可用（\(error.localizedDescription)），可直接手动自评")
+                }
+            }
+        }
     }
 
     func setAdvanceMode(_ mode: DictationAdvanceMode) {
@@ -439,9 +625,23 @@ final class ChineseStudyController: ObservableObject {
                         isWrong: $0.isWrong,
                         lessonId: ($0.lessonId?.hasPrefix("seed-") == true) ? nil : $0.lessonId
                     )
-                }
+                },
+                isComeback: isComebackSession ? true : nil
             )
-            enqueueOutbox(eventId: "dict-\(sessionId)", kind: .submitDictationSession, encodable: payload)
+            let eventId = "dict-\(sessionId)"
+            let activeScope = scope
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let receipt = try await self.pairing.submitChineseDictationSessionDirect(payload, idempotencyKey: eventId)
+                    self.lastDictationReward = receipt
+                    if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
+                        XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
+                    }
+                } catch {
+                    self.enqueueOutbox(eventId: eventId, kind: .submitDictationSession, encodable: payload)
+                }
+            }
         }
         persistSnapshot()
     }
@@ -522,7 +722,20 @@ final class ChineseStudyController: ObservableObject {
                 bestChars: draft.bestChars,
                 kidFixChar: draft.kidFixChar
             )
-            enqueueOutbox(eventId: "hw-\(draft.checkId)-\(UUID().uuidString.prefix(8).lowercased())", kind: .submitHandwritingCheck, encodable: payload)
+            let eventId = "hw-\(draft.checkId)-\(UUID().uuidString.prefix(8).lowercased())"
+            let activeScope = scope
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let receipt = try await self.pairing.submitChineseHandwritingCheckDirect(payload, idempotencyKey: eventId)
+                    self.lastHandwritingReward = receipt
+                    if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
+                        XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
+                    }
+                } catch {
+                    self.enqueueOutbox(eventId: eventId, kind: .submitHandwritingCheck, encodable: payload)
+                }
+            }
         }
         persistSnapshot()
         showBanner("交卷啦！已发给爸爸妈妈的小芽后台 ✨")

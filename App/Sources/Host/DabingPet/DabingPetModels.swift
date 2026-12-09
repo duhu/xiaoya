@@ -287,6 +287,7 @@ struct DabingPetProfile: Codable, Equatable, Sendable {
 
     var visible: Bool = true
     var scarfId: String = "classic"
+    var outfitId: String = "none"
     var mood: Double = 86
     var energy: Double = 82
     var hydration: Double = 78
@@ -300,7 +301,7 @@ struct DabingPetProfile: Codable, Equatable, Sendable {
     var settings: DabingPetSettings = DabingPetSettings()
 
     enum CodingKeys: String, CodingKey {
-        case visible, scarfId, mood, energy, hydration, fluff, bondXp
+        case visible, scarfId, outfitId, mood, energy, hydration, fluff, bondXp
         case streakDays, lastCheckInDate, offsetXFromRight, offsetYFromBottom, flipX, settings
     }
 
@@ -310,6 +311,7 @@ struct DabingPetProfile: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         scarfId = try c.decodeIfPresent(String.self, forKey: .scarfId) ?? "classic"
+        outfitId = try c.decodeIfPresent(String.self, forKey: .outfitId) ?? "none"
         mood = try c.decodeIfPresent(Double.self, forKey: .mood) ?? 86
         energy = try c.decodeIfPresent(Double.self, forKey: .energy) ?? 82
         hydration = try c.decodeIfPresent(Double.self, forKey: .hydration) ?? 78

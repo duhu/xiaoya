@@ -278,7 +278,7 @@ final class NativeDabingPetController: ObservableObject {
         forestWalkPhase = nil
     }
 
-    func applyLittleForestInteraction(bondDelta: Int = 0, moodDelta: Double = 0, energyDelta: Double = 0, scarfId: String? = nil) {
+    func applyLittleForestInteraction(bondDelta: Int = 0, moodDelta: Double = 0, energyDelta: Double = 0, scarfId: String? = nil, outfitId: String? = nil) {
         if bondDelta != 0 {
             profile.bondXp = max(0, profile.bondXp + bondDelta)
         }
@@ -290,6 +290,9 @@ final class NativeDabingPetController: ObservableObject {
         }
         if let scarfId {
             profile.scarfId = scarfId
+        }
+        if let outfitId {
+            profile.outfitId = outfitId
         }
         persistProfile()
     }

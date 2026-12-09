@@ -75,19 +75,42 @@ public enum EbbinghausScheduler {
         )
     }
 
-    /// Combines today's `.wordList` lesson words and due Ebbinghaus words with deduplication.
-    /// Words that exist in both retain both `lessonId` and `poolWordId` so grading updates both.
+    /// Combines active pest words, today's `.wordList` lesson words, due Ebbinghaus words,
+    /// and gentle auto-fill up to `[dailyTargetMin, dailyTargetMax]` (default 10–20 words).
     public static func buildTodayDictationQueue(
         lessons: [DictationLesson],
         words: [DictationWord],
         today: StudyDay,
-        rules: DictationRules = DictationRules()
+        rules: DictationRules = DictationRules(),
+        activePestKeys: Set<String> = []
     ) -> [TodayDictationPrompt] {
+        let safe = rules.sanitized()
         let wordByText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
-        let due = dueReviewQueue(words: words, today: today, rules: rules).active
+        let due = dueReviewQueue(words: words, today: today, rules: safe).active
         var seen = Set<String>()
         var result: [TodayDictationPrompt] = []
 
+        // Priority 1: Active stubborn-word caterpillars (pests)
+        if !activePestKeys.isEmpty {
+            let pestWords = words
+                .filter { $0.status == .active && activePestKeys.contains($0.text) }
+                .sorted { lhs, rhs in
+                    if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
+                    return lhs.text < rhs.text
+                }
+            for w in pestWords {
+                guard result.count < safe.dailyTargetMax else { break }
+                guard seen.insert(w.text).inserted else { continue }
+                result.append(TodayDictationPrompt(
+                    text: w.text,
+                    poolWordId: w.id,
+                    lessonId: w.lessonId,
+                    isSupplement: false
+                ))
+            }
+        }
+
+        // Priority 2: Today's scheduled wordList lessons
         let todayWordListLessons = lessons
             .filter { $0.scheduledDay == today && $0.mode == .wordList && $0.status != .skipped }
             .sorted { $0.lessonNo < $1.lessonNo }
@@ -106,13 +129,40 @@ public enum EbbinghausScheduler {
             }
         }
 
-        for word in due where seen.insert(word.text).inserted {
+        // Priority 3: Due Ebbinghaus words (capped by dailyTargetMax)
+        for word in due {
+            guard result.count < safe.dailyTargetMax else { break }
+            guard seen.insert(word.text).inserted else { continue }
             result.append(TodayDictationPrompt(
                 text: word.text,
                 poolWordId: word.id,
                 lessonId: word.lessonId,
                 isSupplement: false
             ))
+        }
+
+        // Priority 4: Gentle daily auto-fill up to dailyTargetMin from remaining active words
+        if result.count < safe.dailyTargetMin {
+            let remaining = words
+                .filter { $0.status == .active && !seen.contains($0.text) }
+                .sorted { lhs, rhs in
+                    if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
+                    if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
+                    let lDay = lhs.nextReviewDay?.rawValue ?? "9999-12-31"
+                    let rDay = rhs.nextReviewDay?.rawValue ?? "9999-12-31"
+                    if lDay != rDay { return lDay < rDay }
+                    return lhs.text < rhs.text
+                }
+            for word in remaining {
+                guard result.count < safe.dailyTargetMin, result.count < safe.dailyTargetMax else { break }
+                guard seen.insert(word.text).inserted else { continue }
+                result.append(TodayDictationPrompt(
+                    text: word.text,
+                    poolWordId: word.id,
+                    lessonId: word.lessonId,
+                    isSupplement: true
+                ))
+            }
         }
 
         return result

@@ -126,6 +126,8 @@ public enum DictationAdvanceMode: String, Codable, Equatable, Sendable {
 public struct DictationRules: Codable, Equatable, Sendable {
     public var ebbinghausIntervalsDays: [Int]
     public var dailyReviewLimit: Int
+    public var dailyTargetMin: Int
+    public var dailyTargetMax: Int
     public var wrongResetPolicy: WrongResetPolicy
     public var hanziAutoImport: Bool
     public var hanziMinLookupCount: Int
@@ -147,6 +149,8 @@ public struct DictationRules: Codable, Equatable, Sendable {
     public init(
         ebbinghausIntervalsDays: [Int] = DictationRules.standardEbbinghausIntervals,
         dailyReviewLimit: Int = 15,
+        dailyTargetMin: Int = 10,
+        dailyTargetMax: Int = 20,
         wrongResetPolicy: WrongResetPolicy = .resetToZero,
         hanziAutoImport: Bool = true,
         hanziMinLookupCount: Int = 1,
@@ -163,6 +167,8 @@ public struct DictationRules: Codable, Equatable, Sendable {
     ) {
         self.ebbinghausIntervalsDays = ebbinghausIntervalsDays
         self.dailyReviewLimit = dailyReviewLimit
+        self.dailyTargetMin = dailyTargetMin
+        self.dailyTargetMax = dailyTargetMax
         self.wrongResetPolicy = wrongResetPolicy
         self.hanziAutoImport = hanziAutoImport
         self.hanziMinLookupCount = hanziMinLookupCount
@@ -178,11 +184,41 @@ public struct DictationRules: Codable, Equatable, Sendable {
         self.homeworkSyncHandwriting = homeworkSyncHandwriting
     }
 
+    enum CodingKeys: String, CodingKey {
+        case ebbinghausIntervalsDays, dailyReviewLimit, dailyTargetMin, dailyTargetMax
+        case wrongResetPolicy, hanziAutoImport, hanziMinLookupCount, lessonCorrectEnterPool
+        case eveningRetestNewErrors, dictationAdvanceMode, pauseBaseSec, pausePerCharSec
+        case playbackRepeats, playbackRate, playbackContext, homeworkSyncDictation, homeworkSyncHandwriting
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ebbinghausIntervalsDays = try c.decodeIfPresent([Int].self, forKey: .ebbinghausIntervalsDays) ?? Self.standardEbbinghausIntervals
+        dailyReviewLimit = try c.decodeIfPresent(Int.self, forKey: .dailyReviewLimit) ?? 15
+        dailyTargetMin = try c.decodeIfPresent(Int.self, forKey: .dailyTargetMin) ?? 10
+        dailyTargetMax = try c.decodeIfPresent(Int.self, forKey: .dailyTargetMax) ?? 20
+        wrongResetPolicy = try c.decodeIfPresent(WrongResetPolicy.self, forKey: .wrongResetPolicy) ?? .resetToZero
+        hanziAutoImport = try c.decodeIfPresent(Bool.self, forKey: .hanziAutoImport) ?? true
+        hanziMinLookupCount = try c.decodeIfPresent(Int.self, forKey: .hanziMinLookupCount) ?? 1
+        lessonCorrectEnterPool = try c.decodeIfPresent(Bool.self, forKey: .lessonCorrectEnterPool) ?? false
+        eveningRetestNewErrors = try c.decodeIfPresent(Bool.self, forKey: .eveningRetestNewErrors) ?? false
+        dictationAdvanceMode = try c.decodeIfPresent(DictationAdvanceMode.self, forKey: .dictationAdvanceMode) ?? .manual
+        pauseBaseSec = try c.decodeIfPresent(Int.self, forKey: .pauseBaseSec) ?? 4
+        pausePerCharSec = try c.decodeIfPresent(Int.self, forKey: .pausePerCharSec) ?? 3
+        playbackRepeats = try c.decodeIfPresent(Int.self, forKey: .playbackRepeats) ?? 2
+        playbackRate = try c.decodeIfPresent(Double.self, forKey: .playbackRate) ?? 0.9
+        playbackContext = try c.decodeIfPresent(Bool.self, forKey: .playbackContext) ?? true
+        homeworkSyncDictation = try c.decodeIfPresent(Bool.self, forKey: .homeworkSyncDictation) ?? true
+        homeworkSyncHandwriting = try c.decodeIfPresent(Bool.self, forKey: .homeworkSyncHandwriting) ?? true
+    }
+
     public func sanitized() -> DictationRules {
         var copy = self
         let validIntervals = ebbinghausIntervalsDays.filter { $0 > 0 }
         copy.ebbinghausIntervalsDays = validIntervals.isEmpty ? Self.standardEbbinghausIntervals : validIntervals
         copy.dailyReviewLimit = max(0, min(200, dailyReviewLimit))
+        copy.dailyTargetMin = max(5, min(30, dailyTargetMin))
+        copy.dailyTargetMax = max(copy.dailyTargetMin, min(40, dailyTargetMax))
         copy.hanziMinLookupCount = max(1, min(10, hanziMinLookupCount))
         copy.pauseBaseSec = max(1, min(30, pauseBaseSec))
         copy.pausePerCharSec = max(1, min(15, pausePerCharSec))

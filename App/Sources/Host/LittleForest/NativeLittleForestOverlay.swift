@@ -9,12 +9,14 @@ struct NativeLittleForestOverlay: View {
     @ObservedObject var dabingPet: NativeDabingPetController
     let accent: Color
     var onOpenFootprints: (() -> Void)? = nil
+    var onOpenChineseStudy: (() -> Void)? = nil
     let onClose: () -> Void
 
     @StateObject private var yardSim = LittleForestYardSim()
     @State private var isFullscreen: Bool = false
     @State private var showBasketStrip: Bool = true
     @State private var showScarfDrawer: Bool = false
+    @State private var showWardrobeSheet: Bool = false
     @State private var pendingFruitChoice: ForestFruitInstance? = nil
     @State private var pendingSeedFeed: ForestFruitInstance? = nil
     @State private var inspectedTreeId: Int? = nil
@@ -62,7 +64,9 @@ struct NativeLittleForestOverlay: View {
                 }
             }
             .overlay {
-                if let fruit = pendingFruitChoice {
+                if showWardrobeSheet {
+                    wardrobeAndQuestsDialog
+                } else if let fruit = pendingFruitChoice {
                     fruitChoiceDialog(fruit)
                 } else if let seed = pendingSeedFeed {
                     seedFeedDialog(seed)
@@ -77,6 +81,9 @@ struct NativeLittleForestOverlay: View {
                 store.snapshot.unlockedScarves.append(dabingPet.profile.scarfId)
             }
             store.snapshot.equippedScarf = dabingPet.profile.scarfId
+            if store.snapshot.equippedOutfit != dabingPet.profile.outfitId {
+                dabingPet.applyLittleForestInteraction(outfitId: store.snapshot.equippedOutfit)
+            }
         }
     }
 
@@ -111,6 +118,30 @@ struct NativeLittleForestOverlay: View {
             }
 
             Spacer(minLength: 10)
+
+            Button {
+                showScarfDrawer = false
+                showWardrobeSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Text("🎄")
+                    Text("奇遇与衣橱")
+                        .font(.system(size: 12, weight: .bold))
+                    if store.claimableQuestCount > 0 {
+                        Text("\(store.claimableQuestCount)")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.red, in: Capsule())
+                    }
+                }
+                .foregroundStyle(Color(red: 0.68, green: 0.14, blue: 0.18))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(red: 0.996, green: 0.918, blue: 0.910), in: Capsule())
+            }
+            .buttonStyle(.plain)
 
             if let onOpenFootprints {
                 Button(action: onOpenFootprints) {
@@ -170,6 +201,13 @@ struct NativeLittleForestOverlay: View {
                         showScarfDrawer = false
                         inspectedTreeId = tree.id
                     },
+                    onTapPest: {
+                        if let onOpenChineseStudy {
+                            onOpenChineseStudy()
+                        } else {
+                            store.showToast("去小芽语文把错字默写对，就能捉走毛毛虫拿双倍奖励！")
+                        }
+                    },
                     onDismissDrawers: {
                         showScarfDrawer = false
                     }
@@ -206,6 +244,33 @@ struct NativeLittleForestOverlay: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(Color.white.opacity(0.80), in: Capsule())
+
+                            if !store.snapshot.activePests.isEmpty {
+                                Button {
+                                    onOpenChineseStudy?()
+                                } label: {
+                                    let names = store.snapshot.activePests.prefix(3).map(\.label).joined(separator: "、")
+                                    Text("🐛 发现 \(store.snapshot.activePests.count) 只顽固错字虫（\(names)），生长减速 50% · 点此去捉虫 →")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Color(red: 0.72, green: 0.14, blue: 0.14))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(red: 1.0, green: 0.93, blue: 0.91).opacity(0.95), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            } else if store.snapshot.isThirsty {
+                                Button {
+                                    onOpenChineseStudy?()
+                                } label: {
+                                    Text("💧 小森林有点渴（已 \(store.snapshot.daysInactive) 天未学习）· 完成一次默写或写字立刻回水 →")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Color(red: 0.08, green: 0.36, blue: 0.64))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(red: 0.90, green: 0.96, blue: 1.0).opacity(0.95), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
 
                         Spacer(minLength: 8)
@@ -307,12 +372,50 @@ struct NativeLittleForestOverlay: View {
 
                         Spacer(minLength: 8)
 
-                        // Bottom-right Star Feed Dock
+                        // Bottom-right Fertilizer & Star Feed Dock
                         HStack(spacing: 7) {
+                            Button {
+                                if store.applyFertilizer() {
+                                    yardSim.reactEnergyPulse()
+                                    dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 6)
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("🌿")
+                                    Text("撒肥料 \(store.snapshot.fertilizerBalance) 袋 (+\(LittleForestStore.fertilizerEnergy))")
+                                        .font(.system(size: 11, weight: .bold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    store.snapshot.fertilizerBalance > 0
+                                        ? greenDeep
+                                        : Color.gray.opacity(0.45),
+                                    in: Capsule()
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.snapshot.fertilizerBalance < 1)
+
+                            if store.totalSeedCount > 0 {
+                                Button {
+                                    showWardrobeSheet = true
+                                } label: {
+                                    Text("🌱 稀有树苗 ×\(store.totalSeedCount)")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(Color(red: 0.78, green: 0.16, blue: 0.22), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
                             HStack(spacing: 4) {
                                 Image(systemName: "sparkles")
                                     .font(.system(size: 10.5, weight: .bold))
-                                Text("手上小星星 \(store.snapshot.starBalance) 颗")
+                                Text("小星星 \(store.snapshot.starBalance)")
                                     .font(.system(size: 11, weight: .bold))
                             }
                             .foregroundStyle(Color(red: 0.604, green: 0.345, blue: 0.047))
@@ -328,7 +431,7 @@ struct NativeLittleForestOverlay: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "sparkles")
                                         .font(.system(size: 10.5, weight: .bold))
-                                    Text("给小树用 1 颗（+\(LittleForestStore.energyPerStar) 能量）")
+                                    Text("用 1 颗 (+\(LittleForestStore.energyPerStar))")
                                         .font(.system(size: 11, weight: .bold))
                                 }
                                 .foregroundStyle(.white)
@@ -728,6 +831,24 @@ struct NativeLittleForestOverlay: View {
                     Spacer()
 
                     Button {
+                        if store.applyFertilizer(toTreeId: tree.id) {
+                            yardSim.reactEnergyPulse()
+                        }
+                    } label: {
+                        Label("撒肥料 (+\(LittleForestStore.fertilizerEnergy))", systemImage: "leaf.fill")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                store.snapshot.fertilizerBalance > 0 ? greenDeep : Color.gray.opacity(0.45),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.snapshot.fertilizerBalance < 1)
+
+                    Button {
                         if store.feedStarToTree(id: tree.id) {
                             yardSim.reactEnergyPulse()
                         }
@@ -751,6 +872,212 @@ struct NativeLittleForestOverlay: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1))
             .shadow(color: .black.opacity(0.2), radius: 18, y: 8)
+        }
+    }
+
+    private var wardrobeAndQuestsDialog: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .onTapGesture { showWardrobeSheet = false }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("🎄 奇遇任务 · 大饼衣橱 · 稀有树苗")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(ink)
+                        Text("认真默写、写字赚取肥料与装扮礼券，给大饼换装、种出圣诞星愿树！")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(muted)
+                    }
+                    Spacer()
+                    HStack(spacing: 6) {
+                        hudChip("🌿 肥料 \(store.snapshot.fertilizerBalance)", bg: Color(red: 0.88, green: 0.96, blue: 0.91), fg: greenDeep)
+                        hudChip("🎟️ 礼券 \(store.snapshot.outfitTickets)", bg: Color(red: 0.996, green: 0.95, blue: 0.84), fg: Color(red: 0.65, green: 0.34, blue: 0.04))
+                    }
+                    Button {
+                        showWardrobeSheet = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(muted)
+                            .frame(width: 26, height: 26)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // 1. Seasonal Campaigns & Quests
+                        ForEach(store.snapshot.campaigns.filter(\.isActive)) { camp in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(camp.title)
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(Color(red: 0.72, green: 0.14, blue: 0.18))
+                                    Spacer()
+                                    Text("\(camp.startDate) ~ \(camp.endDate)")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(muted)
+                                }
+                                if !camp.subtitle.isEmpty {
+                                    Text(camp.subtitle)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(muted)
+                                }
+                                ForEach(camp.quests) { q in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(q.title)
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundStyle(ink)
+                                            Text(q.description)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(muted)
+                                            ProgressView(value: Double(min(q.currentValue, q.targetValue)), total: Double(max(1, q.targetValue)))
+                                                .tint(q.completed ? greenDeep : Color(red: 0.85, green: 0.24, blue: 0.22))
+                                        }
+                                        Spacer()
+                                        if q.claimed {
+                                            Text("已领取 ✓")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundStyle(muted)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 5)
+                                                .background(Color.primary.opacity(0.06), in: Capsule())
+                                        } else if q.claimable {
+                                            Button("领取奖励") {
+                                                if let reward = store.claimQuestReward(questId: q.id) {
+                                                    yardSim.reactEnergyPulse()
+                                                    if let oid = reward.outfitId {
+                                                        _ = store.buyOrEquipOutfit(store.snapshot.outfitCatalog.first(where: { $0.id == oid }) ?? ForestOutfitOption.defaultCatalog[1])
+                                                        dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: oid)
+                                                    }
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(Color(red: 0.84, green: 0.16, blue: 0.20), in: Capsule())
+                                        } else {
+                                            Text("\(q.currentValue)/\(q.targetValue)")
+                                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(ink)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 5)
+                                                .background(Color.white.opacity(0.8), in: Capsule())
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                            }
+                            .padding(12)
+                            .background(Color(red: 0.996, green: 0.953, blue: 0.945), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+
+                        // 2. Rare Tree Seed Inventory
+                        if !store.snapshot.seedInventory.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("🌱 稀有树苗背包")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(ink)
+                                ForEach(Array(store.snapshot.seedInventory.keys.sorted()), id: \.self) { spId in
+                                    let cnt = store.snapshot.seedInventory[spId] ?? 0
+                                    if cnt > 0 {
+                                        let sp = ForestTreeSpecies.resolve(spId)
+                                        HStack {
+                                            Text(sp.emoji).font(.system(size: 22))
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text("\(sp.name)树苗 ×\(cnt)")
+                                                    .font(.system(size: 12.5, weight: .bold))
+                                                    .foregroundStyle(ink)
+                                                Text("种进小森林立刻开启 6 阶段成长！")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(muted)
+                                            }
+                                            Spacer()
+                                            Button("种进小森林") {
+                                                if store.plantSeed(speciesId: spId) != nil {
+                                                    yardSim.reactEnergyPulse()
+                                                    showWardrobeSheet = false
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(greenDeep, in: Capsule())
+                                        }
+                                        .padding(10)
+                                        .background(Color.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Dabing Wardrobe
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("👗 大饼装扮衣橱")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(ink)
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                                ForEach(store.snapshot.outfitCatalog) { outfit in
+                                    let isEq = store.snapshot.equippedOutfit == outfit.id
+                                    let isUnl = store.snapshot.unlockedOutfits.contains(outfit.id)
+                                    let btnLabel = isEq ? "已穿戴 ✓" : (isUnl ? "换上" : "🎟️ \(outfit.ticketCost) 券兑换")
+                                    HStack(spacing: 8) {
+                                        Text(outfit.emoji).font(.system(size: 24))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(outfit.name)
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundStyle(ink)
+                                            Text(outfit.description)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(muted)
+                                                .lineLimit(2)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Button(btnLabel) {
+                                            let res = store.buyOrEquipOutfit(outfit)
+                                            if res.equipped {
+                                                dabingPet.applyLittleForestInteraction(
+                                                    bondDelta: res.unlockedNow ? 3 : 1,
+                                                    moodDelta: 8,
+                                                    outfitId: outfit.id
+                                                )
+                                                yardSim.reactEnergyPulse()
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(isEq ? .white : (isUnl ? greenDeep : Color(red: 0.65, green: 0.34, blue: 0.04)))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            isEq ? greenDeep : (isUnl ? Color(red: 0.88, green: 0.96, blue: 0.91) : Color(red: 0.996, green: 0.95, blue: 0.84)),
+                                            in: Capsule()
+                                        )
+                                    }
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.80), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 460)
+            }
+            .padding(18)
+            .frame(width: 660)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.75), lineWidth: 1.2))
+            .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
         }
     }
 }

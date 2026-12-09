@@ -146,6 +146,57 @@ public struct PlatformGrowthWeekDayDTO: Codable, Equatable, Sendable {
     public let focusMinutes: Int
 }
 
+public struct PlatformGrowthPestDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let pestType: String
+    public let refKey: String
+    public let label: String
+    public let sourceAppId: String
+    public let wrongCount: Int
+    public let createdAt: Int
+}
+
+public struct PlatformGrowthOutfitDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let ticketCost: Int
+    public let theme: String
+    public let emoji: String
+}
+
+public struct PlatformGrowthQuestRewardDTO: Codable, Equatable, Sendable {
+    public let fertilizer: Int?
+    public let tickets: Int?
+    public let outfitId: String?
+    public let seedSpeciesId: String?
+    public let badge: String?
+}
+
+public struct PlatformGrowthQuestDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let description: String
+    public let metricType: String
+    public let currentValue: Int
+    public let targetValue: Int
+    public let completed: Bool
+    public let claimed: Bool
+    public let claimable: Bool
+    public let reward: PlatformGrowthQuestRewardDTO
+}
+
+public struct PlatformGrowthCampaignDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let themeCode: String
+    public let startDate: String
+    public let endDate: String
+    public let isActive: Bool
+    public let quests: [PlatformGrowthQuestDTO]
+}
+
 public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
     public let familyId: String
     public let starBalance: Int
@@ -157,8 +208,56 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
     public let equippedScarf: String
     public let unlockedScarves: [String]
     public let hasStudyActivity: Bool
+    public let fertilizerBalance: Int
+    public let outfitTickets: Int
+    public let equippedOutfit: String
+    public let unlockedOutfits: [String]
+    public let seedInventory: [String: Int]
+    public let activePests: [PlatformGrowthPestDTO]
+    public let pestSlowdownActive: Bool
+    public let isThirsty: Bool
+    public let daysInactive: Int
+    public let outfitCatalog: [PlatformGrowthOutfitDTO]
+    public let campaigns: [PlatformGrowthCampaignDTO]
     public let trees: [PlatformGrowthTreeDTO]
     public let fruits: [PlatformGrowthFruitDTO]
     public let basket: [String: PlatformGrowthBasketItemDTO]
     public let weekDays: [PlatformGrowthWeekDayDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case familyId, starBalance, totalEnergy, totalSessions, totalFocusMinutes
+        case streakDays, affection, equippedScarf, unlockedScarves, hasStudyActivity
+        case fertilizerBalance, outfitTickets, equippedOutfit, unlockedOutfits, seedInventory
+        case activePests, pestSlowdownActive, isThirsty, daysInactive, outfitCatalog, campaigns
+        case trees, fruits, basket, weekDays
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        familyId = try c.decode(String.self, forKey: .familyId)
+        starBalance = try c.decodeIfPresent(Int.self, forKey: .starBalance) ?? 0
+        totalEnergy = try c.decodeIfPresent(Int.self, forKey: .totalEnergy) ?? 0
+        totalSessions = try c.decodeIfPresent(Int.self, forKey: .totalSessions) ?? 0
+        totalFocusMinutes = try c.decodeIfPresent(Int.self, forKey: .totalFocusMinutes) ?? 0
+        streakDays = try c.decodeIfPresent(Int.self, forKey: .streakDays) ?? 0
+        affection = try c.decodeIfPresent(Int.self, forKey: .affection) ?? 0
+        equippedScarf = try c.decodeIfPresent(String.self, forKey: .equippedScarf) ?? "classic"
+        unlockedScarves = try c.decodeIfPresent([String].self, forKey: .unlockedScarves) ?? ["classic"]
+        hasStudyActivity = try c.decodeIfPresent(Bool.self, forKey: .hasStudyActivity) ?? false
+        fertilizerBalance = try c.decodeIfPresent(Int.self, forKey: .fertilizerBalance) ?? 0
+        outfitTickets = try c.decodeIfPresent(Int.self, forKey: .outfitTickets) ?? 0
+        equippedOutfit = try c.decodeIfPresent(String.self, forKey: .equippedOutfit) ?? "none"
+        unlockedOutfits = try c.decodeIfPresent([String].self, forKey: .unlockedOutfits) ?? ["none"]
+        seedInventory = try c.decodeIfPresent([String: Int].self, forKey: .seedInventory) ?? [:]
+        activePests = try c.decodeIfPresent([PlatformGrowthPestDTO].self, forKey: .activePests) ?? []
+        pestSlowdownActive = try c.decodeIfPresent(Bool.self, forKey: .pestSlowdownActive) ?? !activePests.isEmpty
+        isThirsty = try c.decodeIfPresent(Bool.self, forKey: .isThirsty) ?? false
+        daysInactive = try c.decodeIfPresent(Int.self, forKey: .daysInactive) ?? 0
+        outfitCatalog = try c.decodeIfPresent([PlatformGrowthOutfitDTO].self, forKey: .outfitCatalog) ?? []
+        campaigns = try c.decodeIfPresent([PlatformGrowthCampaignDTO].self, forKey: .campaigns) ?? []
+        trees = try c.decodeIfPresent([PlatformGrowthTreeDTO].self, forKey: .trees) ?? []
+        fruits = try c.decodeIfPresent([PlatformGrowthFruitDTO].self, forKey: .fruits) ?? []
+        basket = try c.decodeIfPresent([String: PlatformGrowthBasketItemDTO].self, forKey: .basket) ?? [:]
+        weekDays = try c.decodeIfPresent([PlatformGrowthWeekDayDTO].self, forKey: .weekDays) ?? []
+    }
 }

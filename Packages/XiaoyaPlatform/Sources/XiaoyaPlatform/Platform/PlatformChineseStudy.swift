@@ -4,6 +4,24 @@ import XiaoyaCore
 /// Remote response payload for `GET /api/v1/device/chinese-study/today?date=YYYY-MM-DD`.
 public struct PlatformChineseStudyTodayResponse: Codable, Equatable, Sendable {
     public let snapshot: ChineseStudyLocalSnapshot
+    public let activePests: [PlatformGrowthPestDTO]?
+}
+
+public struct PlatformChineseStudyWordExtractResponse: Codable, Equatable, Sendable {
+    public let candidates: [ChineseStudyExtractedWordCandidate]
+}
+
+public struct PlatformChineseStudyAddWordsResponse: Codable, Equatable, Sendable {
+    public let count: Int
+}
+
+public struct PlatformChineseStudySubmitReceiptResponse: Codable, Equatable, Sendable {
+    public let growthReward: ChineseStudyGrowthRewardReceipt?
+}
+
+public struct PlatformChineseStudyPhotoUploadResponse: Codable, Equatable, Sendable {
+    public let photoId: String
+    public let url: String
 }
 
 extension PlatformPairingClient {
@@ -132,5 +150,174 @@ extension PlatformPairingClient {
             // Keep queued items persisted in XiaoyaDatabase for automatic retry when online.
         }
         return syncedAny
+    }
+
+    // MARK: - 小芽语文 v2 AI & Device Word Entry Endpoints
+
+    public func addChineseStudyWords(
+        words: [String],
+        day: StudyDay,
+        note: String = "孩子端录入",
+        source: String = "homework_pinyin"
+    ) async throws -> Int {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct Req: Encodable { let words: [String]; let day: String; let note: String; let source: String }
+        var req = binding.request(path: "chinese-study/words")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(Req(words: words, day: day.rawValue, note: note, source: source))
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return (try? JSONDecoder().decode(PlatformChineseStudyAddWordsResponse.self, from: data).count) ?? words.count
+    }
+
+    public func extractChineseStudyWords(
+        imageData: Data,
+        mimeType: String = "image/jpeg"
+    ) async throws -> [ChineseStudyExtractedWordCandidate] {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/words/extract-from-image")
+        req.httpMethod = "POST"
+        req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 85
+        req.httpBody = imageData
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyWordExtractResponse.self, from: data).candidates
+    }
+
+    public func aiGradeChineseDictation(
+        imageData: Data,
+        targetWords: [String]
+    ) async throws -> ChineseStudyDictationAIGradeResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct Req: Encodable { let imageBase64: String; let targetWords: [String] }
+        var req = binding.request(path: "chinese-study/dictation/ai-grade")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 85
+        req.httpBody = try JSONEncoder().encode(Req(
+            imageBase64: imageData.base64EncodedString(),
+            targetWords: targetWords
+        ))
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return try JSONDecoder().decode(ChineseStudyDictationAIGradeResponse.self, from: data)
+    }
+
+    public func uploadChineseHandwritingPhoto(
+        checkId: String,
+        day: StudyDay,
+        imageData: Data,
+        mimeType: String = "image/jpeg"
+    ) async throws -> String {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/handwriting/photos")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [
+                URLQueryItem(name: "checkId", value: checkId),
+                URLQueryItem(name: "date", value: day.rawValue),
+            ]
+            req.url = comps.url
+        }
+        req.httpMethod = "POST"
+        req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        req.httpBody = imageData
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyPhotoUploadResponse.self, from: data).url
+    }
+
+    public func aiScoreChineseHandwriting(
+        checkId: String,
+        day: StudyDay,
+        imageData: Data,
+        mimeType: String = "image/jpeg"
+    ) async throws -> ChineseStudyHandwritingAIScoreResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/handwriting/ai-score")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [
+                URLQueryItem(name: "checkId", value: checkId),
+                URLQueryItem(name: "date", value: day.rawValue),
+            ]
+            req.url = comps.url
+        }
+        req.httpMethod = "POST"
+        req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 85
+        req.httpBody = imageData
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return try JSONDecoder().decode(ChineseStudyHandwritingAIScoreResponse.self, from: data)
+    }
+
+    /// Submits a dictation session directly online to get the immediate Growth Engine v4 reward receipt.
+    public func submitChineseDictationSessionDirect(
+        _ payload: ChineseStudyDictationSessionPayload,
+        idempotencyKey: String
+    ) async throws -> ChineseStudyGrowthRewardReceipt? {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/dictation/sessions")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
+    }
+
+    /// Fetches the latest authoritative Growth Engine v4 snapshot immediately after a study submission.
+    public func fetchGrowthSnapshot(scope: PlatformGrowthScope) async throws -> PlatformGrowthSnapshot? {
+        guard let binding = try deviceBinding(), binding.growthScope == scope else { return nil }
+        let req = binding.request(path: "growth")
+        let (data, response) = try await performRawRequest(req)
+        guard response.statusCode == 200 else { return nil }
+        return try JSONDecoder().decode(PlatformGrowthSnapshot.self, from: data)
+    }
+
+    /// Submits a handwriting check directly online to get the immediate Growth Engine v4 reward receipt.
+    public func submitChineseHandwritingCheckDirect(
+        _ payload: ChineseStudyHandwritingCheckPayload,
+        idempotencyKey: String
+    ) async throws -> ChineseStudyGrowthRewardReceipt? {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/handwriting/checks")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            throw Self.decodeError(data)
+        }
+        return (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
     }
 }
