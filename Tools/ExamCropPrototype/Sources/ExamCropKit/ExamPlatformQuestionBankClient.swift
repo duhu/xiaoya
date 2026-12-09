@@ -1,0 +1,739 @@
+import AppKit
+import Foundation
+import XiaoyaAI
+
+// MARK: - Platform Question Bank Client (/api/v1/device/question-bank/*)
+
+public enum ExamPlatformQuestionBankError: LocalizedError, Sendable {
+    case notConfigured
+    case invalidURL
+    case httpStatus(Int, String)
+    case decodingFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "未连接到家庭题库服务。"
+        case .invalidURL:
+            return "家庭题库服务地址无效。"
+        case .httpStatus(let code, let detail):
+            return detail.isEmpty ? "家庭题库请求失败（HTTP \(code)）。" : "家庭题库请求失败（HTTP \(code)）：\(detail)"
+        case .decodingFailed(let detail):
+            return "家庭题库数据解析失败：\(detail)"
+        }
+    }
+}
+
+private final class ExamQBNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+/// Authenticated device client for XiaoyaPlatform `/api/v1/device/question-bank/*`.
+/// Zero third-party dependencies; strictly rejects HTTP redirects and validates asset paths before caching locally.
+public actor ExamPlatformQuestionBankClient {
+    public let baseURL: URL
+    private let authorization: String
+    private let session: URLSession
+    private let delegate = ExamQBNoRedirectDelegate()
+
+    private var inFlightAssets: [String: Task<NSImage?, Never>] = [:]
+
+    public init(baseURL: URL, authorization: String, session: URLSession? = nil) {
+        self.baseURL = baseURL
+        self.authorization = authorization
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 15
+            cfg.timeoutIntervalForResource = 30
+            self.session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        }
+    }
+
+    public static func fromEnvironment(
+        _ env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> ExamPlatformQuestionBankClient? {
+        guard let cfg = XiaoyaAIHelperEnvironment.loadPlatformQuestionBankConfig(from: env) else {
+            return nil
+        }
+        return ExamPlatformQuestionBankClient(baseURL: cfg.baseURL, authorization: cfg.authorization)
+    }
+
+    // MARK: - API Calls
+
+    public func fetchBooks() async throws -> [ExamPlatformBook] {
+        let data = try await sendGET(path: "books", queryItems: [])
+        return try Self.decodeBooks(from: data)
+    }
+
+    public func fetchNodes(bookId: String) async throws -> [ExamPlatformBookNode] {
+        let escaped = bookId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? bookId
+        let data = try await sendGET(path: "books/\(escaped)/nodes", queryItems: [])
+        return try Self.decodeNodes(from: data)
+    }
+
+    public func fetchTaxonomy() async throws -> ExamPlatformTaxonomy {
+        let data = try await sendGET(path: "taxonomy", queryItems: [])
+        return try Self.decodeTaxonomy(from: data)
+    }
+
+    /// Fetches all visible questions from the family platform (paginated in 200-item chunks).
+    public func fetchAllQuestions(includeUnpracticedWorkbook: Bool = true) async throws -> [ExamBankQuestion] {
+        let pageSize = 200
+        var offset = 0
+        var collected: [ExamBankQuestion] = []
+        var totalExpected = Int.max
+
+        while collected.count < totalExpected {
+            let data = try await sendGET(
+                path: "questions",
+                queryItems: [
+                    URLQueryItem(name: "includeUnpracticedWorkbook", value: includeUnpracticedWorkbook ? "true" : "false"),
+                    URLQueryItem(name: "limit", value: String(pageSize)),
+                    URLQueryItem(name: "offset", value: String(offset)),
+                ]
+            )
+            let page = try Self.decodeQuestionPage(from: data)
+            totalExpected = page.total
+            collected.append(contentsOf: page.questions)
+            if page.questions.count < pageSize {
+                break
+            }
+            offset += page.questions.count
+            if offset > 10_000 { break } // safety ceiling
+        }
+        return collected
+    }
+
+    /// Submits a practice / grading / mastery update for a question back to `/api/v1/device/question-bank/questions/{id}/attempts`.
+    @discardableResult
+    public func recordAttempt(
+        questionId: String,
+        gradingStatus: String,
+        masteryStatus: String? = nil,
+        mistakeReason: String? = nil,
+        gradedBy: String = "parent_manual"
+    ) async throws -> ExamBankQuestion {
+        let escaped = questionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? questionId
+        var body: [String: Any] = [
+            "gradingStatus": gradingStatus,
+            "gradedBy": gradedBy,
+        ]
+        if let masteryStatus { body["masteryStatus"] = masteryStatus }
+        if let mistakeReason { body["mistakeReason"] = mistakeReason }
+        let bodyData = try JSONSerialization.data(withJSONObject: body)
+        let data = try await sendPOST(path: "questions/\(escaped)/attempts", body: bodyData)
+        return try Self.decodeSingleQuestion(from: data)
+    }
+
+    /// Lazily fetches a remote question-bank asset (`assets/<prefix>/<filename>`) and caches it locally in `store`.
+    /// Returns immediately from local disk/memory cache when already present.
+    @discardableResult
+    public func ensureCachedAsset(
+        relativePath: String,
+        store: ExamQuestionBankStore = .shared
+    ) async -> NSImage? {
+        if let cached = store.loadNSImage(relativePath: relativePath) {
+            return cached
+        }
+        guard ExamQuestionBankStore.isValidContentAddressedAssetPath(relativePath) else {
+            return nil
+        }
+        if let existingTask = inFlightAssets[relativePath] {
+            return await existingTask.value
+        }
+
+        let task = Task<NSImage?, Never> {
+            let parts = relativePath.split(separator: "/").map(String.init)
+            let subPath: String
+            if parts.count == 3 && parts[0] == "assets" {
+                subPath = "assets/\(parts[1])/\(parts[2])"
+            } else if parts.count == 2 {
+                subPath = "assets/\(parts[0])/\(parts[1])"
+            } else {
+                return nil
+            }
+            do {
+                let data = try await sendGET(path: subPath, queryItems: [])
+                return try store.saveCachedRemoteAsset(data, relativePath: relativePath)
+            } catch {
+                return nil
+            }
+        }
+        inFlightAssets[relativePath] = task
+        let img = await task.value
+        inFlightAssets.removeValue(forKey: relativePath)
+        return img
+    }
+
+    /// Pre-fetches all referenced figures & solution diagrams for a batch of questions (used before A4 PDF export or tutor handoff).
+    public func prefetchAssets(
+        for questions: [ExamBankQuestion],
+        store: ExamQuestionBankStore = .shared
+    ) async {
+        var paths: [String] = []
+        var seen: Set<String> = []
+        for q in questions {
+            for p in q.allAssetRelativePaths where seen.insert(p).inserted {
+                if store.loadNSImage(relativePath: p) == nil {
+                    paths.append(p)
+                }
+            }
+        }
+        guard !paths.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            var index = 0
+            let maxConcurrent = 6
+            while index < min(maxConcurrent, paths.count) {
+                let path = paths[index]
+                index += 1
+                group.addTask {
+                    _ = await self.ensureCachedAsset(relativePath: path, store: store)
+                }
+            }
+            while await group.next() != nil {
+                if index < paths.count {
+                    let path = paths[index]
+                    index += 1
+                    group.addTask {
+                        _ = await self.ensureCachedAsset(relativePath: path, store: store)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - HTTP Transport
+
+    private func buildURL(path: String, queryItems: [URLQueryItem]) throws -> URL {
+        let baseStr = baseURL.absoluteString.hasSuffix("/")
+            ? baseURL.absoluteString
+            : baseURL.absoluteString + "/"
+        guard let target = URL(string: path, relativeTo: URL(string: baseStr))?.absoluteURL,
+              var comps = URLComponents(url: target, resolvingAgainstBaseURL: false) else {
+            throw ExamPlatformQuestionBankError.invalidURL
+        }
+        if !queryItems.isEmpty {
+            comps.queryItems = queryItems
+        }
+        guard let finalURL = comps.url, XiaoyaAIHelperEnvironment.isValidHTTPURL(finalURL) else {
+            throw ExamPlatformQuestionBankError.invalidURL
+        }
+        return finalURL
+    }
+
+    private func sendGET(path: String, queryItems: [URLQueryItem]) async throws -> Data {
+        let url = try buildURL(path: path, queryItems: queryItems)
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue(authorization, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: req)
+        try validateResponse(response, data: data)
+        return data
+    }
+
+    private func sendPOST(path: String, body: Data) async throws -> Data {
+        let url = try buildURL(path: path, queryItems: [])
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(authorization, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = body
+        let (data, response) = try await session.data(for: req)
+        try validateResponse(response, data: data)
+        return data
+    }
+
+    private func validateResponse(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw ExamPlatformQuestionBankError.httpStatus(0, "无效的 HTTP 响应。")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            var msg = ""
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let err = obj["error"] as? [String: Any],
+               let text = err["message"] as? String {
+                msg = text
+            }
+            throw ExamPlatformQuestionBankError.httpStatus(http.statusCode, msg)
+        }
+    }
+
+    // MARK: - Pure JSON Decoders (Unit-Testable)
+
+    public static func decodeBooks(from data: Data) throws -> [ExamPlatformBook] {
+        struct Wrapper: Decodable { let books: [ExamPlatformBook] }
+        do {
+            return try JSONDecoder().decode(Wrapper.self, from: data).books
+        } catch {
+            throw ExamPlatformQuestionBankError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    public static func decodeNodes(from data: Data) throws -> [ExamPlatformBookNode] {
+        struct Wrapper: Decodable { let nodes: [ExamPlatformBookNode] }
+        do {
+            return try JSONDecoder().decode(Wrapper.self, from: data).nodes
+        } catch {
+            throw ExamPlatformQuestionBankError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    public static func decodeTaxonomy(from data: Data) throws -> ExamPlatformTaxonomy {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ExamPlatformQuestionBankError.decodingFailed("taxonomy root is not an object")
+        }
+        let decoder = JSONDecoder()
+        let kpList: [ExamPlatformTaxonomyNode]
+        if let rawKPs = root["knowledgePoints"] {
+            let d = try JSONSerialization.data(withJSONObject: rawKPs)
+            kpList = (try? decoder.decode([ExamPlatformTaxonomyNode].self, from: d)) ?? []
+        } else {
+            kpList = []
+        }
+        let typeList: [ExamPlatformQuestionType]
+        if let rawTypes = root["questionTypes"] {
+            let d = try JSONSerialization.data(withJSONObject: rawTypes)
+            typeList = (try? decoder.decode([ExamPlatformQuestionType].self, from: d)) ?? []
+        } else {
+            typeList = []
+        }
+        return ExamPlatformTaxonomy(knowledgePoints: kpList, questionTypes: typeList)
+    }
+
+    public struct DecodedQuestionPage: Sendable {
+        public let total: Int
+        public let questions: [ExamBankQuestion]
+    }
+
+    public static func decodeQuestionPage(from data: Data) throws -> DecodedQuestionPage {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ExamPlatformQuestionBankError.decodingFailed("questions response is not an object")
+        }
+        let total = (root["total"] as? Int) ?? 0
+        let rawList = (root["questions"] as? [[String: Any]]) ?? []
+        let parsed = rawList.compactMap { decodeQuestionDict($0) }
+        return DecodedQuestionPage(total: total, questions: parsed)
+    }
+
+    public static func decodeSingleQuestion(from data: Data) throws -> ExamBankQuestion {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ExamPlatformQuestionBankError.decodingFailed("question response is not an object")
+        }
+        let dict = (root["question"] as? [String: Any]) ?? root
+        guard let parsed = decodeQuestionDict(dict) else {
+            throw ExamPlatformQuestionBankError.decodingFailed("missing required question fields")
+        }
+        return parsed
+    }
+
+    private static func decodeQuestionDict(_ d: [String: Any]) -> ExamBankQuestion? {
+        guard let id = d["id"] as? String,
+              let sheetId = d["sheetId"] as? String,
+              let stem = d["stem"] as? String else {
+            return nil
+        }
+
+        let decoder = JSONDecoder()
+        func decodeField<T: Decodable>(_ key: String, as type: T.Type) -> T? {
+            guard let val = d[key], !(val is NSNull),
+                  JSONSerialization.isValidJSONObject(val),
+                  let bytes = try? JSONSerialization.data(withJSONObject: val) else {
+                return nil
+            }
+            return try? decoder.decode(type, from: bytes)
+        }
+
+        let options = (d["options"] as? [String]) ?? []
+        let figures = decodeField("figures", as: [ExamBankFigureAsset].self) ?? []
+        let answerMarks = decodeField("answerMarks", as: [ExamAnswerMark].self) ?? []
+        let structured = decodeField("structured", as: ExamStructuredQuestion.self)
+        let questionBounds = decodeField("questionBounds", as: ExamNormalizedBox.self)
+        let continuationBounds = decodeField("continuationBounds", as: ExamNormalizedBox.self)
+        let knowledgePoints = decodeField("knowledgePoints", as: [ExamKnowledgePointTag].self) ?? []
+
+        let simHash: UInt64? = (d["textSimHash"] as? String).flatMap { ExamQuestionFingerprint.decodeUInt64Hex($0) }
+        let dHashes: [UInt64] = ((d["figureDHashes"] as? [String]) ?? []).compactMap {
+            ExamQuestionFingerprint.decodeUInt64Hex($0)
+        }
+
+        let gradingRaw = d["latestGradingStatus"] as? String
+        let gradingStatus = gradingRaw.flatMap { ExamGradingStatus(rawValue: $0) }
+        let masteryRaw = (d["masteryStatus"] as? String) ?? "normal"
+        let masteryStatus = ExamMasteryStatus(rawValue: masteryRaw) ?? .normal
+        let sourceKindRaw = (d["sourceKind"] as? String) ?? "workbook_canonical"
+        let sourceKind = ExamQuestionSourceKind(rawValue: sourceKindRaw) ?? .workbookCanonical
+        let itemRoleRaw = (d["itemRole"] as? String) ?? "exercise"
+        let itemRole = ExamQuestionItemRole(rawValue: itemRoleRaw) ?? .exercise
+
+        let isoFormatter = ISO8601DateFormatter()
+        let createdAt = (d["createdAt"] as? String).flatMap { isoFormatter.date(from: $0) } ?? Date()
+        let updatedAt = (d["updatedAt"] as? String).flatMap { isoFormatter.date(from: $0) } ?? createdAt
+
+        let qTags = (d["questionTags"] as? [String]) ?? []
+        let pTags = (d["tags"] as? [String]) ?? []
+        var mergedTags = pTags
+        for t in qTags where !mergedTags.contains(t) { mergedTags.append(t) }
+
+        return ExamBankQuestion(
+            id: id,
+            sheetId: sheetId,
+            sheetTitle: (d["sheetTitle"] as? String) ?? "",
+            examDate: (d["examDate"] as? String) ?? "",
+            orderIndex: (d["orderIndex"] as? Int) ?? 0,
+            displayNumber: (d["displayNumber"] as? String) ?? "",
+            subject: (d["subject"] as? String) ?? "",
+            gradeStage: (d["gradeStage"] as? String) ?? "",
+            questionType: (d["questionType"] as? String) ?? "题目",
+            stem: stem,
+            options: options,
+            passageId: d["passageId"] as? String,
+            passageTitle: d["passageTitle"] as? String,
+            passageContent: d["passageContent"] as? String,
+            questionBounds: questionBounds,
+            continuationBounds: continuationBounds,
+            rawCropAssetPath: d["rawCropAssetPath"] as? String,
+            preprocessedPagePath: nil,
+            figures: figures,
+            answerSummary: d["answerSummary"] as? String,
+            solution: d["solution"] as? String,
+            ocrRawJSON: nil,
+            structured: structured,
+            canonicalHash: d["canonicalHash"] as? String,
+            textSimHash: simHash,
+            figureDHashes: dHashes,
+            latestGradingStatus: gradingStatus,
+            answerMarks: answerMarks,
+            masteryStatus: masteryStatus,
+            wrongCount: (d["wrongCount"] as? Int) ?? 0,
+            practiceCount: (d["practiceCount"] as? Int) ?? 0,
+            mistakeReason: d["mistakeReason"] as? String,
+            tags: mergedTags,
+            userEdited: false,
+            revision: (d["revision"] as? Int) ?? 1,
+            sourceKind: sourceKind,
+            bookId: d["bookId"] as? String,
+            bookNodeId: d["bookNodeId"] as? String,
+            itemRole: itemRole,
+            difficultyTier: d["difficultyTier"] as? Int,
+            qaStatus: d["qaStatus"] as? String,
+            questionTypeCode: d["questionTypeCode"] as? String,
+            questionTypeLabel: d["questionTypeLabel"] as? String,
+            knowledgePoints: knowledgePoints,
+            remoteQuestionId: id,
+            localQuestionId: nil,
+            matchedCanonicalWorkbook: false,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            attempts: []
+        )
+    }
+}
+
+// MARK: - Unified Question Bank Merger (Canonical Enrichment + Fingerprint Deduplication)
+
+public enum ExamUnifiedQuestionBankMerger {
+    /// Merges local scanned questions and backend platform questions into ONE unified, deduplicated list.
+    ///
+    /// When a local scanned question matches a canonical backend workbook question (by `id`, exact `canonicalHash`,
+    /// or `ExamQuestionFingerprint.match` fuzzy SimHash + figure dHash):
+    /// - Uses the crystal-clear **backend canonical** stem, structured layout, high-res clean figures,
+    ///   authoritative answer & explanation, book/unit taxonomy, and knowledge points;
+    /// - Preserves the kid's **local scan** handwritten crop (`rawCropAssetPath`), page bounds,
+    ///   and merges practice/mastery/wrong-count/mistake-reason progress from both sides!
+    public static func merge(
+        local: [ExamBankQuestion],
+        remote: [ExamBankQuestion]
+    ) -> [ExamBankQuestion] {
+        guard !remote.isEmpty else {
+            return local.map { q in
+                var copy = q
+                if copy.localQuestionId == nil { copy.localQuestionId = q.id }
+                return copy
+            }
+        }
+        guard !local.isEmpty else {
+            return remote.map { q in
+                var copy = q
+                if copy.remoteQuestionId == nil { copy.remoteQuestionId = q.id }
+                return copy
+            }
+        }
+
+        // Index remote questions by id, canonicalHash, and precomputed fingerprints
+        var remoteByIndex: [ExamBankQuestion] = remote.map { q in
+            var copy = q
+            if copy.remoteQuestionId == nil { copy.remoteQuestionId = q.id }
+            return copy
+        }
+        var indexById: [String: Int] = [:]
+        var indexByHash: [String: Int] = [:]
+        var remoteFPs: [ExamQuestionFingerprint] = []
+        remoteFPs.reserveCapacity(remoteByIndex.count)
+
+        for (idx, rq) in remoteByIndex.enumerated() {
+            indexById[rq.id] = idx
+            if let hash = rq.canonicalHash, !hash.isEmpty, indexByHash[hash] == nil {
+                indexByHash[hash] = idx
+            }
+            remoteFPs.append(
+                ExamQuestionFingerprint(
+                    stem: rq.stem,
+                    options: rq.options,
+                    storedCanonicalHash: rq.canonicalHash,
+                    storedSimHash: rq.textSimHash,
+                    storedFigureDHashes: rq.figureDHashes
+                )
+            )
+        }
+
+        var matchedRemoteIndices: Set<Int> = []
+        var unmatchedLocal: [ExamBankQuestion] = []
+
+        for lq in local {
+            let localFP = ExamQuestionFingerprint(
+                stem: lq.stem,
+                options: lq.options,
+                storedCanonicalHash: lq.canonicalHash,
+                storedSimHash: lq.textSimHash,
+                storedFigureDHashes: lq.figureDHashes
+            )
+
+            var matchedIdx: Int?
+            if let exactIdIdx = indexById[lq.id] {
+                matchedIdx = exactIdIdx
+            } else if let hash = lq.canonicalHash, !hash.isEmpty, let exactHashIdx = indexByHash[hash] {
+                matchedIdx = exactHashIdx
+            } else if let exactComputedIdx = indexByHash[localFP.canonicalHash] {
+                matchedIdx = exactComputedIdx
+            } else {
+                var bestScore: Double = 0
+                var bestIdx: Int?
+                for (idx, rfp) in remoteFPs.enumerated() {
+                    let res = ExamQuestionFingerprint.match(localFP, rfp)
+                    if res.isMatch && res.score > bestScore {
+                        bestScore = res.score
+                        bestIdx = idx
+                    }
+                }
+                matchedIdx = bestIdx
+            }
+
+            if let idx = matchedIdx {
+                matchedRemoteIndices.insert(idx)
+                remoteByIndex[idx] = enrichCanonical(remote: remoteByIndex[idx], withLocal: lq)
+            } else {
+                var localCopy = lq
+                localCopy.localQuestionId = lq.id
+                unmatchedLocal.append(localCopy)
+            }
+        }
+
+        // Order: matched/practiced items and local scans surface cleanly alongside canonical items;
+        // keep unmatched local scans first (most recent kid work), followed by matched/unmatched remote items in curriculum order.
+        let matchedRemote = remoteByIndex.enumerated().filter { matchedRemoteIndices.contains($0.offset) }.map(\.element)
+        let pureRemote = remoteByIndex.enumerated().filter { !matchedRemoteIndices.contains($0.offset) }.map(\.element)
+        return matchedRemote + unmatchedLocal + pureRemote
+    }
+
+    private static func enrichCanonical(
+        remote: ExamBankQuestion,
+        withLocal local: ExamBankQuestion
+    ) -> ExamBankQuestion {
+        var merged = remote
+        merged.remoteQuestionId = remote.id
+        merged.localQuestionId = local.id
+        merged.matchedCanonicalWorkbook = true
+
+        // Keep crystal-clear backend figures when present; otherwise fall back to local figures
+        if merged.figures.isEmpty && !local.figures.isEmpty {
+            merged.figures = local.figures
+        }
+        // Keep authoritative backend answer & solution; fall back to local only if backend lacks them
+        if (merged.answerSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            merged.answerSummary = local.answerSummary
+        }
+        if (merged.solution ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            merged.solution = local.solution
+        }
+
+        // Preserve kid's original handwritten photo & page coordinates from local scan!
+        if let raw = local.rawCropAssetPath, !raw.isEmpty {
+            merged.rawCropAssetPath = raw
+        }
+        if let page = local.preprocessedPagePath, !page.isEmpty {
+            merged.preprocessedPagePath = page
+        }
+        if merged.questionBounds == nil {
+            merged.questionBounds = local.questionBounds
+        }
+        if merged.continuationBounds == nil {
+            merged.continuationBounds = local.continuationBounds
+        }
+
+        // Merge practice & mastery history without losing either side's progress
+        merged.wrongCount = max(remote.wrongCount, local.wrongCount)
+        merged.practiceCount = max(remote.practiceCount, local.practiceCount)
+        if merged.answerMarks.isEmpty && !local.answerMarks.isEmpty {
+            merged.answerMarks = local.answerMarks
+        }
+        if (merged.mistakeReason ?? "").isEmpty, let reason = local.mistakeReason, !reason.isEmpty {
+            merged.mistakeReason = reason
+        }
+        for tag in local.tags where !merged.tags.contains(tag) {
+            merged.tags.append(tag)
+        }
+        if remote.latestGradingStatus == nil && local.latestGradingStatus != nil {
+            merged.latestGradingStatus = local.latestGradingStatus
+        } else if local.updatedAt > remote.updatedAt, let localGrade = local.latestGradingStatus {
+            merged.latestGradingStatus = localGrade
+        }
+        if remote.masteryStatus == .normal && local.masteryStatus != .normal {
+            merged.masteryStatus = local.masteryStatus
+        } else if local.updatedAt > remote.updatedAt && local.masteryStatus != .normal {
+            merged.masteryStatus = local.masteryStatus
+        }
+        if local.updatedAt > merged.updatedAt {
+            merged.updatedAt = local.updatedAt
+        }
+        return merged
+    }
+
+    /// Computes aggregate stats for the unified bank list (matching `ExamBankStats`).
+    public static func computeStats(for questions: [ExamBankQuestion]) -> ExamBankStats {
+        var wrongActive = 0
+        var correct = 0
+        var ungraded = 0
+        var mastered = 0
+        var sheetIds: Set<String> = []
+        var subjects: Set<String> = []
+
+        for q in questions {
+            sheetIds.insert(q.sheetId)
+            let subj = q.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !subj.isEmpty { subjects.insert(subj) }
+
+            if q.masteryStatus == .mastered {
+                mastered += 1
+            }
+            if q.masteryStatus == .wrongActive || q.masteryStatus == .reviewing || q.latestGradingStatus == .wrong {
+                wrongActive += 1
+            } else if q.latestGradingStatus == .correct {
+                correct += 1
+            } else {
+                ungraded += 1
+            }
+        }
+
+        return ExamBankStats(
+            totalQuestions: questions.count,
+            wrongActiveCount: wrongActive,
+            correctCount: correct,
+            ungradedCount: ungraded,
+            masteredCount: mastered,
+            sheetCount: sheetIds.count,
+            subjects: subjects.sorted()
+        )
+    }
+
+    /// Filters unified questions by status, subject, chapter/node, knowledge point subtree, question type, and keyword.
+    public static func filter(
+        questions: [ExamBankQuestion],
+        using filter: ExamBankFilter,
+        nodes: [ExamPlatformBookNode] = [],
+        taxonomyNodes: [ExamPlatformTaxonomyNode] = []
+    ) -> [ExamBankQuestion] {
+        // Expand selected chapter node to include its child section nodes
+        var matchingNodeIds: Set<String>?
+        if let nodeId = filter.bookNodeId, !nodeId.isEmpty {
+            var ids: Set<String> = [nodeId]
+            var frontier = [nodeId]
+            while !frontier.isEmpty {
+                let current = frontier.removeFirst()
+                for n in nodes where n.parentId == current && ids.insert(n.id).inserted {
+                    frontier.append(n.id)
+                }
+            }
+            matchingNodeIds = ids
+        }
+
+        // Expand selected knowledge point to include descendants
+        var matchingKPIds: Set<String>?
+        if let kpId = filter.knowledgePointId, !kpId.isEmpty {
+            var ids: Set<String> = [kpId]
+            var frontier = [kpId]
+            while !frontier.isEmpty {
+                let current = frontier.removeFirst()
+                for n in taxonomyNodes where n.parentId == current && ids.insert(n.id).inserted {
+                    frontier.append(n.id)
+                }
+            }
+            matchingKPIds = ids
+        }
+
+        let needle = filter.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        return questions.filter { q in
+            switch filter.gradingFilter {
+            case .all:
+                break
+            case .wrongActive:
+                let isWrong = q.masteryStatus == .wrongActive
+                    || q.masteryStatus == .reviewing
+                    || q.latestGradingStatus == .wrong
+                if !isWrong { return false }
+            case .ungraded:
+                let isUngraded = q.latestGradingStatus == nil || q.latestGradingStatus == .pending || q.latestGradingStatus == .unanswered
+                if !isUngraded || q.masteryStatus == .wrongActive || q.masteryStatus == .mastered { return false }
+            case .correct:
+                if q.latestGradingStatus != .correct { return false }
+            case .mastered:
+                if q.masteryStatus != .mastered { return false }
+            }
+
+            if let subj = filter.subject, !subj.isEmpty, q.subject != subj {
+                return false
+            }
+            if let bookId = filter.bookId, !bookId.isEmpty, q.bookId != bookId {
+                return false
+            }
+            if let nodeIds = matchingNodeIds {
+                guard let qNode = q.bookNodeId, nodeIds.contains(qNode) else { return false }
+            }
+            if let kpIds = matchingKPIds {
+                let hasKP = q.knowledgePoints.contains { kpIds.contains($0.id) }
+                if !hasKP { return false }
+            }
+            if let typeCode = filter.questionTypeCode, !typeCode.isEmpty {
+                if q.questionTypeCode != typeCode && q.questionType != typeCode {
+                    return false
+                }
+            }
+            if let tier = filter.difficultyTier, q.difficultyTier != tier {
+                return false
+            }
+            if !needle.isEmpty {
+                let inStem = q.stem.lowercased().contains(needle)
+                let inSol = (q.solution ?? "").lowercased().contains(needle)
+                let inAns = (q.answerSummary ?? "").lowercased().contains(needle)
+                let inTitle = q.sheetTitle.lowercased().contains(needle)
+                let inKP = q.knowledgePoints.contains { $0.name.lowercased().contains(needle) }
+                if !(inStem || inSol || inAns || inTitle || inKP) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+}

@@ -1,0 +1,310 @@
+import Foundation
+import Testing
+import XiaoyaAI
+@testable import ExamCropKit
+
+@Test
+func platformQuestionBankEnvConfigLoadsExplicitOrDerivesFromModelsURL() {
+    let explicit = XiaoyaAIHelperEnvironment.loadPlatformQuestionBankConfig(from: [
+        XiaoyaAIHelperEnvironment.questionBankBaseURLKey: "http://10.0.0.5:8087/api/v1/device/question-bank",
+        XiaoyaAIHelperEnvironment.chatAuthKey: "Bearer dev-token-1",
+    ])
+    #expect(explicit?.baseURL.absoluteString == "http://10.0.0.5:8087/api/v1/device/question-bank")
+    #expect(explicit?.authorization == "Bearer dev-token-1")
+
+    let derived = XiaoyaAIHelperEnvironment.loadPlatformQuestionBankConfig(from: [
+        XiaoyaAIHelperEnvironment.modelsURLKey: "http://10.181.117.201:8087/api/v1/device/models",
+        XiaoyaAIHelperEnvironment.chatAuthKey: "Bearer dev-token-2",
+    ])
+    #expect(derived?.baseURL.absoluteString == "http://10.181.117.201:8087/api/v1/device/question-bank")
+    #expect(derived?.authorization == "Bearer dev-token-2")
+
+    let missingAuth = XiaoyaAIHelperEnvironment.loadPlatformQuestionBankConfig(from: [
+        XiaoyaAIHelperEnvironment.modelsURLKey: "http://10.181.117.201:8087/api/v1/device/models",
+    ])
+    #expect(missingAuth == nil)
+}
+
+@Test
+func platformQuestionBankDecodesBooksNodesTaxonomyAndQuestions() throws {
+    let booksJSON = Data("""
+    {"books":[{"id":"book_sj_3a","title":"5星学霸·数学三上（SJ）","publisher":"经纶","edition":"SJ","subject":"数学","gradeStage":"三年级","semester":"上","nodeCount":74,"questionCount":678}]}
+    """.utf8)
+    let books = try ExamPlatformQuestionBankClient.decodeBooks(from: booksJSON)
+    #expect(books.count == 1)
+    #expect(books[0].title == "5星学霸·数学三上（SJ）")
+    #expect(books[0].questionCount == 678)
+
+    let nodesJSON = Data("""
+    {"nodes":[
+      {"id":"u1","bookId":"book_sj_3a","parentId":null,"nodeType":"unit","sortOrder":1,"title":"第一单元 混合运算","questionCount":0},
+      {"id":"u1_l1","bookId":"book_sj_3a","parentId":"u1","nodeType":"lesson","sortOrder":1,"title":"1 不含括号的两步混合运算","questionCount":15}
+    ]}
+    """.utf8)
+    let nodes = try ExamPlatformQuestionBankClient.decodeNodes(from: nodesJSON)
+    #expect(nodes.count == 2)
+    #expect(nodes[1].parentId == "u1")
+
+    let taxJSON = Data("""
+    {
+      "knowledgePoints":[
+        {"id":"kp_root","code":"math.g3s1.u01","name":"混合运算","parentId":null,"subject":"数学","gradeStage":"小学三年级上","curriculum":"苏教版","sortOrder":10,"questionCount":76},
+        {"id":"kp_child","code":"math.g3s1.u01.mix","name":"乘加乘减","parentId":"kp_root","subject":"数学","gradeStage":"小学三年级上","curriculum":"苏教版","sortOrder":11,"questionCount":30}
+      ],
+      "questionTypes":[{"code":"calculation","label":"计算题","questionCount":180}]
+    }
+    """.utf8)
+    let tax = try ExamPlatformQuestionBankClient.decodeTaxonomy(from: taxJSON)
+    #expect(tax.knowledgePoints.count == 2)
+    #expect(tax.knowledgePoints[0].level == 1)
+    #expect(tax.knowledgePoints[1].level == 2)
+    #expect(tax.questionTypes.first?.code == "calculation")
+    #expect(tax.questionTypes.first?.count == 180)
+
+    let figHash = String(repeating: "a", count: 64)
+    let qJSON = Data("""
+    {
+      "total": 1,
+      "limit": 200,
+      "offset": 0,
+      "questions": [{
+        "id": "xueba_3a_u1_l1_q01",
+        "sheetId": "sheet_u1_l1",
+        "sheetTitle": "第一单元 1 不含括号的两步混合运算",
+        "examDate": "2026-12-09",
+        "orderIndex": 0,
+        "displayNumber": "1",
+        "subject": "数学",
+        "gradeStage": "三年级",
+        "questionType": "计算题",
+        "questionTypeCode": "calc",
+        "questionTypeLabel": "计算题",
+        "knowledgePoints": [{"id":"kp_child","code":"math.g3s1.u01.mix","name":"乘加乘减","parentId":"kp_root","weight":"primary","source":"auto"}],
+        "stem": "小明买了3本笔记本，每本6元，又买了一支5元的钢笔，一共花了多少元？",
+        "options": [],
+        "figures": [{"id":"f1","box":{"x1":0,"y1":0,"x2":1,"y2":1},"cleanAssetPath":"assets/aa/\(figHash).jpg"}],
+        "answerSummary": "23元",
+        "solution": "先算笔记本3×6=18元，再加钢笔5元，18+5=23元。",
+        "canonicalHash": "7ce9f32601dac1f862f5245479c677c39f593f082008816ebb871a1a2d5aa215",
+        "textSimHash": "cb19e2c2f84d37e0",
+        "figureDHashes": ["232323333361a2a2"],
+        "sourceKind": "workbook_canonical",
+        "bookId": "book_sj_3a",
+        "bookNodeId": "u1_l1",
+        "itemRole": "exercise",
+        "difficultyTier": 2,
+        "masteryStatus": "normal",
+        "wrongCount": 0,
+        "practiceCount": 0,
+        "tags": [],
+        "questionTags": ["同步练习"],
+        "revision": 1,
+        "createdAt": "2026-12-09T07:37:42Z",
+        "updatedAt": "2026-12-09T07:37:42Z"
+      }]
+    }
+    """.utf8)
+    let page = try ExamPlatformQuestionBankClient.decodeQuestionPage(from: qJSON)
+    #expect(page.total == 1)
+    #expect(page.questions.count == 1)
+    let q = page.questions[0]
+    #expect(q.id == "xueba_3a_u1_l1_q01")
+    #expect(q.remoteQuestionId == "xueba_3a_u1_l1_q01")
+    #expect(q.knowledgePoints.first?.name == "乘加乘减")
+    #expect(q.allAssetRelativePaths == ["assets/aa/\(figHash).jpg"])
+    #expect(q.toExtractedQuestion().figureAssetPaths == ["assets/aa/\(figHash).jpg"])
+}
+
+@Test
+func unifiedMergerEnrichesMatchedLocalScanWithCanonicalWorkbookContentWhilePreservingHandwriting() {
+    let sharedStem = "小明买了3本笔记本，每本6元，又买了一支5元的钢笔，一共花了多少元？"
+    let fp = ExamQuestionFingerprint(stem: sharedStem)
+    let cleanFigPath = "assets/ab/\(String(repeating: "b", count: 64)).jpg"
+    let rawHandwrittenPath = "assets/cd/\(String(repeating: "c", count: 64)).jpg"
+
+    let remoteCanonical = ExamBankQuestion(
+        id: "xueba_3a_u1_l1_q01",
+        sheetId: "sheet_u1_l1",
+        sheetTitle: "第一单元 混合运算",
+        examDate: "2026-12-09",
+        orderIndex: 0,
+        displayNumber: "1",
+        subject: "数学",
+        gradeStage: "三年级",
+        questionType: "应用题",
+        stem: sharedStem,
+        options: [],
+        passageId: nil,
+        passageTitle: nil,
+        passageContent: nil,
+        questionBounds: nil,
+        continuationBounds: nil,
+        rawCropAssetPath: nil,
+        preprocessedPagePath: nil,
+        figures: [ExamBankFigureAsset(id: "fig1", box: ExamNormalizedBox(x1: 0, y1: 0, x2: 1, y2: 1), cleanAssetPath: cleanFigPath)],
+        answerSummary: "23元",
+        solution: "权威解析：3×6+5=23（元）。",
+        ocrRawJSON: nil,
+        structured: nil,
+        canonicalHash: fp.canonicalHash,
+        textSimHash: fp.textSimHash,
+        figureDHashes: [],
+        latestGradingStatus: nil,
+        answerMarks: [],
+        masteryStatus: .normal,
+        wrongCount: 0,
+        practiceCount: 0,
+        mistakeReason: nil,
+        tags: [],
+        userEdited: false,
+        revision: 1,
+        sourceKind: .workbookCanonical,
+        bookId: "book_sj_3a",
+        bookNodeId: "u1_l1",
+        itemRole: .exercise,
+        difficultyTier: 2,
+        qaStatus: "approved",
+        questionTypeCode: "word_problem",
+        questionTypeLabel: "解决问题",
+        knowledgePoints: [ExamKnowledgePointTag(id: "kp1", code: "MATH.MIX", name: "混合运算")],
+        remoteQuestionId: "xueba_3a_u1_l1_q01",
+        localQuestionId: nil,
+        matchedCanonicalWorkbook: false,
+        createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+        updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        attempts: []
+    )
+
+    // Local scan of the exact same question (with slight OCR punctuation drift, no solution, but has kid's handwritten crop & wrong status!)
+    let localScan = ExamBankQuestion(
+        id: "local-scan-1",
+        sheetId: "local-sheet-1",
+        sheetTitle: "高拍第 1 页",
+        examDate: "2026-12-09",
+        orderIndex: 0,
+        displayNumber: "1",
+        subject: "数学",
+        gradeStage: "三年级",
+        questionType: "题目",
+        stem: "1. 小明买了 3 本笔记本,每本 6 元,又买了一支 5 元的钢笔,一共花了多少元?",
+        options: [],
+        passageId: nil,
+        passageTitle: nil,
+        passageContent: nil,
+        questionBounds: nil,
+        continuationBounds: nil,
+        rawCropAssetPath: rawHandwrittenPath,
+        preprocessedPagePath: nil,
+        figures: [],
+        answerSummary: nil,
+        solution: nil,
+        ocrRawJSON: nil,
+        structured: nil,
+        canonicalHash: nil,
+        textSimHash: nil,
+        figureDHashes: [],
+        latestGradingStatus: .wrong,
+        answerMarks: [],
+        masteryStatus: .wrongActive,
+        wrongCount: 2,
+        practiceCount: 1,
+        mistakeReason: "计算粗心",
+        tags: ["期中复习"],
+        userEdited: false,
+        revision: 1,
+        createdAt: Date(timeIntervalSince1970: 1_700_000_500),
+        updatedAt: Date(timeIntervalSince1970: 1_700_000_500),
+        attempts: []
+    )
+
+    // Unmatched local question (different subject)
+    let localChinese = ExamBankQuestion(
+        id: "local-scan-cn",
+        sheetId: "local-sheet-2",
+        sheetTitle: "语文默写卷",
+        examDate: "2026-12-09",
+        orderIndex: 0,
+        displayNumber: "2",
+        subject: "语文",
+        gradeStage: "三年级",
+        questionType: "填空题",
+        stem: "请写出《山行》的后两句诗，并解释「霜叶红于二月花」的意思。",
+        options: [],
+        passageId: nil,
+        passageTitle: nil,
+        passageContent: nil,
+        questionBounds: nil,
+        continuationBounds: nil,
+        rawCropAssetPath: nil,
+        preprocessedPagePath: nil,
+        figures: [],
+        answerSummary: nil,
+        solution: nil,
+        ocrRawJSON: nil,
+        structured: nil,
+        canonicalHash: nil,
+        textSimHash: nil,
+        figureDHashes: [],
+        latestGradingStatus: nil,
+        answerMarks: [],
+        masteryStatus: .normal,
+        wrongCount: 0,
+        practiceCount: 0,
+        mistakeReason: nil,
+        tags: [],
+        userEdited: false,
+        revision: 1,
+        createdAt: Date(timeIntervalSince1970: 1_700_000_600),
+        updatedAt: Date(timeIntervalSince1970: 1_700_000_600),
+        attempts: []
+    )
+
+    let merged = ExamUnifiedQuestionBankMerger.merge(local: [localScan, localChinese], remote: [remoteCanonical])
+    #expect(merged.count == 2) // deduplicated into 1 enriched math + 1 chinese
+
+    let enriched = merged.first { $0.id == "xueba_3a_u1_l1_q01" }
+    #expect(enriched != nil)
+    #expect(enriched?.matchedCanonicalWorkbook == true)
+    #expect(enriched?.remoteQuestionId == "xueba_3a_u1_l1_q01")
+    #expect(enriched?.localQuestionId == "local-scan-1")
+    // Crystal-clear backend content retained:
+    #expect(enriched?.figures.first?.cleanAssetPath == cleanFigPath)
+    #expect(enriched?.answerSummary == "23元")
+    #expect(enriched?.solution == "权威解析：3×6+5=23（元）。")
+    #expect(enriched?.knowledgePoints.first?.name == "混合运算")
+    // Kid's local handwritten crop & progress preserved:
+    #expect(enriched?.rawCropAssetPath == rawHandwrittenPath)
+    #expect(enriched?.latestGradingStatus == ExamGradingStatus.wrong)
+    #expect(enriched?.masteryStatus == ExamMasteryStatus.wrongActive)
+    #expect(enriched?.wrongCount == 2)
+    #expect(enriched?.mistakeReason == "计算粗心")
+
+    // Curriculum filtering works across subjects, chapters (expanding unit -> section), and knowledge point subtrees
+    let nodes = [
+        ExamPlatformBookNode(id: "u1", bookId: "book_sj_3a", parentId: nil, nodeType: "unit", sortOrder: 1, title: "第一单元"),
+        ExamPlatformBookNode(id: "u1_l1", bookId: "book_sj_3a", parentId: "u1", nodeType: "lesson", sortOrder: 1, title: "第1课时"),
+    ]
+    let byUnit = ExamUnifiedQuestionBankMerger.filter(
+        questions: merged,
+        using: ExamBankFilter(subject: "数学", bookNodeId: "u1"),
+        nodes: nodes
+    )
+    #expect(byUnit.map { $0.id } == ["xueba_3a_u1_l1_q01"])
+
+    let byChinese = ExamUnifiedQuestionBankMerger.filter(
+        questions: merged,
+        using: ExamBankFilter(subject: "语文")
+    )
+    #expect(byChinese.map { $0.id } == ["local-scan-cn"])
+}
+
+@Test
+func cachedRemoteAssetPathValidationRejectsTraversalAndNonHex() {
+    let validHex = String(repeating: "f", count: 64)
+    #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/ff/\(validHex).jpg") == true)
+    #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/0a/\(validHex).png") == true)
+    #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("../etc/passwd") == false)
+    #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/FF/\(validHex).jpg") == false)
+    #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/ff/short.jpg") == false)
+    #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/ff/\(validHex).svg") == false)
+}

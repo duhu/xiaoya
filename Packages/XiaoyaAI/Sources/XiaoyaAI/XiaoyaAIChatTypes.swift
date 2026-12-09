@@ -201,13 +201,15 @@ public enum XiaoyaAIHelperEnvironment {
     public static let modelsURLKey = "XIAOYA_PLATFORM_MODELS_URL"
     public static let asrURLKey = "XIAOYA_PLATFORM_ASR_URL"
     public static let ttsURLKey = "XIAOYA_PLATFORM_TTS_URL"
+    public static let questionBankBaseURLKey = "XIAOYA_PLATFORM_QB_BASE_URL"
 
     public static func makeEnvironment(
         chatURL: URL,
         authorization: String,
         modelsURL: URL? = nil,
         asrURL: URL? = nil,
-        ttsURL: URL? = nil
+        ttsURL: URL? = nil,
+        questionBankBaseURL: URL? = nil
     ) -> [String: String] {
         var env: [String: String] = [
             chatURLKey: chatURL.absoluteString,
@@ -221,6 +223,9 @@ public enum XiaoyaAIHelperEnvironment {
         }
         if let ttsURL {
             env[ttsURLKey] = ttsURL.absoluteString
+        }
+        if let questionBankBaseURL {
+            env[questionBankBaseURLKey] = questionBankBaseURL.absoluteString
         }
         return env
     }
@@ -276,5 +281,38 @@ public enum XiaoyaAIHelperEnvironment {
             ttsURL: ttsURL,
             authorization: auth
         )
+    }
+
+    /// Loads authenticated `/api/v1/device/question-bank` base URL & device Bearer token for helper tools.
+    /// Reads `XIAOYA_PLATFORM_QB_BASE_URL` when explicitly provided, or safely derives it from
+    /// `XIAOYA_PLATFORM_MODELS_URL` / `XIAOYA_PLATFORM_CHAT_URL` on the same family server origin.
+    public static func loadPlatformQuestionBankConfig(
+        from env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> (baseURL: URL, authorization: String)? {
+        guard let auth = env[chatAuthKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !auth.isEmpty else {
+            return nil
+        }
+        if let rawQB = env[questionBankBaseURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawQB.isEmpty,
+           let qbURL = URL(string: rawQB),
+           isValidHTTPURL(qbURL) {
+            return (qbURL, auth)
+        }
+        for key in [modelsURLKey, chatURLKey] {
+            if let raw = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !raw.isEmpty,
+               let parsed = URL(string: raw),
+               isValidHTTPURL(parsed),
+               var comps = URLComponents(url: parsed, resolvingAgainstBaseURL: false) {
+                comps.path = "/api/v1/device/question-bank"
+                comps.query = nil
+                comps.fragment = nil
+                if let derived = comps.url, isValidHTTPURL(derived) {
+                    return (derived, auth)
+                }
+            }
+        }
+        return nil
     }
 }

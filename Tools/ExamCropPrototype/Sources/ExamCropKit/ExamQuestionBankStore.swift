@@ -116,6 +116,50 @@ public actor ExamQuestionBankStore {
         return img
     }
 
+    /// Safely validates and caches a downloaded backend question-bank asset (`assets/<2-hex>/<64-hex>.<ext>`)
+    /// inside the local SHA-256 asset directory so both screen renderers and A4 PDF export reuse it offline.
+    @discardableResult
+    public nonisolated func saveCachedRemoteAsset(_ data: Data, relativePath: String) throws -> NSImage? {
+        guard !data.isEmpty,
+              let destURL = validatedAssetURL(for: relativePath),
+              Self.isValidContentAddressedAssetPath(relativePath) else {
+            throw ExamQuestionBankError.openFailed("配图路径格式无效：\(relativePath)")
+        }
+        let fm = FileManager.default
+        let parent = destURL.deletingLastPathComponent()
+        if !fm.fileExists(atPath: parent.path) {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        if !fm.fileExists(atPath: destURL.path) {
+            try data.write(to: destURL, options: .atomic)
+        }
+        guard let img = NSImage(data: data) ?? NSImage(contentsOf: destURL) else { return nil }
+        imageCache.cache.setObject(img, forKey: relativePath as NSString)
+        return img
+    }
+
+    public nonisolated static func isValidContentAddressedAssetPath(_ relativePath: String) -> Bool {
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let prefix: String
+        let filename: String
+        if parts.count == 3 && parts[0] == "assets" {
+            prefix = parts[1]
+            filename = parts[2]
+        } else if parts.count == 2 {
+            prefix = parts[0]
+            filename = parts[1]
+        } else {
+            return false
+        }
+        guard prefix.count == 2, prefix.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return false }
+        let nameParts = filename.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard nameParts.count == 2 else { return false }
+        let stem = nameParts[0]
+        let ext = nameParts[1].lowercased()
+        guard stem.count == 64, stem.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return false }
+        return ext == "jpg" || ext == "jpeg" || ext == "png"
+    }
+
     // MARK: - Database Setup & Migrations
 
     private func ensureOpen() throws -> OpaquePointer {

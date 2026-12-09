@@ -255,7 +255,15 @@ public enum ExamWorksheetRenderer {
             }
 
             let cleanedFigs: [CGImage]
-            if entry.question.figureBoxes.isEmpty {
+            if !entry.question.figureAssetPaths.isEmpty {
+                cleanedFigs = entry.question.figureAssetPaths.compactMap { relPath in
+                    guard let nsImg = ExamQuestionBankStore.shared.loadNSImage(relativePath: relPath) else {
+                        return nil
+                    }
+                    var rect = CGRect(origin: .zero, size: nsImg.size)
+                    return nsImg.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+                }
+            } else if entry.question.figureBoxes.isEmpty {
                 cleanedFigs = []
             } else {
                 let sourceImage: CGImage

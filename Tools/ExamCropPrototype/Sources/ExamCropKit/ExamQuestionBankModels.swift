@@ -265,9 +265,38 @@ public struct ExamBankQuestion: Identifiable, Codable, Equatable, Sendable {
     public var itemRole: ExamQuestionItemRole = .exercise
     public var difficultyTier: Int? = nil
     public var qaStatus: String? = nil
+    public var questionTypeCode: String? = nil
+    public var questionTypeLabel: String? = nil
+    public var knowledgePoints: [ExamKnowledgePointTag] = []
+    public var remoteQuestionId: String? = nil
+    public var localQuestionId: String? = nil
+    public var matchedCanonicalWorkbook: Bool = false
     public let createdAt: Date
     public var updatedAt: Date
     public var attempts: [ExamBankAttempt]
+
+    public var effectiveQuestionTypeLabel: String {
+        if let label = questionTypeLabel, !label.isEmpty { return label }
+        return questionType
+    }
+
+    public var allAssetRelativePaths: [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        func append(_ path: String?) {
+            guard let path, !path.isEmpty, seen.insert(path).inserted else { return }
+            result.append(path)
+        }
+        for fig in figures {
+            append(fig.cleanAssetPath)
+        }
+        if let blocks = structured?.solution?.blocks {
+            for block in blocks {
+                append(block.assetPath)
+            }
+        }
+        return result
+    }
 
     public var displayHeader: String {
         if let sec = structured?.sectionLabel, !sec.isEmpty, displayNumber.isEmpty {
@@ -305,6 +334,7 @@ public struct ExamBankQuestion: Identifiable, Codable, Equatable, Sendable {
             passageId: passageId,
             questionBox: questionBounds,
             figureBoxes: figures.map(\.box),
+            figureAssetPaths: figures.compactMap(\.cleanAssetPath),
             isIncluded: true,
             gradingStatus: latestGradingStatus,
             answerMarks: answerMarks,
@@ -327,6 +357,220 @@ public struct ExamBankQuestion: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct ExamKnowledgePointTag: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let code: String
+    public let name: String
+    public let parentId: String?
+    public let weight: String?
+    public let source: String?
+
+    public init(
+        id: String,
+        code: String,
+        name: String,
+        parentId: String? = nil,
+        weight: String? = nil,
+        source: String? = nil
+    ) {
+        self.id = id
+        self.code = code
+        self.name = name
+        self.parentId = parentId
+        self.weight = weight
+        self.source = source
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, code, name, parentId, weight, source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        name = try c.decode(String.self, forKey: .name)
+        parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
+        if let strWeight = try? c.decodeIfPresent(String.self, forKey: .weight) {
+            weight = strWeight
+        } else if let numWeight = try? c.decodeIfPresent(Double.self, forKey: .weight) {
+            weight = String(numWeight)
+        } else {
+            weight = nil
+        }
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+
+public struct ExamPlatformBook: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let publisher: String
+    public let edition: String
+    public let subject: String
+    public let gradeStage: String
+    public let semester: String
+    public let nodeCount: Int
+    public let questionCount: Int
+
+    public init(
+        id: String,
+        title: String,
+        publisher: String = "",
+        edition: String = "",
+        subject: String = "",
+        gradeStage: String = "",
+        semester: String = "",
+        nodeCount: Int = 0,
+        questionCount: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.publisher = publisher
+        self.edition = edition
+        self.subject = subject
+        self.gradeStage = gradeStage
+        self.semester = semester
+        self.nodeCount = nodeCount
+        self.questionCount = questionCount
+    }
+}
+
+public struct ExamPlatformBookNode: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let bookId: String
+    public let parentId: String?
+    public let nodeType: String
+    public let sortOrder: Int
+    public let title: String
+    public let printedPageStart: Int?
+    public let printedPageEnd: Int?
+    public let questionCount: Int
+
+    public init(
+        id: String,
+        bookId: String,
+        parentId: String? = nil,
+        nodeType: String,
+        sortOrder: Int,
+        title: String,
+        printedPageStart: Int? = nil,
+        printedPageEnd: Int? = nil,
+        questionCount: Int = 0
+    ) {
+        self.id = id
+        self.bookId = bookId
+        self.parentId = parentId
+        self.nodeType = nodeType
+        self.sortOrder = sortOrder
+        self.title = title
+        self.printedPageStart = printedPageStart
+        self.printedPageEnd = printedPageEnd
+        self.questionCount = questionCount
+    }
+}
+
+public struct ExamPlatformTaxonomyNode: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let code: String
+    public let name: String
+    public let parentId: String?
+    public let subject: String
+    public let gradeStage: String
+    public let level: Int
+    public let sortOrder: Int
+    public let questionCount: Int
+
+    public init(
+        id: String,
+        code: String,
+        name: String,
+        parentId: String? = nil,
+        subject: String = "",
+        gradeStage: String = "",
+        level: Int = 1,
+        sortOrder: Int = 0,
+        questionCount: Int = 0
+    ) {
+        self.id = id
+        self.code = code
+        self.name = name
+        self.parentId = parentId
+        self.subject = subject
+        self.gradeStage = gradeStage
+        self.level = level
+        self.sortOrder = sortOrder
+        self.questionCount = questionCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, code, name, parentId, subject, gradeStage, level, sortOrder, questionCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        name = try c.decode(String.self, forKey: .name)
+        parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
+        subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
+        gradeStage = try c.decodeIfPresent(String.self, forKey: .gradeStage) ?? ""
+        level = try c.decodeIfPresent(Int.self, forKey: .level) ?? (parentId == nil ? 1 : 2)
+        sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
+        questionCount = try c.decodeIfPresent(Int.self, forKey: .questionCount) ?? 0
+    }
+}
+
+public struct ExamPlatformQuestionType: Identifiable, Codable, Equatable, Sendable {
+    public let code: String
+    public let label: String
+    public let count: Int
+    public var id: String { code }
+
+    public init(code: String, label: String, count: Int = 0) {
+        self.code = code
+        self.label = label
+        self.count = count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case code, label, count, questionCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        label = try c.decode(String.self, forKey: .label)
+        if let qCount = try c.decodeIfPresent(Int.self, forKey: .questionCount) {
+            count = qCount
+        } else {
+            count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(code, forKey: .code)
+        try c.encode(label, forKey: .label)
+        try c.encode(count, forKey: .questionCount)
+    }
+}
+
+public struct ExamPlatformTaxonomy: Equatable, Sendable {
+    public let knowledgePoints: [ExamPlatformTaxonomyNode]
+    public let questionTypes: [ExamPlatformQuestionType]
+
+    public static let empty = ExamPlatformTaxonomy(knowledgePoints: [], questionTypes: [])
+
+    public init(
+        knowledgePoints: [ExamPlatformTaxonomyNode],
+        questionTypes: [ExamPlatformQuestionType]
+    ) {
+        self.knowledgePoints = knowledgePoints
+        self.questionTypes = questionTypes
+    }
+}
+
 public struct ExamBankFilter: Equatable, Sendable {
     public var gradingFilter: ExamBankGradingFilter
     public var subject: String?
@@ -334,15 +578,19 @@ public struct ExamBankFilter: Equatable, Sendable {
     public var includeUnpracticedWorkbook: Bool
     public var bookId: String?
     public var bookNodeId: String?
+    public var knowledgePointId: String?
+    public var questionTypeCode: String?
     public var difficultyTier: Int?
 
     public init(
         gradingFilter: ExamBankGradingFilter = .all,
         subject: String? = nil,
         searchText: String = "",
-        includeUnpracticedWorkbook: Bool = false,
+        includeUnpracticedWorkbook: Bool = true,
         bookId: String? = nil,
         bookNodeId: String? = nil,
+        knowledgePointId: String? = nil,
+        questionTypeCode: String? = nil,
         difficultyTier: Int? = nil
     ) {
         self.gradingFilter = gradingFilter
@@ -351,6 +599,8 @@ public struct ExamBankFilter: Equatable, Sendable {
         self.includeUnpracticedWorkbook = includeUnpracticedWorkbook
         self.bookId = bookId
         self.bookNodeId = bookNodeId
+        self.knowledgePointId = knowledgePointId
+        self.questionTypeCode = questionTypeCode
         self.difficultyTier = difficultyTier
     }
 }

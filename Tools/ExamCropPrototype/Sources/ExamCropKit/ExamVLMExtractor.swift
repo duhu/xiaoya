@@ -76,6 +76,7 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
     public var passageId: String?
     public var questionBox: ExamNormalizedBox?
     public var figureBoxes: [ExamNormalizedBox]
+    public var figureAssetPaths: [String]
     public var isIncluded: Bool
     public var gradingStatus: ExamGradingStatus?
     public var answerMarks: [ExamAnswerMark]
@@ -86,7 +87,7 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
     public var structured: ExamStructuredQuestion?
 
     private enum CodingKeys: String, CodingKey {
-        case id, section, sectionTitle, number, type, stem, options, passageId, questionBox, figureBoxes, isIncluded
+        case id, section, sectionTitle, number, type, stem, options, passageId, questionBox, figureBoxes, figureAssetPaths, isIncluded
         case gradingStatus, answerMarks, answerSummary, solution, handwrittenText, ocrRawJSON, structured
     }
 
@@ -101,6 +102,7 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
         passageId: String? = nil,
         questionBox: ExamNormalizedBox? = nil,
         figureBoxes: [ExamNormalizedBox] = [],
+        figureAssetPaths: [String] = [],
         isIncluded: Bool = true,
         gradingStatus: ExamGradingStatus? = nil,
         answerMarks: [ExamAnswerMark] = [],
@@ -120,6 +122,7 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
         self.passageId = passageId
         self.questionBox = questionBox
         self.figureBoxes = figureBoxes
+        self.figureAssetPaths = figureAssetPaths
         self.isIncluded = isIncluded
         self.gradingStatus = gradingStatus
         self.answerMarks = answerMarks
@@ -142,6 +145,7 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
         passageId = try c.decodeIfPresent(String.self, forKey: .passageId)
         questionBox = try c.decodeIfPresent(ExamNormalizedBox.self, forKey: .questionBox)
         figureBoxes = try c.decodeIfPresent([ExamNormalizedBox].self, forKey: .figureBoxes) ?? []
+        figureAssetPaths = try c.decodeIfPresent([String].self, forKey: .figureAssetPaths) ?? []
         isIncluded = try c.decodeIfPresent(Bool.self, forKey: .isIncluded) ?? true
         gradingStatus = try c.decodeIfPresent(ExamGradingStatus.self, forKey: .gradingStatus)
         answerMarks = try c.decodeIfPresent([ExamAnswerMark].self, forKey: .answerMarks) ?? []

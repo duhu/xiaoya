@@ -152,6 +152,67 @@ public final class ExamCompanionController: ObservableObject {
         )
     }
 
+    /// Binds a question directly from「我的题库」(unified backend workbook + local scanned bank)
+    /// into guided Socratic tutoring mode, attaching an optional visual anchor (handwritten crop or clean figure).
+    public func bindBankQuestion(
+        context: ExamCompanionQuestionContext,
+        visualImage: CGImage?,
+        autoStart: Bool,
+        apiKey: String,
+        onUsage: @escaping (ExamCompanionUsage) -> Void,
+        onStatusMessage: @escaping (String) -> Void
+    ) {
+        stopStreaming()
+        turns.removeAll()
+        activeQuestionContext = context
+        errorMessage = nil
+
+        if let visualImage,
+           let packet = ExamVisualPromptPackager.packageSingleCloseup(
+            fullImage: visualImage,
+            normalizedRect: CGRect(x: 0, y: 0, width: 1, height: 1)
+           ) {
+            activeAnchor = ExamCompanionVisualAnchor(
+                normalizedRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+                pointerPoint: nil,
+                sourceDescription: "\(context.sheetTitle) · \(context.displayNumber)",
+                fullImage: visualImage,
+                packaged: packet
+            )
+        } else {
+            activeAnchor = nil
+        }
+
+        guard autoStart, isReadyToChat(fallbackAPIKey: apiKey) else {
+            onStatusMessage("已载入 \(context.displayNumber)，可直接提问或点击下方快捷引导")
+            return
+        }
+
+        let openingStage: ExamSocraticStage
+        let openingPrompt: String
+        switch context.gradingStatus {
+        case .wrong:
+            openingStage = .understand
+            openingPrompt = "我做的\(context.displayNumber)出错了，请引导我发现错在哪里并自己改过来。"
+        case .correct:
+            openingStage = .celebrate
+            openingPrompt = "我这道\(context.displayNumber)做对了，帮我总结一下解题窍门和易错点吧！"
+        case .pending, .unanswered, .none:
+            openingStage = .understand
+            openingPrompt = "这道\(context.displayNumber)我想跟着你一步步搞懂，请先带我审题拆条件吧！"
+        }
+
+        sendQuestion(
+            text: openingPrompt,
+            scenario: .questionTutor(stage: openingStage, context: context),
+            freshImageForCheck: nil,
+            fallbackStageImage: visualImage,
+            apiKey: apiKey,
+            onUsage: onUsage,
+            onStatusMessage: onStatusMessage
+        )
+    }
+
     public func unbindQuestionContext() {
         stopStreaming()
         voice.stopSpeaking()

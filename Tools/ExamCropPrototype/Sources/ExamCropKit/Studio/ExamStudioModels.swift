@@ -204,11 +204,24 @@ public final class ExamStudioCoordinator: ObservableObject {
     }
 
     public func refreshBankStats() {
+        let store = bankStore
         Task {
-            if let stats = try? await bankStore.loadStats() {
-                await MainActor.run {
-                    self.bankStats = stats
-                }
+            let localQuestions = (try? await store.queryQuestions(filter: ExamBankFilter(includeUnpracticedWorkbook: true))) ?? []
+            var remoteQuestions: [ExamBankQuestion] = []
+            if let client = ExamPlatformQuestionBankClient.fromEnvironment() {
+                remoteQuestions = (try? await client.fetchAllQuestions(includeUnpracticedWorkbook: true)) ?? []
+            }
+            let stats: ExamBankStats
+            if !remoteQuestions.isEmpty {
+                let merged = ExamUnifiedQuestionBankMerger.merge(local: localQuestions, remote: remoteQuestions)
+                stats = ExamUnifiedQuestionBankMerger.computeStats(for: merged)
+            } else if let localStats = try? await store.loadStats() {
+                stats = localStats
+            } else {
+                stats = .empty
+            }
+            await MainActor.run {
+                self.bankStats = stats
             }
         }
     }

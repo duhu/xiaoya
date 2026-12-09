@@ -82,12 +82,20 @@ final class ExamCropTool: ObservableObject {
             helperEnv["XIAOYA_EXAM_EXTRACT_AUTH"] = creds.authorization
         }
         if case let .platformManaged(chatURL, auth, modelsURL)? = aiChatCredentials {
+            var qbURL: URL?
+            if var comps = URLComponents(url: modelsURL ?? chatURL, resolvingAgainstBaseURL: false) {
+                comps.path = "/api/v1/device/question-bank"
+                comps.query = nil
+                comps.fragment = nil
+                qbURL = comps.url
+            }
             for (k, v) in XiaoyaAIHelperEnvironment.makeEnvironment(
                 chatURL: chatURL,
                 authorization: auth,
                 modelsURL: modelsURL,
                 asrURL: speechCredentials?.transcriptionsURL,
-                ttsURL: speechCredentials?.ttsURL
+                ttsURL: speechCredentials?.ttsURL,
+                questionBankBaseURL: qbURL
             ) {
                 helperEnv[k] = v
             }

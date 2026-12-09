@@ -247,6 +247,40 @@ public struct ExamStudioView: View {
                         coordinator.sessionCompletionTokens += completion
                         coordinator.sessionTotalTokens += total
                         coordinator.sessionEstimatedCostYuan += cost
+                    },
+                    onSendToTutor: { bankQ, visualImage in
+                        showBankSheet = false
+                        workspaceMode = .companionTutor
+                        let ctx = ExamCompanionQuestionContext(
+                            sheetId: UUID(),
+                            sheetTitle: bankQ.sheetTitle.isEmpty ? bankQ.subject : bankQ.sheetTitle,
+                            questionId: bankQ.id,
+                            displayNumber: bankQ.displayHeader,
+                            questionKindName: bankQ.effectiveQuestionTypeLabel,
+                            stem: bankQ.stem,
+                            options: bankQ.options,
+                            passageContent: bankQ.passageContent,
+                            gradingStatus: bankQ.latestGradingStatus,
+                            handwrittenText: nil,
+                            teacherSolutionNotes: bankQ.solution,
+                            teacherAnswerSummary: bankQ.answerSummary,
+                            normalizedBox: nil
+                        )
+                        companion.bindBankQuestion(
+                            context: ctx,
+                            visualImage: visualImage,
+                            autoStart: true,
+                            apiKey: coordinator.volcConfig.apiKey,
+                            onUsage: { usage in
+                                coordinator.sessionPromptTokens += usage.promptTokens
+                                coordinator.sessionCompletionTokens += usage.completionTokens
+                                coordinator.sessionTotalTokens += usage.totalTokens
+                                coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
+                            },
+                            onStatusMessage: { msg in
+                                coordinator.statusMessage = msg
+                            }
+                        )
                     }
                 )
             }

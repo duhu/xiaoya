@@ -3,15 +3,26 @@ import SwiftUI
 
 struct ExamQuestionBankView: View {
     let store: ExamQuestionBankStore
+    let platformClient: ExamPlatformQuestionBankClient?
     let revealExportsInFinder: Bool
     let isVolcMarkConfigured: Bool
     let refreshToken: Int
     let onStatsChanged: (ExamBankStats) -> Void
     let onUsageRecorded: ((Int, Int, Int, Double) -> Void)?
+    let onSendToTutor: ((ExamBankQuestion, CGImage?) -> Void)?
 
     @State private var stats: ExamBankStats = .empty
     @State private var filter = ExamBankFilter()
+    @State private var allMergedQuestions: [ExamBankQuestion] = []
     @State private var questions: [ExamBankQuestion] = []
+    @State private var books: [ExamPlatformBook] = []
+    @State private var nodesByBook: [String: [ExamPlatformBookNode]] = [:]
+    @State private var taxonomy: ExamPlatformTaxonomy = .empty
+    @State private var expandedUnitIds: Set<String> = []
+    @State private var displayLimit: Int = 60
+    @State private var assetRevision: Int = 0
+    @State private var isLoadingAssets = false
+    @State private var isPreparingExport = false
     @State private var selectedQuestionId: String?
     @State private var checkedQuestionIds: Set<String> = []
     @State private var isLoading = false
@@ -19,6 +30,26 @@ struct ExamQuestionBankView: View {
     @State private var isGradingInBank = false
     @State private var enlargeRawCrop = false
     @State private var noticeMessage = ""
+
+    init(
+        store: ExamQuestionBankStore,
+        platformClient: ExamPlatformQuestionBankClient? = ExamPlatformQuestionBankClient.fromEnvironment(),
+        revealExportsInFinder: Bool,
+        isVolcMarkConfigured: Bool,
+        refreshToken: Int,
+        onStatsChanged: @escaping (ExamBankStats) -> Void,
+        onUsageRecorded: ((Int, Int, Int, Double) -> Void)? = nil,
+        onSendToTutor: ((ExamBankQuestion, CGImage?) -> Void)? = nil
+    ) {
+        self.store = store
+        self.platformClient = platformClient
+        self.revealExportsInFinder = revealExportsInFinder
+        self.isVolcMarkConfigured = isVolcMarkConfigured
+        self.refreshToken = refreshToken
+        self.onStatsChanged = onStatsChanged
+        self.onUsageRecorded = onUsageRecorded
+        self.onSendToTutor = onSendToTutor
+    }
 
     // Inline editor buffers
     @State private var editNumber = ""
@@ -40,13 +71,28 @@ struct ExamQuestionBankView: View {
     }
 
     private var checkedQuestions: [ExamBankQuestion] {
-        questions.filter { checkedQuestionIds.contains($0.id) }
+        allMergedQuestions.filter { checkedQuestionIds.contains($0.id) }
+    }
+
+    private var allBookNodes: [ExamPlatformBookNode] {
+        books.flatMap { nodesByBook[$0.id] ?? [] }
+    }
+
+    private var visibleBooks: [ExamPlatformBook] {
+        guard let subj = filter.subject, !subj.isEmpty else { return books }
+        return books.filter { $0.subject.isEmpty || $0.subject == subj }
+    }
+
+    private var visibleTaxonomyKPs: [ExamPlatformTaxonomyNode] {
+        let base = taxonomy.knowledgePoints.filter { $0.questionCount > 0 }
+        guard let subj = filter.subject, !subj.isEmpty else { return base }
+        return base.filter { $0.subject.isEmpty || $0.subject == subj }
     }
 
     var body: some View {
         HSplitView {
             leftFilterSidebar
-                .frame(minWidth: 195, idealWidth: 220, maxWidth: 260, maxHeight: .infinity)
+                .frame(minWidth: 215, idealWidth: 245, maxWidth: 295, maxHeight: .infinity)
 
             centerQuestionList
                 .frame(minWidth: 320, idealWidth: 390, maxWidth: 500, maxHeight: .infinity)
@@ -58,7 +104,17 @@ struct ExamQuestionBankView: View {
             await reloadBank()
         }
         .onChange(of: filter) { _, _ in
-            Task { await reloadQuestionsOnly() }
+            displayLimit = 60
+            applyFilters()
+        }
+        .task(id: selectedQuestion?.id) {
+            guard let q = selectedQuestion, let client = platformClient else { return }
+            let missing = q.allAssetRelativePaths.filter { store.loadNSImage(relativePath: $0) == nil }
+            guard !missing.isEmpty else { return }
+            isLoadingAssets = true
+            await client.prefetchAssets(for: [q], store: store)
+            isLoadingAssets = false
+            assetRevision &+= 1
         }
         .sheet(isPresented: $showExportPreview) {
             ExamWorksheetPreviewSheet(
@@ -84,64 +140,64 @@ struct ExamQuestionBankView: View {
     // MARK: - Left Sidebar (Stats + Filters)
 
     private var leftFilterSidebar: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Compact stats summary grid
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("题库总览", systemImage: "books.vertical.fill")
-                        .font(.subheadline.weight(.bold))
-                    Spacer()
-                    Button {
-                        Task { await reloadBank() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Compact stats summary grid
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("题库总览", systemImage: "books.vertical.fill")
+                            .font(.subheadline.weight(.bold))
+                        Spacer()
+                        Button {
+                            Task { await reloadBank() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("刷新题库")
                     }
-                    .buttonStyle(.borderless)
-                    .help("刷新题库")
-                }
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
-                    statTile(title: "总题数", value: "\(stats.totalQuestions)", tint: .accentColor)
-                    statTile(title: "待攻克", value: "\(stats.wrongActiveCount)", tint: .red)
-                    statTile(title: "已掌握", value: "\(stats.masteredCount)", tint: .green)
-                    statTile(title: "试卷页", value: "\(stats.sheetCount)", tint: .secondary)
-                }
-            }
-            .padding(10)
-            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-            // Grading / Mastery Status Filters
-            VStack(alignment: .leading, spacing: 4) {
-                Text("状态筛选")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-
-                ForEach(ExamBankGradingFilter.allCases) { item in
-                    let count = countForFilter(item)
-                    sidebarFilterButton(
-                        title: item.rawValue,
-                        icon: iconForFilter(item),
-                        count: count,
-                        tint: tintForFilter(item),
-                        isSelected: filter.gradingFilter == item
-                    ) {
-                        filter.gradingFilter = item
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                        statTile(title: "总题数", value: "\(stats.totalQuestions)", tint: .accentColor)
+                        statTile(title: "待攻克", value: "\(stats.wrongActiveCount)", tint: .red)
+                        statTile(title: "已掌握", value: "\(stats.masteredCount)", tint: .green)
+                        statTile(title: "章节/卷", value: "\(stats.sheetCount)", tint: .secondary)
                     }
                 }
-            }
+                .padding(10)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
-            Divider()
+                // Grading / Mastery Status Filters
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("状态筛选")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
 
-            // Subject Filter
-            VStack(alignment: .leading, spacing: 4) {
-                Text("学科分类")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                    ForEach(ExamBankGradingFilter.allCases) { item in
+                        let count = countForFilter(item)
+                        sidebarFilterButton(
+                            title: item.rawValue,
+                            icon: iconForFilter(item),
+                            count: count,
+                            tint: tintForFilter(item),
+                            isSelected: filter.gradingFilter == item
+                        ) {
+                            filter.gradingFilter = item
+                        }
+                    }
+                }
 
-                ScrollView(.vertical, showsIndicators: false) {
+                Divider()
+
+                // Subject Filter (Unified curriculum category)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("学科分类")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
                     VStack(alignment: .leading, spacing: 3) {
                         sidebarFilterButton(
                             title: "全部学科",
@@ -151,33 +207,213 @@ struct ExamQuestionBankView: View {
                             isSelected: filter.subject == nil
                         ) {
                             filter.subject = nil
+                            filter.bookId = nil
+                            filter.bookNodeId = nil
+                            filter.knowledgePointId = nil
                         }
 
                         ForEach(stats.subjects, id: \.self) { subject in
+                            let subjCount = allMergedQuestions.filter { $0.subject == subject }.count
                             sidebarFilterButton(
                                 title: subject,
                                 icon: "book.closed",
-                                count: nil,
+                                count: subjCount,
                                 tint: .teal,
                                 isSelected: filter.subject == subject
                             ) {
                                 filter.subject = subject
+                                filter.bookId = nil
+                                filter.bookNodeId = nil
+                                filter.knowledgePointId = nil
                             }
                         }
                     }
                 }
-            }
 
-            Spacer(minLength: 0)
+                // Curriculum Chapters & Sections Tree (when books exist)
+                if !visibleBooks.isEmpty {
+                    Divider()
 
-            if !noticeMessage.isEmpty {
-                Text(noticeMessage)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("课程章节")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if filter.bookId != nil || filter.bookNodeId != nil {
+                                Button("全部") {
+                                    filter.bookId = nil
+                                    filter.bookNodeId = nil
+                                }
+                                .font(.caption2)
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+
+                        ForEach(visibleBooks) { book in
+                            let nodes = nodesByBook[book.id] ?? []
+                            let units = nodes.filter { $0.parentId == nil }.sorted { $0.sortOrder < $1.sortOrder }
+                            VStack(alignment: .leading, spacing: 2) {
+                                sidebarFilterButton(
+                                    title: book.title,
+                                    icon: "text.book.closed.fill",
+                                    count: book.questionCount,
+                                    tint: .teal,
+                                    isSelected: filter.bookId == book.id && filter.bookNodeId == nil
+                                ) {
+                                    filter.bookId = book.id
+                                    filter.bookNodeId = nil
+                                }
+
+                                ForEach(units) { unit in
+                                    let sections = nodes.filter { $0.parentId == unit.id }.sorted { $0.sortOrder < $1.sortOrder }
+                                    let isExpanded = expandedUnitIds.contains(unit.id)
+                                    let unitSelected = filter.bookNodeId == unit.id
+                                    let unitQCount = sections.reduce(0) { $0 + $1.questionCount } + unit.questionCount
+
+                                    HStack(spacing: 4) {
+                                        if !sections.isEmpty {
+                                            Button {
+                                                if isExpanded { expandedUnitIds.remove(unit.id) }
+                                                else { expandedUnitIds.insert(unit.id) }
+                                            } label: {
+                                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(width: 14, height: 14)
+                                            }
+                                            .buttonStyle(.plain)
+                                        } else {
+                                            Spacer().frame(width: 14)
+                                        }
+
+                                        Button {
+                                            filter.bookId = book.id
+                                            filter.bookNodeId = unit.id
+                                            if !sections.isEmpty { expandedUnitIds.insert(unit.id) }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text(unit.title)
+                                                    .font(.caption2.weight(unitSelected ? .semibold : .regular))
+                                                    .foregroundStyle(unitSelected ? .primary : .secondary)
+                                                    .lineLimit(1)
+                                                Spacer()
+                                                if unitQCount > 0 {
+                                                    Text("\(unitQCount)")
+                                                        .font(.caption2.monospacedDigit())
+                                                        .foregroundStyle(.tertiary)
+                                                }
+                                            }
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .fill(unitSelected ? Color.teal.opacity(0.14) : Color.clear)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.leading, 6)
+
+                                    if isExpanded {
+                                        ForEach(sections) { sec in
+                                            let secSelected = filter.bookNodeId == sec.id
+                                            Button {
+                                                filter.bookId = book.id
+                                                filter.bookNodeId = sec.id
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    Text(sec.title)
+                                                        .font(.system(size: 11, weight: secSelected ? .semibold : .regular))
+                                                        .foregroundStyle(secSelected ? .primary : .secondary)
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    if sec.questionCount > 0 {
+                                                        Text("\(sec.questionCount)")
+                                                            .font(.system(size: 10).monospacedDigit())
+                                                            .foregroundStyle(.tertiary)
+                                                    }
+                                                }
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 3.5)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                        .fill(secSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+                                                )
+                                            }
+                                            .buttonStyle(.plain)
+                                            .padding(.leading, 26)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Knowledge Points & Question Types
+                if !visibleTaxonomyKPs.isEmpty || !taxonomy.questionTypes.isEmpty {
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("知识点与题型")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if filter.knowledgePointId != nil || filter.questionTypeCode != nil {
+                                Button("重置") {
+                                    filter.knowledgePointId = nil
+                                    filter.questionTypeCode = nil
+                                }
+                                .font(.caption2)
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+
+                        if !visibleTaxonomyKPs.isEmpty {
+                            Picker("知识点", selection: Binding(
+                                get: { filter.knowledgePointId ?? "" },
+                                set: { filter.knowledgePointId = $0.isEmpty ? nil : $0 }
+                            )) {
+                                Text("全部知识点").tag("")
+                                ForEach(visibleTaxonomyKPs) { kp in
+                                    let indent = kp.level >= 3 ? "    " : (kp.level == 2 ? "  " : "")
+                                    Text("\(indent)\(kp.name) (\(kp.questionCount))").tag(kp.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        if !taxonomy.questionTypes.isEmpty {
+                            Picker("题型", selection: Binding(
+                                get: { filter.questionTypeCode ?? "" },
+                                set: { filter.questionTypeCode = $0.isEmpty ? nil : $0 }
+                            )) {
+                                Text("全部题型").tag("")
+                                ForEach(taxonomy.questionTypes.filter { $0.count > 0 }) { t in
+                                    Text("\(t.label) (\(t.count))").tag(t.code)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                if !noticeMessage.isEmpty {
+                    Text(noticeMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .padding(.top, 4)
+                }
             }
+            .padding(12)
         }
-        .padding(12)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -315,14 +551,21 @@ struct ExamQuestionBankView: View {
                     Button {
                         openCrossSheetExport()
                     } label: {
-                        Label(
-                            checkedQuestions.isEmpty ? "跨卷组 A4 卷" : "组 A4 卷 (\(checkedQuestions.count)题)",
-                            systemImage: "printer.fill"
-                        )
+                        if isPreparingExport {
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini)
+                                Text("准备配图…")
+                            }
+                        } else {
+                            Label(
+                                checkedQuestions.isEmpty ? "跨卷组 A4 卷" : "组 A4 卷 (\(checkedQuestions.count)题)",
+                                systemImage: "printer.fill"
+                            )
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(checkedQuestions.isEmpty)
+                    .disabled(checkedQuestions.isEmpty || isPreparingExport)
                     .help("将勾选的多页历史题目合并生成纯净 A4 重做练习卷")
                 }
             }
@@ -357,8 +600,17 @@ struct ExamQuestionBankView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 8) {
-                        ForEach(questions) { q in
+                        let visibleSlice = Array(questions.prefix(displayLimit))
+                        ForEach(visibleSlice) { q in
                             bankQuestionRow(q)
+                        }
+                        if questions.count > displayLimit {
+                            Button("加载更多（剩余 \(questions.count - displayLimit) 题）") {
+                                displayLimit += 60
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.bordered)
+                            .padding(.vertical, 6)
                         }
                     }
                     .padding(10)
@@ -396,9 +648,18 @@ struct ExamQuestionBankView: View {
                     }
                     Text(q.displayHeader)
                         .font(.caption.weight(.bold))
-                    Text(q.questionType)
+                    Text(q.effectiveQuestionTypeLabel)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    if q.matchedCanonicalWorkbook {
+                        Text("高清解析")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.indigo)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.indigo.opacity(0.11), in: Capsule())
+                            .help("已自动匹配高清原题与权威解析，同时保留原手写截图")
+                    }
                     Spacer(minLength: 2)
                     bankStatusPill(for: q)
                 }
@@ -409,10 +670,20 @@ struct ExamQuestionBankView: View {
                     .foregroundStyle(.primary)
 
                 HStack(spacing: 8) {
-                    Text("\(q.examDate) · \(q.sheetTitle)")
+                    let metaText = [q.examDate, q.sheetTitle].filter { !$0.isEmpty }.joined(separator: " · ")
+                    Text(metaText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if let firstKP = q.knowledgePoints.first {
+                        Text(firstKP.name)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.teal)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.teal.opacity(0.08), in: Capsule())
+                    }
                     Spacer()
                     if q.rawCropAssetPath != nil {
                         Image(systemName: "photo")
@@ -508,46 +779,81 @@ struct ExamQuestionBankView: View {
                                         .padding(.vertical, 2)
                                         .background(Color.teal.opacity(0.12), in: Capsule())
                                 }
-                                Text(q.questionType)
+                                Text(q.effectiveQuestionTypeLabel)
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(Color.primary.opacity(0.06), in: Capsule())
+                                if q.matchedCanonicalWorkbook {
+                                    Label("已关联高清原题", systemImage: "sparkles")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.indigo)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.indigo.opacity(0.11), in: Capsule())
+                                }
                                 bankStatusPill(for: q)
                             }
-                            Text("来源：\(q.examDate) · \(q.sheetTitle)")
+                            let sourceMeta = [q.examDate, q.sheetTitle].filter { !$0.isEmpty }.joined(separator: " · ")
+                            Text("章节/来源：\(sourceMeta)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            if !q.knowledgePoints.isEmpty {
+                                HStack(spacing: 4) {
+                                    ForEach(q.knowledgePoints.prefix(4)) { kp in
+                                        Text(kp.name)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.teal)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Color.teal.opacity(0.10), in: Capsule())
+                                    }
+                                }
+                            }
                         }
                         Spacer()
 
-                        Button {
-                            if isEditing {
-                                saveInlineEdits(for: q)
-                            } else {
-                                beginEditing(q)
-                            }
-                        } label: {
-                            Label(isEditing ? "保存修改" : "编辑", systemImage: isEditing ? "checkmark" : "pencil")
-                        }
-                        .controlSize(.small)
-                        .buttonStyle(.bordered)
-
-                        if isEditing {
-                            Button("取消") {
-                                isEditing = false
+                        if onSendToTutor != nil {
+                            Button {
+                                sendQuestionToTutor(q)
+                            } label: {
+                                Label("送给小芽讲题", systemImage: "sparkles.rectangle.stack.fill")
                             }
                             .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(red: 0.12, green: 0.56, blue: 0.43))
+                            .help("把这道题的题干、高清配图与参考解析直接交给小芽老师分步引导讲解")
                         }
 
-                        Button(role: .destructive) {
-                            deleteQuestion(q)
-                        } label: {
-                            Image(systemName: "trash")
+                        if q.localQuestionId != nil {
+                            Button {
+                                if isEditing {
+                                    saveInlineEdits(for: q)
+                                } else {
+                                    beginEditing(q)
+                                }
+                            } label: {
+                                Label(isEditing ? "保存修改" : "编辑", systemImage: isEditing ? "checkmark" : "pencil")
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.bordered)
+
+                            if isEditing {
+                                Button("取消") {
+                                    isEditing = false
+                                }
+                                .controlSize(.small)
+                            }
+
+                            Button(role: .destructive) {
+                                deleteQuestion(q)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .controlSize(.small)
+                            .help("从本机题库归档移除本题")
                         }
-                        .controlSize(.small)
-                        .help("从题库归档移除本题")
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -657,7 +963,16 @@ struct ExamQuestionBankView: View {
                                     }
                                     .controlSize(.small)
                                 } else {
+                                    let _ = assetRevision
                                     let figImages = q.figures.compactMap { store.loadNSImage(relativePath: $0.cleanAssetPath) }
+                                    if isLoadingAssets && !q.figures.isEmpty && figImages.count < q.figures.count {
+                                        HStack(spacing: 6) {
+                                            ProgressView().controlSize(.small)
+                                            Text("正在加载高清配图…")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
                                     ExamStructuredStemView(
                                         structured: q.resolvedStructured,
                                         figureImages: figImages,
@@ -701,7 +1016,7 @@ struct ExamQuestionBankView: View {
                                             ProgressView().controlSize(.mini)
                                             Text("智能批改中…").font(.caption2).foregroundStyle(.secondary)
                                         }
-                                    } else if isVolcMarkConfigured {
+                                    } else if isVolcMarkConfigured && q.localQuestionId != nil && q.preprocessedPagePath != nil {
                                         Button {
                                             runOnDemandBankGrading(for: q)
                                         } label: {
@@ -726,6 +1041,7 @@ struct ExamQuestionBankView: View {
                                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
                                 } else if let structuredSol = q.resolvedStructured.solution,
                                           (structuredSol.conciseAnswer != nil || !structuredSol.blocks.isEmpty) {
+                                    let _ = assetRevision
                                     ExamStructuredSolutionView(
                                         solution: structuredSol,
                                         showConciseAnswer: true,
@@ -853,29 +1169,98 @@ struct ExamQuestionBankView: View {
     private func reloadBank() async {
         isLoading = true
         defer { isLoading = false }
-        do {
-            let loadedStats = try await store.loadStats()
-            let loadedQuestions = try await store.queryQuestions(filter: filter)
-            stats = loadedStats
-            questions = loadedQuestions
-            onStatsChanged(loadedStats)
-            if selectedQuestionId == nil || !loadedQuestions.contains(where: { $0.id == selectedQuestionId }) {
-                selectedQuestionId = loadedQuestions.first?.id
+        let localQuestions = (try? await store.queryQuestions(filter: ExamBankFilter(includeUnpracticedWorkbook: true))) ?? []
+
+        var remoteQuestions: [ExamBankQuestion] = []
+        var loadedBooks: [ExamPlatformBook] = []
+        var loadedNodesByBook: [String: [ExamPlatformBookNode]] = [:]
+        var loadedTaxonomy: ExamPlatformTaxonomy = .empty
+
+        if let client = platformClient {
+            do {
+                async let booksTask = client.fetchBooks()
+                async let taxonomyTask = client.fetchTaxonomy()
+                async let questionsTask = client.fetchAllQuestions(includeUnpracticedWorkbook: true)
+
+                loadedBooks = try await booksTask
+                loadedTaxonomy = try await taxonomyTask
+                remoteQuestions = try await questionsTask
+
+                for book in loadedBooks {
+                    if let bookNodes = try? await client.fetchNodes(bookId: book.id) {
+                        loadedNodesByBook[book.id] = bookNodes
+                    }
+                }
+                if noticeMessage == "家庭题库暂不可用，当前显示本机已保存题目。" {
+                    noticeMessage = ""
+                }
+            } catch {
+                noticeMessage = "家庭题库暂不可用，当前显示本机已保存题目。"
             }
-        } catch {
-            noticeMessage = error.localizedDescription
+        }
+
+        let merged = ExamUnifiedQuestionBankMerger.merge(local: localQuestions, remote: remoteQuestions)
+        allMergedQuestions = merged
+        books = loadedBooks
+        nodesByBook = loadedNodesByBook
+        taxonomy = loadedTaxonomy
+        let computedStats = ExamUnifiedQuestionBankMerger.computeStats(for: merged)
+        stats = computedStats
+        onStatsChanged(computedStats)
+        applyFilters()
+    }
+
+    private func applyFilters() {
+        let filtered = ExamUnifiedQuestionBankMerger.filter(
+            questions: allMergedQuestions,
+            using: filter,
+            nodes: allBookNodes,
+            taxonomyNodes: taxonomy.knowledgePoints
+        )
+        questions = filtered
+        if selectedQuestionId == nil || !filtered.contains(where: { $0.id == selectedQuestionId }) {
+            selectedQuestionId = filtered.first?.id
         }
     }
 
-    private func reloadQuestionsOnly() async {
-        do {
-            let loadedQuestions = try await store.queryQuestions(filter: filter)
-            questions = loadedQuestions
-            if selectedQuestionId == nil || !loadedQuestions.contains(where: { $0.id == selectedQuestionId }) {
-                selectedQuestionId = loadedQuestions.first?.id
+    private func replaceMergedQuestion(_ updated: ExamBankQuestion) {
+        if let idx = allMergedQuestions.firstIndex(where: { $0.id == updated.id }) {
+            allMergedQuestions[idx] = updated
+        }
+        let computedStats = ExamUnifiedQuestionBankMerger.computeStats(for: allMergedQuestions)
+        stats = computedStats
+        onStatsChanged(computedStats)
+        applyFilters()
+    }
+
+    private func sendQuestionToTutor(_ q: ExamBankQuestion) {
+        guard let onSendToTutor else { return }
+        Task {
+            if let client = platformClient {
+                await client.prefetchAssets(for: [q], store: store)
+                assetRevision &+= 1
             }
-        } catch {
-            noticeMessage = error.localizedDescription
+            // Prefer kid's handwritten scan crop if present (so tutor sees what kid wrote + clean canonical text/answer/solution),
+            // otherwise attach the first crystal-clear figure image if available.
+            let visualImage: CGImage? = {
+                if let rawPath = q.rawCropAssetPath,
+                   let nsImg = store.loadNSImage(relativePath: rawPath) {
+                    var rect = CGRect(origin: .zero, size: nsImg.size)
+                    if let cg = nsImg.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
+                        return cg
+                    }
+                }
+                for fig in q.figures {
+                    if let nsImg = store.loadNSImage(relativePath: fig.cleanAssetPath) {
+                        var rect = CGRect(origin: .zero, size: nsImg.size)
+                        if let cg = nsImg.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
+                            return cg
+                        }
+                    }
+                }
+                return nil
+            }()
+            onSendToTutor(q, visualImage)
         }
     }
 
@@ -890,6 +1275,7 @@ struct ExamQuestionBankView: View {
     }
 
     private func saveInlineEdits(for q: ExamBankQuestion) {
+        guard let localId = q.localQuestionId else { return }
         let num = editNumber
         let type = editType
         let stem = editStem
@@ -899,7 +1285,7 @@ struct ExamQuestionBankView: View {
         Task {
             do {
                 try await store.updateQuestionEdits(
-                    questionId: q.id,
+                    questionId: localId,
                     displayNumber: num,
                     questionType: type,
                     stem: stem,
@@ -921,16 +1307,38 @@ struct ExamQuestionBankView: View {
     private func markManualStatus(_ q: ExamBankQuestion, status: ExamGradingStatus) {
         Task {
             do {
-                try await store.updateQuestionGrading(
-                    questionId: q.id,
-                    gradingStatus: status,
-                    answerMarks: q.answerMarks,
-                    answerSummary: q.answerSummary,
-                    solution: q.solution,
-                    gradedBy: "parent_manual"
-                )
+                var updated = q
+                if let remoteId = q.remoteQuestionId, let client = platformClient {
+                    let remoteUpdated = try await client.recordAttempt(
+                        questionId: remoteId,
+                        gradingStatus: status.rawValue,
+                        masteryStatus: status == .wrong ? ExamMasteryStatus.wrongActive.rawValue : ExamMasteryStatus.normal.rawValue,
+                        mistakeReason: q.mistakeReason,
+                        gradedBy: "parent_manual"
+                    )
+                    updated.latestGradingStatus = remoteUpdated.latestGradingStatus
+                    updated.masteryStatus = remoteUpdated.masteryStatus
+                    updated.wrongCount = max(updated.wrongCount, remoteUpdated.wrongCount)
+                    updated.practiceCount = max(updated.practiceCount, remoteUpdated.practiceCount)
+                    updated.updatedAt = remoteUpdated.updatedAt
+                }
+                if let localId = q.localQuestionId {
+                    try await store.updateQuestionGrading(
+                        questionId: localId,
+                        gradingStatus: status,
+                        answerMarks: q.answerMarks,
+                        answerSummary: q.answerSummary,
+                        solution: q.solution,
+                        gradedBy: "parent_manual"
+                    )
+                    if q.remoteQuestionId == nil {
+                        updated.latestGradingStatus = status
+                        updated.masteryStatus = (status == .wrong) ? .wrongActive : .normal
+                        if status == .wrong { updated.wrongCount += 1 }
+                    }
+                }
+                replaceMergedQuestion(updated)
                 noticeMessage = status == .wrong ? "已收入错题本。" : "已标为做对。"
-                await reloadBank()
             } catch {
                 noticeMessage = error.localizedDescription
             }
@@ -940,9 +1348,32 @@ struct ExamQuestionBankView: View {
     private func recordRedo(_ q: ExamBankQuestion, isCorrect: Bool) {
         Task {
             do {
-                try await store.recordRedoAttempt(questionId: q.id, isCorrect: isCorrect, mistakeReason: q.mistakeReason)
+                var updated = q
+                if let remoteId = q.remoteQuestionId, let client = platformClient {
+                    let remoteUpdated = try await client.recordAttempt(
+                        questionId: remoteId,
+                        gradingStatus: isCorrect ? "correct" : "wrong",
+                        masteryStatus: isCorrect ? ExamMasteryStatus.mastered.rawValue : ExamMasteryStatus.wrongActive.rawValue,
+                        mistakeReason: q.mistakeReason,
+                        gradedBy: "redo_practice"
+                    )
+                    updated.latestGradingStatus = remoteUpdated.latestGradingStatus
+                    updated.masteryStatus = remoteUpdated.masteryStatus
+                    updated.wrongCount = max(updated.wrongCount, remoteUpdated.wrongCount)
+                    updated.practiceCount = max(updated.practiceCount, remoteUpdated.practiceCount)
+                    updated.updatedAt = remoteUpdated.updatedAt
+                }
+                if let localId = q.localQuestionId {
+                    try await store.recordRedoAttempt(questionId: localId, isCorrect: isCorrect, mistakeReason: q.mistakeReason)
+                    if q.remoteQuestionId == nil {
+                        updated.latestGradingStatus = isCorrect ? .correct : .wrong
+                        updated.masteryStatus = isCorrect ? .mastered : .wrongActive
+                        updated.practiceCount += 1
+                        if !isCorrect { updated.wrongCount += 1 }
+                    }
+                }
+                replaceMergedQuestion(updated)
                 noticeMessage = isCorrect ? "已记录重做并标为「已掌握」🎉" : "已记录本次重做错题。"
-                await reloadBank()
             } catch {
                 noticeMessage = error.localizedDescription
             }
@@ -952,18 +1383,35 @@ struct ExamQuestionBankView: View {
     private func updateMistakeReason(_ q: ExamBankQuestion, reason: String?) {
         Task {
             do {
-                try await store.updateQuestionEdits(
-                    questionId: q.id,
-                    displayNumber: q.displayNumber,
-                    questionType: q.questionType,
-                    stem: q.stem,
-                    options: q.options,
-                    answerSummary: q.answerSummary,
-                    solution: q.solution,
-                    mistakeReason: reason,
-                    tags: q.tags
-                )
-                await reloadQuestionsOnly()
+                var updated = q
+                updated.mistakeReason = reason
+                if let remoteId = q.remoteQuestionId, let client = platformClient {
+                    let statusRaw = q.latestGradingStatus?.rawValue ?? "wrong"
+                    let masteryRaw = q.masteryStatus == .normal ? ExamMasteryStatus.wrongActive.rawValue : q.masteryStatus.rawValue
+                    let remoteUpdated = try await client.recordAttempt(
+                        questionId: remoteId,
+                        gradingStatus: statusRaw,
+                        masteryStatus: masteryRaw,
+                        mistakeReason: reason ?? "",
+                        gradedBy: "parent_manual"
+                    )
+                    updated.mistakeReason = remoteUpdated.mistakeReason
+                    updated.updatedAt = remoteUpdated.updatedAt
+                }
+                if let localId = q.localQuestionId {
+                    try await store.updateQuestionEdits(
+                        questionId: localId,
+                        displayNumber: q.displayNumber,
+                        questionType: q.questionType,
+                        stem: q.stem,
+                        options: q.options,
+                        answerSummary: q.answerSummary,
+                        solution: q.solution,
+                        mistakeReason: reason,
+                        tags: q.tags
+                    )
+                }
+                replaceMergedQuestion(updated)
             } catch {
                 noticeMessage = error.localizedDescription
             }
@@ -971,12 +1419,13 @@ struct ExamQuestionBankView: View {
     }
 
     private func deleteQuestion(_ q: ExamBankQuestion) {
+        guard let localId = q.localQuestionId else { return }
         Task {
             do {
-                try await store.deleteQuestion(id: q.id)
+                try await store.deleteQuestion(id: localId)
                 checkedQuestionIds.remove(q.id)
                 isEditing = false
-                noticeMessage = "已从题库移除「\(q.displayHeader)」。"
+                noticeMessage = "已从本机题库移除「\(q.displayHeader)」。"
                 await reloadBank()
             } catch {
                 noticeMessage = error.localizedDescription
@@ -985,7 +1434,7 @@ struct ExamQuestionBankView: View {
     }
 
     private func runOnDemandBankGrading(for q: ExamBankQuestion) {
-        guard !isGradingInBank else { return }
+        guard !isGradingInBank, let localId = q.localQuestionId else { return }
         isGradingInBank = true
         Task {
             defer { isGradingInBank = false }
@@ -998,7 +1447,7 @@ struct ExamQuestionBankView: View {
                 let out = try await ExamVolcMarkClient.markSingleQuestion(region: region, from: page)
                 let costFen = Int((out.estimatedCostYuan * 100.0).rounded())
                 try await store.updateQuestionGrading(
-                    questionId: q.id,
+                    questionId: localId,
                     gradingStatus: out.gradingStatus,
                     answerMarks: out.answerMarks,
                     answerSummary: out.answerSummary,
@@ -1017,9 +1466,15 @@ struct ExamQuestionBankView: View {
 
     private func openCrossSheetExport() {
         let selected = checkedQuestions
-        guard !selected.isEmpty else { return }
+        guard !selected.isEmpty, !isPreparingExport else { return }
+        isPreparingExport = true
         Task {
+            defer { isPreparingExport = false }
             do {
+                if let client = platformClient {
+                    await client.prefetchAssets(for: selected, store: store)
+                    assetRevision &+= 1
+                }
                 let inputs = try await store.buildExportInputs(for: selected)
                 guard !inputs.isEmpty else { return }
                 exportSheets = inputs
