@@ -587,7 +587,7 @@ private func pixelAt(in image: CGImage, x: Int, y: Int) throws -> [UInt8] {
 
     let repeatedParagraph = String(
         repeating: "这是一段用于测试超长阅读理解材料自动分页的示例文字，确保单段高度超过一页 A4 纸正文区域时不会溢出截断。",
-        count: 35
+        count: 65
     )
     let longPassageContent = "【开头段落】\n" + repeatedParagraph + "\n【结尾落款】"
     let longStem = "【超长题首】" + String(repeating: "请认真观察下方多幅实验示意图并写出完整推理过程。", count: 18) + "【超长题尾】"
@@ -1652,4 +1652,99 @@ private func pixelAt(in image: CGImage, x: Int, y: Int) throws -> [UInt8] {
     let q1AfterReshoot = try #require(afterC.first(where: { $0.stem.contains("303") }))
     #expect(q1AfterReshoot.attempts.count == 2) // Appended Attempt #2 from new camera photo!
     #expect(q1AfterReshoot.masteryStatus == .mastered) // Previously wrongActive -> now correct -> mastered!
+}
+
+@Test func structuredWorksheetRendererHandlesVerticalCalcComparisonCirclesMultiFiguresAndReadingSubQuestions() throws {
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let ctx = try #require(CGContext(
+        data: nil, width: 400, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+        space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 240))
+    ctx.setStrokeColor(CGColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1))
+    ctx.setLineWidth(4)
+    ctx.stroke(CGRect(x: 30, y: 30, width: 120, height: 120))
+    ctx.setStrokeColor(CGColor(red: 0.92, green: 0.14, blue: 0.14, alpha: 1)) // red ink should be cleaned by default
+    ctx.move(to: CGPoint(x: 10, y: 10))
+    ctx.addLine(to: CGPoint(x: 160, y: 160))
+    ctx.strokePath()
+    let page = ExamCropPage(image: try #require(ctx.makeImage()), regions: [], elapsed: 0.01)
+
+    let fiveSymmetryBoxes = (0..<5).map { i in
+        ExamNormalizedBox(x1: Double(i) * 0.18 + 0.02, y1: 0.1, x2: Double(i) * 0.18 + 0.16, y2: 0.6)
+    }
+
+    let qVertical = ExamExtractedQuestion(
+        id: "q_vert",
+        number: "1",
+        type: "计算题",
+        stem: "用竖式计算，带★的要验算。(14分)\n★486÷3= 508÷4= ★725÷6= 618÷3="
+    )
+    let qCompare = ExamExtractedQuestion(
+        id: "q_cmp",
+        number: "2",
+        type: "填空题",
+        stem: "在○里填上“>”“<”或“=”。\n240÷4○240÷6  320÷8○40  180÷3○180÷2"
+    )
+    let qFiveFigs = ExamExtractedQuestion(
+        id: "q_figs",
+        number: "3",
+        type: "填空题",
+        stem: "下面的图形中，是轴对称图形的有（    ）个。",
+        figureBoxes: fiveSymmetryBoxes
+    )
+    let qReading = ExamExtractedQuestion(
+        id: "q_read",
+        number: "4",
+        type: "阅读理解",
+        stem: """
+        五、小古文阅读    猫捕鱼
+        缸中有金鱼，一猫伏缸上，欲捕食之。失足坠水中，急跃起，全身皆湿。
+        注释：①伏：趴在。②欲：想要。
+        1. 解释加点字“欲”的意思。
+        A. 想要    B. 喜欢    C. 准备
+        2. 用自己的话说说小猫掉进水里后的表现。
+        """
+    )
+    let qWordBankTable = ExamExtractedQuestion(
+        id: "q_en",
+        number: "5",
+        type: "综合练习",
+        stem: "Choose the right word.",
+        structured: ExamStructuredQuestion(
+            sectionLabel: "选词填空",
+            questionKind: .cloze,
+            materials: [
+                ExamStructuredMaterial(kind: .wordBank, title: "Word Bank", items: ["apple", "banana", "orange"]),
+                ExamStructuredMaterial(kind: .table, title: "Price List", tableRows: [["Item", "Price"], ["Apple", "$2"], ["Banana", "$1"]]),
+            ],
+            subQuestions: [
+                ExamStructuredSubQuestion(label: "(1)", kind: "fillBlank", prompt: "I like eating an ____."),
+                ExamStructuredSubQuestion(label: "(2)", kind: "shortAnswer", prompt: "Why do you like fruit?"),
+            ]
+        )
+    )
+
+    let doc = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 50, passages: [],
+        questions: [qVertical, qCompare, qFiveFigs, qReading, qWordBankTable]
+    )
+    let input = ExamDocumentExporter.ExportSheetInput(title: "结构化验收", page: page, document: doc)
+    let options = ExamWorksheetOptions(title: "结构化 A4 出版级验收卷", density: .standard)
+    #expect(options.figureOptions.removeRedInk == true)
+
+    let pdfData = try ExamWorksheetRenderer.renderPDFData(sheets: [input], options: options)
+    let pdfDoc = try #require(PDFDocument(data: pdfData))
+    #expect(pdfDoc.pageCount >= 1 && pdfDoc.pageCount <= 3)
+
+    let text = (0..<pdfDoc.pageCount).compactMap { pdfDoc.page(at: $0)?.string }.joined(separator: "\n")
+    #expect(text.contains("★486÷3"))
+    #expect(text.contains("240÷4"))
+    #expect(text.contains("猫捕鱼"))
+    #expect(text.contains("缸中有金鱼"))
+    #expect(text.contains("注释"))
+    #expect(text.contains("Word Bank"))
+    #expect(text.contains("Price List"))
+    #expect(text.contains("共 \(pdfDoc.pageCount) 页"))
 }

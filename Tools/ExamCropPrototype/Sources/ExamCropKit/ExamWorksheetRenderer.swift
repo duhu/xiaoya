@@ -108,7 +108,7 @@ public struct ExamWorksheetOptions: Equatable, Sendable {
         showOriginalNumberBadge: Bool = true,
         grouping: ExamWorksheetGrouping = .keepOrder,
         showHeaderInfoLine: Bool = true,
-        figureOptions: ExamFigureCleanOptions = ExamFigureCleanOptions()
+        figureOptions: ExamFigureCleanOptions = ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: true, autoTrimWhiteMargins: true)
     ) {
         self.title = title
         self.density = density
@@ -128,6 +128,7 @@ public enum ExamWorksheetRenderer {
         let groupTitle: String?
         let originalNumber: String
         let question: ExamExtractedQuestion
+        let structured: ExamStructuredQuestion
         let passage: ExamExtractedPassage?
         let passageKey: String?
         let cleanedFigures: [CGImage]
@@ -273,11 +274,15 @@ public enum ExamWorksheetRenderer {
                 }
             }
 
+            // Keep shared external `entry.passage` deduplicated via `emittedPassageIds` in `renderPass`,
+            // while inline composite materials (e.g. Chinese reading / English word banks) live in `structured.materials`.
+            let resolvedStructured = entry.question.resolvedStructured(passage: nil)
             result.append(PreparedQuestion(
                 displayIndex: idx + 1,
                 groupTitle: groupTitle,
                 originalNumber: entry.question.number,
                 question: entry.question,
+                structured: resolvedStructured,
                 passage: entry.passage,
                 passageKey: entry.passage.map { "s\(entry.sheetIndex)_\($0.id)" },
                 cleanedFigures: cleanedFigs
@@ -621,12 +626,49 @@ public enum ExamWorksheetRenderer {
                 cursorY -= (secH + 10)
             }
 
-            // Optional Shared Reading Passage (scoped per sheet so identical passage IDs across pages never collide)
-            if let passage = item.passage, let passageKey = item.passageKey, !emittedPassageIds.contains(passageKey) {
+            // Optional Shared Reading Passage (scoped per sheet so identical passage IDs across pages never collide;
+            // skipped if already promoted into `item.structured.materials` to avoid drawing twice!)
+            let structuredHasProse = item.structured.materials.contains(where: { $0.kind == .prose })
+            if !structuredHasProse, let passage = item.passage, let passageKey = item.passageKey, !emittedPassageIds.contains(passageKey) {
                 emittedPassageIds.insert(passageKey)
-                let fullPassage = passage.title.isEmpty ? passage.content : "【\(passage.title)】\n\(passage.content)"
-                let pAttr = makeAttributed(fullPassage, fontSize: density.passageFontSize, weight: .regular, color: NSColor(white: 0.16, alpha: 1), lineSpacing: density.lineSpacing)
-                drawPaginatedPassage(pAttr)
+                let pAttr = NSMutableAttributedString()
+                if !passage.title.isEmpty {
+                    pAttr.append(makeAttributed("【\(passage.title)】\n", fontSize: density.passageFontSize + 1.0, weight: .bold, color: NSColor(white: 0.10, alpha: 1), lineSpacing: 4, alignment: .center))
+                }
+                let pLines = passage.content.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                for (pIdx, line) in pLines.enumerated() {
+                    let prefix = line.count >= 24 ? "　　" : ""
+                    let suffix = (pIdx + 1 < pLines.count) ? "\n" : ""
+                    pAttr.append(makeAttributed(prefix + line + suffix, fontSize: density.passageFontSize, weight: .regular, color: NSColor(white: 0.16, alpha: 1), lineSpacing: density.lineSpacing))
+                }
+                if pAttr.length > 0 {
+                    drawPaginatedPassage(pAttr)
+                }
+            }
+
+            // Emit inline structured materials (prose reading box, annotations, word bank, data tables)
+            if !item.structured.materials.isEmpty {
+                // Draw clean question header right above the reading materials if the question has no separate leadIn
+                let headerOnly = buildHeaderLineIfMaterialsLead(item: item, options: options)
+                if let headerAttr = headerOnly {
+                    let hh = measureHeight(headerAttr, width: contentW)
+                    ensureSpace(hh + 60)
+                    drawAttributed(headerAttr, in: CGRect(x: marginX, y: cursorY - hh, width: contentW, height: hh), context: pdf)
+                    cursorY -= (hh + 6)
+                }
+                for material in item.structured.materials {
+                    drawStructuredMaterial(
+                        material,
+                        density: density,
+                        marginX: marginX,
+                        contentW: contentW,
+                        ensureSpace: ensureSpace,
+                        drawPaginatedPassage: drawPaginatedPassage,
+                        getCursorY: { cursorY },
+                        advanceCursorY: { delta in cursorY -= delta },
+                        context: pdf
+                    )
+                }
             }
 
             // Measure FULL question height before drawing so normal questions stay atomically together,
@@ -650,37 +692,48 @@ public enum ExamWorksheetRenderer {
                 }
 
                 // 1. Stem (paginated)
-                drawPaginatedAttributed(plan.stemAttr, x: marginX, width: plan.textColumnWidth)
+                if plan.stemAttr.length > 0 {
+                    drawPaginatedAttributed(plan.stemAttr, x: marginX, width: plan.textColumnWidth)
+                }
 
-                // 2. Figures (page-break cleanly per figure/row)
-                if case let .belowCentered(images, rowLayout, _) = plan.figurePlacement {
+                // 2. Figures (page-break cleanly per row)
+                if case let .belowRows(rows, _) = plan.figurePlacement {
                     cursorY -= 8
-                    if rowLayout {
-                        let totalRowW = images.reduce(0) { $0 + $1.1.width } + CGFloat(max(0, images.count - 1)) * 20
-                        let maxH = images.map(\.1.height).max() ?? 0
-                        ensureSpace(maxH + 10)
+                    for row in rows {
+                        let gap: CGFloat = row.count >= 4 ? 10 : 16
+                        let totalRowW = row.reduce(0) { $0 + $1.1.width } + CGFloat(max(0, row.count - 1)) * gap
+                        let maxH = row.map(\.1.height).max() ?? 0
+                        let clampedMaxH = min(maxH, maxBodyHeight - 24)
+                        ensureSpace(clampedMaxH + 10)
                         var figX = marginX + max(0, (contentW - totalRowW) / 2)
-                        for (fig, sz) in images {
-                            let figY = cursorY - maxH + (maxH - sz.height) / 2
-                            pdf.draw(fig, in: CGRect(x: figX, y: figY, width: sz.width, height: sz.height))
-                            figX += sz.width + 20
+                        for (fig, sz) in row {
+                            let scale = sz.height > clampedMaxH ? (clampedMaxH / max(1, sz.height)) : 1.0
+                            let drawW = sz.width * scale
+                            let drawH = sz.height * scale
+                            let figY = cursorY - clampedMaxH + (clampedMaxH - drawH) / 2
+                            pdf.draw(fig, in: CGRect(x: figX, y: figY, width: drawW, height: drawH))
+                            figX += drawW + gap
                         }
-                        cursorY -= (maxH + 10)
-                    } else {
-                        for (fig, sz) in images {
-                            let clampedScale = min(1.0, (maxBodyHeight - 24) / max(1, sz.height))
-                            let drawW = sz.width * clampedScale
-                            let drawH = sz.height * clampedScale
-                            ensureSpace(drawH + 10)
-                            let figX = marginX + max(0, (contentW - drawW) / 2)
-                            pdf.draw(fig, in: CGRect(x: figX, y: cursorY - drawH, width: drawW, height: drawH))
-                            cursorY -= (drawH + 10)
-                        }
+                        cursorY -= (clampedMaxH + 10)
                     }
                 }
 
-                // 3. Arithmetic grid row-by-row
-                if let grid = plan.arithmeticGrid {
+                // 3. Structured Calc Grid OR Legacy Arithmetic Grid row-by-row
+                if !plan.calcItems.isEmpty {
+                    cursorY -= 6
+                    drawCalcItemsPaginated(
+                        plan.calcItems,
+                        columns: plan.calcColumns,
+                        rowHeight: plan.calcRowHeight,
+                        marginX: marginX,
+                        contentW: contentW,
+                        density: density,
+                        ensureSpace: ensureSpace,
+                        getCursorY: { cursorY },
+                        advanceCursorY: { delta in cursorY -= delta },
+                        context: pdf
+                    )
+                } else if let grid = plan.arithmeticGrid {
                     cursorY -= 6
                     let colW = (contentW - 14) / CGFloat(grid.columns)
                     let rows = Int(ceil(Double(grid.equations.count) / Double(grid.columns)))
@@ -706,7 +759,7 @@ public enum ExamWorksheetRenderer {
                 }
 
                 // 5. Choice options row-by-row
-                let opts = plan.item.question.options
+                let opts = plan.topOptions
                 if !opts.isEmpty {
                     cursorY -= 4
                     let optIndent: CGFloat = 14
@@ -722,6 +775,21 @@ public enum ExamWorksheetRenderer {
                             drawAttributed(attr, in: CGRect(x: x, y: cursorY - rowH, width: colW, height: rowH), context: pdf)
                         }
                         cursorY -= rowH
+                    }
+                }
+
+                // 5b. Structured Sub-Questions (paginated cleanly per sub-question!)
+                if !plan.subQuestionPlans.isEmpty {
+                    cursorY -= 4
+                    for sqPlan in plan.subQuestionPlans {
+                        if sqPlan.totalHeight <= maxBodyHeight {
+                            ensureSpace(sqPlan.totalHeight)
+                            drawSubQuestion(sqPlan, originX: marginX + 10, topY: cursorY, availW: plan.textColumnWidth - 10, density: density, context: pdf)
+                            cursorY -= sqPlan.totalHeight
+                        } else {
+                            drawPaginatedAttributed(sqPlan.promptAttr, x: marginX + 10, width: plan.textColumnWidth - 10)
+                            cursorY -= 6
+                        }
                     }
                 }
 
@@ -767,12 +835,157 @@ public enum ExamWorksheetRenderer {
         return (pdfData as Data, pageNum)
     }
 
+    // MARK: - Structured Materials Drawing (Prose Box, Annotations, Word Bank, Tables)
+
+    private static let leadingChineseNumeralRegex = try? NSRegularExpression(pattern: #"^[一二三四五六七八九十]+[、\.．]\s*"#)
+
+    private static func buildHeaderLineIfMaterialsLead(
+        item: PreparedQuestion,
+        options: ExamWorksheetOptions
+    ) -> NSAttributedString? {
+        let s = item.structured
+        guard !s.materials.isEmpty else { return nil }
+        let d = options.density
+        let numLabel = options.renumberSequentially ? "\(item.displayIndex). " : (item.question.number.isEmpty ? "\(item.displayIndex). " : "\(item.question.number). ")
+        let sourceBadge: String?
+        if options.renumberSequentially && options.showOriginalNumberBadge && !item.originalNumber.isEmpty && item.originalNumber != "\(item.displayIndex)" {
+            sourceBadge = "原第\(item.originalNumber)题"
+        } else {
+            sourceBadge = nil
+        }
+        var label = s.sectionLabel ?? (s.questionKind == .readingComposite ? "阅读理解" : s.questionKind.displayName)
+        if options.renumberSequentially, let regex = leadingChineseNumeralRegex {
+            let range = NSRange(label.startIndex..., in: label)
+            let stripped = regex.stringByReplacingMatches(in: label, range: range, withTemplate: "").trimmingCharacters(in: .whitespaces)
+            if !stripped.isEmpty {
+                label = stripped
+            }
+        }
+        if label == "大题" {
+            label = s.questionKind == .readingComposite ? "阅读与练习" : s.questionKind.displayName
+        }
+        return makeQuestionStemAttributed(numberLabel: numLabel, sourceBadge: sourceBadge, stem: label, density: d)
+    }
+
+    private static func drawStructuredMaterial(
+        _ material: ExamStructuredMaterial,
+        density: ExamWorksheetDensity,
+        marginX: CGFloat,
+        contentW: CGFloat,
+        ensureSpace: (CGFloat) -> Void,
+        drawPaginatedPassage: (NSAttributedString) -> Void,
+        getCursorY: () -> CGFloat,
+        advanceCursorY: (CGFloat) -> Void,
+        context pdf: CGContext
+    ) {
+        switch material.kind {
+        case .prose:
+            let attr = NSMutableAttributedString()
+            if let title = material.title, !title.isEmpty {
+                attr.append(makeAttributed(title + "\n", fontSize: density.passageFontSize + 1.2, weight: .bold, color: NSColor(white: 0.10, alpha: 1), lineSpacing: 4, alignment: .center))
+            }
+            for (idx, para) in material.paragraphs.enumerated() {
+                let prefix = para.count >= 24 ? "　　" : ""
+                let suffix = (idx + 1 < material.paragraphs.count) ? "\n" : ""
+                attr.append(makeAttributed(prefix + para + suffix, fontSize: density.passageFontSize, weight: .regular, color: NSColor(white: 0.14, alpha: 1), lineSpacing: density.lineSpacing))
+            }
+            if attr.length > 0 {
+                drawPaginatedPassage(attr)
+            }
+
+        case .annotations:
+            let body = (material.title ?? "注释") + "：" + material.items.joined(separator: "  ")
+            let attr = makeAttributed(body, fontSize: max(9.0, density.passageFontSize - 0.8), weight: .regular, color: NSColor(white: 0.34, alpha: 1), lineSpacing: 3.5)
+            let h = measureHeight(attr, width: contentW - 20)
+            let boxH = h + 12
+            ensureSpace(boxH + 8)
+            let curY = getCursorY()
+            let rect = CGRect(x: marginX, y: curY - boxH, width: contentW, height: boxH)
+            pdf.saveGState()
+            pdf.setFillColor(NSColor(white: 0.975, alpha: 1).cgColor)
+            pdf.setStrokeColor(NSColor(white: 0.88, alpha: 1).cgColor)
+            pdf.setLineWidth(0.5)
+            pdf.addPath(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil))
+            pdf.drawPath(using: .fillStroke)
+            pdf.restoreGState()
+            drawAttributed(attr, in: CGRect(x: marginX + 10, y: curY - 6 - h, width: contentW - 20, height: h), context: pdf)
+            advanceCursorY(boxH + 8)
+
+        case .wordBank:
+            let joined = material.items.joined(separator: "    ")
+            let header = (material.title?.isEmpty == false ? "\(material.title!)：" : "") + joined
+            let attr = makeAttributed(header, fontSize: density.optionFontSize, weight: .medium, color: NSColor(white: 0.14, alpha: 1), lineSpacing: 4, alignment: .center)
+            let h = measureHeight(attr, width: contentW - 24)
+            let boxH = h + 14
+            ensureSpace(boxH + 8)
+            let curY = getCursorY()
+            let rect = CGRect(x: marginX, y: curY - boxH, width: contentW, height: boxH)
+            pdf.saveGState()
+            pdf.setStrokeColor(NSColor(white: 0.55, alpha: 1).cgColor)
+            pdf.setLineWidth(0.8)
+            pdf.setLineDash(phase: 0, lengths: [4, 3])
+            pdf.addPath(CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil))
+            pdf.strokePath()
+            pdf.restoreGState()
+            drawAttributed(attr, in: CGRect(x: marginX + 12, y: curY - 7 - h, width: contentW - 24, height: h), context: pdf)
+            advanceCursorY(boxH + 8)
+
+        case .table:
+            guard !material.tableRows.isEmpty else { return }
+            let colCount = max(1, material.tableRows.map(\.count).max() ?? 1)
+            let colW = contentW / CGFloat(colCount)
+            let rowH: CGFloat = 22
+            let titleAttr: NSAttributedString? = (material.title?.isEmpty == false)
+                ? makeAttributed(material.title!, fontSize: density.optionFontSize, weight: .semibold, color: NSColor(white: 0.16, alpha: 1), lineSpacing: 2, alignment: .center)
+                : nil
+            let titleH: CGFloat = titleAttr.map { measureHeight($0, width: contentW) + 4 } ?? 0
+            let totalH = titleH + CGFloat(material.tableRows.count) * rowH
+            ensureSpace(totalH + 8)
+            var topY = getCursorY()
+            if let titleAttr {
+                let th = titleH - 4
+                drawAttributed(titleAttr, in: CGRect(x: marginX, y: topY - th, width: contentW, height: th), context: pdf)
+                topY -= titleH
+            }
+            pdf.saveGState()
+            pdf.setStrokeColor(NSColor(white: 0.45, alpha: 1).cgColor)
+            pdf.setLineWidth(0.6)
+            for (rIdx, row) in material.tableRows.enumerated() {
+                let rowY = topY - CGFloat(rIdx + 1) * rowH
+                if rIdx == 0 {
+                    pdf.setFillColor(NSColor(white: 0.95, alpha: 1).cgColor)
+                    pdf.fill(CGRect(x: marginX, y: rowY, width: contentW, height: rowH))
+                }
+                for cIdx in 0..<colCount {
+                    let cellRect = CGRect(x: marginX + CGFloat(cIdx) * colW, y: rowY, width: colW, height: rowH)
+                    pdf.stroke(cellRect)
+                    let text = cIdx < row.count ? row[cIdx] : ""
+                    drawSingleBoxText(text, fontSize: density.optionFontSize - 0.5, weight: rIdx == 0 ? .semibold : .regular, color: NSColor(white: 0.14, alpha: 1), alignment: .center, in: cellRect.insetBy(dx: 4, dy: 3), context: pdf)
+                }
+            }
+            pdf.restoreGState()
+            advanceCursorY(totalH + 8)
+        }
+    }
+
     // MARK: - Atomic Question Measurement & Drawing
 
     private enum FigurePlacement {
         case none
         case sideBySideRight(image: CGImage, drawSize: CGSize)
-        case belowCentered(images: [(CGImage, CGSize)], rowLayout: Bool, blockHeight: CGFloat)
+        case belowRows(rows: [[(CGImage, CGSize)]], blockHeight: CGFloat)
+    }
+
+    private struct SubQuestionRenderPlan {
+        let sub: ExamStructuredSubQuestion
+        let promptAttr: NSAttributedString
+        let promptHeight: CGFloat
+        let optionColumns: Int
+        let optionRowHeights: [CGFloat]
+        let optionsHeight: CGFloat
+        let answerLinesCount: Int
+        let answerLinesHeight: CGFloat
+        let totalHeight: CGFloat
     }
 
     private struct QuestionRenderPlan {
@@ -780,6 +993,10 @@ public enum ExamWorksheetRenderer {
         let numberLabel: String
         let sourceBadge: String?
         let stemText: String
+        let calcItems: [ExamStructuredCalcItem]
+        let calcColumns: Int
+        let calcRowHeight: CGFloat
+        let calcGridHeight: CGFloat
         let arithmeticGrid: ArithmeticGridLayout?
         let trailingText: String
         let textColumnWidth: CGFloat
@@ -788,9 +1005,12 @@ public enum ExamWorksheetRenderer {
         let gridHeight: CGFloat
         let trailingAttr: NSAttributedString?
         let trailingHeight: CGFloat
+        let topOptions: [String]
         let optionColumns: Int
         let optionRowHeights: [CGFloat]
         let optionsHeight: CGFloat
+        let subQuestionPlans: [SubQuestionRenderPlan]
+        let subQuestionsHeight: CGFloat
         let figurePlacement: FigurePlacement
         let answerLinesCount: Int
         let answerLinesHeight: CGFloat
@@ -805,91 +1025,154 @@ public enum ExamWorksheetRenderer {
     ) -> QuestionRenderPlan {
         let d = options.density
         let q = item.question
+        let structured = item.structured
+        let materialsAlreadyDrewHeader = !structured.materials.isEmpty
 
         let numLabel: String
-        if options.renumberSequentially {
+        if materialsAlreadyDrewHeader {
+            numLabel = ""
+        } else if options.renumberSequentially {
             numLabel = "\(item.displayIndex). "
         } else {
             numLabel = q.number.isEmpty ? "\(item.displayIndex). " : "\(q.number). "
         }
 
         let sourceBadge: String?
-        if options.renumberSequentially && options.showOriginalNumberBadge && !item.originalNumber.isEmpty && item.originalNumber != "\(item.displayIndex)" {
+        if !materialsAlreadyDrewHeader && options.renumberSequentially && options.showOriginalNumberBadge && !item.originalNumber.isEmpty && item.originalNumber != "\(item.displayIndex)" {
             sourceBadge = "原第\(item.originalNumber)题"
         } else {
             sourceBadge = nil
         }
 
-        let grid = parseArithmeticGrid(stem: q.stem)
+        // Prefer L2 structured calcItems; fallback to legacy parseArithmeticGrid if empty
+        let calcItems = structured.calcItems
+        let legacyGrid: ArithmeticGridLayout? = calcItems.isEmpty ? parseArithmeticGrid(stem: q.stem) : nil
+
         let primaryStemRaw: String
         let trailingRaw: String
-        if let grid {
-            primaryStemRaw = grid.leadIn.isEmpty ? "算一算：" : grid.leadIn
-            trailingRaw = grid.trailingText
+        if !calcItems.isEmpty {
+            primaryStemRaw = structured.leadIn ?? "算一算："
+            trailingRaw = structured.stemParagraphs.joined(separator: "\n")
+        } else if let legacyGrid {
+            primaryStemRaw = legacyGrid.leadIn.isEmpty ? "算一算：" : legacyGrid.leadIn
+            trailingRaw = legacyGrid.trailingText
+        } else if !structured.subQuestions.isEmpty {
+            let parts = ([structured.leadIn].compactMap { $0 } + structured.stemParagraphs).filter { !$0.isEmpty }
+            primaryStemRaw = parts.joined(separator: "\n")
+            trailingRaw = ""
+        } else if !structured.stemParagraphs.isEmpty || structured.leadIn != nil {
+            let parts = ([structured.leadIn].compactMap { $0 } + structured.stemParagraphs).filter { !$0.isEmpty }
+            primaryStemRaw = parts.joined(separator: "\n")
+            trailingRaw = ""
         } else {
             primaryStemRaw = q.stem
             trailingRaw = ""
         }
 
-        let formattedStem = formatTextForPrint(primaryStemRaw, density: d)
+        let formattedStem = primaryStemRaw.isEmpty ? "" : formatTextForPrint(primaryStemRaw, density: d)
         let formattedTrailing = trailingRaw.isEmpty ? "" : formatTextForPrint(trailingRaw, density: d)
 
-        // Decide figure placement (smart left-text + right-figure for compact single figures)
+        // Decide figure placement using `structured.figureLayout` & multi-figure horizontal rows (2..5 per row!)
         var textColW = contentW
         let figurePlacement: FigurePlacement
         if item.cleanedFigures.isEmpty {
             figurePlacement = .none
-        } else if allowSideBySideFigure, item.cleanedFigures.count == 1, grid == nil,
+        } else if allowSideBySideFigure,
+                  item.cleanedFigures.count == 1,
+                  calcItems.isEmpty,
+                  legacyGrid == nil,
                   let fig = item.cleanedFigures.first,
-                  CGFloat(fig.width) / max(1, CGFloat(fig.height)) <= 1.55 {
+                  (structured.figureLayout == .sideRight || CGFloat(fig.width) / max(1, CGFloat(fig.height)) <= 1.55) {
             let maxFigW = contentW * 0.34
             let maxFigH: CGFloat = d == .juniorLarge ? 145 : 125
             let scale = min(maxFigW / CGFloat(fig.width), maxFigH / CGFloat(fig.height), 1.0)
             let drawSize = CGSize(width: CGFloat(fig.width) * scale, height: CGFloat(fig.height) * scale)
             textColW = contentW - drawSize.width - 16
             figurePlacement = .sideBySideRight(image: fig, drawSize: drawSize)
-        } else if item.cleanedFigures.count == 2 {
-            // Two figures side-by-side neatly in one row
-            let slotW = (contentW - 24) / 2
-            let maxFigH: CGFloat = d == .juniorLarge ? 140 : 120
-            let sized: [(CGImage, CGSize)] = item.cleanedFigures.map { fig in
-                let scale = min(slotW / CGFloat(fig.width), maxFigH / CGFloat(fig.height), 1.0)
-                return (fig, CGSize(width: CGFloat(fig.width) * scale, height: CGFloat(fig.height) * scale))
-            }
-            let maxH = sized.map(\.1.height).max() ?? 0
-            figurePlacement = .belowCentered(images: sized, rowLayout: true, blockHeight: maxH + 10)
-        } else {
+        } else if item.cleanedFigures.count == 1 {
+            let fig = item.cleanedFigures[0]
             let maxFigW = min(contentW - 24, 380)
-            let maxFigH: CGFloat = d == .juniorLarge ? 185 : 155
-            var totalH: CGFloat = 0
-            let sized: [(CGImage, CGSize)] = item.cleanedFigures.map { fig in
-                let scale = min(maxFigW / CGFloat(fig.width), maxFigH / CGFloat(fig.height), 1.0)
-                let sz = CGSize(width: CGFloat(fig.width) * scale, height: CGFloat(fig.height) * scale)
-                totalH += sz.height + 10
-                return (fig, sz)
-            }
-            figurePlacement = .belowCentered(images: sized, rowLayout: false, blockHeight: totalH)
-        }
-
-        // Build styled stem attributed string (bold number + optional subtle source badge + stem)
-        let stemAttr = makeQuestionStemAttributed(
-            numberLabel: numLabel,
-            sourceBadge: sourceBadge,
-            stem: formattedStem,
-            density: d
-        )
-        let stemH = measureHeight(stemAttr, width: textColW)
-
-        // Arithmetic grid height
-        let gridH: CGFloat
-        if let grid {
-            let rows = Int(ceil(Double(grid.equations.count) / Double(grid.columns)))
-            gridH = CGFloat(rows) * d.mathGridRowHeight + 8
+            let maxFigH: CGFloat = d == .juniorLarge ? 175 : 148
+            let scale = min(maxFigW / CGFloat(fig.width), maxFigH / CGFloat(fig.height), 1.0)
+            let sz = CGSize(width: CGFloat(fig.width) * scale, height: CGFloat(fig.height) * scale)
+            figurePlacement = .belowRows(rows: [[(fig, sz)]], blockHeight: sz.height + 10)
         } else {
-            gridH = 0
+            // 2..5 figures -> 1 crisp horizontal row! 6+ -> neat 3-column wrapped rows!
+            let figs = item.cleanedFigures
+            let colsPerRow = figs.count <= 5 ? figs.count : 3
+            let gap: CGFloat = colsPerRow >= 4 ? 10 : 16
+            let slotW = (contentW - CGFloat(colsPerRow - 1) * gap) / CGFloat(colsPerRow)
+            let maxFigH: CGFloat = colsPerRow >= 4 ? (d == .juniorLarge ? 102 : 88) : (d == .juniorLarge ? 132 : 114)
+
+            var rows: [[(CGImage, CGSize)]] = []
+            var totalH: CGFloat = 0
+            var idx = 0
+            while idx < figs.count {
+                let end = min(figs.count, idx + colsPerRow)
+                let slice = figs[idx..<end]
+                let sizedRow: [(CGImage, CGSize)] = slice.map { fig in
+                    let scale = min(slotW / CGFloat(fig.width), maxFigH / CGFloat(fig.height), 1.0)
+                    return (fig, CGSize(width: CGFloat(fig.width) * scale, height: CGFloat(fig.height) * scale))
+                }
+                let rowH = sizedRow.map(\.1.height).max() ?? 0
+                rows.append(sizedRow)
+                totalH += rowH + 10
+                idx = end
+            }
+            figurePlacement = .belowRows(rows: rows, blockHeight: totalH)
         }
 
-        // Trailing text height (after arithmetic grid, e.g. "根据你的发现填一填...")
+        // Build styled stem attributed string
+        let stemAttr: NSAttributedString
+        let stemH: CGFloat
+        if numLabel.isEmpty && formattedStem.isEmpty {
+            stemAttr = NSAttributedString(string: "")
+            stemH = 0
+        } else {
+            stemAttr = makeQuestionStemAttributed(
+                numberLabel: numLabel,
+                sourceBadge: sourceBadge,
+                stem: formattedStem,
+                density: d
+            )
+            stemH = measureHeight(stemAttr, width: textColW)
+        }
+
+        // Structured calc grid sizing
+        let calcColumns: Int
+        let calcRowHeight: CGFloat
+        let calcGridHeight: CGFloat
+        if !calcItems.isEmpty {
+            let style = calcItems[0].style
+            switch style {
+            case .verticalArea:
+                calcColumns = 2
+                calcRowHeight = d == .juniorLarge ? 104 : 92
+            case .circle:
+                calcColumns = 3
+                calcRowHeight = d.mathGridRowHeight
+            case .box, .blank:
+                calcColumns = calcItems.count % 4 == 0 ? 4 : 3
+                calcRowHeight = d.mathGridRowHeight
+            }
+            let rows = Int(ceil(Double(calcItems.count) / Double(calcColumns)))
+            calcGridHeight = CGFloat(rows) * calcRowHeight + 8
+        } else {
+            calcColumns = 1
+            calcRowHeight = 0
+            calcGridHeight = 0
+        }
+
+        // Legacy arithmetic grid height (fallback)
+        let legacyGridH: CGFloat
+        if let legacyGrid {
+            let rows = Int(ceil(Double(legacyGrid.equations.count) / Double(legacyGrid.columns)))
+            legacyGridH = CGFloat(rows) * d.mathGridRowHeight + 8
+        } else {
+            legacyGridH = 0
+        }
+
+        // Trailing text height
         let trailingAttr: NSAttributedString?
         let trailingH: CGFloat
         if !formattedTrailing.isEmpty {
@@ -901,55 +1184,57 @@ public enum ExamWorksheetRenderer {
             trailingH = 0
         }
 
-        // Adaptive choice grid (4-col / 2-col / 1-col)
-        let optIndent: CGFloat = 14
-        let optAvailW = textColW - optIndent
-        let optCols: Int
-        var optRowHeights: [CGFloat] = []
-        var optTotalH: CGFloat = 0
-        if !q.options.isEmpty {
-            let singleLineWidths = q.options.map { opt in
-                measureSingleLineWidth(opt, fontSize: d.optionFontSize)
+        // Top-level choice options (only for non-composite questions)
+        let topOptions = structured.subQuestions.isEmpty ? (structured.options.isEmpty ? q.options : structured.options) : []
+        let (optCols, optRowHeights, optTotalH) = measureOptionGrid(topOptions, availW: textColW - 14, density: d)
+
+        // Sub-questions (reading comprehension / multi-part geometry / cloze)
+        var subPlans: [SubQuestionRenderPlan] = []
+        var subTotalH: CGFloat = 0
+        if !structured.subQuestions.isEmpty {
+            let subW = textColW - 10
+            for sq in structured.subQuestions {
+                let promptText = formatTextForPrint(sq.prompt, density: d)
+                let pAttr = makeSubQuestionPromptAttributed(label: "\(sq.label) ", prompt: promptText, density: d)
+                let pH = measureHeight(pAttr, width: subW)
+                let (sOptCols, sOptRows, sOptH) = measureOptionGrid(sq.options, availW: subW - 14, density: d)
+                let sLines = (sq.options.isEmpty && sq.kind == "shortAnswer") ? 2 : 0
+                let sLinesH: CGFloat = sLines > 0 ? CGFloat(sLines) * d.answerLineGap + 4 : 0
+                let sqTotal = pH + sOptH + sLinesH + 6
+                subPlans.append(SubQuestionRenderPlan(
+                    sub: sq,
+                    promptAttr: pAttr,
+                    promptHeight: pH,
+                    optionColumns: sOptCols,
+                    optionRowHeights: sOptRows,
+                    optionsHeight: sOptH,
+                    answerLinesCount: sLines,
+                    answerLinesHeight: sLinesH,
+                    totalHeight: sqTotal
+                ))
+                subTotalH += sqTotal
             }
-            let maxW = singleLineWidths.max() ?? 0
-            if q.options.count <= 4 && maxW <= (optAvailW - 36) / 4 {
-                optCols = 4
-            } else if maxW <= (optAvailW - 16) / 2 {
-                optCols = 2
-            } else {
-                optCols = 1
-            }
-            let colW = (optAvailW - CGFloat(optCols - 1) * 12) / CGFloat(optCols)
-            let rows = Int(ceil(Double(q.options.count) / Double(optCols)))
-            for r in 0..<rows {
-                var rowMaxH: CGFloat = 0
-                for c in 0..<optCols {
-                    let idx = r * optCols + c
-                    guard idx < q.options.count else { continue }
-                    let attr = makeAttributed(q.options[idx], fontSize: d.optionFontSize, weight: .regular, color: NSColor(white: 0.14, alpha: 1), lineSpacing: 3.5)
-                    rowMaxH = max(rowMaxH, measureHeight(attr, width: colW))
-                }
-                optRowHeights.append(rowMaxH + 5)
-                optTotalH += rowMaxH + 5
-            }
-            optTotalH += 4
-        } else {
-            optCols = 1
+            subTotalH += 4
         }
 
-        // Answer writing lines
-        let answerLines = needsAnswerWritingLines(question: q, hasArithmeticGrid: grid != nil)
+        // Top-level answer writing lines (skip if sub-questions handle their own writing lines OR verticalCalc already provides generous scratchpad)
+        let answerLines: Int
+        if !subPlans.isEmpty || structured.questionKind == .verticalCalc || structured.questionKind == .oralCalc || !calcItems.isEmpty {
+            answerLines = 0
+        } else {
+            answerLines = needsAnswerWritingLines(question: q, hasArithmeticGrid: legacyGrid != nil)
+        }
         let answerH = answerLines > 0 ? CGFloat(answerLines) * d.answerLineGap + 8 : 0
 
-        // Combine total height depending on figure placement
+        let effectiveGridH = max(calcGridHeight, legacyGridH)
         let topSectionH: CGFloat
         switch figurePlacement {
         case .none:
-            topSectionH = stemH + gridH + trailingH + optTotalH
+            topSectionH = stemH + effectiveGridH + trailingH + optTotalH + subTotalH
         case .sideBySideRight(_, let drawSize):
-            topSectionH = max(stemH + optTotalH, drawSize.height + 4) + gridH + trailingH
-        case .belowCentered(_, _, let blockHeight):
-            topSectionH = stemH + 8 + blockHeight + gridH + trailingH + optTotalH
+            topSectionH = max(stemH + optTotalH + subTotalH, drawSize.height + 4) + effectiveGridH + trailingH
+        case .belowRows(_, let blockHeight):
+            topSectionH = stemH + 8 + blockHeight + effectiveGridH + trailingH + optTotalH + subTotalH
         }
 
         return QuestionRenderPlan(
@@ -957,22 +1242,63 @@ public enum ExamWorksheetRenderer {
             numberLabel: numLabel,
             sourceBadge: sourceBadge,
             stemText: formattedStem,
-            arithmeticGrid: grid,
+            calcItems: calcItems,
+            calcColumns: calcColumns,
+            calcRowHeight: calcRowHeight,
+            calcGridHeight: calcGridHeight,
+            arithmeticGrid: legacyGrid,
             trailingText: formattedTrailing,
             textColumnWidth: textColW,
             stemAttr: stemAttr,
             stemHeight: stemH,
-            gridHeight: gridH,
+            gridHeight: effectiveGridH,
             trailingAttr: trailingAttr,
             trailingHeight: trailingH,
+            topOptions: topOptions,
             optionColumns: optCols,
             optionRowHeights: optRowHeights,
             optionsHeight: optTotalH,
+            subQuestionPlans: subPlans,
+            subQuestionsHeight: subTotalH,
             figurePlacement: figurePlacement,
             answerLinesCount: answerLines,
             answerLinesHeight: answerH,
             totalHeight: topSectionH + answerH
         )
+    }
+
+    private static func measureOptionGrid(
+        _ opts: [String],
+        availW: CGFloat,
+        density d: ExamWorksheetDensity
+    ) -> (columns: Int, rowHeights: [CGFloat], totalHeight: CGFloat) {
+        guard !opts.isEmpty else { return (1, [], 0) }
+        let singleLineWidths = opts.map { measureSingleLineWidth($0, fontSize: d.optionFontSize) }
+        let maxW = singleLineWidths.max() ?? 0
+        let optCols: Int
+        if opts.count <= 4 && maxW <= (availW - 36) / 4 {
+            optCols = 4
+        } else if maxW <= (availW - 16) / 2 {
+            optCols = 2
+        } else {
+            optCols = 1
+        }
+        let colW = (availW - CGFloat(optCols - 1) * 12) / CGFloat(optCols)
+        let rows = Int(ceil(Double(opts.count) / Double(optCols)))
+        var optRowHeights: [CGFloat] = []
+        var optTotalH: CGFloat = 0
+        for r in 0..<rows {
+            var rowMaxH: CGFloat = 0
+            for c in 0..<optCols {
+                let idx = r * optCols + c
+                guard idx < opts.count else { continue }
+                let attr = makeAttributed(opts[idx], fontSize: d.optionFontSize, weight: .regular, color: NSColor(white: 0.14, alpha: 1), lineSpacing: 3.5)
+                rowMaxH = max(rowMaxH, measureHeight(attr, width: colW))
+            }
+            optRowHeights.append(rowMaxH + 5)
+            optTotalH += rowMaxH + 5
+        }
+        return (optCols, optRowHeights, optTotalH + 4)
     }
 
     private static func drawQuestion(
@@ -987,7 +1313,9 @@ public enum ExamWorksheetRenderer {
         var y = topY
 
         // 1. Draw stem
-        drawAttributed(plan.stemAttr, in: CGRect(x: originX, y: y - plan.stemHeight, width: plan.textColumnWidth, height: plan.stemHeight), context: pdf)
+        if plan.stemAttr.length > 0 {
+            drawAttributed(plan.stemAttr, in: CGRect(x: originX, y: y - plan.stemHeight, width: plan.textColumnWidth, height: plan.stemHeight), context: pdf)
+        }
 
         // 2. Side-by-side right figure (if applicable)
         if case let .sideBySideRight(fig, drawSize) = plan.figurePlacement {
@@ -998,30 +1326,37 @@ public enum ExamWorksheetRenderer {
 
         y -= plan.stemHeight
 
-        // 3. Below-centered figure(s) (if applicable)
-        if case let .belowCentered(images, rowLayout, _) = plan.figurePlacement {
+        // 3. Below figure rows (2..5 side-by-side in 1 crisp horizontal row!)
+        if case let .belowRows(rows, _) = plan.figurePlacement {
             y -= 8
-            if rowLayout {
-                let totalRowW = images.reduce(0) { $0 + $1.1.width } + CGFloat(max(0, images.count - 1)) * 20
-                let maxH = images.map(\.1.height).max() ?? 0
+            for row in rows {
+                let gap: CGFloat = row.count >= 4 ? 10 : 16
+                let totalRowW = row.reduce(0) { $0 + $1.1.width } + CGFloat(max(0, row.count - 1)) * gap
+                let maxH = row.map(\.1.height).max() ?? 0
                 var figX = originX + max(0, (contentW - totalRowW) / 2)
-                for (fig, sz) in images {
+                for (fig, sz) in row {
                     let figY = y - maxH + (maxH - sz.height) / 2
                     pdf.draw(fig, in: CGRect(x: figX, y: figY, width: sz.width, height: sz.height))
-                    figX += sz.width + 20
+                    figX += sz.width + gap
                 }
                 y -= (maxH + 10)
-            } else {
-                for (fig, sz) in images {
-                    let figX = originX + max(0, (contentW - sz.width) / 2)
-                    pdf.draw(fig, in: CGRect(x: figX, y: y - sz.height, width: sz.width, height: sz.height))
-                    y -= (sz.height + 10)
-                }
             }
         }
 
-        // 4. Arithmetic grid with crisp vector handwriting boxes
-        if let grid = plan.arithmeticGrid {
+        // 4. Structured Calc Grid (vertical scratchpad / comparison ○ / oral boxes) OR Legacy Arithmetic Grid
+        if !plan.calcItems.isEmpty {
+            y -= 6
+            let colW = (contentW - 14) / CGFloat(plan.calcColumns)
+            for (idx, item) in plan.calcItems.enumerated() {
+                let row = idx / plan.calcColumns
+                let col = idx % plan.calcColumns
+                let cellX = originX + 14 + CGFloat(col) * colW
+                let cellTopY = y - CGFloat(row) * plan.calcRowHeight
+                drawStructuredCalcCell(item, x: cellX, baselineTopY: cellTopY, density: d, context: pdf)
+            }
+            let rows = Int(ceil(Double(plan.calcItems.count) / Double(plan.calcColumns)))
+            y -= (CGFloat(rows) * plan.calcRowHeight + 2)
+        } else if let grid = plan.arithmeticGrid {
             y -= 6
             let colW = (contentW - 14) / CGFloat(grid.columns)
             for (idx, eq) in grid.equations.enumerated() {
@@ -1035,7 +1370,7 @@ public enum ExamWorksheetRenderer {
             y -= (CGFloat(rows) * d.mathGridRowHeight + 2)
         }
 
-        // 5. Trailing text after arithmetic grid
+        // 5. Trailing text after calculation grid
         if let trailingAttr = plan.trailingAttr {
             y -= 4
             let th = plan.trailingHeight - 6
@@ -1044,7 +1379,7 @@ public enum ExamWorksheetRenderer {
         }
 
         // 6. Adaptive choice options grid
-        let opts = plan.item.question.options
+        let opts = plan.topOptions
         if !opts.isEmpty {
             y -= 4
             let optIndent: CGFloat = 14
@@ -1059,6 +1394,15 @@ public enum ExamWorksheetRenderer {
                     drawAttributed(attr, in: CGRect(x: x, y: y - rowH, width: colW, height: rowH), context: pdf)
                 }
                 y -= rowH
+            }
+        }
+
+        // 6b. Structured Sub-Questions
+        if !plan.subQuestionPlans.isEmpty {
+            y -= 4
+            for sqPlan in plan.subQuestionPlans {
+                drawSubQuestion(sqPlan, originX: originX + 10, topY: y, availW: plan.textColumnWidth - 10, density: d, context: pdf)
+                y -= sqPlan.totalHeight
             }
         }
 
@@ -1097,6 +1441,136 @@ public enum ExamWorksheetRenderer {
                 pdf.strokePath()
             }
             pdf.restoreGState()
+        }
+    }
+
+    private static func drawSubQuestion(
+        _ sqPlan: SubQuestionRenderPlan,
+        originX: CGFloat,
+        topY: CGFloat,
+        availW: CGFloat,
+        density d: ExamWorksheetDensity,
+        context pdf: CGContext
+    ) {
+        var y = topY
+        drawAttributed(sqPlan.promptAttr, in: CGRect(x: originX, y: y - sqPlan.promptHeight, width: availW, height: sqPlan.promptHeight), context: pdf)
+        y -= sqPlan.promptHeight
+
+        let opts = sqPlan.sub.options
+        if !opts.isEmpty {
+            y -= 4
+            let optIndent: CGFloat = 14
+            let optAvailW = availW - optIndent
+            let colW = (optAvailW - CGFloat(sqPlan.optionColumns - 1) * 12) / CGFloat(sqPlan.optionColumns)
+            for (rowIndex, rowH) in sqPlan.optionRowHeights.enumerated() {
+                for col in 0..<sqPlan.optionColumns {
+                    let idx = rowIndex * sqPlan.optionColumns + col
+                    guard idx < opts.count else { continue }
+                    let attr = makeAttributed(opts[idx], fontSize: d.optionFontSize, weight: .regular, color: NSColor(white: 0.14, alpha: 1), lineSpacing: 3.5)
+                    let x = originX + optIndent + CGFloat(col) * (colW + 12)
+                    drawAttributed(attr, in: CGRect(x: x, y: y - rowH, width: colW, height: rowH), context: pdf)
+                }
+                y -= rowH
+            }
+        }
+
+        if sqPlan.answerLinesCount > 0 {
+            pdf.saveGState()
+            pdf.setStrokeColor(NSColor(white: 0.72, alpha: 1).cgColor)
+            pdf.setLineWidth(0.7)
+            pdf.setLineDash(phase: 0, lengths: [2.5, 2.5])
+            for _ in 0..<sqPlan.answerLinesCount {
+                y -= d.answerLineGap
+                pdf.move(to: CGPoint(x: originX + 14, y: y))
+                pdf.addLine(to: CGPoint(x: originX + availW, y: y))
+                pdf.strokePath()
+            }
+            pdf.restoreGState()
+        }
+    }
+
+    private static func drawCalcItemsPaginated(
+        _ items: [ExamStructuredCalcItem],
+        columns: Int,
+        rowHeight: CGFloat,
+        marginX: CGFloat,
+        contentW: CGFloat,
+        density: ExamWorksheetDensity,
+        ensureSpace: (CGFloat) -> Void,
+        getCursorY: () -> CGFloat,
+        advanceCursorY: (CGFloat) -> Void,
+        context pdf: CGContext
+    ) {
+        let colW = (contentW - 14) / CGFloat(columns)
+        let rows = Int(ceil(Double(items.count) / Double(columns)))
+        for row in 0..<rows {
+            ensureSpace(rowHeight)
+            let rowTopY = getCursorY()
+            for col in 0..<columns {
+                let idx = row * columns + col
+                guard idx < items.count else { continue }
+                let cellX = marginX + 14 + CGFloat(col) * colW
+                drawStructuredCalcCell(items[idx], x: cellX, baselineTopY: rowTopY, density: density, context: pdf)
+            }
+            advanceCursorY(rowHeight)
+        }
+        advanceCursorY(2)
+    }
+
+    private static func drawStructuredCalcCell(
+        _ item: ExamStructuredCalcItem,
+        x: CGFloat,
+        baselineTopY: CGFloat,
+        density: ExamWorksheetDensity,
+        context pdf: CGContext
+    ) {
+        let fontSize = density.stemFontSize
+        let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
+        let textY = baselineTopY - fontSize - 3
+        let prefix = item.starred ? "★" : ""
+
+        switch item.style {
+        case .verticalArea:
+            let display = "\(prefix)\(item.expression) "
+            let attr = NSAttributedString(string: display, attributes: [.font: font, .foregroundColor: NSColor(white: 0.10, alpha: 1)])
+            let line = CTLineCreateWithAttributedString(attr)
+            pdf.saveGState()
+            pdf.textMatrix = .identity
+            pdf.textPosition = CGPoint(x: x, y: textY)
+            CTLineDraw(line, pdf)
+            pdf.restoreGState()
+
+        case .circle:
+            let parts = item.expression.components(separatedBy: "○")
+            var cursorX = x
+            let circleD: CGFloat = density == .juniorLarge ? 14 : 12.5
+            for (i, part) in parts.enumerated() {
+                let clean = part.trimmingCharacters(in: .whitespaces)
+                if !clean.isEmpty {
+                    let attr = NSAttributedString(string: clean, attributes: [.font: font, .foregroundColor: NSColor(white: 0.10, alpha: 1)])
+                    let line = CTLineCreateWithAttributedString(attr)
+                    let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                    pdf.saveGState()
+                    pdf.textMatrix = .identity
+                    pdf.textPosition = CGPoint(x: cursorX, y: textY)
+                    CTLineDraw(line, pdf)
+                    pdf.restoreGState()
+                    cursorX += w + 5
+                }
+                if i < parts.count - 1 {
+                    let circleRect = CGRect(x: cursorX, y: textY - 2, width: circleD, height: circleD)
+                    pdf.saveGState()
+                    pdf.setStrokeColor(NSColor(white: 0.28, alpha: 1).cgColor)
+                    pdf.setLineWidth(0.85)
+                    pdf.strokeEllipse(in: circleRect)
+                    pdf.restoreGState()
+                    cursorX += circleD + 5
+                }
+            }
+
+        case .box, .blank:
+            let eq = item.expression.hasSuffix("=") ? "\(prefix)\(item.expression)____" : "\(prefix)\(item.expression)"
+            drawArithmeticCell(eq, x: x, baselineTopY: baselineTopY, density: density, context: pdf)
         }
     }
 
@@ -1185,6 +1659,36 @@ public enum ExamWorksheetRenderer {
             attributes: [
                 .font: NSFont.systemFont(ofSize: density.stemFontSize, weight: .regular),
                 .foregroundColor: NSColor(white: 0.10, alpha: 1),
+                .paragraphStyle: para,
+            ]
+        ))
+        return result
+    }
+
+    private static func makeSubQuestionPromptAttributed(
+        label: String,
+        prompt: String,
+        density: ExamWorksheetDensity
+    ) -> NSAttributedString {
+        let fontSize = max(9.5, density.stemFontSize - 0.5)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = max(3.5, density.lineSpacing - 0.5)
+        para.lineBreakMode = .byWordWrapping
+
+        let result = NSMutableAttributedString()
+        result.append(NSAttributedString(
+            string: label,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
+                .foregroundColor: NSColor(white: 0.14, alpha: 1),
+                .paragraphStyle: para,
+            ]
+        ))
+        result.append(NSAttributedString(
+            string: prompt,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: fontSize, weight: .regular),
+                .foregroundColor: NSColor(white: 0.14, alpha: 1),
                 .paragraphStyle: para,
             ]
         ))

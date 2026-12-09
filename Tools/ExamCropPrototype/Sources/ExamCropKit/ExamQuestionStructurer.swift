@@ -181,7 +181,7 @@ public enum ExamQuestionStructurer {
     // MARK: - Section Header Extraction
 
     private struct ExtractedSectionHeader {
-        let sectionLabel: String
+        let sectionLabel: String?
         let embeddedTitle: String?
         let remainder: String
     }
@@ -192,7 +192,7 @@ public enum ExamQuestionStructurer {
     private static let optionStartRegex = try? NSRegularExpression(pattern: #"^[（(]?([A-H])[）).．、:\s]"#)
     private static let inlineOptionsRegex = try? NSRegularExpression(pattern: #"(?:^|\s)([A-H][\.．、\)）])"#)
     private static let comparePairRegex = try? NSRegularExpression(pattern: #"([0-9]+(?:[+\-×÷][0-9]+)*)\s*(?:____|○|\s+)\s*([0-9]+(?:[+\-×÷][0-9]+)*)"#)
-    private static let calcEqRegex = try? NSRegularExpression(pattern: #"([★\*]?)\s*([0-9]+(?:\.[0-9]+)?(?:\s*[+\-×÷]\s*[0-9]+(?:\.[0-9]+)?)+)\s*="#)
+    private static let calcEqRegex = try? NSRegularExpression(pattern: #"([★☆\*]?)\s*([0-9]+(?:\.[0-9]+)?(?:\s*[+\-×÷]\s*[0-9]+(?:\.[0-9]+)?)+)\s*="#)
     private static let verticalDivHeaderRegex = try? NSRegularExpression(pattern: #"^(\d+)\s*\)\s*(\d+)$"#)
     private static let numberedSegmentsRegex = try? NSRegularExpression(pattern: #"(?:^|\s)(\d{1,2}\.|[（(]\d{1,2}[）)])\s*"#)
 
@@ -224,8 +224,9 @@ public enum ExamQuestionStructurer {
         if rest.count <= 14 && (rest.contains("阅读") || rest.contains("拓展") || rest.contains("习作") || rest.contains("作文")) {
             return ExtractedSectionHeader(sectionLabel: prefix + rest, embeddedTitle: nil, remainder: "")
         }
-        // Instruction line starting with Chinese numeral (e.g., "三、照样子，把下列ABB式的词语补充完整")
-        return ExtractedSectionHeader(sectionLabel: prefix.trimmingCharacters(in: CharacterSet(charactersIn: "、.．")) + "、大题", embeddedTitle: nil, remainder: rest)
+        // Instruction line starting with Chinese numeral (e.g., "三、照样子，把下列ABB式的词语补充完整"):
+        // strip the redundant Chinese section numeral without fabricating a generic "三、大题" label.
+        return ExtractedSectionHeader(sectionLabel: nil, embeddedTitle: nil, remainder: rest)
     }
 
     // MARK: - Reading Passage & Annotations Splitting
