@@ -31,6 +31,31 @@ public struct ExamFigureCleanOptions: Equatable, Sendable {
 public enum ExamFigureCleaner {
     private static let ciContext = CIContext(options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
 
+    private final class PreviewCacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, CGImage> = {
+            let c = NSCache<NSString, CGImage>()
+            c.countLimit = 160
+            return c
+        }()
+    }
+
+    private static let previewCache = PreviewCacheBox()
+
+    /// Fast cached preview cleaner for SwiftUI card thumbnails so redraws avoid repeated CoreImage passes.
+    public static func cleanPreviewCached(
+        cacheKey: String,
+        image: CGImage,
+        options: ExamFigureCleanOptions = ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: true, autoTrimWhiteMargins: true)
+    ) -> CGImage {
+        let nsKey = cacheKey as NSString
+        if let cached = previewCache.cache.object(forKey: nsKey) {
+            return cached
+        }
+        let cleaned = clean(image, options: options)
+        previewCache.cache.setObject(cleaned, forKey: nsKey)
+        return cleaned
+    }
+
     /// Cleans a cropped exam figure so gray/yellow phone-captured paper blends seamlessly into white A4 PDF paper.
     public static func clean(_ image: CGImage, options: ExamFigureCleanOptions = ExamFigureCleanOptions()) -> CGImage {
         guard options.mode != .original || options.removeRedInk else {
@@ -89,6 +114,17 @@ public enum ExamFigureCleaner {
                 var nr = min(1.0, r / bgR)
                 var ng = min(1.0, g / bgG)
                 var nb = min(1.0, b / bgB)
+
+                if shouldRemoveRed {
+                    let normMaxGB = max(ng, nb)
+                    let normRedExcess = nr - normMaxGB
+                    if nr > 0.36 && normRedExcess > 0.12 && normMaxGB < 0.78 {
+                        let strength = min(1.0, (normRedExcess - 0.12) / 0.12)
+                        nr = nr + (1.0 - nr) * strength
+                        ng = ng + (1.0 - ng) * strength
+                        nb = nb + (1.0 - nb) * strength
+                    }
+                }
 
                 let lum = 0.299 * nr + 0.587 * ng + 0.114 * nb
                 let chroma = max(nr, max(ng, nb)) - min(nr, min(ng, nb))

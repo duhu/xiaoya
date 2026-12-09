@@ -46,6 +46,25 @@ public struct ExamExtractedPassage: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public enum ExamGradingStatus: String, Codable, Equatable, Sendable {
+    case pending
+    case correct
+    case wrong
+    case unanswered
+}
+
+public struct ExamAnswerMark: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var box: ExamNormalizedBox
+    public var isCorrect: Bool
+
+    public init(id: String, box: ExamNormalizedBox, isCorrect: Bool) {
+        self.id = id
+        self.box = box
+        self.isCorrect = isCorrect
+    }
+}
+
 public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public var section: String
@@ -58,9 +77,17 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
     public var questionBox: ExamNormalizedBox?
     public var figureBoxes: [ExamNormalizedBox]
     public var isIncluded: Bool
+    public var gradingStatus: ExamGradingStatus?
+    public var answerMarks: [ExamAnswerMark]
+    public var answerSummary: String?
+    public var solution: String?
+    public var handwrittenText: String?
+    public var ocrRawJSON: String?
+    public var structured: ExamStructuredQuestion?
 
     private enum CodingKeys: String, CodingKey {
         case id, section, sectionTitle, number, type, stem, options, passageId, questionBox, figureBoxes, isIncluded
+        case gradingStatus, answerMarks, answerSummary, solution, handwrittenText, ocrRawJSON, structured
     }
 
     public init(
@@ -74,7 +101,14 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
         passageId: String? = nil,
         questionBox: ExamNormalizedBox? = nil,
         figureBoxes: [ExamNormalizedBox] = [],
-        isIncluded: Bool = true
+        isIncluded: Bool = true,
+        gradingStatus: ExamGradingStatus? = nil,
+        answerMarks: [ExamAnswerMark] = [],
+        answerSummary: String? = nil,
+        solution: String? = nil,
+        handwrittenText: String? = nil,
+        ocrRawJSON: String? = nil,
+        structured: ExamStructuredQuestion? = nil
     ) {
         self.id = id
         self.section = section
@@ -87,6 +121,13 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
         self.questionBox = questionBox
         self.figureBoxes = figureBoxes
         self.isIncluded = isIncluded
+        self.gradingStatus = gradingStatus
+        self.answerMarks = answerMarks
+        self.answerSummary = answerSummary
+        self.solution = solution
+        self.handwrittenText = handwrittenText
+        self.ocrRawJSON = ocrRawJSON
+        self.structured = structured
     }
 
     public init(from decoder: Decoder) throws {
@@ -102,6 +143,18 @@ public struct ExamExtractedQuestion: Identifiable, Codable, Equatable, Sendable 
         questionBox = try c.decodeIfPresent(ExamNormalizedBox.self, forKey: .questionBox)
         figureBoxes = try c.decodeIfPresent([ExamNormalizedBox].self, forKey: .figureBoxes) ?? []
         isIncluded = try c.decodeIfPresent(Bool.self, forKey: .isIncluded) ?? true
+        gradingStatus = try c.decodeIfPresent(ExamGradingStatus.self, forKey: .gradingStatus)
+        answerMarks = try c.decodeIfPresent([ExamAnswerMark].self, forKey: .answerMarks) ?? []
+        answerSummary = try c.decodeIfPresent(String.self, forKey: .answerSummary)
+        solution = try c.decodeIfPresent(String.self, forKey: .solution)
+        handwrittenText = try c.decodeIfPresent(String.self, forKey: .handwrittenText)
+        ocrRawJSON = try c.decodeIfPresent(String.self, forKey: .ocrRawJSON)
+        structured = try c.decodeIfPresent(ExamStructuredQuestion.self, forKey: .structured)
+    }
+
+    public func resolvedStructured(passage: ExamExtractedPassage? = nil) -> ExamStructuredQuestion {
+        if let structured { return structured }
+        return ExamQuestionStructurer.structure(question: self, passage: passage)
     }
 
     public var displayHeader: String {
@@ -134,9 +187,16 @@ public struct ExamExtractedDocument: Codable, Equatable, Sendable {
     public let durationMs: Int
     public var passages: [ExamExtractedPassage]
     public var questions: [ExamExtractedQuestion]
+    public var subjectName: String?
+    public var departmentName: String?
+    public var promptTokens: Int?
+    public var completionTokens: Int?
+    public var totalTokens: Int?
+    public var estimatedCostYuan: Double?
 
     private enum CodingKeys: String, CodingKey {
         case modelName, modelId, durationMs, passages, questions
+        case subjectName, departmentName, promptTokens, completionTokens, totalTokens, estimatedCostYuan
     }
 
     public init(
@@ -144,13 +204,25 @@ public struct ExamExtractedDocument: Codable, Equatable, Sendable {
         modelId: String,
         durationMs: Int,
         passages: [ExamExtractedPassage],
-        questions: [ExamExtractedQuestion]
+        questions: [ExamExtractedQuestion],
+        subjectName: String? = nil,
+        departmentName: String? = nil,
+        promptTokens: Int? = nil,
+        completionTokens: Int? = nil,
+        totalTokens: Int? = nil,
+        estimatedCostYuan: Double? = nil
     ) {
         self.modelName = modelName
         self.modelId = modelId
         self.durationMs = durationMs
         self.passages = passages
         self.questions = questions
+        self.subjectName = subjectName
+        self.departmentName = departmentName
+        self.promptTokens = promptTokens
+        self.completionTokens = completionTokens
+        self.totalTokens = totalTokens
+        self.estimatedCostYuan = estimatedCostYuan
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,6 +230,12 @@ public struct ExamExtractedDocument: Codable, Equatable, Sendable {
         modelName = try c.decode(String.self, forKey: .modelName)
         modelId = try c.decode(String.self, forKey: .modelId)
         durationMs = try c.decode(Int.self, forKey: .durationMs)
+        subjectName = try c.decodeIfPresent(String.self, forKey: .subjectName)
+        departmentName = try c.decodeIfPresent(String.self, forKey: .departmentName)
+        promptTokens = try c.decodeIfPresent(Int.self, forKey: .promptTokens)
+        completionTokens = try c.decodeIfPresent(Int.self, forKey: .completionTokens)
+        totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
+        estimatedCostYuan = try c.decodeIfPresent(Double.self, forKey: .estimatedCostYuan)
         let rawPassages = try c.decodeIfPresent([ExamExtractedPassage].self, forKey: .passages) ?? []
         let rawQuestions = try c.decodeIfPresent([ExamExtractedQuestion].self, forKey: .questions) ?? []
 
@@ -195,7 +273,13 @@ public struct ExamExtractedDocument: Codable, Equatable, Sendable {
                 passageId: q.passageId,
                 questionBox: q.questionBox,
                 figureBoxes: q.figureBoxes,
-                isIncluded: q.isIncluded
+                isIncluded: q.isIncluded,
+                gradingStatus: q.gradingStatus,
+                answerMarks: q.answerMarks,
+                answerSummary: q.answerSummary,
+                solution: q.solution,
+                handwrittenText: q.handwrittenText,
+                ocrRawJSON: q.ocrRawJSON
             )
         }
     }
@@ -529,7 +613,7 @@ public enum ExamVLMExtractor {
         let error: Detail
     }
 
-    private static func encodeUploadJPEG(from image: CGImage, maxEdge: Int, quality: CGFloat) -> Data? {
+    static func encodeUploadJPEG(from image: CGImage, maxEdge: Int, quality: CGFloat) -> Data? {
         let w = image.width
         let h = image.height
         let longest = max(w, h)

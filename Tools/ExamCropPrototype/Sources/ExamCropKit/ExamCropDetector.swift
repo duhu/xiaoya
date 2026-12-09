@@ -72,6 +72,7 @@ public struct ExamCropPage: Sendable {
     public let regions: [ExamRegion]
     public let elapsed: TimeInterval
     public let didRectifyPerspective: Bool
+    public let sourceImageSha256: String?
     let source: ExamCropSource?
     let rectificationQuad: DocumentQuad?
     private let rectifiedSize: CGSize?
@@ -82,7 +83,8 @@ public struct ExamCropPage: Sendable {
         elapsed: TimeInterval,
         source: ExamCropSource? = nil,
         rectificationQuad: DocumentQuad? = nil,
-        rectifiedSize: CGSize? = nil
+        rectifiedSize: CGSize? = nil,
+        sourceImageSha256: String? = nil
     ) {
         previewImage = image
         self.regions = regions
@@ -91,6 +93,20 @@ public struct ExamCropPage: Sendable {
         self.rectificationQuad = rectificationQuad
         self.rectifiedSize = rectifiedSize
         self.didRectifyPerspective = (rectificationQuad != nil)
+        self.sourceImageSha256 = sourceImageSha256 ?? source?.sha256
+    }
+
+    public func withSourceImageSha256(_ sha256: String?) -> ExamCropPage {
+        guard let sha256, !sha256.isEmpty else { return self }
+        return ExamCropPage(
+            image: previewImage,
+            regions: regions,
+            elapsed: elapsed,
+            source: source,
+            rectificationQuad: rectificationQuad,
+            rectifiedSize: rectifiedSize,
+            sourceImageSha256: sha256
+        )
     }
 
     public func crop(_ region: ExamRegion) -> CGImage? {
@@ -214,6 +230,7 @@ struct ExamCropSource: Sendable {
     private let longestEdge: Int
     private let orientation: Int
     let imageSize: CGSize
+    let sha256: String
 
     init(_ url: URL) throws {
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > Self.maxBytes {
@@ -236,6 +253,7 @@ struct ExamCropSource: Sendable {
             throw ExamCropError.imageTooLarge
         }
         self.data = data
+        self.sha256 = ExamQuestionFingerprint.sha256Hex(data)
         longestEdge = max(width, height)
         orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         imageSize = (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
