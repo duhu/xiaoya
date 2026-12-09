@@ -217,11 +217,14 @@ public enum ExamCompanionDiagramParser {
     }
 
     private static func parseDouble(_ value: Any?) -> Double? {
-        if let d = value as? Double { return d }
-        if let i = value as? Int { return Double(i) }
-        if let n = value as? NSNumber { return n.doubleValue }
-        if let s = value as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        return nil
+        let candidate: Double?
+        if let d = value as? Double { candidate = d }
+        else if let i = value as? Int { candidate = Double(i) }
+        else if let n = value as? NSNumber { candidate = n.doubleValue }
+        else if let s = value as? String { candidate = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        else { candidate = nil }
+        guard let d = candidate, d.isFinite else { return nil }
+        return d
     }
 
     private static func parseTape(_ obj: [String: Any], title: String) -> ExamCompanionDiagram? {
@@ -242,7 +245,8 @@ public enum ExamCompanionDiagramParser {
                     let dashed = (p["dashed"] as? Bool) ?? false
                     parts.append(ExamTapePart(text: text, weight: weight, tone: tone, dashed: dashed))
                 }
-            } else if let splitCount = parseDouble(rawRow["split"]).map({ Int($0.rounded()) }), splitCount >= 2 {
+            } else if let rawSplit = parseDouble(rawRow["split"]), rawSplit >= 2, rawSplit <= 1_000_000 {
+                let splitCount = Int(rawSplit.rounded())
                 let unit = ((rawRow["unit"] as? String) ?? "?").trimmingCharacters(in: .whitespacesAndNewlines)
                 let tone = ExamCompanionDiagramTone(rawFlexible: rawRow["tone"] as? String)
                 let dashed = (rawRow["dashed"] as? Bool) ?? false
@@ -309,17 +313,27 @@ public enum ExamCompanionDiagramParser {
         if let mx = parseDouble(obj["max"]) { allNums.append(mx) }
         guard let minVal = parseDouble(obj["min"]) ?? allNums.min(),
               let maxVal = parseDouble(obj["max"]) ?? allNums.max(),
-              maxVal > minVal else {
+              maxVal > minVal,
+              (maxVal - minVal).isFinite else {
             return nil
         }
-        let ticks = rawTicks.isEmpty ? [minVal, maxVal] : Array(Set(rawTicks)).sorted()
+        let clampedTicks = rawTicks.map { min(maxVal, max(minVal, $0)) }
+        let clampedJumps = jumps.map {
+            ExamNumberLineJump(
+                from: min(maxVal, max(minVal, $0.from)),
+                to: min(maxVal, max(minVal, $0.to)),
+                label: $0.label,
+                tone: $0.tone
+            )
+        }
+        let ticks = clampedTicks.isEmpty ? [minVal, maxVal] : Array(Set(clampedTicks)).sorted()
         let summary = ((obj["summary"] as? String) ?? (obj["total"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
         return .numberLine(ExamNumberLineDiagram(
             title: title.isEmpty ? "数轴示意图" : title,
             minValue: minVal,
             maxValue: maxVal,
             ticks: ticks,
-            jumps: jumps,
+            jumps: clampedJumps,
             summary: (summary?.isEmpty == false) ? summary : nil
         ))
     }
@@ -941,9 +955,10 @@ private struct TapeDiagramView: View {
                         let rowWidth = max(44, geo.size.width * rowFraction)
                         let gap: CGFloat = 3
                         let usableWidth = max(36, rowWidth - gap * CGFloat(max(0, row.parts.count - 1)))
+                        let minSegWidth = min(24, usableWidth / CGFloat(max(1, row.parts.count)))
                         HStack(spacing: gap) {
                             ForEach(Array(row.parts.enumerated()), id: \.offset) { _, part in
-                                let segWidth = max(24, usableWidth * CGFloat(part.weight / rowTotal))
+                                let segWidth = max(minSegWidth, usableWidth * CGFloat(part.weight / rowTotal))
                                 Text(part.text)
                                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                                     .monospacedDigit()
@@ -1117,7 +1132,12 @@ private struct NumberLineDiagramView: View {
                     tickPath.addLine(to: CGPoint(x: tx, y: axisY + 5))
                     context.stroke(tickPath, with: .color(XiaoyaStudioPalette.inkPrimary), lineWidth: 1.6)
 
-                    let formatted = tick.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(tick))" : String(format: "%.1f", tick)
+                    let formatted: String
+                    if tick.isFinite && abs(tick) < Double(Int.max / 2) && tick.truncatingRemainder(dividingBy: 1) == 0 {
+                        formatted = "\(Int(tick))"
+                    } else {
+                        formatted = String(format: "%.1f", tick)
+                    }
                     let label = context.resolve(
                         Text(formatted)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))

@@ -21,6 +21,7 @@ public final class ExamCompanionController: ObservableObject {
     private let transport: ExamCompanionTransport
     private let platformAvailabilityProvider: () -> Bool
     private var streamTask: Task<Void, Never>?
+    private var activeTutorTurnId: UUID?
 
     public init(
         transport: ExamCompanionTransport = ArkDirectCompanionTransport(),
@@ -324,6 +325,7 @@ public final class ExamCompanionController: ObservableObject {
 
         let historySnapshot = turns
         let tutorTurnId = UUID()
+        activeTutorTurnId = tutorTurnId
         turns.append(ExamCompanionTurn(
             id: tutorTurnId,
             role: .tutor,
@@ -371,7 +373,8 @@ public final class ExamCompanionController: ObservableObject {
                     }
 
                     await MainActor.run { [weak self] in
-                        guard let self, let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }) else { return }
+                        guard let self, self.activeTutorTurnId == tutorTurnId,
+                              let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }) else { return }
                         switch event {
                         case .routeSelected(let origin):
                             self.activeRouteOrigin = origin
@@ -402,9 +405,10 @@ public final class ExamCompanionController: ObservableObject {
                         }
                     }
                 }
+                guard !Task.isCancelled else { return }
                 let finalTail = speechChunker.flushRemaining()
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.activeTutorTurnId == tutorTurnId else { return }
                     if let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }), self.turns[idx].isStreaming {
                         self.turns[idx].text = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(self.turns[idx].text)
                         self.turns[idx].isStreaming = false
@@ -415,8 +419,9 @@ public final class ExamCompanionController: ObservableObject {
                     self.isStreaming = false
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.activeTutorTurnId == tutorTurnId else { return }
                     if let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }), self.turns[idx].text.isEmpty {
                         self.turns.remove(at: idx)
                     } else if let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }) {
@@ -566,10 +571,11 @@ public struct ExamCompanionView: View {
             }
         }
         .onDisappear {
-            if isHoldingPTT || voice.isListening {
+            if isHoldingPTT || companion.isHardwarePTTHeld || voice.isListening {
                 isHoldingPTT = false
                 isCancelingPTT = false
                 pttPressStartedAt = nil
+                companion.isHardwarePTTHeld = false
                 voice.cancelListening()
             }
         }
@@ -1166,7 +1172,7 @@ public struct ExamCompanionView: View {
         .contentShape(Capsule())
         .xiaoyaStudioPointerHover()
         .opacity((companion.isStreaming || voice.isTranscribing) ? 0.45 : 1)
-        .allowsHitTesting(!companion.isStreaming && !voice.isTranscribing)
+        .allowsHitTesting(!companion.isStreaming && !voice.isTranscribing && !companion.isHardwarePTTHeld)
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { value in

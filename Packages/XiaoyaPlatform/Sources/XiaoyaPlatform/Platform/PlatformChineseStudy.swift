@@ -109,8 +109,17 @@ extension PlatformPairingClient {
                         try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
                         syncedAny = true
                     } else if response.statusCode == 404 {
-                        // Platform migration 017 not yet deployed — keep queued offline without dropping data.
-                        return syncedAny
+                        let err = Self.decodeError(data)
+                        if case let .rejected(code, _) = err, code == "NOT_FOUND" {
+                            // Platform route not yet deployed — keep queued offline without dropping data.
+                            return syncedAny
+                        }
+                        // Resource-level 404 (e.g. HANDWRITING_CHECK_NOT_FOUND for stale/seed ID) cannot succeed on retry;
+                        // acknowledge it so it never deadlocks the FIFO outbox.
+                        try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
+                    } else if response.statusCode == 400 || response.statusCode == 409 || response.statusCode == 422 {
+                        // Permanent client/validation rejection — drop from outbox so subsequent real sessions continue syncing.
+                        try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
                     } else {
                         if Self.decodeError(data).needsNewPairing {
                             try invalidateBinding(binding)

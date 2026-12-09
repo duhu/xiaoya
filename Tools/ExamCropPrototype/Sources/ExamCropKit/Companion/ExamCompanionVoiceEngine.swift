@@ -475,18 +475,18 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
 
     /// Starts microphone capture for family Qwen-ASR (`/api/v1/device/models/speech/transcriptions`).
     /// Always silences TTS immediately first (strict anti-echo mutual exclusion).
-    public func startListening(onCommittedTranscript: @escaping (String) -> Void) {
+    @discardableResult
+    public func startListening(onCommittedTranscript: @escaping (String) -> Void) -> Bool {
         stopSpeaking()
         voiceErrorMessage = nil
 
-        if isListening {
-            stopListeningAndCommit()
-            return
+        guard !isListening, !isTranscribing else {
+            return false
         }
 
         guard platformSpeechClient != nil else {
             voiceErrorMessage = "未连接小芽家庭语音服务：请从已登录家庭账号的「小芽学习桌面」打开作业台后使用语音提问。"
-            return
+            return false
         }
 
         let currentGen = listenGeneration + 1
@@ -501,6 +501,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             guard self.listenGeneration == currentGen, micOK else { return }
             self.beginPlatformWAVCapture(generation: currentGen)
         }
+        return true
     }
 
     /// Stops recording, encodes 16kHz mono WAV via `XiaoyaAIWAVEncoder`, and transcribes via family Qwen-ASR.
@@ -551,6 +552,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
+                guard self.listenGeneration == gen, !Task.isCancelled else { return }
                 self.voiceErrorMessage = "语音转写失败：\(error.localizedDescription)"
             }
         }

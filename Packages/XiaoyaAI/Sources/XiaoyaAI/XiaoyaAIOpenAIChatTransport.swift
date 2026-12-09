@@ -324,10 +324,16 @@ public struct XiaoyaAIOpenAIChatTransport: XiaoyaAIChatTransport {
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
+                } catch let urlErr as URLError where urlErr.code == .cancelled || Task.isCancelled {
+                    continuation.finish()
                 } catch let aiErr as XiaoyaAIChatError {
                     continuation.finish(throwing: aiErr)
                 } catch {
-                    continuation.finish(throwing: XiaoyaAIChatError.networkFailure(error.localizedDescription))
+                    if Task.isCancelled {
+                        continuation.finish()
+                    } else {
+                        continuation.finish(throwing: XiaoyaAIChatError.networkFailure(error.localizedDescription))
+                    }
                 }
             }
             continuation.onTermination = { _ in
@@ -366,8 +372,8 @@ public struct XiaoyaAIRoutingChatTransport: XiaoyaAIChatTransport {
         self.onRouteSelected = onRouteSelected
         let hasFallback = (directEndpoint != nil)
         self.makeTransport = transportFactory ?? { ep in
-            // Use a snappy 10s request timeout on platformManaged when a direct fallback is ready so LAN drops fail over fast
-            let reqTimeout: TimeInterval = (ep.isPlatformManaged && hasFallback) ? 10 : 45
+            // Use a 15s request timeout on platformManaged when a direct fallback is ready: enough for multimodal VLM TTFT while failing over quickly on LAN drops
+            let reqTimeout: TimeInterval = (ep.isPlatformManaged && hasFallback) ? 15 : 45
             return XiaoyaAIOpenAIChatTransport(endpoint: ep, requestTimeoutSeconds: reqTimeout)
         }
     }

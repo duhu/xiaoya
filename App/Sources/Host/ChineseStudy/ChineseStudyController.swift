@@ -78,6 +78,9 @@ final class ChineseStudyController: ObservableObject {
     private var voiceCapture: HanziAudioCapture?
     private var audioLockToken: UUID?
     private var voiceTargetCompletion: ((String) -> Void)?
+    private var voiceSessionId: UUID?
+    private var speechGeneration: Int = 0
+    private var lastKnownVoiceId: String = "dabing_default"
 
     init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
         self.pairing = pairing
@@ -98,19 +101,34 @@ final class ChineseStudyController: ObservableObject {
 
     func loadAndRefresh() async {
         let today = Self.localToday()
-        let ownerKey = scope?.ownerKey ?? PlatformPairingClient.localChineseStudyOwnerKey
+        let expectedScope = scope
+        let ownerKey = expectedScope?.ownerKey ?? PlatformPairingClient.localChineseStudyOwnerKey
         if let cached = try? await pairing.loadChineseStudySnapshot(ownerKey: ownerKey) {
+            guard scope == expectedScope else { return }
             snapshot = Self.rolloverToTodayIfNeeded(cached, today: today)
-        } else {
+        } else if expectedScope == nil {
+            guard scope == expectedScope else { return }
             snapshot = Self.starterSnapshot(day: today)
             try? await pairing.saveChineseStudySnapshot(snapshot, ownerKey: ownerKey)
+        } else {
+            // Paired family with empty local cache: show clean empty day instead of persisting fake seed-* IDs.
+            guard scope == expectedScope else { return }
+            snapshot = Self.emptySnapshot(day: today)
         }
 
-        if let scope {
-            if let remote = try? await pairing.fetchChineseStudyToday(day: today, scope: scope) {
+        if let activeScope = expectedScope {
+            // Drain pending offline actions first so remote refresh never clobbers unsynced kid progress.
+            _ = await pairing.syncPendingChineseStudy()
+            guard scope == expectedScope else { return }
+            if let remote = try? await pairing.fetchChineseStudyToday(day: today, scope: activeScope) {
+                guard scope == expectedScope else { return }
                 snapshot = Self.rolloverToTodayIfNeeded(remote, today: today)
             }
         }
+    }
+
+    private static func emptySnapshot(day: StudyDay) -> ChineseStudyLocalSnapshot {
+        ChineseStudyLocalSnapshot(day: day)
     }
 
     // MARK: - Derived Kid-Friendly State
@@ -122,8 +140,8 @@ final class ChineseStudyController: ObservableObject {
             today: snapshot.day,
             rules: snapshot.rules
         )
-        let wordByText = Dictionary(uniqueKeysWithValues: snapshot.words.map { ($0.text, $0) })
-        let lessonById = Dictionary(uniqueKeysWithValues: snapshot.lessons.map { ($0.id, $0) })
+        let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return prompts.map { prompt in
             let pool = wordByText[prompt.text]
             let py = (pool?.pinyin.isEmpty == false) ? pool!.pinyin : Self.lookupPinyin(for: prompt.text)
@@ -179,17 +197,20 @@ final class ChineseStudyController: ObservableObject {
             if !snapshot.practicedFixRecordIds.contains(fix.recordId) {
                 snapshot.practicedFixRecordIds.append(fix.recordId)
             }
-            _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
-                sourceAppId: "chinese-dictation",
-                kind: "yesterday_fix",
-                minutes: 2,
-                energy: 1,
-                stars: 0,
-                note: "练写「\(fix.fixChar.char)」\(fix.fixChar.practiceCount)遍",
-                eventId: "chinese-fix-\(snapshot.day.rawValue)-\(fix.recordId)"
-            )
-            let payload = ChineseStudyYesterdayFixPayload(recordId: fix.recordId, day: snapshot.day)
-            enqueueOutbox(eventId: "fix-\(snapshot.day.rawValue)-\(fix.recordId)", kind: .completeYesterdayFix, encodable: payload)
+            if scope == nil {
+                _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
+                    sourceAppId: "chinese-dictation",
+                    kind: "yesterday_fix",
+                    minutes: 2,
+                    energy: 1,
+                    stars: 0,
+                    note: "练写「\(fix.fixChar.char)」\(fix.fixChar.practiceCount)遍",
+                    eventId: "chinese-fix-\(snapshot.day.rawValue)-\(fix.recordId)"
+                )
+            } else if !fix.recordId.hasPrefix("seed-") {
+                let payload = ChineseStudyYesterdayFixPayload(recordId: fix.recordId, day: snapshot.day)
+                enqueueOutbox(eventId: "fix-\(snapshot.day.rawValue)-\(fix.recordId)", kind: .completeYesterdayFix, encodable: payload)
+            }
             showBanner("真棒！「\(fix.fixChar.char)」练完啦，小芽能量 +1 🌱")
         }
         persistSnapshot()
@@ -215,6 +236,8 @@ final class ChineseStudyController: ObservableObject {
 
     func speakCurrentWord(autoAdvanceAfter: Bool) {
         guard let item = currentDictationItem else { return }
+        speechGeneration += 1
+        let gen = speechGeneration
         speakTask?.cancel()
         autoPlayTimerTask?.cancel()
         pauseCountdownSeconds = 0
@@ -228,31 +251,33 @@ final class ChineseStudyController: ObservableObject {
         }
 
         speakTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.speechGeneration == gen else { return }
             let onSpeechComplete: @MainActor () -> Void = { [weak self] in
-                guard let self else { return }
+                guard let self, self.speechGeneration == gen else { return }
                 if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
                     self.startDynamicPauseCountdown(for: item.text)
                 }
             }
 
             if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
-                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: spokenText, voiceId: "dabing_default") {
+                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: spokenText, voiceId: self.lastKnownVoiceId) {
                     XiaoyaVoicePlayer.shared.playAudioData(cached, bypassFocusMute: true, onFinish: onSpeechComplete)
                     return
                 }
                 do {
                     let req = PlatformSpeechTTSRequest(text: spokenText, voiceProfile: "dabing_default", format: "mp3")
                     let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
-                    guard !Task.isCancelled else { return }
-                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: spokenText, voiceId: tts.voiceId ?? "dabing_default", mimeType: tts.mimeType)
+                    guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                    let resolvedVoiceId = tts.voiceId ?? "dabing_default"
+                    self.lastKnownVoiceId = resolvedVoiceId
+                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: spokenText, voiceId: resolvedVoiceId, mimeType: tts.mimeType)
                     XiaoyaVoicePlayer.shared.playAudioData(tts.audioData, bypassFocusMute: true, onFinish: onSpeechComplete)
                     return
                 } catch {
                     // Gracefully fall back to system Chinese voice when offline or platform TTS unavailable
                 }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
             XiaoyaVoicePlayer.shared.speakSystemFallback(spokenText, bypassFocusMute: true, onFinish: onSpeechComplete)
         }
     }
@@ -347,10 +372,17 @@ final class ChineseStudyController: ObservableObject {
 
     func submitDictationGrading() {
         stopDictationPlayback()
+        guard !dictationQueue.isEmpty else { return }
         let attempts = dictationQueue.map {
             DictationAttemptInput(text: $0.text, isWrong: wrongSelections.contains($0.text), lessonId: $0.lessonId)
         }
-        let sessionId = snapshot.todaySession.sessionId
+        // Generate a fresh sessionId when re-running dictation ("再听一遍") so the backend records the new attempt.
+        let sessionId: String
+        if snapshot.todaySession.submitted {
+            sessionId = "sess-\(snapshot.day.rawValue)-\(UUID().uuidString.prefix(8).lowercased())"
+        } else {
+            sessionId = snapshot.todaySession.sessionId
+        }
         let outcome = EbbinghausScheduler.applyDictationResults(
             words: snapshot.words,
             attempts: attempts,
@@ -368,7 +400,9 @@ final class ChineseStudyController: ObservableObject {
 
         var completedLessonIds: [String] = []
         for idx in snapshot.lessons.indices {
-            if snapshot.lessons[idx].scheduledDay == snapshot.day && snapshot.lessons[idx].mode == .wordList {
+            if snapshot.lessons[idx].scheduledDay == snapshot.day
+                && snapshot.lessons[idx].mode == .wordList
+                && snapshot.lessons[idx].status == .pending {
                 snapshot.lessons[idx].status = .completed
                 completedLessonIds.append(snapshot.lessons[idx].id)
             }
@@ -382,25 +416,33 @@ final class ChineseStudyController: ObservableObject {
         )
         dictationPhase = .summary
 
-        let energy = max(1, (attempts.count - wrongWords.count) / 2)
-        _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
-            sourceAppId: "chinese-dictation",
-            kind: "dictation_complete",
-            minutes: 8,
-            energy: energy,
-            stars: 1,
-            note: "今日听写 \(attempts.count) 词，对 \(attempts.count - wrongWords.count) 词",
-            eventId: "chinese-dictation-\(snapshot.day.rawValue)"
-        )
-
-        let payload = ChineseStudyDictationSessionPayload(
-            sessionId: sessionId,
-            day: snapshot.day,
-            lessonIds: completedLessonIds,
-            attempts: attempts.map { ChineseStudyDictationAttemptPayload(text: $0.text, isWrong: $0.isWrong, lessonId: $0.lessonId) }
-        )
-        enqueueOutbox(eventId: "dict-\(sessionId)", kind: .submitDictationSession, encodable: payload)
-        completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
+        if scope == nil {
+            let energy = max(1, (attempts.count - wrongWords.count) / 2)
+            _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
+                sourceAppId: "chinese-dictation",
+                kind: "dictation_complete",
+                minutes: 8,
+                energy: energy,
+                stars: 1,
+                note: "今日听写 \(attempts.count) 词，对 \(attempts.count - wrongWords.count) 词",
+                eventId: "chinese-dictation-\(snapshot.day.rawValue)"
+            )
+            completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
+        } else {
+            let payload = ChineseStudyDictationSessionPayload(
+                sessionId: sessionId,
+                day: snapshot.day,
+                lessonIds: completedLessonIds.filter { !$0.hasPrefix("seed-") },
+                attempts: attempts.map {
+                    ChineseStudyDictationAttemptPayload(
+                        text: $0.text,
+                        isWrong: $0.isWrong,
+                        lessonId: ($0.lessonId?.hasPrefix("seed-") == true) ? nil : $0.lessonId
+                    )
+                }
+            )
+            enqueueOutbox(eventId: "dict-\(sessionId)", kind: .submitDictationSession, encodable: payload)
+        }
         persistSnapshot()
     }
 
@@ -460,26 +502,28 @@ final class ChineseStudyController: ObservableObject {
             snapshot.history.append(record)
         }
 
-        _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
-            sourceAppId: "chinese-dictation",
-            kind: "handwriting_self_check",
-            minutes: 5,
-            energy: 2,
-            stars: 1,
-            note: "写字五项自检 \(draft.selfScores.total)/25 分",
-            eventId: "chinese-handwriting-\(snapshot.day.rawValue)"
-        )
-
-        let payload = ChineseStudyHandwritingCheckPayload(
-            checkId: draft.checkId,
-            day: snapshot.day,
-            homeworkTypes: draft.homeworkTypes,
-            selfScores: draft.selfScores,
-            bestChars: draft.bestChars,
-            kidFixChar: draft.kidFixChar
-        )
-        enqueueOutbox(eventId: "hw-\(draft.checkId)", kind: .submitHandwritingCheck, encodable: payload)
-        completeLinkedHomeworkIfPresent(id: "handwriting-check-\(snapshot.day.rawValue)")
+        if scope == nil {
+            _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
+                sourceAppId: "chinese-dictation",
+                kind: "handwriting_self_check",
+                minutes: 5,
+                energy: 2,
+                stars: 1,
+                note: "写字五项自检 \(draft.selfScores.total)/25 分",
+                eventId: "chinese-handwriting-\(snapshot.day.rawValue)"
+            )
+            completeLinkedHomeworkIfPresent(id: "handwriting-check-\(snapshot.day.rawValue)")
+        } else {
+            let payload = ChineseStudyHandwritingCheckPayload(
+                checkId: draft.checkId,
+                day: snapshot.day,
+                homeworkTypes: draft.homeworkTypes,
+                selfScores: draft.selfScores,
+                bestChars: draft.bestChars,
+                kidFixChar: draft.kidFixChar
+            )
+            enqueueOutbox(eventId: "hw-\(draft.checkId)-\(UUID().uuidString.prefix(8).lowercased())", kind: .submitHandwritingCheck, encodable: payload)
+        }
         persistSnapshot()
         showBanner("交卷啦！已发给爸爸妈妈的小芽后台 ✨")
     }
@@ -496,15 +540,18 @@ final class ChineseStudyController: ObservableObject {
             return
         }
         audioLockToken = lockToken
+        let currentSessionId = UUID()
+        voiceSessionId = currentSessionId
         activeVoiceTarget = targetId
         voiceTargetCompletion = onTranscript
         XiaoyaVoicePlayer.shared.stop()
 
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.voiceSessionId == currentSessionId, self.audioLockToken == lockToken else { return }
             let status = AVCaptureDevice.authorizationStatus(for: .audio)
             if status == .notDetermined {
                 let granted = await Self.requestMicAccessNonisolated()
+                guard self.voiceSessionId == currentSessionId, self.audioLockToken == lockToken else { return }
                 if !granted {
                     self.cleanupVoiceLock()
                     self.showBanner("请先在系统设置允许小芽使用麦克风")
@@ -520,7 +567,7 @@ final class ChineseStudyController: ObservableObject {
                 self.voiceCapture = capture
                 self.isRecordingVoiceNote = true
                 try capture.start(onLevel: { _ in }) { [weak self] result in
-                    self?.handleVoiceCaptureFinished(result)
+                    self?.handleVoiceCaptureFinished(result, sessionId: currentSessionId)
                 }
             } catch {
                 self.cleanupVoiceLock()
@@ -537,7 +584,8 @@ final class ChineseStudyController: ObservableObject {
         voiceCapture?.stop()
     }
 
-    private func handleVoiceCaptureFinished(_ result: Result<Data, HanziAudioCapture.Failure>) {
+    private func handleVoiceCaptureFinished(_ result: Result<Data, HanziAudioCapture.Failure>, sessionId: UUID) {
+        guard voiceSessionId == sessionId else { return }
         isRecordingVoiceNote = false
         voiceCapture = nil
         let completion = voiceTargetCompletion
@@ -563,6 +611,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     private func cleanupVoiceLock() {
+        voiceSessionId = nil
         XiaoyaAudioCaptureCoordinator.shared.release(token: audioLockToken)
         audioLockToken = nil
         activeVoiceTarget = nil
@@ -572,7 +621,11 @@ final class ChineseStudyController: ObservableObject {
 
     func cleanupOnClose() {
         stopDictationPlayback()
-        if isRecordingVoiceNote { stopVoiceNoteCapture() }
+        voiceSessionId = nil
+        if let capture = voiceCapture {
+            voiceCapture = nil
+            capture.stop()
+        }
         cleanupVoiceLock()
     }
 

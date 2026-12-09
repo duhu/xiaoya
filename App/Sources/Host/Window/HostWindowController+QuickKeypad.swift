@@ -33,7 +33,8 @@ extension HostWindowController {
 
     private func handlePopMousePTTDown() {
         guard !quickKeypad.isPausedForParentUI else { return }
-        if examCropTool.isRunning {
+        let frontmostId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if frontmostId == "cn.pang.xiaoya.exam-crop" && examCropTool.isRunning {
             activePopMousePTTTarget = .examCrop
             DistributedNotificationCenter.default().postNotificationName(
                 XiaoyaHardwareVoicePTT.downNotification,
@@ -41,7 +42,7 @@ extension HostWindowController {
                 userInfo: nil,
                 deliverImmediately: true
             )
-        } else {
+        } else if frontmostId == Bundle.main.bundleIdentifier {
             activePopMousePTTTarget = .dabing
             XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .keypad)
         }

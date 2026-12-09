@@ -88,16 +88,29 @@ public actor ExamQuestionBankStore {
     }
 
     public nonisolated func assetURL(for relativePath: String) -> URL {
-        baseDirectory.appending(path: relativePath)
+        guard let safe = validatedAssetURL(for: relativePath) else {
+            return baseDirectory.appending(path: ".invalid-asset")
+        }
+        return safe
+    }
+
+    private nonisolated func validatedAssetURL(for relativePath: String) -> URL? {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~") else { return nil }
+        let components = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.contains(".."), !components.contains("") else { return nil }
+        let baseResolved = baseDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = baseDirectory.appending(path: trimmed).standardizedFileURL.resolvingSymlinksInPath()
+        guard candidate.path.hasPrefix(baseResolved.path + "/") else { return nil }
+        return candidate
     }
 
     public nonisolated func loadNSImage(relativePath: String?) -> NSImage? {
-        guard let relativePath, !relativePath.isEmpty else { return nil }
+        guard let relativePath, let url = validatedAssetURL(for: relativePath) else { return nil }
         let key = relativePath as NSString
         if let cached = imageCache.cache.object(forKey: key) {
             return cached
         }
-        let url = assetURL(for: relativePath)
         guard let img = NSImage(contentsOf: url) else { return nil }
         imageCache.cache.setObject(img, forKey: key)
         return img
@@ -118,10 +131,16 @@ public actor ExamQuestionBankStore {
             throw ExamQuestionBankError.openFailed(err)
         }
         db = opened
-        try execute("PRAGMA journal_mode = WAL;")
-        try execute("PRAGMA foreign_keys = ON;")
-        try execute("PRAGMA busy_timeout = 5000;")
-        try migrateSchema()
+        do {
+            try execute("PRAGMA journal_mode = WAL;")
+            try execute("PRAGMA foreign_keys = ON;")
+            try execute("PRAGMA busy_timeout = 5000;")
+            try migrateSchema()
+        } catch {
+            sqlite3_close(opened)
+            db = nil
+            throw error
+        }
         return opened
     }
 

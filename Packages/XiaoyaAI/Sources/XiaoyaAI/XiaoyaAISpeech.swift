@@ -179,7 +179,10 @@ public struct XiaoyaAIPlatformSpeechClient: XiaoyaAIASRTransport, XiaoyaAITTSTra
             throw err
         } catch is CancellationError {
             throw CancellationError()
+        } catch let urlErr as URLError where urlErr.code == .cancelled || Task.isCancelled {
+            throw CancellationError()
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw XiaoyaAIChatError.networkFailure(error.localizedDescription)
         }
     }
@@ -246,7 +249,7 @@ public enum XiaoyaAIWAVEncoder {
         wav.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
         appendLE(dataBytes, to: &wav)
         for sample in pcm16 {
-            appendLE(sample.littleEndian, to: &wav)
+            appendLE(sample, to: &wav)
         }
         return wav
     }

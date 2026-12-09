@@ -337,6 +337,7 @@ final class HostWindowController: NSWindowController {
         quickKeypad.stop()
         logiPopMousePTT.stop()
         stopDabingVoiceHotkey()
+        chineseStudyController.cleanupOnClose()
         XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()
     }
 

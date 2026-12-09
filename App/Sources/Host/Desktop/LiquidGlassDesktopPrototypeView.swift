@@ -413,6 +413,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             closeTopMenus()
             if showLittleForest { closeLittleForest() }
             showHanziHelper = false
+            showChineseStudy = false
             showFootprints = false
             showCastReceiver = false
         }
@@ -421,6 +422,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             closeTopMenus()
             if showLittleForest { closeLittleForest() }
             showHanziHelper = false
+            showChineseStudy = false
             showFootprints = false
             showCastReceiver = false
         }
@@ -451,6 +453,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 focusService.dismissStandbyClock()
                 closeTopMenus()
                 if showLittleForest { closeLittleForest() }
+                showChineseStudy = false
                 showFootprints = false
                 showCastReceiver = false
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -464,6 +467,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     focusService.dismissStandbyClock()
                     closeTopMenus()
                     showHanziHelper = false
+                    showChineseStudy = false
                     showFootprints = false
                     showCastReceiver = false
                     openLittleForest()
@@ -474,6 +478,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     focusService.dismissStandbyClock()
                     closeTopMenus()
                     showHanziHelper = false
+                    showChineseStudy = false
                     showFootprints = false
                     showCastReceiver = false
                     openLittleForest()
@@ -489,6 +494,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 if showLittleForest { closeLittleForest() }
                 withAnimation(.easeInOut(duration: 0.18)) {
                     showHanziHelper = false
+                    showChineseStudy = false
                     showFootprints = false
                     showCastReceiver = false
                 }
@@ -501,6 +507,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             if !showCastReceiver {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showChineseStudy { withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false } }
                 if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
                 if showLittleForest { closeLittleForest() }
                 withAnimation(XiaoyaMotion.panel) {
@@ -566,6 +573,7 @@ struct LiquidGlassDesktopPrototypeView: View {
               !showLittleForest,
               !showFootprints,
               !showHanziHelper,
+              !showChineseStudy,
               activeTopMenu == nil,
               !castManager.isAnyCastStreaming else {
             return

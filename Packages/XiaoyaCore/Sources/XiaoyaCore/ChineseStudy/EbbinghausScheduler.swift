@@ -83,7 +83,7 @@ public enum EbbinghausScheduler {
         today: StudyDay,
         rules: DictationRules = DictationRules()
     ) -> [TodayDictationPrompt] {
-        let wordByText = Dictionary(uniqueKeysWithValues: words.map { ($0.text, $0) })
+        let wordByText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         let due = dueReviewQueue(words: words, today: today, rules: rules).active
         var seen = Set<String>()
         var result: [TodayDictationPrompt] = []

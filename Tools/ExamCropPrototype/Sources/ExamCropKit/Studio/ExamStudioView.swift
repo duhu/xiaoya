@@ -767,7 +767,8 @@ public struct ExamStudioView: View {
 
             // Escape (53) -> cancel active voice recording, return to live camera, or clear companion anchor
             if event.keyCode == 53 {
-                if companion.voice.isListening {
+                if companion.voice.isListening || companion.isHardwarePTTHeld {
+                    companion.isHardwarePTTHeld = false
                     companion.voice.cancelListening()
                     coordinator.statusMessage = "已取消语音提问"
                     return nil
@@ -797,15 +798,14 @@ public struct ExamStudioView: View {
     // MARK: - OS-Level Hardware Voice PTT (e.g. Logi POP Mouse Top Button)
 
     private func handleHardwareVoicePTTDown() {
-        guard !companion.isStreaming, !companion.voice.isTranscribing, !companion.isHardwarePTTHeld else { return }
+        guard !showConfigPopover, !showPrintPreview, !showBankSheet else { return }
+        guard !companion.isStreaming, !companion.voice.isTranscribing, !companion.voice.isListening, !companion.isHardwarePTTHeld else { return }
         if workspaceMode != .companionTutor {
             withAnimation(XiaoyaStudioMotion.panel) {
                 workspaceMode = .companionTutor
             }
         }
-        companion.isHardwarePTTHeld = true
-        coordinator.statusMessage = "已按住鼠标语音键，请直接说话，松开自动发送…"
-        companion.voice.startListening { transcript in
+        let started = companion.voice.startListening { transcript in
             let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
             let stageImg: CGImage?
@@ -827,6 +827,9 @@ public struct ExamStudioView: View {
                 onStatusMessage: { coordinator.statusMessage = $0 }
             )
         }
+        guard started else { return }
+        companion.isHardwarePTTHeld = true
+        coordinator.statusMessage = "已按住鼠标语音键，请直接说话，松开自动发送…"
     }
 
     private func handleHardwareVoicePTTUp() {

@@ -83,6 +83,9 @@ struct NativeChineseStudyOverlay: View {
         .task {
             await controller.loadAndRefresh()
         }
+        .onDisappear {
+            controller.cleanupOnClose()
+        }
         .onKeyPress(.space) {
             guard controller.screen == .dictation, controller.dictationPhase == .speak else { return .ignored }
             if controller.snapshot.rules.dictationAdvanceMode == .manual {
@@ -118,6 +121,7 @@ struct NativeChineseStudyOverlay: View {
             if controller.screen != .home {
                 Button {
                     controller.stopDictationPlayback()
+                    controller.stopVoiceNoteCapture()
                     controller.screen = .home
                 } label: {
                     Label("返回", systemImage: "chevron.left")
@@ -785,8 +789,15 @@ struct NativeChineseStudyOverlay: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         TextField("字", text: Binding(
-                            get: { controller.snapshot.todayHandwriting.bestChars[idx].char },
-                            set: { controller.snapshot.todayHandwriting.bestChars[idx].char = String($0.prefix(1)); controller.persistSnapshot() }
+                            get: {
+                                guard controller.snapshot.todayHandwriting.bestChars.indices.contains(idx) else { return "" }
+                                return controller.snapshot.todayHandwriting.bestChars[idx].char
+                            },
+                            set: {
+                                guard controller.snapshot.todayHandwriting.bestChars.indices.contains(idx) else { return }
+                                controller.snapshot.todayHandwriting.bestChars[idx].char = String($0.prefix(1))
+                                controller.persistSnapshot()
+                            }
                         ))
                         .font(.custom("STKaiti", size: 26).weight(.bold))
                         .multilineTextAlignment(.center)
@@ -795,8 +806,10 @@ struct NativeChineseStudyOverlay: View {
 
                         HStack(spacing: 6) {
                             ForEach(praiseTags, id: \.self) { tag in
-                                let selected = controller.snapshot.todayHandwriting.bestChars[idx].tag == tag
+                                let selected = controller.snapshot.todayHandwriting.bestChars.indices.contains(idx)
+                                    && controller.snapshot.todayHandwriting.bestChars[idx].tag == tag
                                 Button(tag) {
+                                    guard controller.snapshot.todayHandwriting.bestChars.indices.contains(idx) else { return }
                                     controller.snapshot.todayHandwriting.bestChars[idx].tag = tag
                                     controller.persistSnapshot()
                                 }
@@ -813,13 +826,21 @@ struct NativeChineseStudyOverlay: View {
 
                     HStack(spacing: 8) {
                         TextField("选填：一句话夸夸它", text: Binding(
-                            get: { controller.snapshot.todayHandwriting.bestChars[idx].reason },
-                            set: { controller.snapshot.todayHandwriting.bestChars[idx].reason = $0; controller.persistSnapshot() }
+                            get: {
+                                guard controller.snapshot.todayHandwriting.bestChars.indices.contains(idx) else { return "" }
+                                return controller.snapshot.todayHandwriting.bestChars[idx].reason
+                            },
+                            set: {
+                                guard controller.snapshot.todayHandwriting.bestChars.indices.contains(idx) else { return }
+                                controller.snapshot.todayHandwriting.bestChars[idx].reason = $0
+                                controller.persistSnapshot()
+                            }
                         ))
                         .textFieldStyle(.roundedBorder)
 
                         Button(controller.isRecordingVoiceNote && controller.activeVoiceTarget == "best-\(idx)" ? "停止录音" : "说一句") {
                             controller.toggleVoiceNote(targetId: "best-\(idx)") { text in
+                                guard controller.snapshot.todayHandwriting.bestChars.indices.contains(idx) else { return }
                                 controller.snapshot.todayHandwriting.bestChars[idx].reason = text
                                 controller.persistSnapshot()
                             }
