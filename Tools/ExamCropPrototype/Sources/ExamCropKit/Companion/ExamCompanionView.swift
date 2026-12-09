@@ -447,7 +447,8 @@ public struct ExamCompanionView: View {
 
     @State private var draftInput: String = ""
     @State private var pttPressStartedAt: Date?
-    @State private var pttStartedListeningOnDown: Bool = false
+    @State private var isHoldingPTT: Bool = false
+    @State private var isCancelingPTT: Bool = false
 
     public init(
         companion: ExamCompanionController,
@@ -555,6 +556,21 @@ public struct ExamCompanionView: View {
             quickChipsAndInputBar
         }
         .background(XiaoyaStudioPalette.cardSurface)
+        .onChange(of: voice.voiceErrorMessage) { _, err in
+            if err != nil {
+                isHoldingPTT = false
+                isCancelingPTT = false
+                pttPressStartedAt = nil
+            }
+        }
+        .onDisappear {
+            if isHoldingPTT || voice.isListening {
+                isHoldingPTT = false
+                isCancelingPTT = false
+                pttPressStartedAt = nil
+                voice.cancelListening()
+            }
+        }
     }
 
     // MARK: - Warm Xiaoya Companion Header
@@ -1024,9 +1040,7 @@ public struct ExamCompanionView: View {
             }
 
             HStack(spacing: 8) {
-                micPTTButton
-
-                if voice.isListening {
+                if isHoldingPTT || voice.isListening {
                     listeningVoiceBar
                 } else if voice.isTranscribing {
                     HStack(spacing: 10) {
@@ -1088,8 +1102,11 @@ public struct ExamCompanionView: View {
                         .help("发送提问 (回车)")
                     }
                 }
+
+                micPTTButton
             }
             .padding(.horizontal, 14)
+            .animation(XiaoyaStudioMotion.micro, value: isHoldingPTT)
             .animation(XiaoyaStudioMotion.micro, value: voice.isListening)
         }
         .padding(.vertical, 11)
@@ -1097,98 +1114,134 @@ public struct ExamCompanionView: View {
     }
 
     private var micPTTButton: some View {
-        let active = voice.isListening
-        let ringScale = active ? CGFloat(1.0 + voice.audioLevel * 0.24) : 1.0
+        let active = isHoldingPTT || voice.isListening
+        let canceling = active && isCancelingPTT
+        let pillWidth: CGFloat = 88
+        let pillHeight: CGFloat = 34
+        let ringScale = (active && !canceling) ? CGFloat(1.0 + voice.audioLevel * 0.12) : 1.0
+
+        let fillColor: Color = {
+            if canceling { return XiaoyaStudioPalette.inkSecondary.opacity(0.85) }
+            if active { return XiaoyaStudioPalette.coralRed }
+            return XiaoyaStudioPalette.forestLight
+        }()
+        let borderColor: Color = {
+            if canceling { return XiaoyaStudioPalette.inkSecondary }
+            if active { return XiaoyaStudioPalette.coralRed }
+            return XiaoyaStudioPalette.sageBorder
+        }()
+        let labelText: String = {
+            if canceling { return "松手取消" }
+            if active { return "松开发送" }
+            return "按住说话"
+        }()
+        let iconName: String = {
+            if canceling { return "xmark" }
+            if active { return "waveform" }
+            return "mic.fill"
+        }()
 
         return ZStack {
-            if active {
-                Circle()
+            if active && !canceling {
+                Capsule()
                     .fill(XiaoyaStudioPalette.coralRed.opacity(0.22))
-                    .frame(width: 34, height: 34)
-                    .scaleEffect(ringScale)
+                    .frame(width: pillWidth, height: pillHeight)
+                    .scaleEffect(x: ringScale, y: ringScale)
                     .animation(.easeOut(duration: 0.08), value: voice.audioLevel)
             }
-            Circle()
-                .fill(active ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.forestLight)
-                .frame(width: 34, height: 34)
-                .overlay(Circle().stroke(active ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.sageBorder, lineWidth: 1))
-            Image(systemName: active ? "waveform" : "mic.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(active ? Color.white : XiaoyaStudioPalette.forestDeep)
+            HStack(spacing: 5) {
+                Image(systemName: iconName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(labelText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? Color.white : XiaoyaStudioPalette.forestDeep)
+            .frame(width: pillWidth, height: pillHeight)
+            .background(fillColor, in: Capsule())
+            .overlay(Capsule().stroke(borderColor, lineWidth: 1))
         }
-        .contentShape(Circle())
+        .contentShape(Capsule())
         .xiaoyaStudioPointerHover()
         .opacity((companion.isStreaming || voice.isTranscribing) ? 0.45 : 1)
         .allowsHitTesting(!companion.isStreaming && !voice.isTranscribing)
         .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard pttPressStartedAt == nil else { return }
-                    pttPressStartedAt = Date()
-                    if voice.isListening {
-                        pttStartedListeningOnDown = false
-                    } else {
-                        pttStartedListeningOnDown = true
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    if !isHoldingPTT {
+                        isHoldingPTT = true
+                        isCancelingPTT = false
+                        pttPressStartedAt = Date()
                         startVoiceCapture()
+                    } else {
+                        let activeHitRect = CGRect(x: -18, y: -24, width: pillWidth + 36, height: pillHeight + 48)
+                        let outside = !activeHitRect.contains(value.location)
+                        if isCancelingPTT != outside {
+                            isCancelingPTT = outside
+                        }
                     }
                 }
                 .onEnded { _ in
-                    let held = Date().timeIntervalSince(pttPressStartedAt ?? Date())
-                    let startedOnDown = pttStartedListeningOnDown
+                    let canceled = isCancelingPTT
+                    let held = pttPressStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+                    isHoldingPTT = false
+                    isCancelingPTT = false
                     pttPressStartedAt = nil
-                    pttStartedListeningOnDown = false
 
-                    if !startedOnDown {
-                        // Was already in hands-free mode -> tap finishes & sends
-                        if voice.isListening {
-                            voice.stopListeningAndCommit()
+                    if canceled {
+                        voice.cancelListening()
+                        onStatusMessage("已取消语音提问")
+                    } else if voice.isListening {
+                        let committed = voice.stopListeningAndCommit()
+                        if !committed {
+                            onStatusMessage("说话时间太短，请按住「按住说话」讲话、松开即可发送")
                         }
-                    } else if held >= 0.28 {
-                        // Walkie-talkie press-and-hold -> release auto-sends
-                        if voice.isListening {
-                            voice.stopListeningAndCommit()
+                    } else {
+                        voice.cancelListening()
+                        if held < 0.25 && voice.voiceErrorMessage == nil {
+                            onStatusMessage("请按住「按住说话」讲话，松开即可发送")
                         }
                     }
-                    // Otherwise quick tap (< 0.28s) stays in hands-free listening until user taps Send/Mic/Cancel
                 }
         )
-        .help(active ? "松开或轻点发送语音（Esc 取消）" : "按住说话松开发送，或轻点开始语音提问（自动静音朗读防回声）")
+        .help("按住说话，松开自动发送（移出按钮松手可取消）")
     }
 
     private var listeningVoiceBar: some View {
-        HStack(spacing: 10) {
-            voiceWaveformBars
+        let canceling = isCancelingPTT
+        return HStack(spacing: 10) {
+            if canceling {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(XiaoyaStudioPalette.coralRed)
+            } else {
+                voiceWaveformBars
+            }
 
-            Text(voice.partialTranscript.isEmpty ? "正在聆听，请直接说出你的问题…" : voice.partialTranscript)
-                .font(.system(size: 13.5, weight: voice.partialTranscript.isEmpty ? .regular : .medium))
-                .foregroundStyle(voice.partialTranscript.isEmpty ? XiaoyaStudioPalette.inkSecondary : XiaoyaStudioPalette.inkPrimary)
-                .lineLimit(2)
+            Text(canceling ? "松开手指，取消本次语音" : "正在聆听，松开发送…")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(canceling ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.inkPrimary)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
-                voice.cancelListening()
-                onStatusMessage("已取消语音提问")
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
+            if !canceling {
+                Text("移出取消")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
             }
-            .buttonStyle(XiaoyaStudioChipButtonStyle(accent: XiaoyaStudioPalette.inkSecondary, isSelected: false))
-            .help("取消语音提问 (Esc)")
-
-            Button {
-                voice.stopListeningAndCommit()
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 13, weight: .bold))
-                    .frame(width: 20, height: 20)
-            }
-            .buttonStyle(XiaoyaStudioPrimaryButtonStyle(accent: XiaoyaStudioPalette.forestAccent, compact: true))
-            .help("结束说话并发送")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(XiaoyaStudioPalette.forestLight.opacity(0.65), in: Capsule())
-        .overlay(Capsule().stroke(XiaoyaStudioPalette.forestAccent.opacity(0.55), lineWidth: 1.4))
+        .background(
+            (canceling ? XiaoyaStudioPalette.coralRed.opacity(0.10) : XiaoyaStudioPalette.forestLight.opacity(0.65)),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().stroke(
+                canceling ? XiaoyaStudioPalette.coralRed.opacity(0.55) : XiaoyaStudioPalette.forestAccent.opacity(0.55),
+                lineWidth: 1.4
+            )
+        )
     }
 
     private var voiceWaveformBars: some View {

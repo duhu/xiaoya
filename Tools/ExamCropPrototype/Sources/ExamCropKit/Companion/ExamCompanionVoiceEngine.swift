@@ -446,13 +446,15 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
     }
 
     /// Stops recording, encodes 16kHz mono WAV via `XiaoyaAIWAVEncoder`, and transcribes via family Qwen-ASR.
-    public func stopListeningAndCommit() {
-        guard isListening else { return }
+    /// Returns `true` if valid speech audio was handed off for transcription, `false` for ignored short taps (<0.25s).
+    @discardableResult
+    public func stopListeningAndCommit() -> Bool {
+        guard isListening else { return false }
         let handler = completionHandler
 
         guard let client = platformSpeechClient, let buf = recordingBuffer else {
             teardownAllListeningResources()
-            return
+            return false
         }
 
         let sampleRate = recordingSampleRate
@@ -462,7 +464,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         // Ignore accidental tiny taps (< 0.25s)
         guard Double(samples.count) / max(1, sampleRate) >= 0.25 else {
             completionHandler = nil
-            return
+            return false
         }
 
         isTranscribing = true
@@ -494,6 +496,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
                 self.voiceErrorMessage = "语音转写失败：\(error.localizedDescription)"
             }
         }
+        return true
     }
 
     /// Cancels active voice recording or in-flight transcription without sending any message.
