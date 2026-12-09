@@ -391,7 +391,7 @@ public final class ExamCompanionController: ObservableObject {
                         case .usage(let usage):
                             onUsage(usage)
                         case .finished:
-                            self.turns[idx].text = ExamVolcMarkClient.prettifyMathText(self.turns[idx].text)
+                            self.turns[idx].text = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(self.turns[idx].text)
                             self.turns[idx].isStreaming = false
                             self.isStreaming = false
                             if let tail = trailingSentence, self.voice.autoSpeakReplies && !self.voice.isListening {
@@ -405,7 +405,7 @@ public final class ExamCompanionController: ObservableObject {
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     if let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }), self.turns[idx].isStreaming {
-                        self.turns[idx].text = ExamVolcMarkClient.prettifyMathText(self.turns[idx].text)
+                        self.turns[idx].text = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(self.turns[idx].text)
                         self.turns[idx].isStreaming = false
                     }
                     if let finalTail, self.voice.autoSpeakReplies && !self.voice.isListening {
@@ -884,12 +884,11 @@ public struct ExamCompanionView: View {
                                 .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                         }
                     } else {
-                        Text(turn.text + (turn.isStreaming ? " ▌" : ""))
-                            .font(.system(size: 14))
-                            .lineSpacing(5)
-                            .foregroundStyle(isChild ? Color.white : XiaoyaStudioPalette.inkPrimary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ExamCompanionRichTextView(
+                            text: turn.text,
+                            isChild: isChild,
+                            isStreaming: turn.isStreaming
+                        )
                     }
                 }
                 .padding(.horizontal, 14)

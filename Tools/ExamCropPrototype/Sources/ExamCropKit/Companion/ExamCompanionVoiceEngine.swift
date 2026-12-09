@@ -8,6 +8,7 @@ import XiaoyaAI
 /// as soon as sentence punctuation arrives — cutting perceived TTS latency to the first sentence (<1.5s).
 public struct ExamCompanionSpeechChunker: Sendable {
     private var buffer: String = ""
+    private var insideCodeFence: Bool = false
     private let minimumFlushLength: Int
 
     public init(minimumFlushLength: Int = 6) {
@@ -16,28 +17,85 @@ public struct ExamCompanionSpeechChunker: Sendable {
 
     public mutating func reset() {
         buffer = ""
+        insideCodeFence = false
     }
 
     /// Appends a streamed text delta and returns zero or more speakable completed sentences.
+    /// Automatically suppresses fenced code / `xiaoya-diagram` JSON blocks so TTS never reads raw JSON aloud.
     public mutating func appendDelta(_ delta: String) -> [String] {
         guard !delta.isEmpty else { return [] }
         buffer += delta
-        return extractCompletedSentences()
+        var emitted: [String] = []
+
+        while true {
+            if insideCodeFence {
+                guard let closeRange = buffer.range(of: "```") else {
+                    // Keep only trailing backticks in case closing ``` splits across chunks
+                    if buffer.hasSuffix("``") {
+                        buffer = "``"
+                    } else if buffer.hasSuffix("`") {
+                        buffer = "`"
+                    } else {
+                        buffer = ""
+                    }
+                    return emitted
+                }
+                buffer = String(buffer[closeRange.upperBound...])
+                insideCodeFence = false
+            } else {
+                if let openRange = buffer.range(of: "```") {
+                    let prefix = String(buffer[..<openRange.lowerBound])
+                    buffer = String(buffer[openRange.upperBound...])
+                    insideCodeFence = true
+                    let cleaned = Self.prepareForSpeech(prefix)
+                    if !cleaned.isEmpty {
+                        emitted.append(cleaned)
+                    }
+                    continue
+                }
+                // Hold trailing partial backticks (1 or 2) until next delta clarifies if it's ```
+                var heldBackticks = ""
+                if buffer.hasSuffix("``") {
+                    heldBackticks = "``"
+                    buffer.removeLast(2)
+                } else if buffer.hasSuffix("`") {
+                    heldBackticks = "`"
+                    buffer.removeLast(1)
+                }
+                emitted.append(contentsOf: extractCompletedSentences())
+                buffer += heldBackticks
+                return emitted
+            }
+        }
     }
 
     /// Flushes any trailing partial text when the stream finishes.
     public mutating func flushRemaining() -> String? {
+        defer {
+            buffer = ""
+            insideCodeFence = false
+        }
+        guard !insideCodeFence else { return nil }
         let cleaned = Self.prepareForSpeech(buffer)
-        buffer = ""
         return cleaned.isEmpty ? nil : cleaned
     }
 
-    /// Cleans markdown markers and converts natural math symbols into clear spoken Chinese.
+    /// Cleans markdown markers, strips fenced diagram/code blocks, and converts natural math symbols into clear spoken Chinese.
     public static func prepareForSpeech(_ raw: String) -> String {
-        var text = raw
+        var text = raw.replacingOccurrences(
+            of: "```[\\s\\S]*?```",
+            with: " ",
+            options: .regularExpression
+        )
+        if let unclosedFence = text.range(of: "```") {
+            text = String(text[..<unclosedFence.lowerBound])
+        }
+        text = text.replacingOccurrences(of: "(?m)^\\s*[-*_]{3,}\\s*$", with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?m)^\\s*>\\s*", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "**", with: "")
         text = text.replacingOccurrences(of: "__", with: "")
         text = text.replacingOccurrences(of: "`", with: "")
+        text = text.replacingOccurrences(of: "#### ", with: "")
         text = text.replacingOccurrences(of: "### ", with: "")
         text = text.replacingOccurrences(of: "## ", with: "")
         text = text.replacingOccurrences(of: "# ", with: "")

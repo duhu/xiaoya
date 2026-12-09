@@ -535,3 +535,106 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(tail == "最后一步")
     #expect(chunker.flushRemaining() == nil)
 }
+
+@Test func companionMarkdownParserHandlesRichBlocksStreamingDiagramsAndPreservesJSON() {
+    let raw = """
+    ### 🚌 大巴车座位思路
+    ---
+    我们先用**线段图**对比一下总座位和人数：
+
+    ```xiaoya-diagram
+    {"type":"tape","title":"大巴车总座位关系","rows":[{"label":"6辆车","split":6,"unit":"?人","tone":"green"},{"label":"实际+空位","parts":[{"text":"已坐228人","w":228,"tone":"green"},{"text":"空位24个","w":24,"tone":"amber","dashed":true}]}],"total":"总座位 = 228 + 24 = 252"}
+    ```
+
+    6 × ? = 228 + 24 = 252
+    → ? = 252 ÷ 6 = 42
+
+    1. 先把空位补齐，得到 6 辆车的总座位数。
+    2. 再平均分成 6 份，算出每辆车坐 42 人。
+    > 小窍门：遇到「空着几个座位」先补满再均分！
+    """
+
+    let blocks = ExamCompanionMarkdownParser.parse(raw, isStreaming: false)
+    #expect(blocks.contains { if case .heading(3, let t) = $0 { return t.contains("大巴车") } else { return false } })
+    #expect(blocks.contains(.divider))
+    #expect(blocks.contains {
+        if case .diagram(.tape(let tape)) = $0 {
+            return tape.rows.count == 2 && tape.rows[0].parts.count == 6 && tape.rows[1].parts.count == 2 && tape.total == "总座位 = 228 + 24 = 252"
+        }
+        return false
+    })
+    #expect(blocks.contains {
+        if case .formulaCard(let lines) = $0 { return lines.count == 2 } else { return false }
+    })
+    #expect(blocks.contains { if case .listItem("1", true, _) = $0 { return true } else { return false } })
+    #expect(blocks.contains { if case .callout(let c) = $0 { return c.contains("先补满再均分") } else { return false } })
+
+    // Mid-stream unclosed xiaoya-diagram shows loading placeholder instead of raw JSON
+    let midStream = "我们画张图看看：\n```xiaoya-diagram\n{\"type\":\"tape\",\"title\":\"大巴"
+    let streamingBlocks = ExamCompanionMarkdownParser.parse(midStream, isStreaming: true)
+    #expect(streamingBlocks.contains(.diagramLoading))
+
+    // prettifyPreservingFencesAndMarkdown keeps **bold** and JSON untouched while cleaning LaTeX
+    let mixed = "这里用 **总座位** 计算 \\(228 + 24\\)：\n```xiaoya-diagram\n{\"type\":\"number_line\",\"min\":-5,\"max\":5,\"ticks\":[-5,0,5]}\n```"
+    let cleaned = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(mixed)
+    #expect(cleaned.contains("**总座位**"))
+    #expect(cleaned.contains("\"min\":-5"))
+    #expect(!cleaned.contains("\\("))
+}
+
+@Test func companionDiagramParserSupportsAllFiveTypesAndForgivesMinorJSONQuirks() {
+    let groups = ExamCompanionDiagramParser.parse(#"{"type":"groups","title":"6辆车","items":[{"label":"车1","fill":1,"note":"满座","tone":"green",}],"summary":"共6辆"}"#)
+    if case .groups(let g) = groups {
+        #expect(g.items.count == 1 && g.summary == "共6辆")
+    } else {
+        Issue.record("Expected groups diagram")
+    }
+
+    let line = ExamCompanionDiagramParser.parse(#"{"type":"number_line","min":0,"max":10,"ticks":[0,3,8,10],"jumps":[{"from":3,"to":8,"label":"+5","tone":"blue"}]}"#)
+    if case .numberLine(let nl) = line {
+        #expect(nl.ticks == [0, 3, 8, 10] && nl.jumps.count == 1)
+    } else {
+        Issue.record("Expected number_line diagram")
+    }
+
+    let geo = ExamCompanionDiagramParser.parse(#"{"type":"geometry","shapes":[{"kind":"rect","points":[[15,20],[85,75]],"tone":"green"},{"kind":"right_angle","x":15,"y":75}],"labels":[{"x":50,"y":12,"text":"长8cm"}]}"#)
+    if case .geometry(let g) = geo {
+        #expect(g.shapes.count == 2 && g.labels.count == 1)
+    } else {
+        Issue.record("Expected geometry diagram")
+    }
+
+    let steps = ExamCompanionDiagramParser.parse(#"{"type":"steps","title":"解题步骤","items":[{"title":"第1步","formula":"228 + 24 = 252","note":"算总座位"}]}"#)
+    if case .steps(let s) = steps {
+        #expect(s.items.count == 1 && s.items[0].formula == "228 + 24 = 252")
+    } else {
+        Issue.record("Expected steps diagram")
+    }
+}
+
+@Test func companionSpeechChunkerSkipsFencedDiagramJSONDuringStreamingAndReplay() {
+    var chunker = ExamCompanionSpeechChunker(minimumFlushLength: 4)
+    var spoken: [String] = []
+    let deltas = [
+        "我们来看图理解！\n``",
+        "`xiaoya-diagram\n{\"type\":\"tape\",\"title\":\"大巴车\",\"rows\":[]}\n`",
+        "``\n把空位补上，一共是 252 个座位。"
+    ]
+    for d in deltas {
+        spoken.append(contentsOf: chunker.appendDelta(d))
+    }
+    if let tail = chunker.flushRemaining() {
+        spoken.append(tail)
+    }
+    let combined = spoken.joined(separator: " ")
+    #expect(combined.contains("我们来看图理解"))
+    #expect(combined.contains("252"))
+    #expect(!combined.contains("xiaoya-diagram"))
+    #expect(!combined.contains("tape"))
+    #expect(!combined.contains("{"))
+
+    let replayCleaned = ExamCompanionSpeechChunker.prepareForSpeech(deltas.joined())
+    #expect(replayCleaned.contains("我们来看图理解"))
+    #expect(!replayCleaned.contains("xiaoya-diagram"))
+    #expect(!replayCleaned.contains("{"))
+}

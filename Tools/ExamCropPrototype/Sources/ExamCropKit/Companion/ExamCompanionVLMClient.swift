@@ -80,7 +80,7 @@ extension ExamCompanionScenario: XiaoyaAIPromptProfile {
     public var capability: XiaoyaAICapability { .vision }
 
     public var maxTokens: Int {
-        isGuidedTutor ? 480 : 1024
+        isGuidedTutor ? 900 : 1024
     }
 
     public var temperature: Double { 0.4 }
@@ -95,6 +95,19 @@ extension ExamCompanionScenario: XiaoyaAIPromptProfile {
 public enum ExamCompanionPromptBuilder {
     public static let maxHistoryTurns = 6
 
+    /// Compact, cache-friendly diagram schema (~170 static tokens, cached after Turn 1).
+    /// Replaces verbose ASCII-art diagrams with crisp native SwiftUI vector visuals while cutting output tokens.
+    public static let visualDiagramGuide: String = """
+    【画图与排版规范（仅当用户要求画图或图解更直观时画 1 张，平时纯文字问答勿强行画图；严禁用点号/字符拼 ASCII 图）】
+    画图时输出单个 ```xiaoya-diagram 纯 JSON 块（无注释），支持 5 种 type（tone 可选 green/amber/coral/blue/gray）：
+    1. tape（线段/条形对比）：{"type":"tape","title":"标题","rows":[{"label":"6辆车","split":6,"unit":"?人","tone":"green"},{"label":"人数+空位","parts":[{"text":"已坐228人","w":228,"tone":"green"},{"text":"空位24个","w":24,"tone":"amber","dashed":true}]}],"total":"总座位 = 228 + 24 = 252"}
+    2. groups（分组/容器）：{"type":"groups","title":"标题","items":[{"label":"车1","fill":1,"note":"满座","tone":"green"},{"label":"车6","fill":0.43,"note":"剩24空位","tone":"amber"}],"summary":"说明"}
+    3. number_line（数轴/行程）：{"type":"number_line","title":"标题","min":0,"max":10,"ticks":[0,3,8,10],"jumps":[{"from":3,"to":8,"label":"+5","tone":"green"}]}
+    4. geometry（几何0~100坐标）：{"type":"geometry","title":"标题","shapes":[{"kind":"rect|polygon|circle|line|right_angle","points":[[15,20],[85,20],[85,75],[15,75]],"x":50,"y":50,"r":25,"label":"","tone":"green","dashed":false}],"labels":[{"x":50,"y":12,"text":"长8cm"}]}
+    5. steps（分步推导卡）：{"type":"steps","title":"标题","items":[{"title":"第1步","formula":"228 + 24 = 252","note":"算出总座位","tone":"green"}]}
+    每次回答最多画 1 张最直观的图，解说简明清晰，独立算式单独一行即可。
+    """
+
     public static func systemPrompt(for scenario: ExamCompanionScenario) -> String {
         let guardrails = XiaoyaAIFoundationGuardrails.visionAntiHallucinationAndFormatting
 
@@ -104,6 +117,8 @@ public enum ExamCompanionPromptBuilder {
             你是「小芽智能助手」，正通过书桌俯拍摄像头陪用户（孩子或家长）查看桌面与试卷。
 
             \(guardrails)
+
+            \(visualDiagramGuide)
 
             【当前场景：自由看桌面 / 开放问答】
             1. 请完全顺应用户的真实提问意图，直接、清晰、实事求是地回答（例如：帮看整张试卷有什么错误或印刷/排版问题、概括整页进度、辨认文字、解答概念或家长提问）。
@@ -170,6 +185,8 @@ public enum ExamCompanionPromptBuilder {
             你是「小芽伴读老师」，正在书桌台灯旁陪一名中小学生专注攻克当前这道题目。
 
             \(guardrails)
+
+            \(visualDiagramGuide)
 
             【当前场景：单题启发式引导】
             1. 采用启发式苏格拉底讲题：在孩子自己想出来或算出来之前，不要直接给出最终答案数字、最终选项字母或完整可抄写的解答。
