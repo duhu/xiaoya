@@ -534,3 +534,170 @@ struct QuickKeypadConfigSheet: View {
         }
     }
 }
+
+// MARK: - Logi POP Mouse Voice Button Status & Permission Card
+
+@MainActor
+struct ParentPopMouseSectionView: View {
+    @ObservedObject var monitor: LogiPopMousePTTMonitor
+
+    private let accent = Color(red: 0.16, green: 0.56, blue: 0.43)
+    private let ink = Color(red: 0.10, green: 0.18, blue: 0.15)
+    private let muted = Color(red: 0.36, green: 0.44, blue: 0.41)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Row 1: Connection & readiness status
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(statusTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(ink)
+                    Text(statusSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+
+                if monitor.isEnabled && !monitor.hasInputMonitoringPermission {
+                    Button("请求授权") {
+                        monitor.requestInputMonitoringPermission()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("系统设置") {
+                        monitor.openInputMonitoringSettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .controlSize(.small)
+                } else if monitor.isEnabled && !monitor.isConnected {
+                    Button("打开蓝牙") {
+                        monitor.openBluetoothSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("刷新") {
+                        monitor.refreshStatus()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if monitor.isEnabled && !monitor.isReady {
+                    Button("重试") {
+                        monitor.refreshStatus()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider().opacity(0.5).padding(.leading, 16)
+
+            // Row 2: Enable toggle
+            HStack(spacing: 12) {
+                Toggle(isOn: Binding(
+                    get: { monitor.isEnabled },
+                    set: { monitor.setEnabled($0) }
+                )) {
+                    Text("启用 Logi POP Mouse 顶部键按住说话")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ink)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            // Row 3: Live button test indicator (when enabled, permitted, and connected)
+            if monitor.isEnabled && monitor.hasInputMonitoringPermission && monitor.isReady {
+                Divider().opacity(0.5).padding(.leading, 16)
+                HStack(spacing: 8) {
+                    Image(systemName: monitor.isTopButtonPressed ? "mic.fill" : (monitor.lastTestPressedAt != nil ? "checkmark.circle.fill" : "computermouse.fill"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(monitor.isTopButtonPressed ? Color.white : accent)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            monitor.isTopButtonPressed ? accent : accent.opacity(0.12),
+                            in: Circle()
+                        )
+                        .scaleEffect(monitor.isTopButtonPressed ? 1.12 : 1.0)
+                        .animation(.easeOut(duration: 0.14), value: monitor.isTopButtonPressed)
+
+                    Text(liveTestText)
+                        .font(.system(size: 11.5, weight: monitor.isTopButtonPressed ? .semibold : .regular))
+                        .foregroundStyle(monitor.isTopButtonPressed ? accent : muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+        }
+        .onAppear {
+            monitor.refreshStatus()
+        }
+    }
+
+    private var statusDotColor: Color {
+        if !monitor.isEnabled { return .gray.opacity(0.5) }
+        if !monitor.hasInputMonitoringPermission { return .orange }
+        if monitor.isReady { return .green }
+        if monitor.isConnected { return .blue }
+        return .gray.opacity(0.5)
+    }
+
+    private var statusTitle: String {
+        if !monitor.isEnabled {
+            return "已停用语音鼠标按键"
+        }
+        if !monitor.hasInputMonitoringPermission {
+            return "需要授予「输入监控」权限"
+        }
+        if monitor.isReady {
+            return "Logi POP Mouse 已就绪"
+        }
+        if monitor.isConnected {
+            return "已检测到 Logi POP Mouse，正在激活顶部键…"
+        }
+        return "未检测到 Logi POP Mouse"
+    }
+
+    private var statusSubtitle: String {
+        if !monitor.isEnabled {
+            return "顶部自定义键已恢复罗技默认行为"
+        }
+        if !monitor.hasInputMonitoringPermission {
+            return "换到新 Mac 时需在「隐私与安全性 → 输入监控」勾选小芽，授权后自动接管顶部语音键"
+        }
+        if monitor.isReady {
+            return "前台为小芽作业台时按住直接向伴读提问；主桌面时唤醒大饼语音（松开发送）"
+        }
+        if let err = monitor.lastErrorMessage {
+            return err
+        }
+        if monitor.isConnected {
+            return "请轻动鼠标或按一下顶部键唤醒蓝牙连接（无需安装 Logi Options+）"
+        }
+        return "请在 macOS「蓝牙」中连上 Logi POP Mouse（支持底部 1/2/3 多设备切换，连上即自动识别）"
+    }
+
+    private var liveTestText: String {
+        if monitor.isTopButtonPressed {
+            return "正在按住顶部语音键 · 信号正常！"
+        }
+        if monitor.lastTestPressedAt != nil {
+            return "按键测试通过 ✓ 顶部语音键已正常工作"
+        }
+        return "现在可以按一下滚轮后方的顶部键测试连接（家长中心打开期间不会误触发录音）"
+    }
+}

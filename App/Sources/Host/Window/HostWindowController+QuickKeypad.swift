@@ -108,7 +108,7 @@ extension HostWindowController {
                 if let keyword {
                     let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     if !needle.isEmpty {
-                        if needle.contains("错题") || needle.contains("切图") {
+                        if needle.contains("作业台") || needle.contains("错题") || needle.contains("切图") {
                             self.handleQuickKeypadActionDown(.openExamCrop)
                             return true
                         }

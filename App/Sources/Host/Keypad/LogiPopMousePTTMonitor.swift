@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import IOKit
 import IOKit.hid
@@ -40,7 +41,7 @@ private final class POPMouseDeviceSlot {
 /// - Tracks multiple HID collections/interfaces safely without overwriting the HID++ channel
 /// - Automatically re-applies divert on Bluetooth sleep/wake/reconnect & restores factory behavior on blur/quit
 @MainActor
-final class LogiPopMousePTTMonitor {
+final class LogiPopMousePTTMonitor: ObservableObject {
     nonisolated static let logitechVendorID: Int = 0x046D
     nonisolated static let popMouseProductID: Int = 0xB030
     nonisolated static let topCustomButtonCID: UInt16 = 0x0108
@@ -50,6 +51,15 @@ final class LogiPopMousePTTMonitor {
     private nonisolated static let bleDeviceIndex: UInt8 = 0xFF
     private nonisolated static let softwareID: UInt8 = 0x0A
     private nonisolated static let examCropBundleId = "cn.pang.xiaoya.exam-crop"
+    private nonisolated static let enabledDefaultsKey = "xiaoya.hardware.logiPopMouse.pttEnabled"
+
+    @Published private(set) var isEnabled: Bool
+    @Published private(set) var hasInputMonitoringPermission: Bool = false
+    @Published private(set) var isConnected: Bool = false
+    @Published private(set) var isReady: Bool = false
+    @Published private(set) var isTopButtonPressed: Bool = false
+    @Published private(set) var lastTestPressedAt: Date?
+    @Published private(set) var lastErrorMessage: String?
 
     var onButtonDown: (() -> Void)?
     var onButtonUp: (() -> Void)?
@@ -69,6 +79,15 @@ final class LogiPopMousePTTMonitor {
     private var workspaceWakeObserver: NSObjectProtocol?
     private var started = false
 
+    init() {
+        if UserDefaults.standard.object(forKey: Self.enabledDefaultsKey) == nil {
+            self.isEnabled = true
+        } else {
+            self.isEnabled = UserDefaults.standard.bool(forKey: Self.enabledDefaultsKey)
+        }
+        self.hasInputMonitoringPermission = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+    }
+
     deinit {
         if let mgr = hidManager {
             IOHIDManagerRegisterDeviceMatchingCallback(mgr, nil, nil)
@@ -79,19 +98,100 @@ final class LogiPopMousePTTMonitor {
     }
 
     func start() {
-        guard !started else { return }
+        guard !started else {
+            refreshStatus()
+            return
+        }
         started = true
         isXiaoyaOSActive = Self.isXiaoyaApp(NSWorkspace.shared.frontmostApplication)
         installWorkspaceObservers()
-        startHIDManager()
+        refreshPermissionStatus()
+        if isEnabled {
+            startHIDManager()
+        }
+        syncPublishedDeviceState()
     }
 
     func stop() {
         guard started else { return }
         started = false
+        teardownHIDSession()
+        if let obs = workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            workspaceActivateObserver = nil
+        }
+        if let obs = workspaceWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            workspaceWakeObserver = nil
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        guard isEnabled != enabled else { return }
+        isEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.enabledDefaultsKey)
+        guard started else { return }
+        if enabled {
+            refreshStatus()
+        } else {
+            teardownHIDSession()
+        }
+    }
+
+    func refreshStatus() {
+        refreshPermissionStatus()
+        guard started, isEnabled else {
+            syncPublishedDeviceState()
+            return
+        }
+        if hidManager == nil {
+            startHIDManager()
+        } else if !slots.isEmpty, let slot = currentActiveSlot(), slot.reprogFeatureIndex == nil {
+            configureSlotForXiaoyaOS(slot)
+        }
+        syncPublishedDeviceState()
+    }
+
+    func requestInputMonitoringPermission() {
+        _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+        refreshStatus()
+    }
+
+    func openInputMonitoringSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openBluetoothSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func refreshPermissionStatus() {
+        hasInputMonitoringPermission = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+        if hasInputMonitoringPermission && lastErrorMessage != nil && hidManager != nil {
+            lastErrorMessage = nil
+        }
+    }
+
+    private func syncPublishedDeviceState() {
+        isConnected = !slots.isEmpty
+        if let slot = currentActiveSlot(), slot.reprogFeatureIndex != nil {
+            isReady = isEnabled && hasInputMonitoringPermission
+        } else {
+            isReady = false
+        }
+    }
+
+    private func teardownHIDSession() {
         if isButtonHeld {
             isButtonHeld = false
+            isTopButtonPressed = false
             onButtonCancel?()
+        } else {
+            isTopButtonPressed = false
         }
         for slot in slots.values {
             if let idx = slot.reprogFeatureIndex {
@@ -104,14 +204,7 @@ final class LogiPopMousePTTMonitor {
         needsRedivertOnNextActivity = false
         needsUndivertOnNextActivity = false
         needsHIDOpenRetry = false
-        if let obs = workspaceActivateObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-            workspaceActivateObserver = nil
-        }
-        if let obs = workspaceWakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-            workspaceWakeObserver = nil
-        }
+        lastErrorMessage = nil
         if let mgr = hidManager {
             IOHIDManagerRegisterDeviceMatchingCallback(mgr, nil, nil)
             IOHIDManagerRegisterDeviceRemovalCallback(mgr, nil, nil)
@@ -119,6 +212,7 @@ final class LogiPopMousePTTMonitor {
             IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
             hidManager = nil
         }
+        syncPublishedDeviceState()
     }
 
     // MARK: - Pure HID++ 2.0 Packet Helpers (Unit-Testable)
@@ -183,7 +277,7 @@ final class LogiPopMousePTTMonitor {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.started else { return }
+                guard let self, self.started, self.isEnabled else { return }
                 if self.isXiaoyaOSActive {
                     self.needsRedivertOnNextActivity = true
                     if let slot = self.currentActiveSlot() {
@@ -196,7 +290,8 @@ final class LogiPopMousePTTMonitor {
 
     private func handleActiveApplicationChanged(_ app: NSRunningApplication?) {
         let nowXiaoya = Self.isXiaoyaApp(app)
-        if nowXiaoya && needsHIDOpenRetry && hidManager == nil {
+        refreshPermissionStatus()
+        if nowXiaoya && isEnabled && (needsHIDOpenRetry || (hasInputMonitoringPermission && hidManager == nil)) {
             startHIDManager()
         }
         guard nowXiaoya != isXiaoyaOSActive else { return }
@@ -204,9 +299,10 @@ final class LogiPopMousePTTMonitor {
 
         if !nowXiaoya && isButtonHeld {
             isButtonHeld = false
+            isTopButtonPressed = false
             onButtonCancel?()
         }
-        guard let slot = currentActiveSlot() else { return }
+        guard isEnabled, let slot = currentActiveSlot() else { return }
         if nowXiaoya {
             needsUndivertOnNextActivity = false
             configureSlotForXiaoyaOS(slot)
@@ -248,11 +344,19 @@ final class LogiPopMousePTTMonitor {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
             if res == kIOReturnNotPermitted {
                 needsHIDOpenRetry = true
+                hasInputMonitoringPermission = false
+                lastErrorMessage = "需授予「输入监控」权限"
+            } else {
+                lastErrorMessage = "HID 通道打开失败（0x\(String(UInt32(bitPattern: res), radix: 16))）"
             }
+            syncPublishedDeviceState()
             return
         }
         needsHIDOpenRetry = false
+        lastErrorMessage = nil
         hidManager = manager
+        refreshPermissionStatus()
+        syncPublishedDeviceState()
         logger.info("Logi POP Mouse HID++ 2.0 PTT monitor started")
     }
 
@@ -295,6 +399,7 @@ final class LogiPopMousePTTMonitor {
         if !ok && isXiaoyaOSActive {
             needsRedivertOnNextActivity = true
         }
+        syncPublishedDeviceState()
     }
 
     private func handleDeviceRemoved(_ device: IOHIDDevice) {
@@ -305,13 +410,15 @@ final class LogiPopMousePTTMonitor {
         if activeSlotId == key {
             if isButtonHeld {
                 isButtonHeld = false
+                isTopButtonPressed = false
                 onButtonCancel?()
             }
             activeSlotId = slots.first(where: { $0.value.reprogFeatureIndex != nil })?.key
-            if let fallback = currentActiveSlot(), isXiaoyaOSActive {
+            if let fallback = currentActiveSlot(), isXiaoyaOSActive, isEnabled {
                 configureSlotForXiaoyaOS(fallback)
             }
         }
+        syncPublishedDeviceState()
         logger.info("Logi POP Mouse interface disconnected (remaining=\(self.slots.count, privacy: .public))")
     }
 
@@ -401,16 +508,18 @@ final class LogiPopMousePTTMonitor {
                 targetSlot.reprogFeatureIndex = discoveredIndex
                 activeSlotId = ObjectIdentifier(targetSlot.device)
                 logger.info("Discovered Logi POP Mouse REPROG_CONTROLS_V4 index=0x\(String(discoveredIndex, radix: 16), privacy: .public)")
-                if isXiaoyaOSActive {
+                if isXiaoyaOSActive && isEnabled {
                     let ok = setTopButtonDiverted(true, featureIndex: discoveredIndex, on: targetSlot.device)
                     needsRedivertOnNextActivity = !ok
                 }
+                syncPublishedDeviceState()
             }
             return
         }
 
         // 2. Handle diverted button down/up events
-        guard let activeSlot = currentActiveSlot(),
+        guard isEnabled,
+              let activeSlot = currentActiveSlot(),
               let featIdx = activeSlot.reprogFeatureIndex,
               let pressedCIDs = Self.parseDivertedButtons(report: report, featureIndex: featIdx) else {
             return
@@ -420,9 +529,12 @@ final class LogiPopMousePTTMonitor {
         if targetDown && !isButtonHeld {
             guard isXiaoyaOSActive else { return }
             isButtonHeld = true
+            isTopButtonPressed = true
+            lastTestPressedAt = Date()
             onButtonDown?()
         } else if !targetDown && isButtonHeld {
             isButtonHeld = false
+            isTopButtonPressed = false
             onButtonUp?()
         }
     }

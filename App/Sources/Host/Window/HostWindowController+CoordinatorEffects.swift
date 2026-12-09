@@ -433,6 +433,7 @@ extension HostWindowController {
                     platformPairingClient: platformPairingClient,
                     updateController: updateController,
                     quickKeypadManager: quickKeypad,
+                    logiPopMouseMonitor: logiPopMousePTT,
                     castManager: CastSessionManager.shared,
                     availableKeypadApps: availableKeypadAppOptions(),
                     pinSource: authState.source,

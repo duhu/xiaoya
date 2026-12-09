@@ -106,7 +106,7 @@ enum QuickKeypadAction: Codable, Equatable, Hashable, Sendable {
         case .returnToDesktop: return "返回学习桌面"
         case .toggleFocusTimer: return "开始 / 暂停专注计时"
         case .toggleLittleForest: return "打开 / 关闭小树森林"
-        case .openExamCrop: return "打开错题切图"
+        case .openExamCrop: return "打开小芽作业台"
         case .interactDabing: return "和大饼打招呼互动"
         case .focusMinutesUp: return "专注时长 +5 分钟"
         case .focusMinutesDown: return "专注时长 -5 分钟"

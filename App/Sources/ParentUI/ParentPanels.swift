@@ -269,6 +269,7 @@ final class ParentCenterViewModel: ObservableObject {
     let platformPairingClient: PlatformPairingClient
     let updateController: LauncherUpdateController
     let quickKeypadManager: QuickKeypadManager
+    let logiPopMouseMonitor: LogiPopMousePTTMonitor
     let castManager: CastSessionManager
     let availableKeypadApps: [QuickKeypadAppOption]
     let pinSource: ParentAuthSource
@@ -297,6 +298,7 @@ final class ParentCenterViewModel: ObservableObject {
         platformPairingClient: PlatformPairingClient,
         updateController: LauncherUpdateController,
         quickKeypadManager: QuickKeypadManager,
+        logiPopMouseMonitor: LogiPopMousePTTMonitor,
         castManager: CastSessionManager,
         availableKeypadApps: [QuickKeypadAppOption],
         pinSource: ParentAuthSource,
@@ -323,6 +325,7 @@ final class ParentCenterViewModel: ObservableObject {
         self.platformPairingClient = platformPairingClient
         self.updateController = updateController
         self.quickKeypadManager = quickKeypadManager
+        self.logiPopMouseMonitor = logiPopMouseMonitor
         self.castManager = castManager
         self.availableKeypadApps = availableKeypadApps
         self.pinSource = pinSource
@@ -425,6 +428,13 @@ private struct ParentCenterView: View {
                                 onChangeUserPin: vm.onChangeUserPin,
                                 onToggleKioskDefault: vm.onToggleKioskDefault
                             )
+                        }
+
+                        groupedSection(
+                            title: "语音鼠标（Logi POP Mouse）",
+                            footer: "换到其他 Mac 时，只需在系统「蓝牙」连上 Logi POP Mouse 并授予「输入监控」权限即可自动识别，无需额外配对或安装 Logi Options+。"
+                        ) {
+                            ParentPopMouseSectionView(monitor: vm.logiPopMouseMonitor)
                         }
 
                         groupedSection(

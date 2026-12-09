@@ -676,7 +676,7 @@ struct NativeCastReceiverView: View {
 
                 if onSendToExamCrop != nil {
                     Button(action: onExamCropTap) {
-                        Label("送到试卷切图", systemImage: "sparkles.rectangle.stack")
+                        Label("送到小芽作业台", systemImage: "sparkles.rectangle.stack")
                             .font(.system(size: 11.5, weight: .bold))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)

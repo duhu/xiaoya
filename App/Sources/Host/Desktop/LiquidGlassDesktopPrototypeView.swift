@@ -27,6 +27,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
     @ObservedObject var chineseStudy: ChineseStudyController
+    @ObservedObject var examCropTool: ExamCropTool
     let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void

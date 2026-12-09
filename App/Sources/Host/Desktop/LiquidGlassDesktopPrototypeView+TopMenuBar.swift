@@ -78,8 +78,8 @@ extension LiquidGlassDesktopPrototypeView {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                 }
-                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showChineseStudy || showCastReceiver || activeTopMenu == .learningTools))
-                .help("学习工具（问生字 · 无线投屏 · 专注时钟 · 试卷逐题切图）")
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showCastReceiver || activeTopMenu == .learningTools))
+                .help("学习工具（问生字 · 专注时钟 · 暗场待机 · 无线投屏）")
 
                 // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
                 Button {
@@ -250,16 +250,6 @@ extension LiquidGlassDesktopPrototypeView {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-            if canUseNativeHomework {
-                menuActionRow(
-                    title: "记作业",
-                    subtitle: "快速录入今日作业清单",
-                    symbol: "checklist",
-                    tint: effectiveAccent,
-                    trailingBadge: nil
-                ) { openHomeworkComposer() }
-            }
-
             if canShowHomeworkMotionPreview {
                 menuActionRow(
                     title: "作业塔预览（+1 项）",
@@ -269,18 +259,6 @@ extension LiquidGlassDesktopPrototypeView {
                     trailingBadge: "⌥⌘J"
                 ) {
                     addHomeworkMotionSample()
-                }
-            }
-
-            if canUseNativeChineseStudy {
-                menuActionRow(
-                    title: "小芽语文 · 默写与练字",
-                    subtitle: "每日 3 件小事 · 纸笔听写 · 5 分钟写字小检查",
-                    symbol: "pencil.and.outline",
-                    tint: Color(red: 0.122, green: 0.478, blue: 0.361),
-                    trailingBadge: nil
-                ) {
-                    openChineseStudy()
                 }
             }
 
@@ -326,17 +304,6 @@ extension LiquidGlassDesktopPrototypeView {
                     closeTopMenus()
                     focusService.presentStandbyClock()
                 }
-            }
-
-            menuActionRow(
-                title: "试卷逐题切图",
-                subtitle: "从试卷照片切出每道题",
-                symbol: "doc.viewfinder",
-                tint: effectiveAccent,
-                trailingBadge: nil
-            ) {
-                closeTopMenus()
-                onOpenExamCrop()
             }
 
             let castStreaming = castManager.isAnyCastStreaming

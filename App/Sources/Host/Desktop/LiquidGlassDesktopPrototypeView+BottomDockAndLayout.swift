@@ -21,11 +21,114 @@ extension LiquidGlassDesktopPrototypeView {
     @ViewBuilder
     var bottomDock: some View {
         let canChangeDock = viewModel.canEdit && viewModel.isEditing
+        let hasHomeworkPlugin = viewModel.apps.contains { $0.id == "homework-2" }
+        let hasChineseStudyPlugin = viewModel.apps.contains { $0.id == "chinese-dictation" }
         let dockContent = HStack(spacing: 12) {
+            // Permanent leftmost core entry: 小芽作业台 (XiaoyaExamCrop)
+            dockTile(
+                id: "xiaoya-exam-crop",
+                title: "小芽作业台",
+                dotColor: examCropTool.isToolRunning ? effectiveAccent : .clear,
+                isRunning: examCropTool.isToolRunning
+            ) {
+                onOpenExamCrop()
+            } icon: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.11, green: 0.67, blue: 0.52),
+                                    Color(red: 0.05, green: 0.45, blue: 0.37)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+                        )
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .font(.system(size: 17.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 34, height: 34)
+            }
+
+            if !hasHomeworkPlugin && canUseNativeHomework {
+                dockTile(
+                    id: "native-homework-core",
+                    title: "记作业",
+                    dotColor: showHomeworkComposer ? effectiveAccent : .clear,
+                    isRunning: showHomeworkComposer
+                ) {
+                    openHomeworkComposer()
+                } icon: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.24, green: 0.56, blue: 0.96),
+                                        Color(red: 0.14, green: 0.39, blue: 0.80)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+                            )
+                        Image(systemName: "checklist")
+                            .font(.system(size: 17.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 34, height: 34)
+                }
+            }
+
+            if !hasChineseStudyPlugin && canUseNativeChineseStudy {
+                dockTile(
+                    id: "native-chinese-study-core",
+                    title: "小芽语文",
+                    dotColor: showChineseStudy ? effectiveAccent : .clear,
+                    isRunning: showChineseStudy
+                ) {
+                    openChineseStudy()
+                } icon: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.95, green: 0.56, blue: 0.20),
+                                        Color(red: 0.82, green: 0.38, blue: 0.14)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+                            )
+                        Image(systemName: "pencil.and.outline")
+                            .font(.system(size: 17.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 34, height: 34)
+                }
+            }
+
             ForEach(viewModel.dockApps) { app in
                 let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
-                let isRunningWindow = viewModel.activeAppWindowId == app.id
-                let isMinimizedWindow = isRunningWindow && viewModel.isAppWindowMinimized
+                let isNativeOverlayActive =
+                    (app.id == "chinese-dictation" && canUseNativeChineseStudy && showChineseStudy)
+                    || (app.id == "homework-2" && canUseNativeHomework && showHomeworkComposer)
+                let isRunningWindow = viewModel.activeAppWindowId == app.id || isNativeOverlayActive
+                let isMinimizedWindow = viewModel.activeAppWindowId == app.id && viewModel.isAppWindowMinimized
                 let title = isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name
                 let dotColor = isMinimizedWindow ? Color(red: 0.98, green: 0.73, blue: 0.22)
                     : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)

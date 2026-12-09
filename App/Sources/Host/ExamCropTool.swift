@@ -1,11 +1,13 @@
 import AppKit
+import Combine
 import CryptoKit
 import OSLog
 import XiaoyaAI
 
 /// Launches the bundled tool without loading its UI or image-processing code into the desktop.
 @MainActor
-final class ExamCropTool {
+final class ExamCropTool: ObservableObject {
+    @Published private(set) var isToolRunning: Bool = false
     private let bundleIdentifier = "cn.pang.xiaoya.exam-crop"
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "exam-crop")
     private var application: NSRunningApplication?
@@ -49,11 +51,11 @@ final class ExamCropTool {
                             _ = try await NSWorkspace.shared.open([initialFile], withApplicationAt: url, configuration: openConfig)
                         } catch {
                             self.logger.error("Unable to forward cast image to exam crop: \(error.localizedDescription, privacy: .public)")
-                            onFailure("无法将投屏图片发送到试卷切图，请重试。")
+                            onFailure("无法将投屏图片发送到小芽作业台，请重试。")
                         }
                     }
                 } else if !application.activate(options: [.activateAllWindows]) {
-                    onFailure("暂时无法切换到试卷逐题切图，请重试。")
+                    onFailure("暂时无法切换到小芽作业台，请重试。")
                 }
                 return
             }
@@ -64,7 +66,7 @@ final class ExamCropTool {
 
         guard let tool = Bundle(url: url), tool.bundleIdentifier == bundleIdentifier,
               let executable = tool.executableURL, FileManager.default.isExecutableFile(atPath: executable.path) else {
-            onFailure("此安装包缺少试卷逐题切图组件。")
+            onFailure("此安装包缺少小芽作业台组件。")
             return
         }
 
@@ -103,7 +105,7 @@ final class ExamCropTool {
             let closedPrevious = await closePreviousInstances(at: url)
             guard !isShuttingDown else { return }
             guard closedPrevious else {
-                onFailure("上一个试卷切图窗口还在退出，请稍后重试。")
+                onFailure("上一个小芽作业台窗口还在退出，请稍后重试。")
                 return
             }
             do {
@@ -118,6 +120,7 @@ final class ExamCropTool {
                     return
                 }
                 application = opened
+                isToolRunning = !opened.isTerminated
                 launchedCredentialsFingerprint = incomingFingerprint
                 let workspace = NSWorkspace.shared.notificationCenter
                 terminationObserver = workspace.addObserver(
@@ -134,11 +137,11 @@ final class ExamCropTool {
                 if opened.isTerminated {
                     clearApplication()
                     if inKiosk { NSApp.activate() }
-                    onFailure("试卷逐题切图已退出，可以重新打开。")
+                    onFailure("小芽作业台已退出，可以重新打开。")
                 }
             } catch {
                 logger.error("Unable to launch exam crop: \(error.localizedDescription, privacy: .public)")
-                if !isShuttingDown { onFailure("试卷逐题切图暂时无法打开，请重试。") }
+                if !isShuttingDown { onFailure("小芽作业台暂时无法打开，请重试。") }
             }
         }
     }
@@ -257,6 +260,7 @@ final class ExamCropTool {
             self.terminationObserver = nil
         }
         application = nil
+        isToolRunning = false
         launchedCredentialsFingerprint = nil
     }
 }
