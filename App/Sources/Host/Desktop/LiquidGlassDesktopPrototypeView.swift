@@ -26,6 +26,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var nativeDock: NativeDockApplications
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
+    @ObservedObject var chineseStudy: ChineseStudyController
     let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
@@ -51,6 +52,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             && !showLittleForest
             && !showFootprints
             && !showHanziHelper
+            && !showChineseStudy
     }
     enum ControlCenterPage { case main, wallpaper, addWidget }
     enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
@@ -58,6 +60,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showLittleForest = false
     @State var showFootprints = false
     @State var showHanziHelper = false
+    @State var showChineseStudy = false
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
     @State var homeworkPreviewUndoTask: Task<Void, Never>?
@@ -118,7 +121,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     private var canShowHomeworkOnDesktop: Bool {
         !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
-            && !showHanziHelper && !showLittleForest && !showFootprints && !showCastReceiver
+            && !showHanziHelper && !showChineseStudy && !showLittleForest && !showFootprints && !showCastReceiver
             && !isImmersiveFocusVisible
     }
 
@@ -127,6 +130,20 @@ struct LiquidGlassDesktopPrototypeView: View {
     var canUseNativeHomework: Bool {
         homework.isAvailable && canShowHomeworkOnDesktop
             && !viewModel.apps.contains { $0.id == "homework-2" && !$0.isEnabled }
+    }
+
+    var canUseNativeChineseStudy: Bool {
+        !viewModel.apps.contains { $0.id == "chinese-dictation" && !$0.isEnabled }
+    }
+
+    func openChineseStudy() {
+        guard canUseNativeChineseStudy else { return }
+        closeTopMenus()
+        if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+        if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+        if showCastReceiver { withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false } }
+        if showLittleForest { closeLittleForest() }
+        withAnimation(.easeOut(duration: 0.24)) { showChineseStudy = true }
     }
 
     private var isShowingPreviewHomeworkTower: Bool {
@@ -170,7 +187,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             .allowsHitTesting(!isImmersiveFocusVisible)
             .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
 
-            let isAppOverlayOpen = showHanziHelper || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
+            let isAppOverlayOpen = showHanziHelper || showChineseStudy || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
@@ -272,6 +289,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 .zIndex(66)
+            }
+
+            if showChineseStudy {
+                NativeChineseStudyOverlay(
+                    controller: chineseStudy,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showChineseStudy = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(67)
             }
 
             if showCastReceiver {

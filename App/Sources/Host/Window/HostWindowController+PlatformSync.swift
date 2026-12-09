@@ -46,10 +46,14 @@ extension HostWindowController {
         platformAppSyncTask = Task { await sync.run() }
         platformStudySyncTask?.cancel()
         let pairing = platformPairingClient
-        platformStudySyncTask = Task { @MainActor in
+        platformStudySyncTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 if await pairing.syncPendingStudyProgress() {
                     await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+                }
+                if await pairing.syncPendingChineseStudy() {
+                    await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+                    await self?.homeworkController.refresh()
                 }
                 await pairing.syncPendingHanziLookups()
                 try? await Task.sleep(for: .seconds(8))

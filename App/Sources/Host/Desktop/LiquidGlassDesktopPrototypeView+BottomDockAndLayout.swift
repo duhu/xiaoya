@@ -33,6 +33,8 @@ extension LiquidGlassDesktopPrototypeView {
                 dockTile(id: app.id, title: title, dotColor: dotColor, isRunning: isRunningWindow) {
                     if app.id == "homework-2" && canUseNativeHomework {
                         openHomeworkComposer()
+                    } else if app.id == "chinese-dictation" && canUseNativeChineseStudy {
+                        openChineseStudy()
                     } else {
                         onOpenApp(app.id, nil)
                     }

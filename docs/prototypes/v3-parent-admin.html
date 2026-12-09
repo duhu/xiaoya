@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小芽管理后台 · 字词与写字（v3 定稿原型）</title>
+<style>
+:root {
+  --bg: #F5F6F7;
+  --sidebar: #FFFFFF;
+  --card: #FFFFFF;
+  --soft: #F3F4F6;
+  --line: #E5E7EB;
+  --line-s: #D1D5DB;
+  --ink: #111827;
+  --ink-2: #4B5563;
+  --ink-3: #9CA3AF;
+  --green: #168663;
+  --green-soft: #ECFDF5;
+  --green-line: #A7F3D0;
+  --amber: #C27012;
+  --amber-soft: #FFFBEB;
+  --coral: #DC2626;
+  --coral-soft: #FEF2F2;
+  --blue: #2563EB;
+  --blue-soft: #EFF6FF;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --kai: "STKaiti", "Kaiti SC", "KaiTi", serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; min-height: 100vh; font-family: var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+
+.shell { display: grid; grid-template-columns: 224px 1fr; min-height: 100vh; }
+
+.sidebar {
+  background: var(--sidebar); border-right: 1px solid var(--line);
+  padding: 18px 14px; display: flex; flex-direction: column; gap: 18px;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; text-decoration: none; color: var(--ink); }
+.brand-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--green); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 17px; }
+.brand strong { display: block; font-size: 15px; line-height: 1.1; }
+.brand small { font-size: 11.5px; color: var(--ink-3); }
+
+.nav { display: flex; flex-direction: column; gap: 3px; }
+.nav a { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-radius: 9px; font-size: 13.5px; font-weight: 500; color: var(--ink-2); text-decoration: none; }
+.nav a.active { background: var(--green-soft); color: var(--green); font-weight: 700; }
+.nav a.muted { opacity: 0.52; pointer-events: none; }
+.nav-dot { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: var(--coral); color: #fff; }
+
+.side-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.kid-link {
+  display: block; text-align: center; padding: 8px 10px; border-radius: 9px;
+  background: var(--green-soft); color: var(--green); font-weight: 700; text-decoration: none; border: 1px solid var(--green-line);
+}
+.kid-link:hover { background: #D1FAE5; }
+
+.area { display: flex; flex-direction: column; min-width: 0; }
+.topbar {
+  background: #fff; border-bottom: 1px solid var(--line); padding: 12px 26px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.ws-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.ws-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+
+.content { padding: 22px 26px 40px; max-width: 1180px; width: 100%; }
+.heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.heading h1 { margin: 0; font-size: 22px; font-weight: 700; }
+.heading p { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); }
+
+.subnav { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 20px; flex-wrap: wrap; }
+.subtab {
+  padding: 9px 15px; border: none; border-bottom: 2.5px solid transparent;
+  background: none; font-size: 13.5px; font-weight: 600; color: var(--ink-2); cursor: pointer;
+}
+.subtab.active { color: var(--green); border-bottom-color: var(--green); font-weight: 700; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.card-h h2, .card-h h3 { margin: 0; font-size: 15.5px; font-weight: 700; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.metric { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.metric span { font-size: 12px; color: var(--ink-2); }
+.metric b { display: block; font-size: 22px; margin-top: 4px; }
+.metric small { font-size: 11.5px; color: var(--ink-3); }
+
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 9px;
+  font-size: 13px; font-weight: 600; border: 1px solid var(--line-s); background: #fff; color: var(--ink); cursor: pointer;
+}
+.btn:hover:not(:disabled) { background: var(--soft); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-p { background: var(--green); color: #fff; border-color: transparent; }
+.btn-p:hover:not(:disabled) { background: #126E51; }
+.btn-d { background: var(--coral-soft); color: var(--coral); border-color: #FECACA; }
+.btn-xs { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+
+.badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 600; }
+.b-err { background: var(--coral-soft); color: var(--coral); }
+.b-py { background: var(--amber-soft); color: var(--amber); }
+.b-hz { background: var(--blue-soft); color: var(--blue); }
+.b-ok { background: var(--green-soft); color: var(--green); }
+.b-gr { background: var(--soft); color: var(--ink-2); }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 10px; border-bottom: 1px solid var(--line); text-align: left; }
+th { font-size: 12px; color: var(--ink-2); background: var(--soft); font-weight: 600; }
+
+input[type="text"], input[type="number"], select, textarea {
+  font-family: var(--sans); font-size: 13px; color: var(--ink);
+  border: 1px solid var(--line-s); border-radius: 9px; padding: 7px 10px; background: #fff; outline: none;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--green); }
+label.fld { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.sw { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: 10px; background: var(--soft); font-size: 13px; }
+.sw input { width: 17px; height: 17px; accent-color: var(--green); }
+.chk { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.chk input { accent-color: var(--green); width: 16px; height: 16px; }
+
+.notice { padding: 11px 14px; border-radius: 10px; font-size: 13px; line-height: 1.55; background: var(--blue-soft); color: #1E40AF; }
+.notice.warn { background: var(--amber-soft); color: #92400E; }
+.notice.ok { background: var(--green-soft); color: #065F46; }
+
+.dict-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: #fff; font-size: 13px;
+}
+.dict-pill.wrong { background: var(--coral-soft); border-color: #FECACA; }
+
+.mbg {
+  position: fixed; inset: 0; background: rgba(17,24,39,0.45);
+  display: none; align-items: center; justify-content: center; padding: 18px; z-index: 100;
+}
+.mbg.open { display: flex; }
+.mbox { background: #fff; border-radius: 16px; width: 100%; max-width: 660px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+.mh { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.mh h3 { margin: 0; font-size: 16px; }
+.mb { padding: 16px 18px; overflow-y: auto; }
+.mf { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; background: var(--soft); }
+
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(18px);
+  background: #111827; color: #fff; padding: 9px 18px; border-radius: 99px; font-size: 13px; font-weight: 600;
+  opacity: 0; pointer-events: none; transition: all 0.22s; z-index: 200;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+@media (max-width: 960px) {
+  .shell { grid-template-columns: 1fr; }
+  .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
+  .grid-2, .metrics { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="#">
+      <span class="brand-ico">芽</span>
+      <span><strong>小芽</strong><small>管理后台（v3 定稿）</small></span>
+    </a>
+    <nav class="nav">
+      <a class="muted" href="#">工作台</a>
+      <a class="muted" href="#">设备与学习桌面</a>
+      <a class="muted" href="#">专注档案</a>
+      <a class="muted" href="#">作业管理</a>
+      <a class="active" href="#">字词与写字 <span class="nav-dot" id="nav-todo-dot" style="display:none;">1</span></a>
+      <a class="muted" href="#">查字历史</a>
+      <a class="muted" href="#">题库管理</a>
+      <a class="muted" href="#">模型管理</a>
+    </nav>
+    <div class="side-foot">
+      <div>已纳入 10 项全链路审查修正，与纯孩子 Mac 端实时互通。</div>
+      <a class="kid-link" href="v3-kid-desktop.html" target="_blank">打开纯孩子 Mac 端 ↗</a>
+      <button class="btn btn-xs" id="btn-reset">重置双端演示数据</button>
+    </div>
+  </aside>
+
+  <div class="area">
+    <header class="topbar">
+      <span class="ws-pill"><span class="ws-dot"></span>家庭空间 · 三年级冲刺（12.28 前）</span>
+      <div class="row">
+        <span style="font-size:12.5px;color:var(--ink-2);">已与孩子 Mac 端实时同步</span>
+        <span class="badge b-ok">孩子果园能量：<strong id="top-energy">18</strong></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="heading">
+        <div>
+          <h1>字词默写与写字提升</h1>
+          <p>家长手机/电脑随时处理：轻量课打卡、补勾默写漏错词、拍传作业照与 30 秒复核、看 3 周 12→22.5 曲线并维护艾宾浩斯规则。</p>
+        </div>
+      </div>
+
+      <nav class="subnav" id="subnav">
+        <button class="subtab active" data-t="review">① 今日复核台（30 秒）</button>
+        <button class="subtab" data-t="bank">② 字词库与 12.28 课表</button>
+        <button class="subtab" data-t="report">③ 3 周目标与周日汇总</button>
+        <button class="subtab" data-t="rules">④ 规则维护</button>
+      </nav>
+
+      <div id="root"></div>
+    </main>
+  </div>
+</div>
+
+<div class="mbg" id="mbg">
+  <div class="mbox">
+    <div class="mh"><h3 id="mt"></h3><button class="btn btn-xs" id="mx">关闭</button></div>
+    <div class="mb" id="mb"></div>
+    <div class="mf" id="mf"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const DUAL_KEY = "xiaoya_v3_final_proto_v2";
+  const TODAY = "2026-12-09";
+  const STAGE_NAMES = ["新种子", "刚发芽", "抽新叶", "含苞", "绽放", "稳固", "已掌握"];
+  const SOURCE_META = {
+    dictation_error: { label: "默写错字", cls: "b-err" },
+    homework_pinyin: { label: "写拼音字", cls: "b-py" },
+    hanzi_lookup:    { label: "问生字",   cls: "b-hz" },
+    lesson_import:   { label: "课表词",   cls: "b-ok" }
+  };
+  const CHAR_TO_WORD = { "蝶": "蝴蝶", "傲": "骄傲", "暖": "温暖", "橘": "橘子", "暴": "暴风雨", "蜡": "蜡烛" };
+  const DIMS = [
+    { key: "grid",       num: "①", name: "占格", guide: "出格 1 处→4 分；2–3 处或整行压线→3 分；蚂蚁字/飘线上→3 分；超 3 处→2 分。" },
+    { key: "spacing",    num: "②", name: "字距", guide: "1–2 处忽紧忽松→4 分；一段挤一段散→3 分；笔画粘连→2 分；太散超一格→3 分。" },
+    { key: "structure",  num: "③", name: "结构", guide: "左宽右窄→3 分；头重脚轻/重心歪→3 分；部件分离→2 分；轻微偏差→4 分。" },
+    { key: "mainStroke", num: "④", name: "主笔", guide: "主笔短一截→4 分；看不出主笔、字很平→3 分；撇捺缩着→3 分；笔画糊→2 分。" },
+    { key: "neatness",   num: "⑤", name: "涂改", guide: "2–3 处单线划改→4 分；涂黑/圈掉/修正带→3 分；划花→2 分；擦破纸→1 分。" }
+  ];
+
+  function addDays(iso, d) { const dt = new Date(iso + "T00:00:00"); dt.setDate(dt.getDate() + d); return dt.toISOString().slice(0, 10); }
+
+  function defaultState() {
+    return {
+      today: TODAY, energy: 18,
+      rules: {
+        ebbinghausIntervals: [1, 2, 4, 7, 15, 30], dailyReviewLimit: 15, wrongResetPolicy: "reset_to_zero",
+        hanziAutoImport: true, lessonCorrectEnterPool: false, eveningRetestNewErrors: false,
+        dictationAdvanceMode: "manual", pauseBaseSec: 4, pausePerCharSec: 3,
+        playbackRate: 0.9, playbackContext: true, homeworkSyncDictation: true, homeworkSyncHandwriting: true,
+        goalStart: 12.0, goalTarget: 22.5, calibrationMinAnchors: 5,
+        customRemedies: {
+          grid: "「上留空、下贴线」田字格边界打卡：先描底线，专练占格 2/3。",
+          spacing: "「塞半个字」横线透气练法：写完一字轻点半格空位再落笔。",
+          structure: "「遮一半看另一半」专项练法：遮右边练左偏旁收窄到 1/3，重心压竖中线。",
+          mainStroke: "「眯眼找最长笔」训练：先标出主笔，书写时拉长主笔 20%。",
+          neatness: "「想 2 秒再落笔 + 单横线改错」挑战：写错只划一条横线。"
+        },
+        anchors: [
+          { char: "橘", score: 19, detail: "占格4·字距4·结构3·主笔4·涂改4", note: "木字旁收窄到1/3，最后一竖压中线" },
+          { char: "三", score: 23, detail: "占格5·字距5·结构5·主笔3·涂改5", note: "底横要比上两横长出一截" }
+        ]
+      },
+      slips: [
+        { kind: "dictation", title: "今日听写（第11课+复习）", done: false },
+        { kind: "handwriting", title: "写字小检查（25分表）", done: false }
+      ],
+      yesterdayFix: { hasActiveFix: true, char: "橘", kidHint: "木字旁写瘦一点，最后一竖压竖中线", count: 3, done: false },
+      hanziCandidates: [
+        { char: "蝶", count: 3, source: "语音", lastAt: "今天 16:42", status: "accepted", mergedTo: "蝴蝶" },
+        { char: "傲", count: 2, source: "输入", lastAt: "今天 15:18", status: "accepted", mergedTo: "骄傲" },
+        { char: "暖", count: 1, source: "语音", lastAt: "今天 14:05", status: "pending", mergedTo: "温暖" }
+      ],
+      words: [
+        { id: "w1", text: "暴风雨", py: "bào fēng yǔ", ctx: "暴风雨来了", sources: ["dictation_error"], status: "active", stage: 0, nextDay: "2026-12-09", lastAdvancedDay: "", wrongCount: 3 },
+        { id: "w2", text: "蜡烛", py: "là zhú", ctx: "点亮一根小蜡烛", sources: ["dictation_error", "homework_pinyin"], status: "active", stage: 1, nextDay: "2026-12-09", lastAdvancedDay: "", wrongCount: 2 },
+        { id: "w3", text: "蝴蝶", coreChar: "蝶", py: "hú dié", ctx: "五彩的蝴蝶", sources: ["hanzi_lookup"], status: "active", stage: 0, nextDay: "2026-12-09", lastAdvancedDay: "", wrongCount: 1 },
+        { id: "w4", text: "骄傲", coreChar: "傲", py: "jiāo ào", ctx: "不要骄傲", sources: ["hanzi_lookup", "dictation_error"], status: "active", stage: 2, nextDay: "2026-12-08", lastAdvancedDay: "", wrongCount: 2 },
+        { id: "w5", text: "奶酪", py: "nǎi lào", ctx: "一块大奶酪", sources: ["lesson_import", "dictation_error"], status: "active", stage: 0, nextDay: "2026-12-09", lastAdvancedDay: "", wrongCount: 1 },
+        { id: "w6", text: "橘子", py: "jú zi", ctx: "秋天的橘子", sources: ["homework_pinyin"], status: "active", stage: 1, nextDay: "2026-12-09", lastAdvancedDay: "", wrongCount: 1 },
+        { id: "w7", text: "温暖", coreChar: "暖", py: "wēn nuǎn", ctx: "温暖的阳光", sources: ["dictation_error"], status: "active", stage: 3, nextDay: "2026-12-14", lastAdvancedDay: "", wrongCount: 1 }
+      ],
+      lessons: [
+        { id: "l11", title: "第11课 一块奶酪", day: "2026-12-09", mode: "word_list", status: "pending", words: [{ text: "奶酪", sup: false }, { text: "宣布", sup: false }, { text: "诱人", sup: false }, { text: "犹豫", sup: true }] },
+        { id: "l12", title: "第12课 总也倒不了的老屋", day: "2026-12-09", mode: "checkin_only", status: "pending", words: [] },
+        { id: "l13", title: "第13课 胡萝卜先生的长胡子", day: "2026-12-10", mode: "word_list", status: "pending", words: [{ text: "发愁", sup: false }, { text: "浓密", sup: false }, { text: "晾晒", sup: true }] },
+        { id: "l14", title: "第14课 小狗学叫", day: "2026-12-10", mode: "checkin_only", status: "pending", words: [] }
+      ],
+      todayDictationSession: { submitted: false, day: TODAY, items: [] },
+      hwDraft: {
+        types: ["抄写字词", "练习册"], title: "第11课抄写 + 同步练", photos: [],
+        checks: { grid: [true,true,true,false], spacing: [true,true,true,false], structure: [false,true,false,true], mainStroke: [true,true,true,false], neatness: [true,true,true,true] },
+        selfScores: { grid: 4, spacing: 4, structure: 3, mainStroke: 4, neatness: 4 },
+        bestChars: [{ char: "三", tag: "主笔舒展", reason: "" }, { char: "奶", tag: "结构对", reason: "" }],
+        fixChar: { char: "橘", dim: "结构", how: "左偏旁收窄到 1/3，重心压中线", count: 3, rule: "左右结构的字，左边一定写瘦一点" },
+        parentFixChar: null, selfSubmitted: false, parentReviewed: false,
+        parentScores: { grid: 4, spacing: 4, structure: 3, mainStroke: 4, neatness: 4 },
+        parentNote: "卷面比上周干净很多！继续主攻左右结构。", markAnchor: false,
+        aiDetected: [
+          { text: "犹豫", source: "homework_pinyin", hint: "第 2 行写了拼音 yóu yù", imported: false },
+          { text: "碧绿", source: "dictation_error", hint: "第 3 行“碧”下部石字少一撇", imported: false }
+        ]
+      },
+      hwHistory: [
+        { day: "2026-12-01", types: ["抄写字词"], selfTotal: 14, parentTotal: 12, dims: { grid:2, spacing:2, structure:2, mainStroke:3, neatness:3 }, fix: "落" },
+        { day: "2026-12-03", types: ["卷子"], selfTotal: 16, parentTotal: 14, dims: { grid:3, spacing:3, structure:2, mainStroke:3, neatness:3 }, fix: "暖" },
+        { day: "2026-12-05", types: ["练习册"], selfTotal: 17, parentTotal: 16, dims: { grid:4, spacing:3, structure:2, mainStroke:3, neatness:4 }, fix: "寒" },
+        { day: "2026-12-07", types: ["抄写字词","练习册"], selfTotal: 18, parentTotal: 17, dims: { grid:4, spacing:4, structure:2, mainStroke:3, neatness:4 }, fix: "赠" },
+        { day: "2026-12-08", types: ["卷子"], selfTotal: 19, parentTotal: 19, dims: { grid:4, spacing:4, structure:3, mainStroke:4, neatness:4 }, fix: "橘" }
+      ],
+      simTwoWeeksSameLowest: true
+    };
+  }
+
+  function load() {
+    try { const raw = localStorage.getItem(DUAL_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+    const init = defaultState();
+    try { localStorage.setItem(DUAL_KEY, JSON.stringify(init)); } catch (e) {}
+    return init;
+  }
+  let state = load();
+  let tab = "review";
+  function save() { try { localStorage.setItem(DUAL_KEY, JSON.stringify(state)); } catch (e) {} }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === DUAL_KEY && e.newValue) { state = JSON.parse(e.newValue); render(); toast("收到孩子端最新动态！已实时刷新"); }
+  });
+
+  function toast(msg) {
+    const el = document.getElementById("toast"); el.textContent = msg; el.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+  function openModal(title, body, foot) {
+    document.getElementById("mt").textContent = title;
+    document.getElementById("mb").innerHTML = body;
+    document.getElementById("mf").innerHTML = foot || "";
+    document.getElementById("mbg").classList.add("open");
+  }
+  function closeModal() { document.getElementById("mbg").classList.remove("open"); }
+  document.getElementById("mx").onclick = closeModal;
+  document.getElementById("mbg").addEventListener("click", e => { if (e.target.id === "mbg") closeModal(); });
+
+  // Fix #5: Smart single-char -> word merge for hanzi_lookup!
+  function upsertWord(text, source, note) {
+    const clean = (text || "").trim(); if (!clean) return "";
+    const first = state.rules.ebbinghausIntervals[0] || 1;
+    const nextDay = (source === "dictation_error" && !state.rules.eveningRetestNewErrors) ? addDays(state.today, first) : state.today;
+
+    if (source === "hanzi_lookup" && Array.from(clean).length === 1) {
+      const containing = state.words.find(w => w.status === "active" && w.text.includes(clean));
+      if (containing) {
+        if (!containing.sources.includes("hanzi_lookup")) containing.sources.push("hanzi_lookup");
+        containing.coreChar = clean;
+        return `已智能合并到现有词条「${containing.text}」（不重复考单字）`;
+      }
+      const mapped = CHAR_TO_WORD[clean] || clean;
+      state.words.unshift({
+        id: "w_"+Date.now()+Math.random().toString(16).slice(2,5), text: mapped, coreChar: clean, py: "pīn", ctx: note || `含生字「${clean}」`,
+        sources: ["hanzi_lookup"], status: "active", stage: 0, nextDay: state.today, lastAdvancedDay: "", wrongCount: 0
+      });
+      return `已用字库自动配词「${mapped}」（核心字：${clean}）加入复习池`;
+    }
+
+    let ex = state.words.find(w => w.text === clean);
+    if (ex) {
+      if (!ex.sources.includes(source)) ex.sources.push(source);
+      ex.status = "active";
+      if (source === "dictation_error") { ex.wrongCount = (ex.wrongCount||0)+1; ex.stage = 0; ex.nextDay = nextDay; }
+      else if (!ex.nextDay || ex.nextDay > state.today) ex.nextDay = state.today;
+      return `已更新「${clean}」`;
+    }
+    state.words.unshift({
+      id: "w_"+Date.now()+Math.random().toString(16).slice(2,5), text: clean, py: "pīn", ctx: note || clean,
+      sources: [source], status: "active", stage: 0, nextDay, lastAdvancedDay: "", wrongCount: source === "dictation_error" ? 1 : 0
+    });
+    return `已入池「${clean}」`;
+  }
+
+  function samplePhotoDataUri() {
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 500 320'><rect width='500' height='320' fill='#FFFDF7'/><text x='20' y='28' font-size='13' fill='#6D6659'>12月9日 · 家长手机拍传作业样例（含橘/三/yóu yù/碧绿）</text><line x1='18' y1='40' x2='482' y2='40' stroke='#E5DED1'/><g transform='translate(24,58)'><rect width='56' height='56' fill='#FFF' stroke='#D96552'/><text x='26' y='44' text-anchor='middle' font-size='34' font-family='STKaiti,serif'>橘</text></g><g transform='translate(96,58)'><rect width='56' height='56' fill='#FFF' stroke='#D96552'/><text x='28' y='40' text-anchor='middle' font-size='34' font-family='STKaiti,serif'>三</text></g><g transform='translate(168,58)'><rect width='56' height='56' fill='#FFF' stroke='#D96552'/><text x='28' y='40' text-anchor='middle' font-size='34' font-family='STKaiti,serif'>奶</text></g><text x='24' y='182' font-size='23' font-family='STKaiti,serif'>1. 蚂蚁队长有点儿 yóu yù，没偷吃。</text><text x='24' y='246' font-size='23' font-family='STKaiti,serif'>2. 草地一片 碧绿，真好看。</text></svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  function renderReview(root) {
+    const hw = state.hwDraft;
+    const sSum = Object.values(hw.selfScores).reduce((a,b)=>a+b, 0);
+    const pSum = Object.values(hw.parentScores).reduce((a,b)=>a+b, 0);
+    const ai = { grid:4, spacing:4, structure:3, mainStroke:4, neatness:4 };
+    const aiNote = { grid:"仅「橘」略压线", spacing:"整体透气", structure:"木字旁偏宽（主攻）", mainStroke:"「三」底横舒展", neatness:"单线划改干净" };
+    const checkinLessons = state.lessons.filter(l => l.day === state.today && l.mode === "checkin_only");
+    const sess = state.todayDictationSession;
+    const anchorCount = state.rules.anchors.length;
+    const minAnchors = state.rules.calibrationMinAnchors || 5;
+    const aiReady = anchorCount >= minAnchors;
+    const finalFix = hw.parentFixChar || hw.fixChar;
+
+    root.innerHTML = `
+      <div class="metrics">
+        <div class="metric"><span>今日听写状态</span><b style="color:${sess.submitted?'var(--green)':'var(--amber)'};">${sess.submitted?`已交 (${sess.items.filter(x=>x.kidWrong||x.parentOverrideWrong).length}错)`:'待默写'}</b><small>支持下方家长补勾漏错词</small></div>
+        <div class="metric"><span>昨日改字「${state.yesterdayFix.char}」</span><b style="color:${state.yesterdayFix.done?'var(--green)':'var(--amber)'};">${state.yesterdayFix.hasActiveFix?(state.yesterdayFix.done?'已练 3 遍':'待练习'):'休息日无任务'}</b><small>桌面顶部已同步</small></div>
+        <div class="metric"><span>今日写字自检</span><b style="color:${hw.parentReviewed?'var(--green)':hw.selfSubmitted?'var(--blue)':'var(--ink-3)'};">${hw.parentReviewed?`${pSum} / 25`:hw.selfSubmitted?`待复核 (${sSum}分)`:'孩子未交卷'}</b><small>${hw.types.join(" + ")}</small></div>
+        <div class="metric"><span>AI 打分标尺校准</span><b style="color:${aiReady?'var(--green)':'var(--blue)'};">${anchorCount} / ${minAnchors} 份</b><small>${aiReady?'高置信自动初评已启用':'积累满 5 份标杆后开启高置信'}</small></div>
+      </div>
+
+      <div class="stack">
+        <!-- Fix #6: Today's lightweight checkin lessons right on parent dashboard -->
+        ${checkinLessons.length ? `
+          <div class="card">
+            <div class="card-h">
+              <h2>📖 今日轻量排课打卡（家长线下报词）</h2>
+              <span class="badge b-py">12.28 前每日 2 课</span>
+            </div>
+            <div class="stack" style="gap:8px;">
+              ${checkinLessons.map(l => `
+                <div class="row" style="justify-content:space-between;background:var(--soft);padding:10px 14px;border-radius:10px;">
+                  <div><strong>${l.title}</strong> <span class="badge ${l.status==='completed'?'b-ok':'b-py'}">${l.status==='completed'?'今日已打卡 ✓':'待线下报词'}</span></div>
+                  <button class="btn btn-xs ${l.status==='completed'?'':'btn-p'}" data-lchk="${l.id}">${l.status==='completed'?'追加错字':'完成打卡并录错字'}</button>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+
+        <!-- Fix #2: Today's dictation audit & parent override wrong! -->
+        <div class="card">
+          <div class="card-h">
+            <h2>🎙️ 今日听写明细 & 家长补勾漏错词</h2>
+            <span class="badge ${sess.submitted?'b-ok':'b-gr'}">${sess.submitted ? `孩子已初对 · 共 ${sess.items.length} 词` : '孩子今日尚未提交听写'}</span>
+          </div>
+          ${sess.submitted ? `
+            <p style="margin:0 0 10px;font-size:12.5px;color:var(--ink-2);">扫一眼纸质默写本：如果孩子漏勾了错字（如少一横/错偏旁），点一下对应词即可<strong>补标写错</strong>，系统会自动撤回该词本次推进并重置回第 0 阶（明日必测）：</p>
+            <div class="row" style="gap:8px;">
+              ${sess.items.map((it, idx) => {
+                const isErr = it.kidWrong || it.parentOverrideWrong;
+                return `
+                  <div class="dict-pill ${isErr?'wrong':''}">
+                    <strong style="font-family:var(--kai);font-size:18px;">${it.text}</strong>
+                    <span class="badge ${isErr?'b-err':'b-ok'}">${it.parentOverrideWrong?'家长补标错':it.kidWrong?'孩子勾错':'初对通过'}</span>
+                    ${!isErr ? `<button class="btn btn-xs btn-d" data-ovw="${idx}">补标写错</button>` : ""}
+                  </div>`;
+              }).join("")}
+            </div>
+          ` : `<div class="notice">孩子在 Mac 端完成今日听写并点「对好啦」后，这里会立刻列出全部词条供您快速复核。</div>`}
+        </div>
+
+        <!-- Fix #1, #8, #9, #10: Parent photo upload + 30s review + calibration progress + final fix char -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-h">
+              <h2>📷 家长手机/电脑拍传当日作业照（支持多图）</h2>
+              <button class="btn btn-xs" id="btn-guide">3 步 30 秒思路 & 3 防误判</button>
+            </div>
+            <div class="row" style="margin-bottom:12px;">
+              <label class="btn btn-p btn-xs" style="cursor:pointer;">📷 拍照 / 选择多张作业图<input type="file" id="p-photo-up" accept="image/*" multiple style="display:none;"></label>
+              <button class="btn btn-xs" id="p-sim-photo">一键模拟手机拍 1 张样例照</button>
+              ${hw.photos.length ? `<button class="btn btn-xs" id="p-clear-photo">清空照片</button>` : ""}
+            </div>
+            ${hw.photos.length ? `
+              <div class="row" style="margin-bottom:14px;">
+                ${hw.photos.map(src => `<img src="${src}" style="max-width:100%;max-height:240px;border-radius:8px;border:1px solid var(--line);">`).join("")}
+              </div>
+              <div class="notice warn">
+                <strong>一次拍照双效联动 · 检出疑似写拼音 / 错字（一键入孩子艾宾浩斯池）：</strong>
+                <div class="stack" style="gap:8px;margin-top:8px;">
+                  ${hw.aiDetected.map((it, i) => `
+                    <div class="row" style="justify-content:space-between;background:#fff;padding:8px 10px;border-radius:9px;">
+                      <div><strong>${it.text}</strong> <span class="badge ${SOURCE_META[it.source].cls}">${SOURCE_META[it.source].label}</span> <span style="font-size:12px;color:var(--ink-2);">${it.hint}</span></div>
+                      <button class="btn btn-xs ${it.imported?'':'btn-p'}" data-imp="${i}" ${it.imported?'disabled':''}>${it.imported?'已入池 ✓':'＋ 加入复习池'}</button>
+                    </div>`).join("")}
+                </div>
+              </div>
+            ` : `<div class="notice">当前尚未上传作业照片。孩子在 Mac 端可以直接对着桌上的纸质作业本盲评，您用手机打开本页随时补拍留档即可！</div>`}
+          </div>
+
+          <div class="card">
+            <div class="card-h">
+              <h2>👨‍👩‍👧 家长 30 秒复核（${hw.types.join(" + ")}）</h2>
+              <span class="badge b-ok">终审 ${pSum} / 25（${(pSum/5).toFixed(1)} 分制）</span>
+            </div>
+            ${!aiReady ? `<div class="notice" style="margin-bottom:12px;"><strong>AI 自动打分校准期（${anchorCount}/${minAnchors} 份标杆）：</strong>当前 AI 初评仅供参考，勾选下方「标杆样本」满 ${minAnchors} 份后开启高置信自动初评。</div>` : ""}
+            <table>
+              <thead><tr><th>项目</th><th>孩子自评</th><th>AI 初评${aiReady?'':'(校准中)'}</th><th>家长终审</th></tr></thead>
+              <tbody>
+                ${DIMS.map(d => `
+                  <tr>
+                    <td><strong>${d.num} ${d.name}</strong></td>
+                    <td>${hw.selfScores[d.key]} 分</td>
+                    <td><strong style="color:var(--blue);">${ai[d.key]} 分</strong><div style="font-size:11px;color:var(--ink-2);">${aiNote[d.key]}</div></td>
+                    <td>
+                      <div class="row" style="gap:4px;">
+                        ${[1,2,3,4,5].map(v => `<button class="btn btn-xs ${hw.parentScores[d.key]===v?'btn-p':''}" data-pd="${d.key}" data-pv="${v}">${v}</button>`).join("")}
+                      </div>
+                    </td>
+                  </tr>`).join("")}
+                <tr style="background:var(--soft);font-weight:700;">
+                  <td>合计 / 25</td><td>${sSum} 分</td><td style="color:var(--blue);">19 分</td><td style="color:var(--green);">${pSum} 分</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <!-- Fix #10: Parent can confirm or adjust tomorrow's 1 fix char -->
+            <div style="margin-top:12px;padding:10px 12px;background:var(--soft);border-radius:10px;">
+              <div style="font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:6px;">明日待改的 1 个字（以家长终审为准同步到次日孩子首页）：</div>
+              <div class="row">
+                <input type="text" id="p-fx-ch" maxlength="1" value="${finalFix.char}" style="width:46px;text-align:center;font-family:var(--kai);font-size:18px;font-weight:700;">
+                <input type="text" id="p-fx-hint" value="${finalFix.how}" style="flex:1;" placeholder="改法标准">
+              </div>
+            </div>
+
+            <div class="stack" style="gap:10px;margin-top:12px;">
+              <label class="fld">给孩子的一句鼓励 / 复核简评（提交后自动显示在孩子 Mac 首页！）
+                <input type="text" id="p-note" value="${hw.parentNote}">
+              </label>
+              <label class="chk"><input type="checkbox" id="p-anc" ${hw.markAnchor?'checked':''}> 标记为「本孩子标杆样本」（当前 ${anchorCount}/${minAnchors} 份）</label>
+              <div class="row" style="justify-content:flex-end;">
+                <button class="btn btn-p" id="p-confirm">✓ 确认终审并同步孩子端</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    root.querySelectorAll("[data-lchk]").forEach(b => {
+      b.onclick = () => {
+        const l = state.lessons.find(x => x.id === b.dataset.lchk);
+        openModal(`轻量课打卡 · ${l.title}`,
+          `<p style="margin-top:0;font-size:13px;color:var(--ink-2);">已线下报完本课字词？点确认完成打卡，并顺手把默错的字录进艾宾浩斯池（全对可留空）：</p>
+           <label class="fld">本课默错的字词（空格或逗号分隔）<input type="text" id="lc-errs" placeholder="例如：墙壁 饥饿"></label>`,
+          `<button class="btn" onclick="document.getElementById('mx').click()">取消</button><button class="btn btn-p" id="lc-ok">确认打卡</button>`
+        );
+        document.getElementById("lc-ok").onclick = () => {
+          l.status = "completed";
+          const errs = document.getElementById("lc-errs").value.trim().split(/[\s,，、]+/).filter(Boolean);
+          errs.forEach(t => upsertWord(t, "dictation_error", `${l.title} 线下默错`));
+          save(); closeModal(); render();
+          toast(errs.length ? `${l.title} 已打卡并录入 ${errs.length} 个当日错字` : `${l.title} 已打卡完成！`);
+        };
+      };
+    });
+
+    // Fix #2: Parent overrides a missed wrong word -> rolls back stage advance & resets to stage 0!
+    root.querySelectorAll("[data-ovw]").forEach(b => {
+      b.onclick = () => {
+        const it = state.todayDictationSession.items[Number(b.dataset.ovw)];
+        it.parentOverrideWrong = true;
+        upsertWord(it.text, "dictation_error", "家长复核补标漏勾错词（已撤回今日推进）");
+        const w = state.words.find(x => x.text === it.text);
+        if (w) { w.stage = 0; w.lastAdvancedDay = ""; w.nextDay = addDays(state.today, state.rules.ebbinghausIntervals[0] || 1); }
+        save(); render();
+        toast(`已补标「${it.text}」写错，已撤回推进并排入明日必测`);
+      };
+    });
+
+    document.getElementById("p-photo-up").onchange = e => {
+      const files = Array.from(e.target.files || []);
+      files.forEach(f => {
+        const r = new FileReader();
+        r.onload = () => { hw.photos.push(r.result); save(); render(); toast("作业照片已上传并同步孩子端"); };
+        r.readAsDataURL(f);
+      });
+    };
+    document.getElementById("p-sim-photo").onclick = () => { hw.photos = [samplePhotoDataUri()]; save(); render(); toast("已模拟上传 1 张作业照（孩子端也同步可见）"); };
+    const cp = document.getElementById("p-clear-photo");
+    if (cp) cp.onclick = () => { hw.photos = []; save(); render(); };
+
+    document.getElementById("btn-guide").onclick = () => openModal(
+      "家长 30 秒打分思路 & 3 个常见防误判",
+      `<div class="stack" style="gap:8px;font-size:13px;">
+        <div class="notice ok"><strong>3 步 30 秒：</strong>① 整体 3 秒定基准档 → ② 五项从 5 分起扣（出一处扣 1 分，扣到 1 分止）→ ③ 复核好字与 1 个待改字。</div>
+        ${DIMS.map(d=>`<div style="padding:8px 10px;background:var(--soft);border-radius:9px;"><strong>${d.num} ${d.name}：</strong>${d.guide}</div>`).join("")}
+        <div class="notice warn"><strong>3 个防误判：</strong>连笔≠潦草（三年级允许少量连笔，看起收）；字小≠整洁（占格不足照扣）；写慢≠工整（只看结果）。</div>
+      </div>`,
+      `<button class="btn btn-p" onclick="document.getElementById('mx').click()">知道了</button>`
+    );
+
+    root.querySelectorAll("[data-pd]").forEach(b => { b.onclick = () => { hw.parentScores[b.dataset.pd] = Number(b.dataset.pv); save(); render(); }; });
+    document.getElementById("p-note").oninput = e => { hw.parentNote = e.target.value; save(); };
+    document.getElementById("p-anc").onchange = e => { hw.markAnchor = e.target.checked; save(); };
+    root.querySelectorAll("[data-imp]").forEach(b => {
+      b.onclick = () => { const it = hw.aiDetected[Number(b.dataset.imp)]; const msg = upsertWord(it.text, it.source, it.hint); it.imported = true; save(); render(); toast(msg); };
+    });
+
+    document.getElementById("p-confirm").onclick = () => {
+      hw.parentReviewed = true; hw.selfSubmitted = true;
+      const fxCh = document.getElementById("p-fx-ch").value.trim() || hw.fixChar.char || "橘";
+      const fxHint = document.getElementById("p-fx-hint").value.trim() || hw.fixChar.how;
+      hw.parentFixChar = { ...hw.fixChar, char: fxCh, how: fxHint };
+      const rec = { day: state.today, types: [...hw.types], selfTotal: sSum, parentTotal: pSum, dims: { ...hw.parentScores }, fix: fxCh };
+      const idx = state.hwHistory.findIndex(x => x.day === state.today);
+      if (idx >= 0) state.hwHistory[idx] = rec; else state.hwHistory.push(rec);
+      if (hw.markAnchor) {
+        state.rules.anchors.unshift({ char: fxCh, score: pSum, detail: DIMS.map(d=>d.name+hw.parentScores[d.key]).join("·"), note: hw.parentNote });
+        hw.markAnchor = false;
+      }
+      save(); render(); toast(`终审 ${pSum}/25 已同步！孩子 Mac 端已弹出鼓励卡片`);
+    };
+  }
+
+  function renderBank(root) {
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-h"><h3>➕ 快速录入字词</h3></div>
+            <div class="row" style="margin-bottom:8px;">
+              <select id="b-src">
+                <option value="dictation_error">今日默写错字</option>
+                <option value="homework_pinyin">作业写拼音的字</option>
+                <option value="hanzi_lookup">问生字单字（自动智能配词合并）</option>
+              </select>
+              <button class="btn btn-xs" id="b-voice">🎙️ 模拟语音转写</button>
+              <button class="btn btn-xs" id="b-ocr">📷 模拟拍照识错字</button>
+            </div>
+            <textarea id="b-txt" rows="2" placeholder="支持逗号、空格、换行批量粘贴"></textarea>
+            <div style="text-align:right;margin-top:8px;"><button class="btn btn-p btn-xs" id="b-add">加入孩子艾宾浩斯池</button></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>🔍 桌面「问生字」智能合并候选</h3><span class="badge b-ok">单字→词语自动合并</span></div>
+            <div class="stack" style="gap:8px;">
+              ${state.hanziCandidates.map((c,i)=>`
+                <div class="row" style="justify-content:space-between;background:var(--soft);padding:8px 10px;border-radius:9px;">
+                  <div><strong style="font-family:var(--kai);font-size:20px;">${c.char}</strong> → <span class="badge b-hz">${c.mergedTo}</span> <span style="font-size:12px;color:var(--ink-2);">查 ${c.count} 次 · ${c.lastAt}</span></div>
+                  <button class="btn btn-xs" data-hz="${i}">${c.status==='accepted'?'已合并 · 剔除':'智能合并入池'}</button>
+                </div>`).join("")}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <h3>📅 12.28 前每日 2 课排程</h3>
+            <button class="btn btn-xs" id="b-shift">⏭ 未完成课表顺延 1 天</button>
+          </div>
+          <table>
+            <thead><tr><th>日期</th><th>课文</th><th>模式</th><th>词表</th><th>操作</th></tr></thead>
+            <tbody>
+              ${state.lessons.map(l=>`
+                <tr>
+                  <td><strong>${l.day}</strong>${l.day===state.today?' <span class="badge b-ok">今日</span>':''}</td>
+                  <td>${l.title}</td>
+                  <td><button class="btn btn-xs" data-lm="${l.id}">${l.mode==='word_list'?'📖 教辅词库':'✓ 轻量打卡'}</button></td>
+                  <td>${l.words.length ? l.words.map(w=>`<span class="badge ${w.sup?'b-py':'b-gr'}" style="margin:2px;">${w.text}${w.sup?'·补':''}</span>`).join("") : '<span style="color:var(--ink-3);font-size:12px;">线下报词打卡</span>'}</td>
+                  <td><button class="btn btn-xs" data-le="${l.id}">编辑词表</button></td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-h"><h3>📚 个人字词池与艾宾浩斯调度（共 ${state.words.length} 词）</h3><span style="font-size:12px;color:var(--ink-2);">间隔：${state.rules.ebbinghausIntervals.join("/")} 天 · 单日幂等推进</span></div>
+          <table>
+            <thead><tr><th>字词</th><th>来源</th><th>阶段</th><th>下次复习日</th><th>操作</th></tr></thead>
+            <tbody>
+              ${state.words.map(w=>`
+                <tr>
+                  <td><strong style="font-family:var(--kai);font-size:18px;">${w.text}</strong> ${w.coreChar?`<span class="badge b-hz">核心:${w.coreChar}</span>`:''} <span style="font-size:12px;color:var(--ink-2);">${w.py}</span></td>
+                  <td>${w.sources.map(s=>`<span class="badge ${SOURCE_META[s].cls}">${SOURCE_META[s].label}</span>`).join(" ")}</td>
+                  <td><span class="badge b-gr">${w.status==='mastered'?'已掌握':w.status==='ignored'?'已剔除':`第 ${w.stage} 阶 · ${STAGE_NAMES[w.stage]}`}</span></td>
+                  <td>${w.nextDay || "—"}</td>
+                  <td><button class="btn btn-xs" data-re="${w.id}">加入今日重测</button> <button class="btn btn-xs" data-ig="${w.id}">${w.status==='ignored'?'恢复':'剔除'}</button></td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    document.getElementById("b-voice").onclick = () => { document.getElementById("b-txt").value = "犹豫 碧绿 暴风雨"; };
+    document.getElementById("b-ocr").onclick = () => { document.getElementById("b-txt").value = "墙壁 饥饿 蜡烛"; };
+    document.getElementById("b-add").onclick = () => {
+      const src = document.getElementById("b-src").value;
+      const list = document.getElementById("b-txt").value.trim().split(/[\s,，、\n]+/).filter(Boolean);
+      if (!list.length) return;
+      let lastMsg = "";
+      list.forEach(t => { lastMsg = upsertWord(t, src, "家长后台录入"); });
+      save(); render(); toast(list.length === 1 ? lastMsg : `已处理 ${list.length} 条并同步孩子端`);
+    };
+    root.querySelectorAll("[data-hz]").forEach(b => {
+      b.onclick = () => {
+        const c = state.hanziCandidates[Number(b.dataset.hz)];
+        c.status = c.status==="accepted"?"ignored":"accepted";
+        const msg = c.status==="accepted" ? upsertWord(c.char, "hanzi_lookup", "问生字智能合并") : `已剔除「${c.char}」`;
+        save(); render(); toast(msg);
+      };
+    });
+    document.getElementById("b-shift").onclick = () => { state.lessons.forEach(l => { if (l.status!=="completed" && l.day>=state.today) l.day = addDays(l.day, 1); }); save(); render(); toast("未完成课表已顺延 1 天"); };
+    root.querySelectorAll("[data-lm]").forEach(b => { b.onclick = () => { const l = state.lessons.find(x=>x.id===b.dataset.lm); l.mode = l.mode==="word_list"?"checkin_only":"word_list"; save(); render(); }; });
+    root.querySelectorAll("[data-le]").forEach(b => {
+      b.onclick = () => {
+        const l = state.lessons.find(x=>x.id===b.dataset.le);
+        openModal(`编辑 ${l.title} 词表`,
+          `<div class="stack" style="gap:10px;">
+            <label class="fld">作业帮教辅词<textarea id="ml-b" rows="2">${l.words.filter(x=>!x.sup).map(x=>x.text).join(" ")}</textarea></label>
+            <label class="fld">手写补充词<textarea id="ml-s" rows="2">${l.words.filter(x=>x.sup).map(x=>x.text).join(" ")}</textarea></label>
+          </div>`,
+          `<button class="btn" onclick="document.getElementById('mx').click()">取消</button><button class="btn btn-p" id="ml-ok">保存</button>`
+        );
+        document.getElementById("ml-ok").onclick = () => {
+          const a = document.getElementById("ml-b").value.trim().split(/[\s,，、\n]+/).filter(Boolean).map(t=>({text:t,sup:false}));
+          const s = document.getElementById("ml-s").value.trim().split(/[\s,，、\n]+/).filter(Boolean).map(t=>({text:t,sup:true}));
+          l.words = [...a, ...s]; if (l.words.length) l.mode = "word_list";
+          save(); closeModal(); render(); toast("课表词库已同步孩子端");
+        };
+      };
+    });
+    root.querySelectorAll("[data-re]").forEach(b => { b.onclick = () => { const w = state.words.find(x=>x.id===b.dataset.re); w.status="active"; w.stage=0; w.nextDay=state.today; w.lastAdvancedDay=""; save(); render(); toast("已加入今日听写"); }; });
+    root.querySelectorAll("[data-ig]").forEach(b => { b.onclick = () => { const w = state.words.find(x=>x.id===b.dataset.ig); w.status=w.status==="ignored"?"active":"ignored"; save(); render(); }; });
+  }
+
+  function renderReport(root) {
+    const h = state.hwHistory;
+    const latest = h[h.length - 1];
+    const dimAvgs = DIMS.map(d => ({ ...d, avg: +(h.reduce((s, r) => s + r.dims[d.key], 0) / h.length).toFixed(2) }));
+    const low = dimAvgs.slice().sort((a,b) => a.avg - b.avg)[0];
+    const W = 540, H = 195, pL = 36, pR = 20, pT = 18, pB = 28;
+    const xOf = (i, n) => pL + (i / Math.max(1, n - 1)) * (W - pL - pR);
+    const yOf = v => pT + ((25 - v) / 15) * (H - pT - pB);
+    const pts = h.map((r, i) => `${xOf(i, Math.max(h.length, 8))},${yOf(r.parentTotal)}`).join(" ");
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-h"><h3>📈 3 周写字提升曲线（${state.rules.goalStart} → ${state.rules.goalTarget} 分）</h3><span class="badge b-ok">当前 ${latest.parentTotal} / 25</span></div>
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">
+              ${[12, 16, 19.5, state.rules.goalTarget, 25].map(v => `
+                <line x1="${pL}" y1="${yOf(v)}" x2="${W-pR}" y2="${yOf(v)}" stroke="${v===state.rules.goalTarget?'rgba(194,112,18,0.5)':'#E5E7EB'}" stroke-dasharray="${v===state.rules.goalTarget?'5,4':''}"/>
+                <text x="${pL-6}" y="${yOf(v)+4}" text-anchor="end" font-size="10.5" fill="#9CA3AF">${v}</text>
+              `).join("")}
+              <polyline fill="none" stroke="#168663" stroke-width="3" points="${pts}"/>
+              ${h.map((r,i)=>`<circle cx="${xOf(i,Math.max(h.length,8))}" cy="${yOf(r.parentTotal)}" r="4.5" fill="#168663"/><text x="${xOf(i,Math.max(h.length,8))}" y="${H-8}" text-anchor="middle" font-size="10" fill="#9CA3AF">${r.day.slice(5)}</text>`).join("")}
+            </svg>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>📊 五项本周均分（目标每项 4.5）</h3><span class="badge b-err">最低项：${low.name}</span></div>
+            <div class="stack" style="gap:11px;">
+              ${dimAvgs.map(d=>`
+                <div>
+                  <div class="row" style="justify-content:space-between;font-size:13px;margin-bottom:4px;">
+                    <strong>${d.num} ${d.name}</strong><strong style="color:${d.key===low.key?'var(--coral)':'var(--green)'};">${d.avg} / 5.0</strong>
+                  </div>
+                  <div style="height:9px;background:var(--soft);border-radius:99px;overflow:hidden;">
+                    <div style="height:100%;width:${(d.avg/5)*100}%;background:${d.key===low.key?'var(--coral)':'var(--green)'};border-radius:99px;"></div>
+                  </div>
+                </div>`).join("")}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <h3>🗓️ 周日 10 分钟一周汇总</h3>
+            <label class="chk"><input type="checkbox" id="sim2" ${state.simTwoWeeksSameLowest?'checked':''}> 模拟连续两周同一项最低</label>
+          </div>
+          <div class="grid-2">
+            <div class="notice ok"><strong>下周唯一主攻项：${low.num} ${low.name}（周均 ${low.avg}）</strong><br>其余四项保持当前节奏，不分散孩子注意力。</div>
+            ${state.simTwoWeeksSameLowest ? `<div class="notice warn"><strong>⚠️ 连续两周最低 → 触发换练法建议：</strong><br>${state.rules.customRemedies[low.key]}</div>` : `<div class="notice">保持当前节奏即可。</div>`}
+          </div>
+        </div>
+      </div>`;
+    document.getElementById("sim2").onchange = e => { state.simTwoWeeksSameLowest = e.target.checked; save(); render(); };
+  }
+
+  function renderRules(root) {
+    const r = state.rules;
+    root.innerHTML = `
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-h"><h3>🧠 艾宾浩斯与听写节奏规则</h3></div>
+          <div class="stack" style="gap:10px;">
+            <div class="row">
+              <button class="btn btn-xs" data-pr="1,2,4,7,15,30">标准艾宾浩斯 (1/2/4/7/15/30)</button>
+              <button class="btn btn-xs" data-pr="1,2,3,5,8,14">3周冲刺 (1/2/3/5/8/14)</button>
+              <button class="btn btn-xs" data-pr="1,3,7,15,30">温和 (1/3/7/15/30)</button>
+            </div>
+            <label class="fld">遗忘曲线间隔天数（逗号分隔）<input type="text" id="r-int" value="${r.ebbinghausIntervals.join(",")}"></label>
+            <div class="grid-2">
+              <label class="fld">每日复习上限（0=不限）<input type="number" id="r-lim" value="${r.dailyReviewLimit}"></label>
+              <label class="fld">默认报词推进方式
+                <select id="r-adv">
+                  <option value="manual" ${r.dictationAdvanceMode==='manual'?'selected':''}>写完按空格读下一个（推荐）</option>
+                  <option value="auto" ${r.dictationAdvanceMode==='auto'?'selected':''}>自动连播（按字数动态停顿）</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid-2">
+              <label class="fld">动态停顿基础秒数<input type="number" id="r-pb" value="${r.pauseBaseSec}"></label>
+              <label class="fld">每多 1 个字增加秒数<input type="number" id="r-pp" value="${r.pausePerCharSec}"></label>
+            </div>
+            <div class="sw"><span>问生字单字→词语自动合并入池</span><input type="checkbox" id="r-hz" ${r.hanziAutoImport?'checked':''}></div>
+            <div class="sw"><span>课表全对词也进入艾宾浩斯池（默认关，防撑爆）</span><input type="checkbox" id="r-lc" ${r.lessonCorrectEnterPool?'checked':''}></div>
+            <div class="sw"><span>当日新错字开启晚间二次巩固（默认次日+1天）</span><input type="checkbox" id="r-ev" ${r.eveningRetestNewErrors?'checked':''}></div>
+            <div class="sw"><span>报词带语境组词</span><input type="checkbox" id="r-ctx" ${r.playbackContext?'checked':''}></div>
+            <div class="sw"><span>双向联动桌面原生作业本（默写）</span><input type="checkbox" id="r-hd" ${r.homeworkSyncDictation?'checked':''}></div>
+            <div class="sw"><span>双向联动桌面原生作业本（写字自检）</span><input type="checkbox" id="r-hh" ${r.homeworkSyncHandwriting?'checked':''}></div>
+            <button class="btn btn-p" id="r-s1">保存并实时同步孩子端</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>✍️ 写字 3 周目标、换练法与容错演示</h3></div>
+          <div class="stack" style="gap:10px;">
+            <div class="grid-2">
+              <label class="fld">起点分（/25）<input type="number" step="0.5" id="r-gs" value="${r.goalStart}"></label>
+              <label class="fld">3 周目标分（/25）<input type="number" step="0.5" id="r-gt" value="${r.goalTarget}"></label>
+            </div>
+            ${DIMS.map(d=>`<label class="fld">${d.num} ${d.name} 换练法<input type="text" data-rem="${d.key}" value="${r.customRemedies[d.key]}"></label>`).join("")}
+            <div class="sw"><span>模拟「昨日休息无待改字」（孩子首页自动收起任务 1）</span><input type="checkbox" id="r-rest" ${!state.yesterdayFix.hasActiveFix?'checked':''}></div>
+            <button class="btn btn-p" id="r-s2">保存写字目标与练法</button>
+            <div style="padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;">
+              <strong>AI 标尺标杆样本（${r.anchors.length} / ${r.calibrationMinAnchors} 份达标）：</strong>
+              ${r.anchors.map(a=>`<div style="margin-top:6px;padding:7px 9px;background:var(--soft);border-radius:8px;"><strong>「${a.char}」${a.score}/25</strong> · ${a.detail}<br><span style="color:var(--green);">${a.note}</span></div>`).join("")}
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    root.querySelectorAll("[data-pr]").forEach(b => { b.onclick = () => { document.getElementById("r-int").value = b.dataset.pr; }; });
+    document.getElementById("r-s1").onclick = () => {
+      const arr = document.getElementById("r-int").value.split(/[,，\s]+/).map(x=>parseInt(x,10)).filter(n=>n>0);
+      if (arr.length) r.ebbinghausIntervals = arr;
+      r.dailyReviewLimit = Math.max(0, parseInt(document.getElementById("r-lim").value,10)||0);
+      r.dictationAdvanceMode = document.getElementById("r-adv").value;
+      r.pauseBaseSec = Math.max(1, parseInt(document.getElementById("r-pb").value,10)||4);
+      r.pausePerCharSec = Math.max(1, parseInt(document.getElementById("r-pp").value,10)||3);
+      r.hanziAutoImport = document.getElementById("r-hz").checked;
+      r.lessonCorrectEnterPool = document.getElementById("r-lc").checked;
+      r.eveningRetestNewErrors = document.getElementById("r-ev").checked;
+      r.playbackContext = document.getElementById("r-ctx").checked;
+      r.homeworkSyncDictation = document.getElementById("r-hd").checked;
+      r.homeworkSyncHandwriting = document.getElementById("r-hh").checked;
+      save(); render(); toast("规则已保存并实时同步孩子端！");
+    };
+    document.getElementById("r-s2").onclick = () => {
+      r.goalStart = parseFloat(document.getElementById("r-gs").value) || 12;
+      r.goalTarget = parseFloat(document.getElementById("r-gt").value) || 22.5;
+      root.querySelectorAll("[data-rem]").forEach(el => { r.customRemedies[el.dataset.rem] = el.value.trim(); });
+      state.yesterdayFix.hasActiveFix = !document.getElementById("r-rest").checked;
+      save(); render(); toast("写字目标与容错配置已保存并同步孩子端！");
+    };
+  }
+
+  function render() {
+    document.getElementById("top-energy").textContent = state.energy;
+    const dot = document.getElementById("nav-todo-dot");
+    dot.style.display = (state.hwDraft.selfSubmitted && !state.hwDraft.parentReviewed) ? "inline" : "none";
+    document.querySelectorAll("#subnav .subtab").forEach(b => b.classList.toggle("active", b.dataset.t === tab));
+    const root = document.getElementById("root");
+    if (tab === "review") renderReview(root);
+    else if (tab === "bank") renderBank(root);
+    else if (tab === "report") renderReport(root);
+    else renderRules(root);
+  }
+
+  document.querySelectorAll("#subnav .subtab").forEach(b => { b.onclick = () => { tab = b.dataset.t; render(); }; });
+  document.getElementById("btn-reset").onclick = () => { state = defaultState(); save(); render(); toast("已重置双端演示数据"); };
+
+  render();
+})();
+</script>
+</body>
+</html>

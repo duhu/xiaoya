@@ -174,6 +174,25 @@ public final class XiaoyaDatabase: Sendable {
                 CREATE INDEX hanzi_lookup_outbox_owner ON hanzi_lookup_outbox (owner_key, sequence);
                 """)
         }
+        migrator.registerMigration("v5_chinese_study") { db in
+            try db.execute(sql: """
+                CREATE TABLE chinese_study_snapshot (
+                    owner_key TEXT PRIMARY KEY,
+                    payload BLOB NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                );
+
+                CREATE TABLE chinese_study_outbox (
+                    sequence INTEGER PRIMARY KEY,
+                    owner_key TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    payload BLOB NOT NULL,
+                    UNIQUE (owner_key, event_id)
+                );
+                CREATE INDEX chinese_study_outbox_owner ON chinese_study_outbox (owner_key, sequence);
+                """)
+        }
         return migrator
     }
 }

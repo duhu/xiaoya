@@ -78,7 +78,7 @@ extension LiquidGlassDesktopPrototypeView {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                 }
-                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showCastReceiver || activeTopMenu == .learningTools))
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showHanziHelper || showChineseStudy || showCastReceiver || activeTopMenu == .learningTools))
                 .help("学习工具（问生字 · 无线投屏 · 专注时钟 · 试卷逐题切图）")
 
                 // 2. 成长空间菜单（小森林 · 成长足迹 · 大饼）
@@ -232,6 +232,9 @@ extension LiquidGlassDesktopPrototypeView {
         if showHanziHelper {
             withAnimation(.easeInOut(duration: 0.2)) { showHanziHelper = false }
         } else {
+            if showChineseStudy {
+                withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
+            }
             if showFootprints {
                 withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
             }
@@ -266,6 +269,18 @@ extension LiquidGlassDesktopPrototypeView {
                     trailingBadge: "⌥⌘J"
                 ) {
                     addHomeworkMotionSample()
+                }
+            }
+
+            if canUseNativeChineseStudy {
+                menuActionRow(
+                    title: "小芽语文 · 默写与练字",
+                    subtitle: "每日 3 件小事 · 纸笔听写 · 5 分钟写字小检查",
+                    symbol: "pencil.and.outline",
+                    tint: Color(red: 0.122, green: 0.478, blue: 0.361),
+                    trailingBadge: nil
+                ) {
+                    openChineseStudy()
                 }
             }
 
@@ -335,7 +350,10 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
-                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                if showChineseStudy {
+                withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
+            }
+            if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
                 if showLittleForest { closeLittleForest() }
                 withAnimation(XiaoyaMotion.panel) {
                     showCastReceiver = true
@@ -419,7 +437,10 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
-                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                if showChineseStudy {
+                withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
+            }
+            if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
                 openLittleForest()
             }
 

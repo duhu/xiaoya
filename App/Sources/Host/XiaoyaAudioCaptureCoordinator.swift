@@ -5,6 +5,7 @@ import Foundation
 enum XiaoyaAudioCaptureOwner: String, Equatable, Sendable {
     case hanzi
     case dabing
+    case chineseStudy
 }
 
 @MainActor

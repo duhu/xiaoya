@@ -92,6 +92,7 @@ extension HostWindowController {
                     await MainActor.run {
                         XiaoyaOSKernel.shared.handleGrowthScopeChanged(scope)
                         self?.homeworkController.setScope(scope)
+                        self?.chineseStudyController.setScope(scope)
                     }
                 }
             )

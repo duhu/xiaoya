@@ -1,0 +1,1637 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小芽语文 · 三年级极简版原型</title>
+<style>
+:root {
+  --bg: #F8F5EE;
+  --surface: #FFFFFF;
+  --soft: #F3EFE6;
+  --line: rgba(48, 42, 33, 0.09);
+  --line-strong: rgba(48, 42, 33, 0.16);
+  --ink: #222623;
+  --ink-2: #626A64;
+  --ink-3: #929A94;
+  --green: #1E9E75;
+  --green-soft: #E8F7F1;
+  --green-line: rgba(30, 158, 117, 0.28);
+  --amber: #D9822B;
+  --amber-soft: #FFF4E5;
+  --amber-line: rgba(217, 130, 43, 0.30);
+  --coral: #DC5454;
+  --coral-soft: #FFEEEE;
+  --blue: #3F6FD9;
+  --blue-soft: #ECF2FF;
+  --shadow: 0 18px 48px rgba(34, 38, 35, 0.10), 0 2px 8px rgba(34, 38, 35, 0.04);
+  --shadow-card: 0 4px 16px rgba(34, 38, 35, 0.045);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --kai: "STKaiti", "Kaiti SC", "KaiTi", "Songti SC", serif;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; min-height: 100vh;
+  font-family: var(--sans); color: var(--ink);
+  background: radial-gradient(circle at 20% 10%, #FDFBF5 0%, #EFEAE0 60%, #E6E0D3 100%);
+  -webkit-font-smoothing: antialiased;
+}
+body { display: flex; justify-content: center; padding: 18px; }
+
+.window {
+  width: 100%; max-width: 1060px; min-height: calc(100vh - 36px);
+  background: var(--bg);
+  border-radius: 26px;
+  border: 1px solid rgba(255,255,255,0.85);
+  box-shadow: var(--shadow);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+  transition: max-width 0.25s ease;
+}
+.window.parent-wide { max-width: 1260px; }
+
+/* Minimal macOS Titlebar */
+.titlebar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 22px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--line);
+}
+.tb-left { display: flex; align-items: center; gap: 12px; }
+.dots { display: flex; gap: 7px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; }
+.dot.r { background: #FF5F57; } .dot.y { background: #FEBC2E; } .dot.g { background: #28C840; }
+
+.kid-brand { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 15.5px; }
+.sprout-ico {
+  width: 32px; height: 32px; border-radius: 10px;
+  background: linear-gradient(135deg, #1E9E75, #3CC397);
+  color: #fff; font-family: var(--kai); font-size: 19px;
+  display: grid; place-items: center;
+  box-shadow: 0 4px 10px rgba(30,158,117,0.24);
+}
+.tb-right { display: flex; align-items: center; gap: 10px; }
+
+.energy-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 13px; border-radius: 99px;
+  background: var(--green-soft); color: var(--green);
+  font-size: 13px; font-weight: 800;
+}
+.parent-lock-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 12px; border-radius: 99px;
+  border: 1px solid var(--line); background: rgba(255,255,255,0.75);
+  color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: all 0.15s;
+}
+.parent-lock-btn:hover { background: #fff; color: var(--ink); border-color: var(--line-strong); }
+.parent-lock-btn.in-parent {
+  background: var(--ink); color: #fff; border-color: var(--ink);
+}
+
+/* Main container */
+.stage { flex: 1; padding: 26px 28px 34px; overflow-y: auto; }
+.kid-container { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+
+/* Kid-Friendly Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 10px 18px; border-radius: 14px;
+  font-size: 14.5px; font-weight: 700; cursor: pointer;
+  border: 1.5px solid var(--line-strong); background: #fff; color: var(--ink);
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.btn:hover:not(:disabled) { background: var(--soft); }
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn-big { padding: 13px 24px; font-size: 16px; border-radius: 16px; }
+.btn-green {
+  background: linear-gradient(180deg, #22AA7E 0%, #198E68 100%);
+  color: #fff; border-color: transparent;
+  box-shadow: 0 6px 18px rgba(30, 158, 117, 0.28);
+}
+.btn-green:hover:not(:disabled) { background: linear-gradient(180deg, #1E9C73 0%, #157E5C 100%); }
+.btn-amber {
+  background: linear-gradient(180deg, #E8943A 0%, #D17B20 100%);
+  color: #fff; border-color: transparent;
+  box-shadow: 0 6px 16px rgba(217, 130, 43, 0.25);
+}
+.btn-amber:hover:not(:disabled) { background: #C47119; }
+.btn-sm { padding: 7px 13px; font-size: 13px; border-radius: 10px; }
+.btn-xs { padding: 4px 9px; font-size: 12px; border-radius: 8px; font-weight: 600; }
+.link-btn {
+  background: none; border: none; color: var(--ink-2); font-size: 13px; font-weight: 600;
+  cursor: pointer; padding: 4px 8px; border-radius: 8px;
+}
+.link-btn:hover { background: rgba(0,0,0,0.04); color: var(--ink); }
+
+/* Kid Greeting & Progress */
+.kid-hero {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 4px 4px 2px;
+}
+.kid-hero h1 { margin: 0; font-size: 25px; font-weight: 800; letter-spacing: -0.3px; }
+.kid-hero p { margin: 4px 0 0; font-size: 14.5px; color: var(--ink-2); }
+.step-dots { display: flex; align-items: center; gap: 8px; background: #fff; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--line); }
+.sdot { width: 12px; height: 12px; border-radius: 50%; background: #E3DED3; transition: all 0.25s; }
+.sdot.done { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+
+/* Kid Task Cards */
+.task-card {
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: 22px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow-card);
+  display: flex; align-items: center; gap: 18px;
+  transition: all 0.2s ease;
+}
+.task-card:hover { border-color: rgba(30, 158, 117, 0.35); transform: translateY(-1px); }
+.task-card.done {
+  background: #F6FBF8; border-color: var(--green-line);
+}
+.task-card.warm {
+  background: linear-gradient(135deg, #FFFDF8 0%, #FFF7E9 100%);
+  border-color: var(--amber-line);
+}
+.task-num {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--soft); color: var(--ink-2);
+  font-size: 15px; font-weight: 800; display: grid; place-items: center; flex-shrink: 0;
+}
+.task-card.done .task-num { background: var(--green); color: #fff; }
+.task-body { flex: 1; min-width: 0; }
+.task-title { font-size: 18px; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.task-desc { font-size: 14px; color: var(--ink-2); margin-top: 5px; line-height: 1.5; }
+.task-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+
+/* Tianzige */
+.tzg {
+  width: 72px; height: 72px; border-radius: 12px;
+  background: #FFFDF8; border: 2px solid #D96552;
+  position: relative; display: grid; place-items: center; flex-shrink: 0;
+  font-family: var(--kai); font-size: 46px; color: var(--ink);
+}
+.tzg::before, .tzg::after { content: ""; position: absolute; pointer-events: none; }
+.tzg::before { left: 0; right: 0; top: 50%; border-top: 1px dashed rgba(217,101,82,0.45); }
+.tzg::after { top: 0; bottom: 0; left: 50%; border-left: 1px dashed rgba(217,101,82,0.45); }
+.tzg span { position: relative; z-index: 1; }
+.tzg.xl { width: 128px; height: 128px; font-size: 86px; border-radius: 16px; }
+.tzg.sm { width: 46px; height: 46px; font-size: 28px; border-radius: 8px; border-width: 1.5px; }
+
+/* Subtle Homework Slip Strip for Kid */
+.slip-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px; border-radius: 16px;
+  background: rgba(255,255,255,0.65); border: 1px dashed rgba(126,107,78,0.28);
+  font-size: 13px; color: var(--ink-2);
+}
+.slip-tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 99px; background: #fff; border: 1px solid var(--line);
+  font-weight: 600; color: var(--ink);
+}
+.slip-tag.done { background: var(--green-soft); color: var(--green); border-color: var(--green-line); text-decoration: line-through; }
+
+/* Immersive Kid Dictation Screen */
+.imm-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px;
+}
+.imm-bar { flex: 1; max-width: 360px; height: 10px; background: #E7E2D8; border-radius: 99px; overflow: hidden; }
+.imm-bar-fill { height: 100%; background: linear-gradient(90deg, #1E9E75, #42CA9C); border-radius: 99px; transition: width 0.3s ease; }
+
+.speak-card {
+  background: #fff; border: 1.5px solid var(--green-line); border-radius: 28px;
+  padding: 40px 28px 32px; text-align: center; box-shadow: var(--shadow-card);
+}
+.speak-py { font-size: 36px; font-weight: 800; color: var(--green); letter-spacing: 3px; }
+.speak-word {
+  font-family: var(--kai); font-size: 76px; font-weight: 700; letter-spacing: 10px;
+  margin: 14px 0; min-height: 98px; display: flex; align-items: center; justify-content: center;
+  transition: filter 0.2s, opacity 0.2s;
+}
+.speak-word.hidden-word { filter: blur(22px); opacity: 0.16; user-select: none; }
+.speak-hint { font-size: 16px; color: var(--ink-2); margin-bottom: 26px; min-height: 24px; }
+.speak-status {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 16px; border-radius: 99px; background: var(--soft);
+  font-size: 13.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 20px;
+}
+
+/* Kid Check Answers Grid */
+.kid-grade-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px;
+}
+.kid-grade-tile {
+  background: #fff; border: 2px solid var(--green-line); border-radius: 18px;
+  padding: 16px 12px; text-align: center; cursor: pointer;
+  transition: all 0.15s ease;
+}
+.kid-grade-tile:hover { transform: translateY(-2px); }
+.kid-grade-tile.wrong {
+  border-color: var(--coral); background: var(--coral-soft);
+}
+.kgt-word { font-family: var(--kai); font-size: 34px; font-weight: 700; margin: 6px 0 4px; }
+.kgt-py { font-size: 13px; color: var(--ink-2); }
+.kgt-pill {
+  display: inline-block; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 99px;
+  background: var(--green-soft); color: var(--green);
+}
+.kid-grade-tile.wrong .kgt-pill { background: #fff; color: var(--coral); }
+
+/* Kid 3-Step Handwriting Wizard */
+.wizard-steps {
+  display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 18px;
+}
+.wstep {
+  padding: 7px 16px; border-radius: 99px; font-size: 13.5px; font-weight: 700;
+  background: #ECE8DF; color: var(--ink-2);
+}
+.wstep.active { background: var(--green); color: #fff; }
+.wstep.done { background: var(--green-soft); color: var(--green); }
+
+.hw-split { display: grid; grid-template-columns: minmax(280px, 0.95fr) minmax(0, 1.15fr); gap: 20px; align-items: start; }
+.photo-box {
+  background: #fff; border: 1.5px solid var(--line); border-radius: 20px; overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+.photo-box-top {
+  padding: 10px 14px; background: var(--soft); display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 700;
+}
+.photo-box-body { padding: 12px; background: #F5F2EA; text-align: center; max-height: 400px; overflow: auto; }
+.photo-box-body svg, .photo-box-body img { max-width: 100%; border-radius: 10px; }
+
+.kid-dim-row {
+  background: #fff; border: 1.5px solid var(--line); border-radius: 18px;
+  padding: 14px 16px; margin-bottom: 10px;
+}
+.kid-dim-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.kid-dim-name { font-size: 16px; font-weight: 800; }
+.kid-dim-tip { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+.star-btns { display: flex; gap: 6px; }
+.star-btn {
+  width: 40px; height: 38px; border-radius: 12px; border: 1.5px solid var(--line-strong);
+  background: #fff; font-size: 15px; font-weight: 800; color: var(--ink-2); cursor: pointer;
+  transition: all 0.12s;
+}
+.star-btn.active { background: var(--green); color: #fff; border-color: var(--green); transform: scale(1.06); }
+.star-btn.active.mid { background: var(--amber); border-color: var(--amber); }
+.star-btn.active.low { background: var(--coral); border-color: var(--coral); }
+
+.detail-drawer {
+  margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line);
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+}
+.chk { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+.chk input { width: 16px; height: 16px; accent-color: var(--green); }
+
+.score-bar-kid {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px; border-radius: 18px;
+  background: linear-gradient(125deg, #1E9E75, #16805E); color: #fff;
+  margin-bottom: 14px;
+}
+
+.tag-picks { display: flex; gap: 6px; flex-wrap: wrap; }
+.tag-pick {
+  padding: 6px 12px; border-radius: 99px; border: 1.5px solid var(--line-strong);
+  background: #fff; font-size: 13px; font-weight: 700; color: var(--ink-2); cursor: pointer;
+}
+.tag-pick.active { background: var(--green-soft); color: var(--green); border-color: var(--green); }
+
+/* Celebration Card */
+.celebrate {
+  background: linear-gradient(155deg, #FFFFFF 0%, #EEFBF5 100%);
+  border: 2px solid var(--green-line); border-radius: 26px;
+  padding: 36px 28px; text-align: center; box-shadow: var(--shadow-card);
+}
+
+/* =========================================================================
+   PARENT CONSOLE (Tucked behind lock button - clean, compact, complete)
+   ========================================================================= */
+.parent-banner {
+  background: #222623; color: #fff; padding: 10px 22px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  font-size: 13px;
+}
+.ptabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ptab {
+  padding: 6px 14px; border-radius: 99px; border: none;
+  background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.82);
+  font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.ptab.active { background: #fff; color: var(--ink); }
+
+.p-card {
+  background: #fff; border: 1px solid var(--line); border-radius: 18px;
+  padding: 18px; box-shadow: var(--shadow-card);
+}
+.p-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.p-head h2, .p-head h3 { margin: 0; font-size: 15.5px; }
+.p-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.p-stack { display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.badge {
+  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 99px;
+  font-size: 11.5px; font-weight: 700;
+}
+.b-err { background: var(--coral-soft); color: var(--coral); }
+.b-py { background: var(--amber-soft); color: var(--amber); }
+.b-hz { background: var(--blue-soft); color: var(--blue); }
+.b-ok { background: var(--green-soft); color: var(--green); }
+.b-gr { background: var(--soft); color: var(--ink-2); }
+
+.ptable { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ptable th, .ptable td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.ptable th { font-size: 12px; color: var(--ink-2); background: var(--soft); }
+
+input[type="text"], input[type="number"], select, textarea {
+  font-family: var(--sans); font-size: 13.5px; color: var(--ink);
+  background: #fff; border: 1.5px solid var(--line-strong); border-radius: 11px;
+  padding: 8px 11px; outline: none;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--green); }
+label.fld { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 13px;
+}
+.switch-row input { width: 18px; height: 18px; accent-color: var(--green); }
+.notice {
+  padding: 11px 14px; border-radius: 12px; font-size: 13px; line-height: 1.55;
+  background: var(--blue-soft); color: #24489B;
+}
+.notice.warn { background: var(--amber-soft); color: #8A4F0B; }
+.notice.ok { background: var(--green-soft); color: #12694E; }
+
+/* Modal & Toast */
+.modal-bg {
+  position: fixed; inset: 0; background: rgba(20, 24, 22, 0.42); backdrop-filter: blur(5px);
+  display: none; align-items: center; justify-content: center; padding: 18px; z-index: 100;
+}
+.modal-bg.open { display: flex; }
+.modal {
+  background: #fff; border-radius: 22px; width: 100%; max-width: 680px; max-height: 88vh;
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,0.22);
+}
+.modal.wide { max-width: 840px; }
+.modal-h { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.modal-h h3 { margin: 0; font-size: 16.5px; }
+.modal-b { padding: 18px 20px; overflow-y: auto; flex: 1; }
+.modal-f { padding: 12px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; background: var(--soft); }
+
+.toast {
+  position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%) translateY(20px);
+  background: #222623; color: #fff; padding: 10px 20px; border-radius: 99px;
+  font-size: 13.5px; font-weight: 700; opacity: 0; pointer-events: none; transition: all 0.24s; z-index: 200;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* A4 Print */
+.a4 { background: #fff; border: 1px solid #D8D4CA; padding: 24px; border-radius: 8px; }
+.a4-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 12px; margin-top: 16px; }
+.a4-item { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.a4-boxes { display: flex; gap: 4px; }
+.a4-box {
+  width: 36px; height: 36px; border: 1.5px solid #C85A48; position: relative;
+  display: grid; place-items: center; font-family: var(--kai); font-size: 22px;
+}
+.a4-box::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed rgba(200,90,72,0.45); }
+.a4-box::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed rgba(200,90,72,0.45); }
+
+@media (max-width: 860px) {
+  .hw-split, .p-grid-2 { grid-template-columns: 1fr; }
+  .task-card { flex-direction: column; align-items: flex-start; }
+}
+@media print {
+  body * { visibility: hidden; }
+  #print-area, #print-area * { visibility: visible; }
+  #print-area { position: fixed; inset: 0; padding: 12mm; background: #fff; }
+}
+</style>
+</head>
+<body>
+
+<div class="window" id="win">
+  <header class="titlebar">
+    <div class="tb-left">
+      <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+      <div class="kid-brand">
+        <div class="sprout-ico">芽</div>
+        <span id="tb-title">小芽语文</span>
+      </div>
+    </div>
+    <div class="tb-right">
+      <span class="energy-pill">🌱 <span id="tb-energy">18</span></span>
+      <button class="parent-lock-btn" id="btn-mode-toggle">🔒 家长</button>
+    </div>
+  </header>
+
+  <div class="parent-banner" id="parent-bar" style="display:none;">
+    <div class="ptabs" id="parent-tabs">
+      <button class="ptab active" data-pt="review">家长 30 秒复核</button>
+      <button class="ptab" data-pt="bank">词库与 12.28 课表</button>
+      <button class="ptab" data-pt="report">3 周目标与周报</button>
+      <button class="ptab" data-pt="rules">规则维护</button>
+    </div>
+    <div class="row">
+      <button class="btn btn-xs" id="btn-reset-demo" style="background:rgba(255,255,255,0.14);color:#fff;border:none;">重置演示</button>
+      <button class="btn btn-xs" id="btn-back-kid" style="background:#fff;color:#222;border:none;">← 回到孩子界面</button>
+    </div>
+  </div>
+
+  <main class="stage" id="root"></main>
+</div>
+
+<div class="modal-bg" id="modal-bg">
+  <div class="modal" id="modal-box">
+    <div class="modal-h">
+      <h3 id="modal-title"></h3>
+      <button class="btn btn-xs" id="modal-x">关闭</button>
+    </div>
+    <div class="modal-b" id="modal-body"></div>
+    <div class="modal-f" id="modal-foot"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORE_KEY = "xiaoya_chinese_study_kid_v2";
+  const TODAY = "2026-12-09";
+  const STAGE_NAMES = ["新种子", "刚发芽", "抽新叶", "含苞", "绽放", "稳固", "已掌握"];
+  const SOURCE_META = {
+    dictation_error: { label: "默写错字", cls: "b-err", weight: 3 },
+    homework_pinyin: { label: "写拼音字", cls: "b-py", weight: 2 },
+    hanzi_lookup:    { label: "问生字",   cls: "b-hz", weight: 1 },
+    lesson_import:   { label: "课表词",   cls: "b-ok", weight: 1 }
+  };
+
+  const HANZI_DB = {
+    "橘": { py: "jú", rad: "木", strokes: 16, struct: "左右结构", tip: "木字旁写瘦一点（占左 1/3），右边重心压竖中线", steps: ["横","竖","撇","点","横撇","点","横钩","竖","撇","竖","横折钩","撇","点","竖","横折","横"] },
+    "蝶": { py: "dié", rad: "虫", strokes: 15, struct: "左右结构", tip: "虫字旁写瘦，右边上面“世”别少竖，下面“木”撇捺展开", steps: ["竖","横折","横","竖","横","提","横","竖","竖","横","竖折","横","竖","撇","捺"] },
+    "暖": { py: "nuǎn", rad: "日", strokes: 13, struct: "左右结构", tip: "日字旁瘦长，右边“爰”中间是短横不是点", steps: ["竖","横折","横","横","撇","点","点","撇","横","横","撇","横撇","捺"] },
+    "傲": { py: "ào", rad: "亻", strokes: 12, struct: "左中右", tip: "中间下面是“方”不是“万”，反文旁撇捺舒展", steps: ["撇","竖","横","横","竖","横","横折钩","撇","撇","横","撇","捺"] },
+    "暴": { py: "bào", rad: "日", strokes: 15, struct: "上下结构", tip: "上紧下松，底是“氺”不是“水”", steps: ["竖","横折","横","横","横","竖","竖","横","撇","捺","竖钩","点","提","撇","点"] },
+    "蜡": { py: "là", rad: "虫", strokes: 14, struct: "左右结构", tip: "左边虫字旁，别写成月字旁", steps: ["竖","横折","横","竖","横","提","横","竖","竖","横","竖","横折","横","横"] },
+    "奶": { py: "nǎi", rad: "女", strokes: 5, struct: "左右结构", tip: "女字旁横变提不出头", steps: ["撇点","撇","提","横折折折钩","撇"] },
+    "酪": { py: "lào", rad: "酉", strokes: 13, struct: "左右结构", tip: "左边“酉”里面有一短横千万别漏！", steps: ["横","竖","横折","撇","竖折","横","横","撇","横撇","捺","竖","横折","横"] },
+    "犹": { py: "yóu", rad: "犭", strokes: 7, struct: "左右结构", tip: "右边“尤”竖弯钩拉足，别漏右上一点", steps: ["撇","弯钩","撇","横","撇","竖弯钩","点"] },
+    "豫": { py: "yù", rad: "豕", strokes: 15, struct: "左右结构", tip: "左窄右宽，“予”没有撇", steps: ["横撇","点","横钩","竖钩","撇","横撇","竖","横折","横","撇","弯钩","撇","撇","撇","捺"] },
+    "碧": { py: "bì", rad: "石", strokes: 14, struct: "上下结构", tip: "下面“石”横写足托住上面", steps: ["横","横","竖","提","撇","竖","横折","横","横","横","撇","竖","横折","横"] },
+    "三": { py: "sān", rad: "一", strokes: 3, struct: "独体字", tip: "最底下的长横要比上面两横更长！", steps: ["横","横","横"] }
+  };
+
+  const DIMS = [
+    { key: "grid",       num: "①", name: "占格", kidTip: "上留空、下贴线，不飞出格子", checks: ["上面留空", "下面贴线，不出格", "左右不撞线", "字占格 2/3 以上"], guide: "出格 1 处→4 分；2–3 处或整行压线→3 分；蚂蚁字/飘线上→3 分；超 3 处→2 分。", remedy: "「上留空、下贴线」田字格边界打卡：先用红笔描底线，专练贴底线与占格 2/3。" },
+    { key: "spacing",    num: "②", name: "字距", kidTip: "字和字中间空半个字，不粘一起", checks: ["字与字空半个字", "一排字底部对齐", "没有粘连", "大小一致"], guide: "1–2 处忽紧忽松→4 分；一段挤一段散→3 分；笔画粘连→2 分；太散超一格→3 分。", remedy: "「塞半个字」横线透气练法：每写完一字轻点半格空位再落下一字。" },
+    { key: "structure",  num: "③", name: "结构", kidTip: "左窄右宽、上紧下松，不歪倒", checks: ["左窄右宽（左占约 1/3）", "上紧下松", "重心压竖中线", "部件不散"], guide: "左宽右窄→3 分；头重脚轻/重心歪→3 分；部件分离→2 分；轻微偏差→4 分。", remedy: "「遮一半看另一半」专项练法：遮右边练左偏旁收窄到 1/3，再练重心压竖中线。" },
+    { key: "mainStroke", num: "④", name: "主笔", kidTip: "最长的那一横/撇捺写舒展", checks: ["长横写足", "撇捺舒展", "竖是直的", "钩 / 斜钩拉出去"], guide: "主笔短一截→4 分；看不出主笔、字很平→3 分；撇捺缩着→3 分；笔画糊→2 分。", remedy: "「眯眼找最长笔」训练：每天挑 5 个字先标出主笔，书写时刻意拉长主笔 20%。" },
+    { key: "neatness",   num: "⑤", name: "涂改", kidTip: "写错只划一条线，不涂黑不擦破", checks: ["没有涂改", "错了只划一条线", "没有涂黑 / 圈掉", "没有擦破、重描"], guide: "2–3 处单线划改→4 分；涂黑/圈掉/修正带→3 分；划花→2 分；擦破纸→1 分。", remedy: "「想 2 秒再落笔 + 单横线改错」挑战：写错只许轻划一条横线，不许涂黑。" }
+  ];
+
+  function addDays(iso, d) { const dt = new Date(iso + "T00:00:00"); dt.setDate(dt.getDate() + d); return dt.toISOString().slice(0, 10); }
+  function diffDays(a, b) { return Math.round((new Date(a + "T00:00:00") - new Date(b + "T00:00:00")) / 86400000); }
+  function guessPy(t) { return Array.from(t).map(c => HANZI_DB[c] ? HANZI_DB[c].py : "pīn").join(" "); }
+
+  function initialState() {
+    return {
+      today: TODAY,
+      mode: "kid", // kid | parent
+      kidScreen: "home", // home | dictation | handwriting
+      parentTab: "review", // review | bank | report | rules
+      energy: 18,
+      rules: {
+        ebbinghausIntervals: [1, 2, 4, 7, 15, 30],
+        dailyReviewLimit: 15,
+        wrongResetPolicy: "reset_to_zero",
+        hanziAutoImport: true,
+        playbackRepeats: 2,
+        playbackPauseSec: 5,
+        playbackRate: 0.9,
+        playbackContext: true,
+        homeworkSyncDictation: true,
+        homeworkSyncHandwriting: true,
+        goalStart: 12.0,
+        goalTarget: 22.5,
+        customRemedies: Object.fromEntries(DIMS.map(d => [d.key, d.remedy])),
+        anchors: [
+          { char: "橘", score: 19, detail: "占格4·字距4·结构3·主笔4·涂改4", note: "木字旁收窄到1/3，最后一竖压中线" },
+          { char: "三", score: 23, detail: "占格5·字距5·结构5·主笔3·涂改5", note: "底横要比上两横长出一截" }
+        ]
+      },
+      slips: [
+        { kind: "dictation", title: "今日听写（第11-12课+复习）", done: false },
+        { kind: "handwriting", title: "写字小检查（25分表）", done: false }
+      ],
+      yesterdayFix: {
+        char: "橘",
+        kidHint: "木字旁写瘦一点，最后一竖压竖中线",
+        count: 3,
+        done: false
+      },
+      hanziCandidates: [
+        { char: "蝶", count: 3, source: "语音", lastAt: "今天 16:42", status: "accepted" },
+        { char: "傲", count: 2, source: "输入", lastAt: "今天 15:18", status: "accepted" },
+        { char: "暖", count: 1, source: "语音", lastAt: "今天 14:05", status: "pending" }
+      ],
+      words: [
+        { id: "w1", text: "暴风雨", py: "bào fēng yǔ", ctx: "暴风雨来了", sources: ["dictation_error"], status: "active", stage: 0, nextDay: "2026-12-09", wrongCount: 3 },
+        { id: "w2", text: "蜡烛", py: "là zhú", ctx: "点亮一根小蜡烛", sources: ["dictation_error", "homework_pinyin"], status: "active", stage: 1, nextDay: "2026-12-09", wrongCount: 2 },
+        { id: "w3", text: "蝴蝶", py: "hú dié", ctx: "五彩的蝴蝶", sources: ["hanzi_lookup"], status: "active", stage: 0, nextDay: "2026-12-09", wrongCount: 1 },
+        { id: "w4", text: "骄傲", py: "jiāo ào", ctx: "不要骄傲", sources: ["hanzi_lookup", "dictation_error"], status: "active", stage: 2, nextDay: "2026-12-08", wrongCount: 2 },
+        { id: "w5", text: "奶酪", py: "nǎi lào", ctx: "一块大奶酪", sources: ["lesson_import", "dictation_error"], status: "active", stage: 0, nextDay: "2026-12-09", wrongCount: 1 },
+        { id: "w6", text: "橘子", py: "jú zi", ctx: "秋天的橘子", sources: ["homework_pinyin"], status: "active", stage: 1, nextDay: "2026-12-09", wrongCount: 1 },
+        { id: "w7", text: "温暖", py: "wēn nuǎn", ctx: "温暖的阳光", sources: ["dictation_error"], status: "active", stage: 3, nextDay: "2026-12-14", wrongCount: 1 }
+      ],
+      lessons: [
+        { id: "l11", title: "第11课 一块奶酪", day: "2026-12-09", mode: "word_list", status: "pending", words: [{ text: "奶酪", sup: false }, { text: "宣布", sup: false }, { text: "诱人", sup: false }, { text: "犹豫", sup: true }] },
+        { id: "l12", title: "第12课 总也倒不了的老屋", day: "2026-12-09", mode: "checkin_only", status: "pending", words: [] },
+        { id: "l13", title: "第13课 胡萝卜先生的长胡子", day: "2026-12-10", mode: "word_list", status: "pending", words: [{ text: "发愁", sup: false }, { text: "浓密", sup: false }, { text: "晾晒", sup: true }] },
+        { id: "l14", title: "第14课 小狗学叫", day: "2026-12-10", mode: "checkin_only", status: "pending", words: [] }
+      ],
+      dictationDoneToday: false,
+      hwDraft: {
+        step: 1, // 1: 5 dims, 2: best chars, 3: 1 fix char, 4: kid done!
+        expandedDim: null,
+        type: "抄写字词",
+        title: "第11课抄写 + 练习册",
+        photoDataUrl: null,
+        checks: {
+          grid: [true, true, true, false],
+          spacing: [true, true, true, false],
+          structure: [false, true, false, true],
+          mainStroke: [true, true, true, false],
+          neatness: [true, true, true, true]
+        },
+        selfScores: { grid: 4, spacing: 4, structure: 3, mainStroke: 4, neatness: 4 },
+        bestChars: [
+          { char: "三", tag: "主笔舒展", reason: "底横写得最长" },
+          { char: "奶", tag: "结构对", reason: "左边写得瘦瘦的" }
+        ],
+        fixChar: { char: "橘", dim: "结构", how: "木字旁收窄到 1/3，最后一竖压中线", count: 3, rule: "左右结构的字，左边一定写瘦一点" },
+        selfSubmitted: false,
+        parentReviewed: false,
+        parentScores: { grid: 4, spacing: 4, structure: 3, mainStroke: 4, neatness: 4 },
+        parentNote: "卷面比上周干净很多！继续主攻左右结构。",
+        markAnchor: false,
+        aiDetected: [
+          { text: "犹豫", source: "homework_pinyin", hint: "第 2 行写了拼音 yóu yù", imported: false },
+          { text: "碧绿", source: "dictation_error", hint: "第 3 行“碧”下部石字少一撇", imported: false }
+        ]
+      },
+      hwHistory: [
+        { day: "2026-12-01", type: "抄写字词", selfTotal: 14, parentTotal: 12, dims: { grid:2, spacing:2, structure:2, mainStroke:3, neatness:3 }, fix: "落" },
+        { day: "2026-12-03", type: "卷子", selfTotal: 16, parentTotal: 14, dims: { grid:3, spacing:3, structure:2, mainStroke:3, neatness:3 }, fix: "暖" },
+        { day: "2026-12-05", type: "练习册", selfTotal: 17, parentTotal: 16, dims: { grid:4, spacing:3, structure:2, mainStroke:3, neatness:4 }, fix: "寒" },
+        { day: "2026-12-07", type: "抄写字词", selfTotal: 18, parentTotal: 17, dims: { grid:4, spacing:4, structure:2, mainStroke:3, neatness:4 }, fix: "赠" },
+        { day: "2026-12-08", type: "卷子", selfTotal: 19, parentTotal: 19, dims: { grid:4, spacing:4, structure:3, mainStroke:4, neatness:4 }, fix: "橘" }
+      ],
+      simTwoWeeksSameLowest: true,
+      lockedNextWeekDim: null
+    };
+  }
+
+  let state = (() => {
+    try { const raw = localStorage.getItem(STORE_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+    return initialState();
+  })();
+  function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
+
+  const dictRun = { phase: "speak", queue: [], idx: 0, masked: true, playing: false, timer: null, countdown: 0, wrong: new Set(), summary: null };
+
+  function toast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg; el.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove("show"), 2500);
+  }
+  function openModal(title, body, foot, wide = false) {
+    document.getElementById("modal-title").textContent = title;
+    document.getElementById("modal-body").innerHTML = body;
+    document.getElementById("modal-foot").innerHTML = foot || "";
+    document.getElementById("modal-box").className = "modal" + (wide ? " wide" : "");
+    document.getElementById("modal-bg").classList.add("open");
+  }
+  function closeModal() { document.getElementById("modal-bg").classList.remove("open"); }
+  document.getElementById("modal-x").onclick = closeModal;
+  document.getElementById("modal-bg").addEventListener("click", e => { if (e.target.id === "modal-bg") closeModal(); });
+
+  function getDueWords() {
+    const due = state.words.filter(w => w.status === "active" && (!w.nextDay || w.nextDay <= state.today));
+    due.sort((a, b) => (diffDays(state.today, b.nextDay || state.today) - diffDays(state.today, a.nextDay || state.today)) || (b.wrongCount - a.wrongCount));
+    const lim = Number(state.rules.dailyReviewLimit) || 0;
+    return lim > 0 ? due.slice(0, lim) : due;
+  }
+
+  function getTodayQueue() {
+    const seen = new Set();
+    const out = [];
+    state.lessons.filter(l => l.day === state.today && l.mode === "word_list").forEach(l => {
+      l.words.forEach(w => {
+        if (!seen.has(w.text)) { seen.add(w.text); out.push({ text: w.text, py: guessPy(w.text), ctx: l.title }); }
+      });
+    });
+    getDueWords().forEach(w => {
+      if (!seen.has(w.text)) { seen.add(w.text); out.push({ text: w.text, py: w.py, ctx: w.ctx }); }
+    });
+    return out;
+  }
+
+  function upsertWord(text, source, note) {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    const firstInt = state.rules.ebbinghausIntervals[0] || 1;
+    let ex = state.words.find(w => w.text === clean);
+    if (ex) {
+      if (!ex.sources.includes(source)) ex.sources.push(source);
+      ex.status = "active";
+      if (source === "dictation_error") {
+        ex.wrongCount = (ex.wrongCount || 0) + 1;
+        ex.stage = state.rules.wrongResetPolicy === "step_back_2" ? Math.max(0, ex.stage - 2) : 0;
+        ex.nextDay = addDays(state.today, firstInt);
+      } else if (!ex.nextDay || ex.nextDay > state.today) {
+        ex.nextDay = state.today;
+      }
+      return;
+    }
+    state.words.unshift({
+      id: "w_" + Date.now() + Math.random().toString(16).slice(2, 5),
+      text: clean, py: guessPy(clean), ctx: note || clean,
+      sources: [source], status: "active", stage: 0,
+      nextDay: source === "dictation_error" ? addDays(state.today, firstInt) : state.today,
+      wrongCount: source === "dictation_error" ? 1 : 0
+    });
+  }
+
+  function markSlipDone(kind) {
+    const allow = kind === "dictation" ? state.rules.homeworkSyncDictation : state.rules.homeworkSyncHandwriting;
+    if (!allow) return false;
+    const s = state.slips.find(x => x.kind === kind);
+    if (s && !s.done) { s.done = true; state.energy += 2; return true; }
+    return false;
+  }
+
+  // Kid-friendly Stroke Modal
+  window.showStroke = function (text) {
+    const html = Array.from(text).map(ch => {
+      const d = HANZI_DB[ch] || { py: "zì", rad: "部首", strokes: 8, struct: "标准结构", tip: "写端正、占格 2/3", steps: ["横","竖","撇","捺"] };
+      return `
+        <div style="display:flex;gap:18px;align-items:center;padding:12px;background:var(--soft);border-radius:16px;margin-bottom:10px;flex-wrap:wrap;">
+          <div class="tzg xl"><span>${ch}</span></div>
+          <div style="flex:1;min-width:200px;">
+            <div class="row" style="margin-bottom:6px;">
+              <strong style="font-size:24px;">${ch}</strong>
+              <span class="badge b-ok">${d.py}</span>
+              <span class="badge b-gr">${d.rad}字旁 · ${d.strokes}画</span>
+            </div>
+            <p style="margin:6px 0;font-size:15px;font-weight:700;color:var(--ink);">💡 ${d.tip}</p>
+            <div style="margin-top:8px;font-size:12.5px;color:var(--ink-2);">笔顺：${d.steps.join(" → ")}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+    openModal(`怎么写「${text}」`, html, `<button class="btn btn-green" onclick="document.getElementById('modal-x').click()">我记住啦！</button>`);
+  };
+
+  function openA4(words) {
+    let ans = false;
+    const draw = () => `
+      <div id="print-area" class="a4">
+        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #222;padding-bottom:8px;">
+          <strong>今日看拼音写词语（${state.today} · 共 ${words.length} 词）</strong>
+          <span style="font-size:12px;color:#555;">姓名：________　错词：____</span>
+        </div>
+        <div class="a4-grid">
+          ${words.map((w, i) => `
+            <div class="a4-item">
+              <div style="font-size:13px;font-weight:700;">${i+1}. ${w.py}</div>
+              <div class="a4-boxes">${Array.from(w.text).map(c => `<div class="a4-box"><span style="opacity:${ans?0.85:0};color:#1E9E75;">${c}</span></div>`).join("")}</div>
+            </div>
+          `).join("")}
+        </div>
+      </div>`;
+    openModal(
+      "打印今日默写纸（A4）",
+      `<div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <span style="font-size:13px;color:var(--ink-2);">打印出来用铅笔写，写完回电脑对答案</span>
+        <label class="chk"><input type="checkbox" id="a4-ans"> 显示答案</label>
+      </div><div id="a4-wrap">${draw()}</div>`,
+      `<button class="btn btn-sm" onclick="document.getElementById('modal-x').click()">关闭</button>
+       <button class="btn btn-green btn-sm" onclick="window.print()">🖨️ 打印 / 存 PDF</button>`,
+      true
+    );
+    document.getElementById("a4-ans").onchange = e => { ans = e.target.checked; document.getElementById("a4-wrap").innerHTML = draw(); };
+  }
+
+  function samplePhotoSvg() {
+    return `
+      <svg viewBox="0 0 500 340" width="460" xmlns="http://www.w3.org/2000/svg" style="background:#FFFDF7;">
+        <rect width="500" height="340" fill="#FFFDF7"/>
+        <text x="20" y="30" font-size="13" fill="#6D6659">12月9日 · 第11课抄写作业（点右上角可换真实照片）</text>
+        <line x1="18" y1="42" x2="482" y2="42" stroke="#E5DED1"/>
+        ${[
+          { x: 24, ch: "橘", dx: -2, dy: 4 }, { x: 96, ch: "子", dx: 0, dy: 0 },
+          { x: 168, ch: "三", dx: 0, dy: 0 }, { x: 240, ch: "奶", dx: 0, dy: 0 },
+          { x: 312, ch: "酪", dx: 2, dy: -2 }, { x: 384, ch: "暖", dx: -2, dy: 2 }
+        ].map(g => `
+          <g transform="translate(${g.x}, 62)">
+            <rect width="58" height="58" fill="#FFF" stroke="#D96552" stroke-width="1.3"/>
+            <line x1="0" y1="29" x2="58" y2="29" stroke="#D96552" stroke-dasharray="3,3" opacity="0.45"/>
+            <line x1="29" y1="0" x2="29" y2="58" stroke="#D96552" stroke-dasharray="3,3" opacity="0.45"/>
+            <text x="${29+g.dx}" y="${42+g.dy}" text-anchor="middle" font-size="35" font-family="STKaiti,KaiTi,serif" fill="#222">${g.ch}</text>
+          </g>
+        `).join("")}
+        <g transform="translate(24, 166)">
+          <line x1="0" y1="38" x2="452" y2="38" stroke="#C9C3B6"/>
+          <text x="6" y="31" font-size="24" font-family="STKaiti,KaiTi,serif" fill="#222">1. 蚂蚁队长有点儿 yóu yù，没偷吃。</text>
+        </g>
+        <g transform="translate(24, 244)">
+          <line x1="0" y1="38" x2="452" y2="38" stroke="#C9C3B6"/>
+          <text x="6" y="31" font-size="24" font-family="STKaiti,KaiTi,serif" fill="#222">2. 草地一片</text>
+          <text x="142" y="31" font-size="24" font-family="STKaiti,KaiTi,serif" fill="#888">必</text>
+          <line x1="138" y1="22" x2="168" y2="22" stroke="#222" stroke-width="1.8"/>
+          <text x="174" y="31" font-size="24" font-family="STKaiti,KaiTi,serif" fill="#222">碧绿，真好看。</text>
+        </g>
+      </svg>`;
+  }
+
+  // =========================================================================
+  // KID UI (Ultra-Simple, 3 Big Cards + Guided Single-Focus Screens)
+  // =========================================================================
+  function renderKidHome(root) {
+    const queue = getTodayQueue();
+    const fix = state.yesterdayFix;
+    const hwDone = state.hwDraft.selfSubmitted;
+    const doneCount = (fix.done ? 1 : 0) + (state.dictationDoneToday ? 1 : 0) + (hwDone ? 1 : 0);
+    const selfTotal = Object.values(state.hwDraft.selfScores).reduce((a, b) => a + b, 0);
+
+    root.innerHTML = `
+      <div class="kid-container">
+        <div class="kid-hero">
+          <div>
+            <h1>${doneCount === 3 ? "🎉 今天的小任务全部完成啦！" : "嗨！今天只有 3 件小事"}</h1>
+            <p>${doneCount === 3 ? "小芽长高啦，去休息或者玩一会儿吧～" : "一件一件慢慢来，做完就能给小芽浇水 🌱"}</p>
+          </div>
+          <div class="step-dots" title="今日 3 项进度">
+            <span style="font-size:13px;font-weight:700;color:var(--ink-2);">已完成 ${doneCount} / 3</span>
+            <span class="sdot ${fix.done ? 'done' : ''}"></span>
+            <span class="sdot ${state.dictationDoneToday ? 'done' : ''}"></span>
+            <span class="sdot ${hwDone ? 'done' : ''}"></span>
+          </div>
+        </div>
+
+        <!-- Card 1: Practice 1 char from yesterday -->
+        <div class="task-card ${fix.done ? 'done' : 'warm'}">
+          <div class="tzg"><span>${fix.char}</span></div>
+          <div class="task-body">
+            <div class="task-title">
+              <span>1. 练好昨天挑的「${fix.char}」</span>
+              ${fix.done ? '<span class="badge b-ok">写完啦 ✓</span>' : `<span class="badge b-py">只写 ${fix.count} 遍</span>`}
+            </div>
+            <div class="task-desc">${fix.kidHint}</div>
+          </div>
+          <div class="task-actions">
+            <button class="btn btn-sm" onclick="showStroke('${fix.char}')">看怎么写</button>
+            <button class="btn ${fix.done ? 'btn-sm' : 'btn-amber'}" id="k-btn-fix">
+              ${fix.done ? '已完成 ✓' : '我写完啦！'}
+            </button>
+          </div>
+        </div>
+
+        <!-- Card 2: Daily Dictation -->
+        <div class="task-card ${state.dictationDoneToday ? 'done' : ''}">
+          <div class="task-num">${state.dictationDoneToday ? '✓' : '2'}</div>
+          <div class="task-body">
+            <div class="task-title">
+              <span>2. 听写 ${queue.length} 个词</span>
+              ${state.dictationDoneToday ? '<span class="badge b-ok">默完啦 ✓</span>' : '<span class="badge b-gr">拿好铅笔和本子</span>'}
+            </div>
+            <div class="task-desc">小芽读给你听，写完点一下写错的字就行</div>
+          </div>
+          <div class="task-actions">
+            <button class="link-btn" id="k-btn-print">打印默写纸</button>
+            <button class="btn btn-big ${state.dictationDoneToday ? '' : 'btn-green'}" id="k-btn-dict">
+              ${state.dictationDoneToday ? '再听一遍' : '▶️ 开始听写'}
+            </button>
+          </div>
+        </div>
+
+        <!-- Card 3: 5-Minute Handwriting Self-Check -->
+        <div class="task-card ${hwDone ? 'done' : ''}">
+          <div class="task-num">${hwDone ? '✓' : '3'}</div>
+          <div class="task-body">
+            <div class="task-title">
+              <span>3. 写字小检查</span>
+              ${hwDone ? `<span class="badge b-ok">自评 ${selfTotal} / 25 分 ✓</span>` : '<span class="badge b-gr">只要 5 分钟</span>'}
+            </div>
+            <div class="task-desc">${hwDone ? '已经交给爸爸妈妈看啦！' : '给今天的字打打分，夸 2 个好字，挑 1 个明天改'}</div>
+          </div>
+          <div class="task-actions">
+            <button class="btn btn-big ${hwDone ? '' : 'btn-green'}" id="k-btn-hw">
+              ${hwDone ? '看看自检表' : '✍️ 开始打分'}
+            </button>
+          </div>
+        </div>
+
+        <!-- Quiet synced homework slip strip -->
+        ${(state.rules.homeworkSyncDictation || state.rules.homeworkSyncHandwriting) ? `
+          <div class="slip-strip">
+            <span>📌 桌面作业本同步：</span>
+            <div class="row">
+              ${state.slips.filter(s => (s.kind==='dictation'&&state.rules.homeworkSyncDictation)||(s.kind==='handwriting'&&state.rules.homeworkSyncHandwriting)).map(s => `
+                <span class="slip-tag ${s.done ? 'done' : ''}">${s.done ? '✓' : '○'} ${s.title}</span>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    document.getElementById("k-btn-fix").onclick = () => {
+      state.yesterdayFix.done = !state.yesterdayFix.done;
+      if (state.yesterdayFix.done) { state.energy += 1; toast("真棒！「" + state.yesterdayFix.char + "」写完 3 遍，小芽能量 +1 🌱"); }
+      save(); render();
+    };
+    document.getElementById("k-btn-print").onclick = () => openA4(queue);
+    document.getElementById("k-btn-dict").onclick = () => {
+      dictRun.queue = queue; dictRun.idx = 0; dictRun.masked = true; dictRun.phase = "speak"; dictRun.wrong = new Set();
+      state.kidScreen = "dictation"; render();
+    };
+    document.getElementById("k-btn-hw").onclick = () => {
+      state.hwDraft.step = state.hwDraft.selfSubmitted ? 4 : 1;
+      state.kidScreen = "handwriting"; render();
+    };
+  }
+
+  function stopVoice() {
+    dictRun.playing = false; clearInterval(dictRun.timer); dictRun.timer = null;
+    if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch (e) {} }
+  }
+
+  function speakKidWord(autoNext) {
+    const item = dictRun.queue[dictRun.idx];
+    if (!item || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(
+      state.rules.playbackContext && item.ctx
+        ? `第 ${dictRun.idx + 1} 个，${item.text}。${item.ctx}。${item.text}`
+        : `第 ${dictRun.idx + 1} 个，${item.text}，${item.text}`
+    );
+    u.lang = "zh-CN"; u.rate = Number(state.rules.playbackRate) || 0.9;
+    u.onend = () => {
+      if (!dictRun.playing || !autoNext) return;
+      dictRun.countdown = Number(state.rules.playbackPauseSec) || 5;
+      const st = document.getElementById("k-speak-status");
+      if (st) st.textContent = `写字时间 · ${dictRun.countdown} 秒后读下一个`;
+      clearInterval(dictRun.timer);
+      dictRun.timer = setInterval(() => {
+        dictRun.countdown -= 1;
+        const st2 = document.getElementById("k-speak-status");
+        if (st2) st2.textContent = `写字时间 · ${dictRun.countdown} 秒后读下一个`;
+        if (dictRun.countdown <= 0) {
+          clearInterval(dictRun.timer);
+          if (dictRun.idx < dictRun.queue.length - 1) {
+            dictRun.idx += 1; render(); speakKidWord(true);
+          } else {
+            stopVoice(); toast("全部读完啦！点「对答案」看看写得怎么样"); render();
+          }
+        }
+      }, 1000);
+    };
+    window.speechSynthesis.speak(u);
+  }
+
+  function renderKidDictation(root) {
+    const q = dictRun.queue;
+    const cur = q[dictRun.idx];
+    const pct = q.length ? Math.round(((dictRun.idx + 1) / q.length) * 100) : 100;
+
+    if (dictRun.phase === "speak") {
+      root.innerHTML = `
+        <div class="kid-container">
+          <div class="imm-head">
+            <button class="btn btn-sm" id="k-back">← 返回</button>
+            <div class="imm-bar"><div class="imm-bar-fill" style="width:${pct}%"></div></div>
+            <strong style="font-size:14px;color:var(--ink-2);">${dictRun.idx + 1} / ${q.length}</strong>
+          </div>
+          <div class="speak-card">
+            <div class="speak-status" id="k-speak-status">${dictRun.playing ? "🔊 小芽正在读…" : "准备好本子，点下面开始听写"}</div>
+            <div class="speak-py">${cur ? cur.py : ""}</div>
+            <div class="speak-word ${dictRun.masked ? 'hidden-word' : ''}">${cur ? cur.text : ""}</div>
+            <div class="speak-hint">${cur && state.rules.playbackContext ? cur.ctx : ""}</div>
+            <div class="row" style="justify-content:center;gap:12px;">
+              <button class="btn btn-big" id="k-reread">🔊 再读一遍</button>
+              <button class="btn btn-big btn-green" id="k-play" style="min-width:168px;">${dictRun.playing ? "⏸ 暂停" : "▶️ 开始读词"}</button>
+              <button class="btn btn-big" id="k-next">${dictRun.idx >= q.length - 1 ? "写完啦，去对答案 →" : "下一个 →"}</button>
+            </div>
+            <div class="row" style="justify-content:space-between;margin-top:26px;padding-top:16px;border-top:1px dashed var(--line);">
+              <button class="link-btn" id="k-prev" ${dictRun.idx === 0 ? "disabled" : ""}>← 上一个</button>
+              <button class="link-btn" id="k-peek">${dictRun.masked ? "👀 偷看一眼字形" : "🙈 藏起来"}</button>
+              <button class="link-btn" style="color:var(--amber);" id="k-jump-grade">直接去对答案 →</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById("k-back").onclick = () => { stopVoice(); state.kidScreen = "home"; render(); };
+      document.getElementById("k-reread").onclick = () => speakKidWord(false);
+      document.getElementById("k-play").onclick = () => {
+        if (dictRun.playing) { stopVoice(); render(); } else { dictRun.playing = true; render(); speakKidWord(true); }
+      };
+      document.getElementById("k-prev").onclick = () => { stopVoice(); dictRun.idx = Math.max(0, dictRun.idx - 1); render(); };
+      document.getElementById("k-peek").onclick = () => { dictRun.masked = !dictRun.masked; render(); };
+      document.getElementById("k-next").onclick = () => {
+        stopVoice();
+        if (dictRun.idx < q.length - 1) { dictRun.idx += 1; render(); }
+        else { dictRun.phase = "grade"; render(); }
+      };
+      document.getElementById("k-jump-grade").onclick = () => { stopVoice(); dictRun.phase = "grade"; render(); };
+      return;
+    }
+
+    if (dictRun.phase === "grade") {
+      root.innerHTML = `
+        <div class="kid-container">
+          <div class="imm-head">
+            <button class="btn btn-sm" id="k-g-back">← 回去听写</button>
+            <strong style="font-size:17px;">对答案：点一下写错的字（全对就不用点）</strong>
+            <span class="badge ${dictRun.wrong.size ? 'b-err' : 'b-ok'}">${dictRun.wrong.size ? `错 ${dictRun.wrong.size} 个` : '目前全对！'}</span>
+          </div>
+          <div class="kid-grade-grid">
+            ${q.map(w => {
+              const isW = dictRun.wrong.has(w.text);
+              return `
+                <div class="kid-grade-tile ${isW ? 'wrong' : ''}" data-kw="${w.text}">
+                  <span class="kgt-pill">${isW ? '✗ 写错了' : '✓ 写对啦'}</span>
+                  <div class="kgt-word">${w.text}</div>
+                  <div class="kgt-py">${w.py}</div>
+                  ${isW ? `<button class="btn btn-xs" style="margin-top:8px;" onclick="event.stopPropagation();showStroke('${w.text}')">看怎么写</button>` : ""}
+                </div>
+              `;
+            }).join("")}
+          </div>
+          <div style="text-align:center;margin-top:10px;">
+            <button class="btn btn-big btn-green" id="k-submit-grade">✨ 全部对好啦！</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("k-g-back").onclick = () => { dictRun.phase = "speak"; render(); };
+      root.querySelectorAll("[data-kw]").forEach(el => {
+        el.onclick = () => {
+          const t = el.dataset.kw;
+          if (dictRun.wrong.has(t)) dictRun.wrong.delete(t); else dictRun.wrong.add(t);
+          render();
+        };
+      });
+      document.getElementById("k-submit-grade").onclick = () => {
+        const intervals = state.rules.ebbinghausIntervals;
+        const wrongs = [];
+        q.forEach(item => {
+          if (dictRun.wrong.has(item.text)) {
+            wrongs.push(item.text);
+            upsertWord(item.text, "dictation_error", "今日听写写错");
+          } else {
+            const ex = state.words.find(w => w.text === item.text);
+            if (ex) {
+              const d = intervals[Math.min(ex.stage, intervals.length - 1)] || 30;
+              ex.stage = Math.min(intervals.length, ex.stage + 1);
+              ex.nextDay = ex.stage >= intervals.length ? "" : addDays(state.today, d);
+              if (ex.stage >= intervals.length) ex.status = "mastered";
+            }
+          }
+        });
+        state.lessons.filter(l => l.day === state.today && l.mode === "word_list").forEach(l => l.status = "completed");
+        state.dictationDoneToday = true;
+        markSlipDone("dictation");
+        dictRun.summary = { total: q.length, right: q.length - wrongs.length, wrongs };
+        dictRun.phase = "done";
+        save(); render();
+      };
+      return;
+    }
+
+    // Done celebration
+    const s = dictRun.summary;
+    root.innerHTML = `
+      <div class="kid-container">
+        <div class="celebrate">
+          <div style="font-size:54px;">🌱✨</div>
+          <h1 style="margin:10px 0 6px;">太棒啦！听写完成！</h1>
+          <p style="font-size:16px;color:var(--ink-2);margin:0 0 18px;">
+            今天写了 <strong>${s.total}</strong> 个词，写对了 <strong style="color:var(--green);">${s.right}</strong> 个！小芽能量 +2！
+          </p>
+          ${s.wrongs.length ? `
+            <p style="font-size:14px;color:var(--ink-2);margin-bottom:10px;">这 ${s.wrongs.length} 个词明天小芽再陪你练一遍，点一下看看怎么写：</p>
+            <div class="row" style="justify-content:center;margin-bottom:22px;">
+              ${s.wrongs.map(w => `<button class="btn btn-amber btn-sm" onclick="showStroke('${w}')">看「${w}」怎么写</button>`).join("")}
+            </div>
+          ` : `<p style="color:var(--green);font-weight:700;margin-bottom:22px;">💯 竟然全对！太厉害了！</p>`}
+          <button class="btn btn-big btn-green" id="k-done-home">回到今日小任务</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("k-done-home").onclick = () => { state.kidScreen = "home"; render(); };
+  }
+
+  function renderKidHandwriting(root) {
+    const hw = state.hwDraft;
+    const total = Object.values(hw.selfScores).reduce((a, b) => a + b, 0);
+
+    if (hw.step === 4) {
+      root.innerHTML = `
+        <div class="kid-container">
+          <div class="celebrate">
+            <div style="font-size:52px;">🌟✍️</div>
+            <h1 style="margin:10px 0 6px;">写字小检查交卷啦！</h1>
+            <p style="font-size:16px;color:var(--ink-2);margin:0 0 14px;">
+              你给自己打了 <strong style="color:var(--green);font-size:22px;">${total} / 25 分</strong>（5 分制 ${(total/5).toFixed(1)} 分）
+            </p>
+            <div style="display:inline-flex;align-items:center;gap:14px;background:#fff;padding:12px 18px;border-radius:18px;border:1px solid var(--amber-line);margin-bottom:22px;">
+              <div class="tzg sm"><span>${hw.fixChar.char || '橘'}</span></div>
+              <div style="text-align:left;font-size:14px;">
+                <strong>明天只改这一条：</strong><br>
+                <span style="color:var(--ink-2);">${hw.fixChar.rule}</span>
+              </div>
+            </div>
+            <div class="row" style="justify-content:center;">
+              <button class="btn" id="k-hw-edit">回去改一下</button>
+              <button class="btn btn-big btn-green" id="k-hw-home">回到今日小任务</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById("k-hw-edit").onclick = () => { hw.step = 1; render(); };
+      document.getElementById("k-hw-home").onclick = () => { state.kidScreen = "home"; render(); };
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="kid-container" style="max-width:940px;">
+        <div class="imm-head" style="margin-bottom:8px;">
+          <button class="btn btn-sm" id="k-hw-back">← 返回</button>
+          <div class="wizard-steps" style="margin:0;">
+            <span class="wstep ${hw.step===1?'active':hw.step>1?'done':''}">① 五项打分</span>
+            <span class="wstep ${hw.step===2?'active':hw.step>2?'done':''}">② 夸夸好字</span>
+            <span class="wstep ${hw.step===3?'active':''}">③ 明天只改 1 个字</span>
+          </div>
+          <button class="link-btn" id="k-scale-tip">怎么打分？</button>
+        </div>
+
+        <div class="hw-split">
+          <!-- Clean photo preview -->
+          <div class="photo-box">
+            <div class="photo-box-top">
+              <span>📷 今天的作业</span>
+              <label class="btn btn-xs" style="cursor:pointer;">换一张图<input type="file" id="k-file" accept="image/*" style="display:none;"></label>
+            </div>
+            <div class="photo-box-body">
+              ${hw.photoDataUrl ? `<img src="${hw.photoDataUrl}" alt="作业照片">` : samplePhotoSvg()}
+            </div>
+          </div>
+
+          <!-- Current Step ONLY -->
+          <div>
+            ${hw.step === 1 ? `
+              <div class="score-bar-kid">
+                <div>
+                  <div style="font-size:12.5px;opacity:0.9;">我的自评总分</div>
+                  <div style="font-size:28px;font-weight:800;">${total} <span style="font-size:15px;">/ 25 分</span></div>
+                </div>
+                <div style="text-align:right;font-size:13px;">
+                  <div>5 分制：<strong>${(total/5).toFixed(1)} 分</strong></div>
+                  <div style="opacity:0.88;">3 周小目标：${state.rules.goalTarget} 分</div>
+                </div>
+              </div>
+              ${DIMS.map(d => {
+                const v = hw.selfScores[d.key];
+                const open = hw.expandedDim === d.key;
+                return `
+                  <div class="kid-dim-row">
+                    <div class="kid-dim-top">
+                      <div>
+                        <div class="kid-dim-name">${d.num} ${d.name} <button class="link-btn" style="font-size:11.5px;padding:2px 6px;" data-exp="${d.key}">${open?'收起细项 ▴':'看细项 ▾'}</button></div>
+                        <div class="kid-dim-tip">${d.kidTip}</div>
+                      </div>
+                      <div class="star-btns">
+                        ${[1,2,3,4,5].map(n => `
+                          <button class="star-btn ${v===n ? 'active ' + (n<=2?'low':n===3?'mid':'') : ''}" data-kd="${d.key}" data-kn="${n}">${n}</button>
+                        `).join("")}
+                      </div>
+                    </div>
+                    ${open ? `
+                      <div class="detail-drawer">
+                        ${d.checks.map((c, i) => `
+                          <label class="chk"><input type="checkbox" data-kchk="${d.key}" data-ki="${i}" ${hw.checks[d.key][i]?'checked':''}> ${c}</label>
+                        `).join("")}
+                      </div>
+                    ` : ""}
+                  </div>
+                `;
+              }).join("")}
+              <div style="text-align:right;margin-top:14px;">
+                <button class="btn btn-big btn-green" id="k-s1-next">下一步：夸夸好字 →</button>
+              </div>
+            ` : hw.step === 2 ? `
+              <div class="p-card" style="border-radius:22px;">
+                <h2 style="margin:0 0 6px;font-size:19px;">② 找出今天写得最好的 2–3 个字 ✨</h2>
+                <p style="margin:0 0 16px;font-size:13.5px;color:var(--ink-2);">夸夸自己写得漂亮的地方，记住这种手感！</p>
+                <div class="p-stack" style="gap:12px;">
+                  ${hw.bestChars.map((b, i) => `
+                    <div style="background:var(--soft);padding:12px;border-radius:16px;">
+                      <div class="row" style="margin-bottom:8px;">
+                        <input type="text" maxlength="1" value="${b.char}" data-bf="char" data-bi="${i}" style="width:56px;height:52px;text-align:center;font-family:var(--kai);font-size:28px;font-weight:700;" placeholder="字">
+                        <div class="tag-picks" style="flex:1;">
+                          ${["占格稳","字距舒服","结构对","主笔舒展"].map(t => `<button class="tag-pick ${b.tag===t?'active':''}" data-btag="${t}" data-bi="${i}">${t}</button>`).join("")}
+                        </div>
+                      </div>
+                      <input type="text" value="${b.reason}" data-bf="reason" data-bi="${i}" style="width:100%;" placeholder="一句话说说好在哪里（可不写）">
+                    </div>
+                  `).join("")}
+                </div>
+                <div class="row" style="justify-content:space-between;margin-top:18px;">
+                  <button class="btn" id="k-s2-prev">← 上一步</button>
+                  <div class="row">
+                    ${hw.bestChars.length < 3 ? `<button class="btn btn-sm" id="k-add-best">＋ 再夸 1 个</button>` : ""}
+                    <button class="btn btn-big btn-green" id="k-s2-next">下一步：挑 1 个改字 →</button>
+                  </div>
+                </div>
+              </div>
+            ` : `
+              <div class="p-card" style="border-radius:22px;border:1.5px solid var(--amber-line);">
+                <h2 style="margin:0 0 6px;font-size:19px;">③ 只挑 1 个字，明天变漂亮 🎯</h2>
+                <p style="margin:0 0 16px;font-size:13.5px;color:var(--ink-2);">不用改太多，明天只要把这 1 个字练写 3 遍！</p>
+                <div class="row" style="gap:14px;align-items:center;margin-bottom:14px;">
+                  <input type="text" maxlength="1" id="k-fx-ch" value="${hw.fixChar.char}" style="width:74px;height:74px;text-align:center;font-family:var(--kai);font-size:44px;font-weight:700;border-color:#D96552;">
+                  <div style="flex:1;">
+                    <div style="font-size:13px;font-weight:700;color:var(--ink-2);margin-bottom:6px;">哪一项要改？</div>
+                    <div class="tag-picks">
+                      ${["占格","字距","结构","主笔"].map(dm => `<button class="tag-pick ${hw.fixChar.dim===dm?'active':''}" data-fxdim="${dm}">${dm}</button>`).join("")}
+                    </div>
+                  </div>
+                </div>
+                <div class="p-stack" style="gap:10px;">
+                  <label class="fld">写成什么样就得分？
+                    <input type="text" id="k-fx-how" value="${hw.fixChar.how}">
+                  </label>
+                  <label class="fld">明天只改这一条（明天一打开就会提醒你）
+                    <input type="text" id="k-fx-rule" value="${hw.fixChar.rule}">
+                  </label>
+                </div>
+                <div class="row" style="justify-content:space-between;margin-top:20px;">
+                  <button class="btn" id="k-s3-prev">← 上一步</button>
+                  <button class="btn btn-big btn-green" id="k-s3-submit">✨ 交卷！请爸爸妈妈看</button>
+                </div>
+              </div>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("k-hw-back").onclick = () => { state.kidScreen = "home"; render(); };
+    document.getElementById("k-file").onchange = e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      const r = new FileReader(); r.onload = () => { hw.photoDataUrl = r.result; save(); render(); toast("作业照片已换好！"); }; r.readAsDataURL(f);
+    };
+    document.getElementById("k-scale-tip").onclick = () => openModal(
+      "怎么给自己打分？",
+      `<div class="p-stack" style="gap:8px;font-size:15px;">
+        <div><strong>5 分</strong>：一眼看过去就很舒服！</div>
+        <div><strong>4 分</strong>：有 1–2 个小毛病，整体不错</div>
+        <div><strong>3 分</strong>：能看清，但有明显歪、挤或出格</div>
+        <div><strong>2 分</strong>：要费点劲才认得出</div>
+        <div><strong>1 分</strong>：太潦草啦，要重来</div>
+      </div>`,
+      `<button class="btn btn-green" onclick="document.getElementById('modal-x').click()">我懂啦！</button>`
+    );
+
+    if (hw.step === 1) {
+      root.querySelectorAll("[data-kd]").forEach(b => { b.onclick = () => { hw.selfScores[b.dataset.kd] = Number(b.dataset.kn); save(); render(); }; });
+      root.querySelectorAll("[data-exp]").forEach(b => { b.onclick = () => { hw.expandedDim = hw.expandedDim === b.dataset.exp ? null : b.dataset.exp; render(); }; });
+      root.querySelectorAll("[data-kchk]").forEach(cb => {
+        cb.onchange = () => {
+          const dk = cb.dataset.kchk;
+          hw.checks[dk][Number(cb.dataset.ki)] = cb.checked;
+          hw.selfScores[dk] = Math.max(1, hw.checks[dk].filter(Boolean).length + 1);
+          save(); render();
+        };
+      });
+      document.getElementById("k-s1-next").onclick = () => { hw.step = 2; render(); };
+    } else if (hw.step === 2) {
+      root.querySelectorAll("[data-bf]").forEach(el => { el.oninput = () => { hw.bestChars[Number(el.dataset.bi)][el.dataset.bf] = el.value; save(); }; });
+      root.querySelectorAll("[data-btag]").forEach(b => { b.onclick = () => { hw.bestChars[Number(b.dataset.bi)].tag = b.dataset.btag; save(); render(); }; });
+      const ab = document.getElementById("k-add-best");
+      if (ab) ab.onclick = () => { hw.bestChars.push({ char: "", tag: "占格稳", reason: "" }); save(); render(); };
+      document.getElementById("k-s2-prev").onclick = () => { hw.step = 1; render(); };
+      document.getElementById("k-s2-next").onclick = () => { hw.step = 3; render(); };
+    } else if (hw.step === 3) {
+      document.getElementById("k-fx-ch").oninput = e => { hw.fixChar.char = e.target.value; save(); };
+      document.getElementById("k-fx-how").oninput = e => { hw.fixChar.how = e.target.value; save(); };
+      document.getElementById("k-fx-rule").oninput = e => { hw.fixChar.rule = e.target.value; save(); };
+      root.querySelectorAll("[data-fxdim]").forEach(b => { b.onclick = () => { hw.fixChar.dim = b.dataset.fxdim; save(); render(); }; });
+      document.getElementById("k-s3-prev").onclick = () => { hw.step = 2; render(); };
+      document.getElementById("k-s3-submit").onclick = () => {
+        hw.selfSubmitted = true; hw.parentScores = { ...hw.selfScores }; hw.step = 4;
+        markSlipDone("handwriting");
+        save(); render();
+        toast("交卷成功！家长点右上角「🔒 家长」即可 30 秒复核");
+      };
+    }
+  }
+
+  // =========================================================================
+  // PARENT CONSOLE (All Advanced Management Safely Hidden from Kid)
+  // =========================================================================
+  function renderParent(root) {
+    if (state.parentTab === "review") renderParentReview(root);
+    else if (state.parentTab === "bank") renderParentBank(root);
+    else if (state.parentTab === "report") renderParentReport(root);
+    else renderParentRules(root);
+  }
+
+  function renderParentReview(root) {
+    const hw = state.hwDraft;
+    const sSum = Object.values(hw.selfScores).reduce((a, b) => a + b, 0);
+    const pSum = Object.values(hw.parentScores).reduce((a, b) => a + b, 0);
+    const ai = { grid: 4, spacing: 4, structure: 3, mainStroke: 4, neatness: 4 };
+    const aiNote = { grid: "仅「橘」略压线", spacing: "整体透气", structure: "木字旁偏宽（主攻）", mainStroke: "「三」底横舒展", neatness: "单线划改干净" };
+
+    root.innerHTML = `
+      <div class="p-stack">
+        <div class="p-grid-2">
+          <div class="p-card">
+            <div class="p-head">
+              <h2>📷 今日作业照片 & 一次拍照顺手导入</h2>
+              <button class="btn btn-xs" id="p-guide-btn">3 步 30 秒思路 & 3 防误判</button>
+            </div>
+            <div style="background:#F5F2EA;padding:10px;border-radius:12px;text-align:center;margin-bottom:14px;">
+              ${hw.photoDataUrl ? `<img src="${hw.photoDataUrl}" style="max-width:100%;max-height:280px;border-radius:8px;">` : samplePhotoSvg()}
+            </div>
+            <div class="notice warn">
+              <strong>照片顺手检出写拼音 / 错字（一键入孩子艾宾浩斯复习池）：</strong>
+              <div class="p-stack" style="gap:8px;margin-top:8px;">
+                ${hw.aiDetected.map((it, i) => `
+                  <div class="row" style="justify-content:space-between;background:#fff;padding:8px 10px;border-radius:10px;">
+                    <div><strong>${it.text}</strong> <span class="badge ${SOURCE_META[it.source].cls}">${SOURCE_META[it.source].label}</span> <span style="font-size:12px;color:var(--ink-2);">${it.hint}</span></div>
+                    <button class="btn btn-xs ${it.imported?'':'btn-green'}" data-pimp="${i}" ${it.imported?'disabled':''}>${it.imported?'已入池 ✓':'＋ 加入复习池'}</button>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+
+          <div class="p-card">
+            <div class="p-head">
+              <h2>👨‍👩‍👧 家长 30 秒复核 & AI 标尺校准</h2>
+              <span class="badge b-ok">终审 ${pSum} / 25（${(pSum/5).toFixed(1)}分制）</span>
+            </div>
+            ${!hw.selfSubmitted ? `<div class="notice" style="margin-bottom:12px;">孩子还未提交今日盲评自检，当前展示草稿分数（建议先让孩子在孩子界面盲评后再复核）。</div>` : ""}
+            <table class="ptable">
+              <thead><tr><th>项目</th><th>孩子自评</th><th>AI 初评</th><th>家长终审（1–5）</th></tr></thead>
+              <tbody>
+                ${DIMS.map(d => `
+                  <tr>
+                    <td><strong>${d.num} ${d.name}</strong></td>
+                    <td>${hw.selfScores[d.key]} 分</td>
+                    <td><strong style="color:var(--blue);">${ai[d.key]} 分</strong><div style="font-size:11px;color:var(--ink-2);">${aiNote[d.key]}</div></td>
+                    <td>
+                      <div class="row" style="gap:4px;">
+                        ${[1,2,3,4,5].map(v => `<button class="btn btn-xs ${hw.parentScores[d.key]===v?'btn-green':''}" data-pd="${d.key}" data-pv="${v}">${v}</button>`).join("")}
+                      </div>
+                    </td>
+                  </tr>
+                `).join("")}
+                <tr style="background:var(--soft);font-weight:800;">
+                  <td>合计</td><td>${sSum} 分</td><td style="color:var(--blue);">19 分</td><td style="color:var(--green);">${pSum} 分</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="p-stack" style="gap:10px;margin-top:12px;">
+              <label class="fld">家长简评 <input type="text" id="p-note" value="${hw.parentNote}"></label>
+              <label class="chk"><input type="checkbox" id="p-anc" ${hw.markAnchor?'checked':''}> 标记为「本孩子标杆样本」用于校准系统自动打分</label>
+              <div class="row" style="justify-content:flex-end;">
+                <button class="btn btn-green btn-sm" id="p-save-rev">✓ 确认终审并记入 3 周曲线</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("p-guide-btn").onclick = () => openModal(
+      "家长 30 秒打分思路 & 3 个常见防误判",
+      `<div class="p-stack" style="gap:8px;font-size:13px;">
+        <div class="notice ok"><strong>3 步 30 秒：</strong>① 整体 3 秒定基准档 → ② 五项从 5 分起扣（出一处扣 1 分，扣到 1 分止）→ ③ 复核好字和 1 个待改字。</div>
+        ${DIMS.map(d => `<div style="padding:8px 10px;background:var(--soft);border-radius:10px;"><strong>${d.num} ${d.name}：</strong>${d.guide}</div>`).join("")}
+        <div class="notice warn"><strong>3 个防误判：</strong>连笔≠潦草（三年级允许少量连笔，看起收）；字小≠整洁（占格不足照扣）；写慢≠工整（只看结果）。</div>
+      </div>`,
+      `<button class="btn btn-green btn-sm" onclick="document.getElementById('modal-x').click()">收起</button>`
+    );
+    root.querySelectorAll("[data-pd]").forEach(b => { b.onclick = () => { hw.parentScores[b.dataset.pd] = Number(b.dataset.pv); save(); render(); }; });
+    document.getElementById("p-note").oninput = e => { hw.parentNote = e.target.value; save(); };
+    document.getElementById("p-anc").onchange = e => { hw.markAnchor = e.target.checked; save(); };
+    root.querySelectorAll("[data-pimp]").forEach(b => {
+      b.onclick = () => {
+        const it = hw.aiDetected[Number(b.dataset.pimp)];
+        upsertWord(it.text, it.source, it.hint);
+        it.imported = true; save(); render(); toast(`已将「${it.text}」加入孩子复习池`);
+      };
+    });
+    document.getElementById("p-save-rev").onclick = () => {
+      hw.parentReviewed = true; hw.selfSubmitted = true;
+      const rec = { day: state.today, type: hw.type, selfTotal: sSum, parentTotal: pSum, dims: { ...hw.parentScores }, fix: hw.fixChar.char || "橘" };
+      const idx = state.hwHistory.findIndex(x => x.day === state.today);
+      if (idx >= 0) state.hwHistory[idx] = rec; else state.hwHistory.push(rec);
+      if (hw.markAnchor) state.rules.anchors.unshift({ char: hw.fixChar.char || "今日作业", score: pSum, detail: DIMS.map(d=>d.name+hw.parentScores[d.key]).join("·"), note: hw.parentNote });
+      markSlipDone("handwriting");
+      save(); render(); toast(`家长终审 ${pSum}/25 已同步至 3 周曲线！`);
+    };
+  }
+
+  function renderParentBank(root) {
+    root.innerHTML = `
+      <div class="p-stack">
+        <!-- Quick Add + Hanzi Lookups -->
+        <div class="p-grid-2">
+          <div class="p-card">
+            <div class="p-head"><h3>➕ 家长快速录入字词</h3></div>
+            <div class="row" style="margin-bottom:8px;">
+              <select id="pb-src">
+                <option value="dictation_error">今日默写错字</option>
+                <option value="homework_pinyin">作业写拼音的字</option>
+                <option value="hanzi_lookup">查过的字补充</option>
+              </select>
+              <button class="btn btn-xs" id="pb-sim-voice">🎙️ 模拟口语录词</button>
+              <button class="btn btn-xs" id="pb-sim-ocr">📷 模拟拍照识错字</button>
+            </div>
+            <textarea id="pb-txt" rows="2" placeholder="输入或粘贴多个字词（空格/逗号/换行分隔）"></textarea>
+            <div style="text-align:right;margin-top:8px;"><button class="btn btn-green btn-sm" id="pb-add">确认加入孩子复习池</button></div>
+          </div>
+
+          <div class="p-card">
+            <div class="p-head"><h3>🔍 桌面「问生字」自动同步候选</h3><span class="badge b-ok">${state.rules.hanziAutoImport?'自动入池开':'手动模式'}</span></div>
+            <div class="p-stack" style="gap:8px;">
+              ${state.hanziCandidates.map((c, i) => `
+                <div class="row" style="justify-content:space-between;background:var(--soft);padding:8px 10px;border-radius:10px;">
+                  <div><strong style="font-family:var(--kai);font-size:20px;">${c.char}</strong>　<span style="font-size:12px;color:var(--ink-2);">查 ${c.count} 次 · ${c.source} · ${c.lastAt}</span></div>
+                  <button class="btn btn-xs" data-phz="${i}">${c.status==='accepted'?'已入池 · 剔除':'恢复入池'}</button>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+
+        <!-- 12.28 2-Lessons Schedule -->
+        <div class="p-card">
+          <div class="p-head">
+            <h3>📅 12.28 前每日 2 课排程（作业帮词库 + 手写补充 / 轻量打卡双模式）</h3>
+            <button class="btn btn-xs" id="pb-shift">⏭ 未完成课表顺延 1 天</button>
+          </div>
+          <table class="ptable">
+            <thead><tr><th>日期</th><th>课文</th><th>模式（点击切换）</th><th>词表</th><th>操作</th></tr></thead>
+            <tbody>
+              ${state.lessons.map(l => `
+                <tr>
+                  <td><strong>${l.day}</strong>${l.day===state.today?' <span class="badge b-ok">今日</span>':''}</td>
+                  <td>${l.title}</td>
+                  <td><button class="btn btn-xs" data-plm="${l.id}">${l.mode==='word_list'?'📖 教辅词库':'✓ 轻量打卡'}</button></td>
+                  <td>${l.words.length ? l.words.map(w=>`<span class="badge ${w.sup?'b-py':'b-gr'}" style="margin:2px;">${w.text}${w.sup?'·补':''}</span>`).join("") : '<span style="color:var(--ink-3);font-size:12px;">线下报词打卡，仅录错字</span>'}</td>
+                  <td><button class="btn btn-xs" data-ple="${l.id}">编辑词表</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Word Pool -->
+        <div class="p-card">
+          <div class="p-head"><h3>📚 个人字词池与艾宾浩斯状态（共 ${state.words.length} 词）</h3><span style="font-size:12px;color:var(--ink-2);">序列：${state.rules.ebbinghausIntervals.join("/")} 天</span></div>
+          <table class="ptable">
+            <thead><tr><th>字词</th><th>来源</th><th>阶段</th><th>下次复习日</th><th>操作</th></tr></thead>
+            <tbody>
+              ${state.words.map(w => `
+                <tr>
+                  <td><strong style="font-family:var(--kai);font-size:18px;">${w.text}</strong> <span style="font-size:12px;color:var(--ink-2);">${w.py}</span></td>
+                  <td>${w.sources.map(s=>`<span class="badge ${SOURCE_META[s].cls}">${SOURCE_META[s].label}</span>`).join(" ")}</td>
+                  <td><span class="badge b-gr">${w.status==='mastered'?'已掌握':w.status==='ignored'?'已剔除':`第 ${w.stage} 阶 · ${STAGE_NAMES[w.stage]}`}</span></td>
+                  <td>${w.nextDay || "—"}</td>
+                  <td>
+                    <button class="btn btn-xs" data-pre="${w.id}">明日重测</button>
+                    <button class="btn btn-xs" data-pig="${w.id}">${w.status==='ignored'?'恢复':'剔除'}</button>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("pb-sim-voice").onclick = () => { document.getElementById("pb-txt").value = "犹豫 碧绿 暴风雨"; toast("已模拟语音转写填入"); };
+    document.getElementById("pb-sim-ocr").onclick = () => { document.getElementById("pb-txt").value = "墙壁 饥饿 蜡烛"; toast("已模拟拍照 VLM 识别填入"); };
+    document.getElementById("pb-add").onclick = () => {
+      const src = document.getElementById("pb-src").value;
+      const list = document.getElementById("pb-txt").value.trim().split(/[\s,，、\n]+/).filter(Boolean);
+      if (!list.length) return;
+      list.forEach(t => upsertWord(t, src, "家长录入"));
+      save(); render(); toast(`已入池 ${list.length} 词`);
+    };
+    root.querySelectorAll("[data-phz]").forEach(b => {
+      b.onclick = () => {
+        const c = state.hanziCandidates[Number(b.dataset.phz)];
+        c.status = c.status === "accepted" ? "ignored" : "accepted";
+        if (c.status === "accepted") upsertWord(c.char, "hanzi_lookup", "问生字恢复");
+        save(); render();
+      };
+    });
+    document.getElementById("pb-shift").onclick = () => {
+      state.lessons.forEach(l => { if (l.status !== "completed" && l.day >= state.today) l.day = addDays(l.day, 1); });
+      save(); render(); toast("未完成课表已顺延 1 天");
+    };
+    root.querySelectorAll("[data-plm]").forEach(b => {
+      b.onclick = () => { const l = state.lessons.find(x => x.id === b.dataset.plm); l.mode = l.mode === "word_list" ? "checkin_only" : "word_list"; save(); render(); };
+    });
+    root.querySelectorAll("[data-ple]").forEach(b => {
+      b.onclick = () => {
+        const l = state.lessons.find(x => x.id === b.dataset.ple);
+        openModal(`编辑 ${l.title} 词表`,
+          `<div class="p-stack" style="gap:10px;">
+            <label class="fld">作业帮教辅词（空格分隔）<textarea id="m-lb" rows="2">${l.words.filter(x=>!x.sup).map(x=>x.text).join(" ")}</textarea></label>
+            <label class="fld">手写补充词（空格分隔）<textarea id="m-ls" rows="2">${l.words.filter(x=>x.sup).map(x=>x.text).join(" ")}</textarea></label>
+          </div>`,
+          `<button class="btn btn-sm" onclick="document.getElementById('modal-x').click()">取消</button><button class="btn btn-green btn-sm" id="m-lsave">保存</button>`
+        );
+        document.getElementById("m-lsave").onclick = () => {
+          const a = document.getElementById("m-lb").value.trim().split(/[\s,，、\n]+/).filter(Boolean).map(t => ({ text: t, sup: false }));
+          const s = document.getElementById("m-ls").value.trim().split(/[\s,，、\n]+/).filter(Boolean).map(t => ({ text: t, sup: true }));
+          l.words = [...a, ...s]; if (l.words.length) l.mode = "word_list";
+          save(); closeModal(); render(); toast("课表词库已更新");
+        };
+      };
+    });
+    root.querySelectorAll("[data-pre]").forEach(b => { b.onclick = () => { const w = state.words.find(x => x.id === b.dataset.pre); w.status = "active"; w.stage = 0; w.nextDay = state.today; save(); render(); toast("已加入今日听写"); }; });
+    root.querySelectorAll("[data-pig]").forEach(b => { b.onclick = () => { const w = state.words.find(x => x.id === b.dataset.pig); w.status = w.status === "ignored" ? "active" : "ignored"; save(); render(); }; });
+  }
+
+  function renderParentReport(root) {
+    const h = state.hwHistory;
+    const latest = h[h.length - 1];
+    const dimAvgs = DIMS.map(d => ({ ...d, avg: +(h.reduce((s, r) => s + r.dims[d.key], 0) / h.length).toFixed(2) }));
+    const low = dimAvgs.slice().sort((a, b) => a.avg - b.avg)[0];
+    const W = 560, H = 200, pL = 36, pR = 20, pT = 18, pB = 28;
+    const xOf = (i, n) => pL + (i / Math.max(1, n - 1)) * (W - pL - pR);
+    const yOf = v => pT + ((25 - v) / 15) * (H - pT - pB);
+    const pts = h.map((r, i) => `${xOf(i, Math.max(h.length, 8))},${yOf(r.parentTotal)}`).join(" ");
+
+    root.innerHTML = `
+      <div class="p-stack">
+        <div class="p-grid-2">
+          <div class="p-card">
+            <div class="p-head"><h3>📈 3 周写字提升曲线（${state.rules.goalStart} → ${state.rules.goalTarget} 分）</h3><span class="badge b-ok">当前 ${latest.parentTotal} / 25</span></div>
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">
+              ${[12, 16, 19.5, state.rules.goalTarget, 25].map(v => `
+                <line x1="${pL}" y1="${yOf(v)}" x2="${W-pR}" y2="${yOf(v)}" stroke="${v===state.rules.goalTarget?'rgba(217,130,43,0.5)':'rgba(0,0,0,0.07)'}" stroke-dasharray="${v===state.rules.goalTarget?'5,4':''}"/>
+                <text x="${pL-6}" y="${yOf(v)+4}" text-anchor="end" font-size="10.5" fill="#888">${v}</text>
+              `).join("")}
+              <polyline fill="none" stroke="#1E9E75" stroke-width="3" points="${pts}"/>
+              ${h.map((r, i) => `<circle cx="${xOf(i, Math.max(h.length, 8))}" cy="${yOf(r.parentTotal)}" r="4.5" fill="#1E9E75"/><text x="${xOf(i, Math.max(h.length, 8))}" y="${H-8}" text-anchor="middle" font-size="10" fill="#888">${r.day.slice(5)}</text>`).join("")}
+            </svg>
+          </div>
+          <div class="p-card">
+            <div class="p-head"><h3>📊 五项周均分（目标每项 4.5 分）</h3><span class="badge b-err">最低项：${low.name}</span></div>
+            <div class="p-stack" style="gap:10px;">
+              ${dimAvgs.map(d => `
+                <div>
+                  <div class="row" style="justify-content:space-between;font-size:13px;margin-bottom:4px;">
+                    <strong>${d.num} ${d.name}</strong><strong style="color:${d.key===low.key?'var(--coral)':'var(--green)'};">${d.avg} / 5.0</strong>
+                  </div>
+                  <div style="height:9px;background:var(--soft);border-radius:99px;overflow:hidden;">
+                    <div style="height:100%;width:${(d.avg/5)*100}%;background:${d.key===low.key?'var(--coral)':'var(--green)'};border-radius:99px;"></div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+        <div class="p-card">
+          <div class="p-head">
+            <h3>🗓️ 周日 10 分钟一周汇总</h3>
+            <label class="chk"><input type="checkbox" id="p-sim2" ${state.simTwoWeeksSameLowest?'checked':''}> 模拟连续两周同一项最低</label>
+          </div>
+          <div class="p-grid-2">
+            <div class="notice ok"><strong>下周唯一主攻项：${low.num} ${low.name}（周均 ${low.avg}）</strong><br>其余四项保持，避免分散孩子精力。</div>
+            ${state.simTwoWeeksSameLowest ? `<div class="notice warn"><strong>⚠️ 连续两周最低 → 触发换练法建议：</strong><br>${state.rules.customRemedies[low.key]}</div>` : `<div class="notice">保持当前节奏即可。</div>`}
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById("p-sim2").onchange = e => { state.simTwoWeeksSameLowest = e.target.checked; save(); render(); };
+  }
+
+  function renderParentRules(root) {
+    const r = state.rules;
+    root.innerHTML = `
+      <div class="p-grid-2">
+        <div class="p-card">
+          <div class="p-head"><h3>🧠 艾宾浩斯与播报规则维护</h3></div>
+          <div class="p-stack" style="gap:10px;">
+            <div class="row">
+              <button class="btn btn-xs" data-pr="1,2,4,7,15,30">标准艾宾浩斯 (1/2/4/7/15/30)</button>
+              <button class="btn btn-xs" data-pr="1,2,3,5,8,14">3周冲刺 (1/2/3/5/8/14)</button>
+              <button class="btn btn-xs" data-pr="1,3,7,15,30">温和 (1/3/7/15/30)</button>
+            </div>
+            <label class="fld">间隔天数（逗号分隔）<input type="text" id="pr-int" value="${r.ebbinghausIntervals.join(",")}"></label>
+            <div class="p-grid-2">
+              <label class="fld">每日复习上限（0=不限）<input type="number" id="pr-lim" value="${r.dailyReviewLimit}"></label>
+              <label class="fld">词间停顿（秒）<input type="number" id="pr-pause" value="${r.playbackPauseSec}"></label>
+            </div>
+            <div class="switch-row"><span>问生字自动入池</span><input type="checkbox" id="pr-hz" ${r.hanziAutoImport?'checked':''}></div>
+            <div class="switch-row"><span>报词带语境组词</span><input type="checkbox" id="pr-ctx" ${r.playbackContext?'checked':''}></div>
+            <div class="switch-row"><span>双向联动桌面原生作业本（默写）</span><input type="checkbox" id="pr-hwd" ${r.homeworkSyncDictation?'checked':''}></div>
+            <div class="switch-row"><span>双向联动桌面原生作业本（写字自检）</span><input type="checkbox" id="pr-hwh" ${r.homeworkSyncHandwriting?'checked':''}></div>
+            <button class="btn btn-green btn-sm" id="pr-save1">保存复习规则</button>
+          </div>
+        </div>
+        <div class="p-card">
+          <div class="p-head"><h3>✍️ 写字 3 周目标与换练法规则</h3></div>
+          <div class="p-stack" style="gap:10px;">
+            <div class="p-grid-2">
+              <label class="fld">起点分（/25）<input type="number" step="0.5" id="pr-gs" value="${r.goalStart}"></label>
+              <label class="fld">3 周目标分（/25）<input type="number" step="0.5" id="pr-gt" value="${r.goalTarget}"></label>
+            </div>
+            ${DIMS.map(d => `<label class="fld">${d.num} ${d.name} 换练法<input type="text" data-rem="${d.key}" value="${r.customRemedies[d.key]}"></label>`).join("")}
+            <button class="btn btn-green btn-sm" id="pr-save2">保存写字目标与练法</button>
+          </div>
+        </div>
+      </div>
+    `;
+    root.querySelectorAll("[data-pr]").forEach(b => { b.onclick = () => { document.getElementById("pr-int").value = b.dataset.pr; }; });
+    document.getElementById("pr-save1").onclick = () => {
+      const arr = document.getElementById("pr-int").value.split(/[,，\s]+/).map(x => parseInt(x, 10)).filter(n => n > 0);
+      if (arr.length) r.ebbinghausIntervals = arr;
+      r.dailyReviewLimit = Math.max(0, parseInt(document.getElementById("pr-lim").value, 10) || 0);
+      r.playbackPauseSec = Math.max(2, parseInt(document.getElementById("pr-pause").value, 10) || 5);
+      r.hanziAutoImport = document.getElementById("pr-hz").checked;
+      r.playbackContext = document.getElementById("pr-ctx").checked;
+      r.homeworkSyncDictation = document.getElementById("pr-hwd").checked;
+      r.homeworkSyncHandwriting = document.getElementById("pr-hwh").checked;
+      save(); render(); toast("复习与作业本联动规则已生效");
+    };
+    document.getElementById("pr-save2").onclick = () => {
+      r.goalStart = parseFloat(document.getElementById("pr-gs").value) || 12;
+      r.goalTarget = parseFloat(document.getElementById("pr-gt").value) || 22.5;
+      root.querySelectorAll("[data-rem]").forEach(el => { r.customRemedies[el.dataset.rem] = el.value.trim(); });
+      save(); render(); toast("写字目标与练法已保存");
+    };
+  }
+
+  // Main render dispatcher
+  function render() {
+    const win = document.getElementById("win");
+    const pb = document.getElementById("parent-bar");
+    const mbtn = document.getElementById("btn-mode-toggle");
+    document.getElementById("tb-energy").textContent = state.energy;
+
+    if (state.mode === "parent") {
+      win.classList.add("parent-wide");
+      pb.style.display = "flex";
+      mbtn.classList.add("in-parent");
+      mbtn.textContent = "🔓 家长模式中";
+      document.getElementById("tb-title").textContent = "小芽语文 · 家长管理台";
+      document.querySelectorAll("#parent-tabs .ptab").forEach(b => b.classList.toggle("active", b.dataset.pt === state.parentTab));
+      renderParent(document.getElementById("root"));
+    } else {
+      win.classList.remove("parent-wide");
+      pb.style.display = "none";
+      mbtn.classList.remove("in-parent");
+      mbtn.textContent = "🔒 家长";
+      document.getElementById("tb-title").textContent = "小芽语文";
+      const root = document.getElementById("root");
+      if (state.kidScreen === "home") renderKidHome(root);
+      else if (state.kidScreen === "dictation") renderKidDictation(root);
+      else renderKidHandwriting(root);
+    }
+  }
+
+  document.getElementById("btn-mode-toggle").onclick = () => {
+    stopVoice();
+    state.mode = state.mode === "kid" ? "parent" : "kid";
+    save(); render();
+  };
+  document.getElementById("btn-back-kid").onclick = () => { state.mode = "kid"; state.kidScreen = "home"; save(); render(); };
+  document.querySelectorAll("#parent-tabs .ptab").forEach(b => { b.onclick = () => { state.parentTab = b.dataset.pt; save(); render(); }; });
+  document.getElementById("btn-reset-demo").onclick = () => { stopVoice(); state = initialState(); save(); render(); toast("已恢复初始演示数据"); };
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,547 @@
+import Foundation
+
+/// Timezone-safe Gregorian calendar day (`YYYY-MM-DD`) used by Ebbinghaus and lesson scheduling.
+public struct StudyDay: Codable, Equatable, Hashable, Comparable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init?(_ rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.parseComponents(trimmed) != nil else { return nil }
+        self.rawValue = trimmed
+    }
+
+    public init(year: Int, month: Int, day: Int) {
+        self.rawValue = String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let day = StudyDay(raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Invalid StudyDay format: \(raw)"
+            )
+        }
+        self = day
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { rawValue }
+
+    public static func < (lhs: StudyDay, rhs: StudyDay) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    public func addingDays(_ days: Int) -> StudyDay {
+        guard let date = Self.utcDate(from: rawValue),
+              let shifted = Self.utcCalendar.date(byAdding: .day, value: days, to: date) else {
+            return self
+        }
+        let comps = Self.utcCalendar.dateComponents([.year, .month, .day], from: shifted)
+        return StudyDay(year: comps.year ?? 2026, month: comps.month ?? 1, day: comps.day ?? 1)
+    }
+
+    /// Number of calendar days `self` is ahead of `other` (positive when `self > other`).
+    public func daysSince(_ other: StudyDay) -> Int {
+        guard let lhs = Self.utcDate(from: rawValue),
+              let rhs = Self.utcDate(from: other.rawValue) else {
+            return 0
+        }
+        return Self.utcCalendar.dateComponents([.day], from: rhs, to: lhs).day ?? 0
+    }
+
+    private static let utcCalendar: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return cal
+    }()
+
+    private static func parseComponents(_ s: String) -> (Int, Int, Int)? {
+        let parts = s.split(separator: "-")
+        guard parts.count == 3,
+              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1...12).contains(m), (1...31).contains(d) else {
+            return nil
+        }
+        var comps = DateComponents()
+        comps.year = y
+        comps.month = m
+        comps.day = d
+        comps.hour = 12
+        guard let date = utcCalendar.date(from: comps) else { return nil }
+        let verified = utcCalendar.dateComponents([.year, .month, .day], from: date)
+        guard verified.year == y, verified.month == m, verified.day == d else { return nil }
+        return (y, m, d)
+    }
+
+    private static func utcDate(from raw: String) -> Date? {
+        guard let (y, m, d) = parseComponents(raw) else { return nil }
+        var comps = DateComponents()
+        comps.year = y
+        comps.month = m
+        comps.day = d
+        comps.hour = 12
+        return utcCalendar.date(from: comps)
+    }
+}
+
+public enum DictationWordSource: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case dictationError = "dictation_error"
+    case homeworkPinyin = "homework_pinyin"
+    case hanziLookup = "hanzi_lookup"
+    case lessonImport = "lesson_import"
+
+    public var priorityWeight: Int {
+        switch self {
+        case .dictationError: return 3
+        case .homeworkPinyin: return 2
+        case .hanziLookup: return 1
+        case .lessonImport: return 1
+        }
+    }
+}
+
+public enum DictationWordStatus: String, Codable, Equatable, Sendable {
+    case active
+    case mastered
+    case ignored
+}
+
+public enum WrongResetPolicy: String, Codable, Equatable, Sendable {
+    case resetToZero = "reset_to_zero"
+    case stepBackTwo = "step_back_2"
+}
+
+public enum DictationAdvanceMode: String, Codable, Equatable, Sendable {
+    case manual
+    case auto
+}
+
+public struct DictationRules: Codable, Equatable, Sendable {
+    public var ebbinghausIntervalsDays: [Int]
+    public var dailyReviewLimit: Int
+    public var wrongResetPolicy: WrongResetPolicy
+    public var hanziAutoImport: Bool
+    public var hanziMinLookupCount: Int
+    public var lessonCorrectEnterPool: Bool
+    public var eveningRetestNewErrors: Bool
+    public var dictationAdvanceMode: DictationAdvanceMode
+    public var pauseBaseSec: Int
+    public var pausePerCharSec: Int
+    public var playbackRepeats: Int
+    public var playbackRate: Double
+    public var playbackContext: Bool
+    public var homeworkSyncDictation: Bool
+    public var homeworkSyncHandwriting: Bool
+
+    public static let standardEbbinghausIntervals = [1, 2, 4, 7, 15, 30]
+    public static let sprintThreeWeekIntervals = [1, 2, 3, 5, 8, 14]
+    public static let gentleIntervals = [1, 3, 7, 15, 30]
+
+    public init(
+        ebbinghausIntervalsDays: [Int] = DictationRules.standardEbbinghausIntervals,
+        dailyReviewLimit: Int = 15,
+        wrongResetPolicy: WrongResetPolicy = .resetToZero,
+        hanziAutoImport: Bool = true,
+        hanziMinLookupCount: Int = 1,
+        lessonCorrectEnterPool: Bool = false,
+        eveningRetestNewErrors: Bool = false,
+        dictationAdvanceMode: DictationAdvanceMode = .manual,
+        pauseBaseSec: Int = 4,
+        pausePerCharSec: Int = 3,
+        playbackRepeats: Int = 2,
+        playbackRate: Double = 0.9,
+        playbackContext: Bool = true,
+        homeworkSyncDictation: Bool = true,
+        homeworkSyncHandwriting: Bool = true
+    ) {
+        self.ebbinghausIntervalsDays = ebbinghausIntervalsDays
+        self.dailyReviewLimit = dailyReviewLimit
+        self.wrongResetPolicy = wrongResetPolicy
+        self.hanziAutoImport = hanziAutoImport
+        self.hanziMinLookupCount = hanziMinLookupCount
+        self.lessonCorrectEnterPool = lessonCorrectEnterPool
+        self.eveningRetestNewErrors = eveningRetestNewErrors
+        self.dictationAdvanceMode = dictationAdvanceMode
+        self.pauseBaseSec = pauseBaseSec
+        self.pausePerCharSec = pausePerCharSec
+        self.playbackRepeats = playbackRepeats
+        self.playbackRate = playbackRate
+        self.playbackContext = playbackContext
+        self.homeworkSyncDictation = homeworkSyncDictation
+        self.homeworkSyncHandwriting = homeworkSyncHandwriting
+    }
+
+    public func sanitized() -> DictationRules {
+        var copy = self
+        let validIntervals = ebbinghausIntervalsDays.filter { $0 > 0 }
+        copy.ebbinghausIntervalsDays = validIntervals.isEmpty ? Self.standardEbbinghausIntervals : validIntervals
+        copy.dailyReviewLimit = max(0, min(200, dailyReviewLimit))
+        copy.hanziMinLookupCount = max(1, min(10, hanziMinLookupCount))
+        copy.pauseBaseSec = max(1, min(30, pauseBaseSec))
+        copy.pausePerCharSec = max(1, min(15, pausePerCharSec))
+        copy.playbackRepeats = max(1, min(5, playbackRepeats))
+        copy.playbackRate = min(1.5, max(0.5, playbackRate))
+        return copy
+    }
+}
+
+public struct DictationWord: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public var text: String
+    public var coreChar: String?
+    public var pinyin: String
+    public var contextWord: String
+    public var tip: String
+    public var lessonId: String?
+    public var sources: [DictationWordSource]
+    public var status: DictationWordStatus
+    public var srsStage: Int
+    public var nextReviewDay: StudyDay?
+    public var lastAdvancedDay: StudyDay?
+    public var wrongCount: Int
+    public var correctStreak: Int
+    public var lastWrongDay: StudyDay?
+
+    public init(
+        id: String,
+        text: String,
+        coreChar: String? = nil,
+        pinyin: String = "",
+        contextWord: String = "",
+        tip: String = "",
+        lessonId: String? = nil,
+        sources: [DictationWordSource] = [.dictationError],
+        status: DictationWordStatus = .active,
+        srsStage: Int = 0,
+        nextReviewDay: StudyDay? = nil,
+        lastAdvancedDay: StudyDay? = nil,
+        wrongCount: Int = 0,
+        correctStreak: Int = 0,
+        lastWrongDay: StudyDay? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.coreChar = coreChar
+        self.pinyin = pinyin
+        self.contextWord = contextWord
+        self.tip = tip
+        self.lessonId = lessonId
+        self.sources = sources
+        self.status = status
+        self.srsStage = srsStage
+        self.nextReviewDay = nextReviewDay
+        self.lastAdvancedDay = lastAdvancedDay
+        self.wrongCount = wrongCount
+        self.correctStreak = correctStreak
+        self.lastWrongDay = lastWrongDay
+    }
+
+    public var maxSourceWeight: Int {
+        sources.map(\.priorityWeight).max() ?? 1
+    }
+}
+
+public enum DictationEventSource: String, Codable, Equatable, Sendable {
+    case dictationError = "dictation_error"
+    case homeworkPinyin = "homework_pinyin"
+    case hanziLookup = "hanzi_lookup"
+    case lessonImport = "lesson_import"
+    case parentOverrideWrong = "parent_override_wrong"
+}
+
+public struct DictationWordEvent: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let wordId: String
+    public let eventDay: StudyDay
+    public let sourceType: DictationEventSource
+    public let note: String
+    public let refSessionId: String?
+
+    public init(
+        id: String,
+        wordId: String,
+        eventDay: StudyDay,
+        sourceType: DictationEventSource,
+        note: String = "",
+        refSessionId: String? = nil
+    ) {
+        self.id = id
+        self.wordId = wordId
+        self.eventDay = eventDay
+        self.sourceType = sourceType
+        self.note = note
+        self.refSessionId = refSessionId
+    }
+}
+
+public enum DictationLessonMode: String, Codable, Equatable, Sendable {
+    case wordList = "word_list"
+    case checkinOnly = "checkin_only"
+}
+
+public enum DictationLessonStatus: String, Codable, Equatable, Sendable {
+    case pending
+    case completed
+    case skipped
+}
+
+public struct LessonWordEntry: Codable, Equatable, Sendable {
+    public let text: String
+    public let isSupplement: Bool
+
+    public init(text: String, isSupplement: Bool = false) {
+        self.text = text
+        self.isSupplement = isSupplement
+    }
+}
+
+public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public var lessonNo: Int
+    public var title: String
+    public var scheduledDay: StudyDay
+    public var mode: DictationLessonMode
+    public var sourceBook: String
+    public var words: [LessonWordEntry]
+    public var status: DictationLessonStatus
+
+    public init(
+        id: String,
+        lessonNo: Int,
+        title: String,
+        scheduledDay: StudyDay,
+        mode: DictationLessonMode = .wordList,
+        sourceBook: String = "",
+        words: [LessonWordEntry] = [],
+        status: DictationLessonStatus = .pending
+    ) {
+        self.id = id
+        self.lessonNo = lessonNo
+        self.title = title
+        self.scheduledDay = scheduledDay
+        self.mode = mode
+        self.sourceBook = sourceBook
+        self.words = words
+        self.status = status
+    }
+}
+
+public struct TodayDictationPrompt: Equatable, Sendable {
+    public let text: String
+    public let poolWordId: String?
+    public let lessonId: String?
+    public let isSupplement: Bool
+
+    public init(text: String, poolWordId: String? = nil, lessonId: String? = nil, isSupplement: Bool = false) {
+        self.text = text
+        self.poolWordId = poolWordId
+        self.lessonId = lessonId
+        self.isSupplement = isSupplement
+    }
+}
+
+public struct DictationAttemptInput: Equatable, Sendable {
+    public let text: String
+    public let isWrong: Bool
+    public let lessonId: String?
+
+    public init(text: String, isWrong: Bool, lessonId: String? = nil) {
+        self.text = text
+        self.isWrong = isWrong
+        self.lessonId = lessonId
+    }
+}
+
+public struct DictationSessionItem: Codable, Equatable, Sendable {
+    public let wordId: String?
+    public let text: String
+    public var kidWrong: Bool
+    public var parentOverrideWrong: Bool
+    public let prevStage: Int?
+    public var nextStage: Int?
+    public var nextReviewDay: StudyDay?
+    public let advancedToday: Bool
+
+    public init(
+        wordId: String?,
+        text: String,
+        kidWrong: Bool,
+        parentOverrideWrong: Bool = false,
+        prevStage: Int?,
+        nextStage: Int?,
+        nextReviewDay: StudyDay?,
+        advancedToday: Bool
+    ) {
+        self.wordId = wordId
+        self.text = text
+        self.kidWrong = kidWrong
+        self.parentOverrideWrong = parentOverrideWrong
+        self.prevStage = prevStage
+        self.nextStage = nextStage
+        self.nextReviewDay = nextReviewDay
+        self.advancedToday = advancedToday
+    }
+}
+
+// MARK: - Handwriting 25-Point Models
+
+public enum HomeworkTypeTag: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case copy
+    case exam
+    case workbook
+}
+
+public enum HandwritingDimension: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case grid
+    case spacing
+    case structure
+    case mainStroke = "main_stroke"
+    case neatness
+
+    public var displayName: String {
+        switch self {
+        case .grid: return "占格"
+        case .spacing: return "字距"
+        case .structure: return "结构"
+        case .mainStroke: return "主笔"
+        case .neatness: return "涂改"
+        }
+    }
+
+    public var defaultRemedy: String {
+        switch self {
+        case .grid:
+            return "「上留空、下贴线」田字格边界打卡：先用红笔描出底线，专练贴底线与占格 2/3。"
+        case .spacing:
+            return "「塞半个字」横线透气练法：写完一字轻点半格空位再落下一字，控制整排底齐。"
+        case .structure:
+            return "「遮一半看另一半」专项练法：遮右边练左偏旁收窄到 1/3，再练重心压竖中线。"
+        case .mainStroke:
+            return "「眯眼找最长笔」训练：每天挑 5 个字先标出主笔，书写时拉长主笔 20%。"
+        case .neatness:
+            return "「想 2 秒再落笔 + 单横线改错」洁净挑战：写错只许轻划一条横线，不许涂黑。"
+        }
+    }
+}
+
+public struct HandwritingScores: Codable, Equatable, Sendable {
+    public var grid: Int
+    public var spacing: Int
+    public var structure: Int
+    public var mainStroke: Int
+    public var neatness: Int
+
+    public init(grid: Int, spacing: Int, structure: Int, mainStroke: Int, neatness: Int) {
+        self.grid = Self.clamp(grid)
+        self.spacing = Self.clamp(spacing)
+        self.structure = Self.clamp(structure)
+        self.mainStroke = Self.clamp(mainStroke)
+        self.neatness = Self.clamp(neatness)
+    }
+
+    public func score(for dimension: HandwritingDimension) -> Int {
+        switch dimension {
+        case .grid: return grid
+        case .spacing: return spacing
+        case .structure: return structure
+        case .mainStroke: return mainStroke
+        case .neatness: return neatness
+        }
+    }
+
+    public var total: Int {
+        grid + spacing + structure + mainStroke + neatness
+    }
+
+    public var fivePointScale: Double {
+        (Double(total) / 5.0 * 10.0).rounded() / 10.0
+    }
+
+    private static func clamp(_ value: Int) -> Int {
+        min(5, max(1, value))
+    }
+}
+
+public struct HandwritingFixChar: Codable, Equatable, Sendable {
+    public var char: String
+    public var issueDimension: HandwritingDimension
+    public var howToFix: String
+    public var practiceCount: Int
+    public var tomorrowRule: String
+
+    public init(
+        char: String,
+        issueDimension: HandwritingDimension,
+        howToFix: String,
+        practiceCount: Int = 3,
+        tomorrowRule: String
+    ) {
+        self.char = char
+        self.issueDimension = issueDimension
+        self.howToFix = howToFix
+        self.practiceCount = max(1, min(10, practiceCount))
+        self.tomorrowRule = tomorrowRule
+    }
+}
+
+public struct HandwritingCheckRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let checkDay: StudyDay
+    public var homeworkTypes: [HomeworkTypeTag]
+    public var selfScores: HandwritingScores
+    public var parentScores: HandwritingScores?
+    public var kidFixChar: HandwritingFixChar?
+    public var parentFixChar: HandwritingFixChar?
+
+    public init(
+        id: String,
+        checkDay: StudyDay,
+        homeworkTypes: [HomeworkTypeTag] = [.copy],
+        selfScores: HandwritingScores,
+        parentScores: HandwritingScores? = nil,
+        kidFixChar: HandwritingFixChar? = nil,
+        parentFixChar: HandwritingFixChar? = nil
+    ) {
+        self.id = id
+        self.checkDay = checkDay
+        self.homeworkTypes = homeworkTypes
+        self.selfScores = selfScores
+        self.parentScores = parentScores
+        self.kidFixChar = kidFixChar
+        self.parentFixChar = parentFixChar
+    }
+
+    public var effectiveScores: HandwritingScores {
+        parentScores ?? selfScores
+    }
+
+    public var effectiveFixChar: HandwritingFixChar? {
+        parentFixChar ?? kidFixChar
+    }
+}
+
+public struct HandwritingGoalConfig: Codable, Equatable, Sendable {
+    public var startScore: Double
+    public var targetScore: Double
+    public var weeks: Int
+    public var calibrationMinAnchors: Int
+
+    public init(
+        startScore: Double = 12.0,
+        targetScore: Double = 22.5,
+        weeks: Int = 3,
+        calibrationMinAnchors: Int = 5
+    ) {
+        self.startScore = startScore
+        self.targetScore = targetScore
+        self.weeks = max(1, min(12, weeks))
+        self.calibrationMinAnchors = max(1, min(20, calibrationMinAnchors))
+    }
+}

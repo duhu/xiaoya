@@ -142,7 +142,9 @@ public actor PlatformPairingClient {
     private let studyCacheDirectory: URL?
     private let studyStore: GRDBStudyProgressStore?
     private let hanziStore: GRDBHanziLookupStore?
+    let chineseStudyStore: GRDBChineseStudyStore?
     private var hanziSyncInFlight = false
+    var chineseStudySyncInFlight = false
     private var studySyncInFlight: Set<String> = []
     private var studyCacheGenerations: [String: Int] = [:]
     private var inFlight = false
@@ -151,6 +153,7 @@ public actor PlatformPairingClient {
     public init(studyDatabase: XiaoyaDatabase? = nil) {
         studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
         hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
+        chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         persistence = DeviceCredentialFile(directory: support.appending(path: "XiaoyaLauncher/FamilyDevice"))
         studyCacheDirectory = support.appending(path: "XiaoyaLauncher/StudyProgress")
@@ -177,6 +180,7 @@ public actor PlatformPairingClient {
         self.studyCacheDirectory = studyCacheDirectory
         self.studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
         self.hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
+        self.chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
         self.request = request
     }
 
@@ -586,6 +590,14 @@ public actor PlatformPairingClient {
     private func studyScope() throws -> String? {
         guard let binding = try deviceBinding() else { return nil }
         return binding.identity.studyScope ?? binding.identity.deviceId
+    }
+
+    func performRawRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await self.request(request)
+    }
+
+    static func decodeError(_ body: Data) -> PlatformPairingError {
+        responseError(body)
     }
 
     private static func responseError(_ body: Data) -> PlatformPairingError {
