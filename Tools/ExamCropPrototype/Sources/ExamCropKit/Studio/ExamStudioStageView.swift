@@ -18,12 +18,23 @@ public struct ExamStudioStageView: View {
     @ObservedObject var castSession: ExamCastSession
     @ObservedObject var coordinator: ExamStudioCoordinator
 
+    let isCompanionMode: Bool
+    let companionAnchorRect: CGRect?
+    let onCompanionRegionSelected: ((CGRect, CGImage, String) -> Void)?
+    let onCompanionAskNow: (() -> Void)?
+    let onCompanionCopyAnnotated: (() -> Void)?
+    let onCompanionClearSelection: (() -> Void)?
+
     let onOpenFilePicker: () -> Void
     let onPasteFromClipboard: () -> Void
     let onTriggerCapture: (Bool) -> Void
 
     @State private var isEditingROI = false
     @State private var dragStartROI: CGRect?
+    @State private var useFreehandLasso = false
+    @State private var liveDragStartNorm: CGPoint?
+    @State private var liveDragCurrentRect: CGRect?
+    @State private var liveLassoPoints: [CGPoint] = []
     @State private var showBoxesOverlay = true
     @State private var showFiguresOverlay = true
     @State private var showMarksOverlay = true
@@ -33,6 +44,12 @@ public struct ExamStudioStageView: View {
         camera: ExamDeskCameraEngine,
         castSession: ExamCastSession,
         coordinator: ExamStudioCoordinator,
+        isCompanionMode: Bool = false,
+        companionAnchorRect: CGRect? = nil,
+        onCompanionRegionSelected: ((CGRect, CGImage, String) -> Void)? = nil,
+        onCompanionAskNow: (() -> Void)? = nil,
+        onCompanionCopyAnnotated: (() -> Void)? = nil,
+        onCompanionClearSelection: (() -> Void)? = nil,
         onOpenFilePicker: @escaping () -> Void,
         onPasteFromClipboard: @escaping () -> Void,
         onTriggerCapture: @escaping (Bool) -> Void
@@ -40,6 +57,12 @@ public struct ExamStudioStageView: View {
         self.camera = camera
         self.castSession = castSession
         self.coordinator = coordinator
+        self.isCompanionMode = isCompanionMode
+        self.companionAnchorRect = companionAnchorRect
+        self.onCompanionRegionSelected = onCompanionRegionSelected
+        self.onCompanionAskNow = onCompanionAskNow
+        self.onCompanionCopyAnnotated = onCompanionCopyAnnotated
+        self.onCompanionClearSelection = onCompanionClearSelection
         self.onOpenFilePicker = onOpenFilePicker
         self.onPasteFromClipboard = onPasteFromClipboard
         self.onTriggerCapture = onTriggerCapture
@@ -159,11 +182,20 @@ public struct ExamStudioStageView: View {
                     .tint((isEditingROI || camera.calibration.hasCustomROI) ? .green : nil)
                     .controlSize(.small)
                     .help("拖拽标定固定机位拍摄区域（按摄像头记忆）")
+
+                    if isCompanionMode {
+                        Divider().frame(height: 14)
+                        companionAnnotationControls
+                    }
                 }
             } else if case .inspectSheet = coordinator.stageMode {
                 Spacer()
 
                 HStack(spacing: 6) {
+                    if isCompanionMode {
+                        companionAnnotationControls
+                        Divider().frame(height: 14)
+                    }
                     Toggle("题框", isOn: $showBoxesOverlay)
                         .toggleStyle(.checkbox)
                         .font(.caption)
@@ -303,6 +335,17 @@ public struct ExamStudioStageView: View {
                         roiPassiveMask(in: fitted)
                     }
 
+                    // Companion Mode interactive region / freehand lasso selection overlay
+                    if isCompanionMode && !isEditingROI {
+                        companionSelectionLayer(
+                            in: fitted,
+                            sourceProvider: {
+                                let name = camera.devices.first(where: { $0.id == camera.selectedDeviceId })?.name ?? "桌面机位"
+                                return camera.latestUprightFrameForCompanion().map { ($0, name) }
+                            }
+                        )
+                    }
+
                     // Shutter flash feedback
                     if camera.shutterFlashActive {
                         Color.white.opacity(0.72)
@@ -351,7 +394,7 @@ public struct ExamStudioStageView: View {
                             .padding(6)
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
                         } else if camera.isRunning {
-                            Text("空格 / 回车 / 脚踏板 触发拍照")
+                            Text(isCompanionMode ? "拖拽画框/圈选题目提问 · 空格拍照入库" : "空格 / 回车 / 脚踏板 触发拍照")
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.85))
                                 .padding(.horizontal, 9)
@@ -876,6 +919,14 @@ public struct ExamStudioStageView: View {
                         }
                     }
                 }
+
+                // Companion Mode interactive region / freehand lasso selection on inspected original photo
+                if isCompanionMode {
+                    companionSelectionLayer(
+                        in: fitted,
+                        sourceProvider: { (sheet.page.image, sheet.title) }
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -1093,6 +1144,182 @@ public struct ExamStudioStageView: View {
             }
         }
         return handled
+    }
+
+    // MARK: - Companion Mode Region Selection & Lasso Overlay
+
+    private var companionAnnotationControls: some View {
+        HStack(spacing: 4) {
+            Button {
+                useFreehandLasso.toggle()
+            } label: {
+                Label(useFreehandLasso ? "自由圈画" : "矩形框选", systemImage: useFreehandLasso ? "scribble.variable" : "rectangle.dashed")
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .controlSize(.small)
+            .help("切换矩形框选或自由圈画选区")
+
+            if companionAnchorRect != nil {
+                Button {
+                    onCompanionCopyAnnotated?()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("一键复制带红框高清图（可直接粘贴给豆包等外部应用）")
+
+                Button {
+                    onCompanionClearSelection?()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("清除当前红框选区")
+            }
+        }
+    }
+
+    private func companionSelectionLayer(
+        in fitted: CGRect,
+        sourceProvider: @escaping () -> (CGImage, String)?
+    ) -> some View {
+        ZStack {
+            // Transparent interactive drawing surface aligned 1:1 with `fitted`
+            Color.clear
+                .contentShape(Rectangle())
+                .frame(width: fitted.width, height: fitted.height)
+                .position(x: fitted.midX, y: fitted.midY)
+                .gesture(
+                    DragGesture(minimumDistance: 6, coordinateSpace: .local)
+                        .onChanged { value in
+                            let nx = max(0, min(1, value.location.x / max(1, fitted.width)))
+                            let ny = max(0, min(1, value.location.y / max(1, fitted.height)))
+                            let pt = CGPoint(x: nx, y: ny)
+                            if useFreehandLasso {
+                                liveLassoPoints.append(pt)
+                                liveDragCurrentRect = ExamCompanionVisualAnchor.boundingRect(fromNormalizedLasso: liveLassoPoints)
+                            } else {
+                                let start: CGPoint
+                                if let existing = liveDragStartNorm {
+                                    start = existing
+                                } else {
+                                    let sx = max(0, min(1, value.startLocation.x / max(1, fitted.width)))
+                                    let sy = max(0, min(1, value.startLocation.y / max(1, fitted.height)))
+                                    start = CGPoint(x: sx, y: sy)
+                                    liveDragStartNorm = start
+                                }
+                                let r = CGRect(
+                                    x: min(start.x, pt.x),
+                                    y: min(start.y, pt.y),
+                                    width: abs(pt.x - start.x),
+                                    height: abs(pt.y - start.y)
+                                )
+                                liveDragCurrentRect = r
+                            }
+                        }
+                        .onEnded { _ in
+                            let finalRect: CGRect?
+                            if useFreehandLasso {
+                                finalRect = ExamCompanionVisualAnchor.boundingRect(fromNormalizedLasso: liveLassoPoints)
+                            } else if let r = liveDragCurrentRect, (r.width >= 0.03 || r.height >= 0.03) {
+                                finalRect = ExamCompanionVisualAnchor.clampSelectionRect(r)
+                            } else {
+                                finalRect = nil
+                            }
+                            liveDragStartNorm = nil
+                            liveDragCurrentRect = nil
+                            liveLassoPoints.removeAll()
+
+                            if let finalRect, let (img, desc) = sourceProvider() {
+                                onCompanionRegionSelected?(finalRect, img, desc)
+                            }
+                        }
+                )
+
+            // Active freehand lasso ink trail while dragging
+            if !liveLassoPoints.isEmpty {
+                Path { path in
+                    for (idx, p) in liveLassoPoints.enumerated() {
+                        let screenPt = CGPoint(x: fitted.minX + p.x * fitted.width, y: fitted.minY + p.y * fitted.height)
+                        if idx == 0 {
+                            path.move(to: screenPt)
+                        } else {
+                            path.addLine(to: screenPt)
+                        }
+                    }
+                }
+                .stroke(Color.red.opacity(0.92), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                .allowsHitTesting(false)
+            }
+
+            // Live dragging box OR locked Companion anchor red box
+            if let activeNorm = liveDragCurrentRect ?? companionAnchorRect {
+                let r = CGRect(
+                    x: fitted.minX + activeNorm.minX * fitted.width,
+                    y: fitted.minY + activeNorm.minY * fitted.height,
+                    width: activeNorm.width * fitted.width,
+                    height: activeNorm.height * fitted.height
+                )
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.red.opacity(0.08))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color.white.opacity(0.85), lineWidth: 4.5)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color.red, lineWidth: 2.4)
+                    )
+                    .frame(width: max(8, r.width), height: max(8, r.height))
+                    .position(x: r.midX, y: r.midY)
+                    .allowsHitTesting(false)
+
+                // Floating action bar below the locked selection (only when not actively dragging)
+                if liveDragCurrentRect == nil, companionAnchorRect != nil {
+                    let pillY = min(fitted.maxY - 22, r.maxY + 20)
+                    let pillX = max(fitted.minX + 110, min(fitted.maxX - 110, r.midX))
+                    HStack(spacing: 6) {
+                        Button {
+                            onCompanionAskNow?()
+                        } label: {
+                            Label("问小芽", systemImage: "sparkles")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.mini)
+
+                        Button {
+                            onCompanionCopyAnnotated?()
+                        } label: {
+                            Label("复制红框图", systemImage: "doc.on.doc")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                        .controlSize(.mini)
+
+                        Button {
+                            onCompanionClearSelection?()
+                        } label: {
+                            Text("重画")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.75), in: Capsule())
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                    .position(x: pillX, y: pillY)
+                }
+            }
+        }
     }
 
     private static func aspectFitRect(imageSize: CGSize, in container: CGSize) -> CGRect {

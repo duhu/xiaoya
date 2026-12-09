@@ -15,10 +15,13 @@ public struct ExamStudioView: View {
     @StateObject private var camera = ExamDeskCameraEngine()
     @StateObject private var castSession = ExamCastSession()
     @StateObject private var coordinator = ExamStudioCoordinator()
+    @StateObject private var companion = ExamCompanionController()
 
     @State private var activeTab: ExamStudioTab = .workbench
+    @State private var rightMode: ExamStudioRightMode = .cutAndGrade
     @State private var showConfigPopover = false
     @State private var revealAPIKey = false
+    @State private var revealCompanionAPIKey = false
     @State private var showPrintPreview = false
     @State private var isPickingFiles = false
     @State private var keyMonitor: Any?
@@ -46,16 +49,73 @@ public struct ExamStudioView: View {
                         camera: camera,
                         castSession: castSession,
                         coordinator: coordinator,
+                        isCompanionMode: rightMode == .companionTutor,
+                        companionAnchorRect: companion.activeAnchor?.normalizedRect,
+                        onCompanionRegionSelected: { normRect, image, sourceDesc in
+                            if companion.lockRegion(normalizedRect: normRect, fullImage: image, sourceDescription: sourceDesc) {
+                                coordinator.statusMessage = "已锁定桌面红框区域，可提问小芽或一键复制给外部应用"
+                            }
+                        },
+                        onCompanionAskNow: {
+                            companion.sendQuestion(
+                                text: "这道题我该怎么下手思考？",
+                                stage: .understand,
+                                freshImageForCheck: nil,
+                                apiKey: coordinator.volcConfig.apiKey,
+                                onUsage: { usage in
+                                    coordinator.sessionPromptTokens += usage.promptTokens
+                                    coordinator.sessionCompletionTokens += usage.completionTokens
+                                    coordinator.sessionTotalTokens += usage.totalTokens
+                                    coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
+                                },
+                                onStatusMessage: { msg in
+                                    coordinator.statusMessage = msg
+                                }
+                            )
+                        },
+                        onCompanionCopyAnnotated: {
+                            if companion.copyAnchorImageToClipboard() {
+                                coordinator.statusMessage = "已复制带红框高清图，可直接 ⌘V 粘贴到豆包等外部应用"
+                            }
+                        },
+                        onCompanionClearSelection: {
+                            companion.clearAnchor()
+                            coordinator.statusMessage = "已清除红框选区"
+                        },
                         onOpenFilePicker: { isPickingFiles = true },
                         onPasteFromClipboard: { pasteFromClipboard() },
                         onTriggerCapture: { force in triggerCameraCapture(force: force) }
                     )
                     .frame(minWidth: 500, idealWidth: 680, maxWidth: .infinity)
 
-                    ExamStudioInspectorView(
-                        coordinator: coordinator,
-                        onOpenPrintPreview: { showPrintPreview = true }
-                    )
+                    VStack(spacing: 0) {
+                        rightPanelModeBar
+                        Divider()
+                        if rightMode == .cutAndGrade {
+                            ExamStudioInspectorView(
+                                coordinator: coordinator,
+                                onOpenPrintPreview: { showPrintPreview = true }
+                            )
+                        } else {
+                            ExamCompanionView(
+                                companion: companion,
+                                isLiveCameraAvailable: camera.isRunning && coordinator.stageMode == .liveCamera,
+                                isAPIKeyReady: !companion.config.effectiveAPIKey(fallback: coordinator.volcConfig.apiKey).isEmpty,
+                                apiKeyProvider: { coordinator.volcConfig.apiKey },
+                                freshFrameProvider: { camera.latestUprightFrameForCompanion() },
+                                onOpenConfig: { showConfigPopover = true },
+                                onUsage: { usage in
+                                    coordinator.sessionPromptTokens += usage.promptTokens
+                                    coordinator.sessionCompletionTokens += usage.completionTokens
+                                    coordinator.sessionTotalTokens += usage.totalTokens
+                                    coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
+                                },
+                                onStatusMessage: { msg in
+                                    coordinator.statusMessage = msg
+                                }
+                            )
+                        }
+                    }
                     .frame(minWidth: 420, idealWidth: 540, maxWidth: .infinity)
                 }
             } else {
@@ -146,6 +206,32 @@ public struct ExamStudioView: View {
                 }
             )
         }
+    }
+
+    // MARK: - Right Panel Mode Switcher
+
+    private var rightPanelModeBar: some View {
+        HStack(spacing: 8) {
+            Picker("", selection: $rightMode) {
+                ForEach(ExamStudioRightMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 210)
+
+            Spacer()
+
+            if rightMode == .companionTutor {
+                Text("左侧框选题目 · 右侧启发引导")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
     }
 
     // MARK: - Top Navigation Bar
@@ -308,6 +394,75 @@ public struct ExamStudioView: View {
                     .font(.caption.monospaced())
             }
 
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("伴读问答视觉模型（兼容百炼 / 多模态 API）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.indigo)
+                    Spacer()
+                    Button("百炼预设") {
+                        companion.config.customBaseURL = ExamCompanionConfig.dashScopeBaseURL
+                        if companion.config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            companion.config.visionModelId = "qwen3-vl-plus"
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    Button("恢复默认") {
+                        companion.config.customBaseURL = ""
+                        companion.config.customAPIKey = ""
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Base URL（选填 · 留空使用默认地址）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    TextField("例如：https://dashscope.aliyuncs.com/compatible-mode/v1", text: $companion.config.customBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("视觉模型 ID（必填以开启伴读问答）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    TextField("例如：qwen3-vl-plus / qwen3.5-omni-plus / ep-...", text: $companion.config.visionModelId)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("伴读独立 API Key（选填 · 留空复用上方 Key）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        if revealCompanionAPIKey {
+                            TextField("粘贴百炼 sk-... 或留空", text: $companion.config.customAPIKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                        } else {
+                            SecureField("粘贴百炼 sk-... 或留空", text: $companion.config.customAPIKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                        }
+                        Button {
+                            revealCompanionAPIKey.toggle()
+                        } label: {
+                            Image(systemName: revealCompanionAPIKey ? "eye.slash" : "eye")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("拍摄进图默认动作")
                     .font(.caption.weight(.semibold))
@@ -334,15 +489,16 @@ public struct ExamStudioView: View {
                 Spacer()
                 Button("保存配置") {
                     coordinator.saveVolcConfig()
+                    companion.saveConfig()
                     showConfigPopover = false
-                    coordinator.statusMessage = "已保存识别服务配置"
+                    coordinator.statusMessage = "已保存识别与伴读服务配置"
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 390)
     }
 
     // MARK: - Bottom Status Strip (Exclusive Place for Token & Cost Telemetry)

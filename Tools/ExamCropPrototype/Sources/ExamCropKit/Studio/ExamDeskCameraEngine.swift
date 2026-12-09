@@ -841,6 +841,19 @@ public final class ExamDeskCameraEngine: ObservableObject {
         ExamDeskCameraAnalysis.decodeUprightCGImage(from: data)
     }
 
+    /// Returns the latest full-resolution upright frame matching the live preview coordinate space
+    /// (rotation + mirror applied, without ROI crop so normalized stage selections align 1:1).
+    public func latestUprightFrameForCompanion() -> CGImage? {
+        let raw: CGImage? = isUsingUSBAndroidDesk ? latestUSBAndroidRawImage : bridge.latestRawCGImage()
+        guard let raw else { return previewImage }
+        return ExamDeskCameraAnalysis.transform(
+            cgImage: raw,
+            calibration: calibration,
+            applyROI: false,
+            maxLongEdge: nil
+        ) ?? previewImage
+    }
+
     public func clearDuplicateWarning() {
         duplicateWarningMessage = nil
     }
