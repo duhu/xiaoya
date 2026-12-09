@@ -29,6 +29,8 @@ public struct ExamFigureCleanOptions: Equatable, Sendable {
 }
 
 public enum ExamFigureCleaner {
+    private static let ciContext = CIContext(options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
+
     /// Cleans a cropped exam figure so gray/yellow phone-captured paper blends seamlessly into white A4 PDF paper.
     public static func clean(_ image: CGImage, options: ExamFigureCleanOptions = ExamFigureCleanOptions()) -> CGImage {
         guard options.mode != .original || options.removeRedInk else {
@@ -168,8 +170,7 @@ public enum ExamFigureCleaner {
             .applyingGaussianBlur(sigma: 3.5)
             .cropped(to: CGRect(x: 0, y: 0, width: smallW, height: smallH))
 
-        let context = CIContext(options: [.workingColorSpace: CGColorSpaceCreateDeviceRGB()])
-        guard let smallCG = context.createCGImage(dilated, from: CGRect(x: 0, y: 0, width: smallW, height: smallH)) else {
+        guard let smallCG = ciContext.createCGImage(dilated, from: CGRect(x: 0, y: 0, width: smallW, height: smallH)) else {
             return nil
         }
         return renderRGBA(smallCG, width: targetWidth, height: targetHeight)

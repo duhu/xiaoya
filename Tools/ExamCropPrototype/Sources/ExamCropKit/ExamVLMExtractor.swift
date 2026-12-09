@@ -135,6 +135,10 @@ public struct ExamExtractedDocument: Codable, Equatable, Sendable {
     public var passages: [ExamExtractedPassage]
     public var questions: [ExamExtractedQuestion]
 
+    private enum CodingKeys: String, CodingKey {
+        case modelName, modelId, durationMs, passages, questions
+    }
+
     public init(
         modelName: String,
         modelId: String,
@@ -147,6 +151,53 @@ public struct ExamExtractedDocument: Codable, Equatable, Sendable {
         self.durationMs = durationMs
         self.passages = passages
         self.questions = questions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        modelName = try c.decode(String.self, forKey: .modelName)
+        modelId = try c.decode(String.self, forKey: .modelId)
+        durationMs = try c.decode(Int.self, forKey: .durationMs)
+        let rawPassages = try c.decodeIfPresent([ExamExtractedPassage].self, forKey: .passages) ?? []
+        let rawQuestions = try c.decodeIfPresent([ExamExtractedQuestion].self, forKey: .questions) ?? []
+
+        var usedPassageIds: Set<String> = []
+        passages = rawPassages.map { p in
+            var candidate = p.id
+            if usedPassageIds.contains(candidate) {
+                var suffix = 2
+                while usedPassageIds.contains("\(p.id)_\(suffix)") { suffix += 1 }
+                candidate = "\(p.id)_\(suffix)"
+            }
+            usedPassageIds.insert(candidate)
+            if candidate == p.id { return p }
+            return ExamExtractedPassage(id: candidate, section: p.section, title: p.title, content: p.content)
+        }
+
+        var usedQuestionIds: Set<String> = []
+        questions = rawQuestions.map { q in
+            var candidate = q.id
+            if usedQuestionIds.contains(candidate) {
+                var suffix = 2
+                while usedQuestionIds.contains("\(q.id)_\(suffix)") { suffix += 1 }
+                candidate = "\(q.id)_\(suffix)"
+            }
+            usedQuestionIds.insert(candidate)
+            if candidate == q.id { return q }
+            return ExamExtractedQuestion(
+                id: candidate,
+                section: q.section,
+                sectionTitle: q.sectionTitle,
+                number: q.number,
+                type: q.type,
+                stem: q.stem,
+                options: q.options,
+                passageId: q.passageId,
+                questionBox: q.questionBox,
+                figureBoxes: q.figureBoxes,
+                isIncluded: q.isIncluded
+            )
+        }
     }
 }
 
@@ -320,7 +371,10 @@ public enum ExamVLMExtractor {
         }
         var doc = try await extract(image: cropped)
         let prefix = "reg_\(region.number)_\(UUID().uuidString.prefix(6))"
-        let remapPassageIds = Dictionary(uniqueKeysWithValues: doc.passages.map { ($0.id, "\(prefix)_\($0.id)") })
+        let remapPassageIds = Dictionary(
+            doc.passages.map { ($0.id, "\(prefix)_\($0.id)") },
+            uniquingKeysWith: { first, _ in first }
+        )
         doc.passages = doc.passages.map { p in
             ExamExtractedPassage(id: remapPassageIds[p.id] ?? p.id, section: p.section, title: p.title, content: p.content)
         }
@@ -478,15 +532,24 @@ public enum ExamDocumentExporter {
         }
     }
 
-    /// Crops a normalized figure box from the full-resolution rectified original image.
-    public static func cropFigure(_ box: ExamNormalizedBox, from page: ExamCropPage) -> CGImage? {
-        let original = page.image
-        let w = CGFloat(original.width)
-        let h = CGFloat(original.height)
+    /// Crops a normalized figure box from a pre-decoded upright image.
+    public static func cropFigure(_ box: ExamNormalizedBox, from image: CGImage) -> CGImage? {
+        let w = CGFloat(image.width)
+        let h = CGFloat(image.height)
         let rect = box.cgRect
         let pixels = CGRect(x: rect.minX * w, y: rect.minY * h, width: rect.width * w, height: rect.height * h).integral
         let clipped = pixels.intersection(CGRect(x: 0, y: 0, width: w, height: h))
-        return clipped.isEmpty ? nil : original.cropping(to: clipped)
+        return clipped.isEmpty ? nil : image.cropping(to: clipped)
+    }
+
+    /// Crops a normalized figure box from the already-decoded preview image for responsive UI thumbnails.
+    public static func cropFigurePreview(_ box: ExamNormalizedBox, from page: ExamCropPage) -> CGImage? {
+        cropFigure(box, from: page.previewImage)
+    }
+
+    /// Crops a normalized figure box from the full-resolution rectified original image.
+    public static func cropFigure(_ box: ExamNormalizedBox, from page: ExamCropPage) -> CGImage? {
+        cropFigure(box, from: page.image)
     }
 
     /// Exports selected clean questions + shared passages from one page as Markdown + high-res figure PNGs.
@@ -530,9 +593,13 @@ public enum ExamDocumentExporter {
                 md.append("")
             }
             let selected = sheet.document.questions.filter(\.isIncluded)
-            let passageMap = Dictionary(uniqueKeysWithValues: sheet.document.passages.map { ($0.id, $0) })
+            let passageMap = Dictionary(
+                sheet.document.passages.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             var emittedPassages: Set<String> = []
             var emittedSections: Set<String> = []
+            var decodedSheetImage: CGImage?
 
             for q in selected {
                 if !q.sectionTitle.isEmpty && !emittedSections.contains(q.sectionTitle) {
@@ -559,20 +626,26 @@ public enum ExamDocumentExporter {
                         md.append("- \(opt)")
                     }
                 }
+                if !q.figureBoxes.isEmpty && decodedSheetImage == nil {
+                    decodedSheetImage = sheet.page.image
+                }
                 for box in q.figureBoxes {
-                    if let rawCropped = cropFigure(box, from: sheet.page) {
-                        let cropped = ExamFigureCleaner.clean(rawCropped, options: figureOptions)
-                        if figureIndex == 0 {
-                            try fm.createDirectory(at: figuresDir, withIntermediateDirectories: true)
-                        }
-                        figureIndex += 1
-                        let filename = String(format: "fig-%02d.png", figureIndex)
-                        let figURL = figuresDir.appending(path: filename)
-                        if let sink = CGImageDestinationCreateWithURL(figURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                            CGImageDestinationAddImage(sink, cropped, nil)
-                            CGImageDestinationFinalize(sink)
-                            md.append("")
-                            md.append("![配图 \(figureIndex)](figures/\(filename))")
+                    try autoreleasepool {
+                        if let sourceImg = decodedSheetImage,
+                           let rawCropped = cropFigure(box, from: sourceImg) {
+                            let cropped = ExamFigureCleaner.clean(rawCropped, options: figureOptions)
+                            if figureIndex == 0 {
+                                try fm.createDirectory(at: figuresDir, withIntermediateDirectories: true)
+                            }
+                            figureIndex += 1
+                            let filename = String(format: "fig-%02d.png", figureIndex)
+                            let figURL = figuresDir.appending(path: filename)
+                            if let sink = CGImageDestinationCreateWithURL(figURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                                CGImageDestinationAddImage(sink, cropped, nil)
+                                CGImageDestinationFinalize(sink)
+                                md.append("")
+                                md.append("![配图 \(figureIndex)](figures/\(filename))")
+                            }
                         }
                     }
                 }

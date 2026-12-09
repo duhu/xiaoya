@@ -249,11 +249,13 @@ public struct ExamCropView: View {
                     }
                     Divider()
                     Button("仅云端切原图（阿里云教育 OCR）", systemImage: "bolt.horizontal.circle") {
-                        runCutRegions(for: sheet.id, preferCloud: true)
+                        let allowRectify = sheet.extractedDoc == nil && !sheet.isExtractingAI && !sheet.isExtractingSingleRegion
+                        runCutRegions(for: sheet.id, preferCloud: true, allowPerspectiveRectification: allowRectify)
                     }
                     .disabled(!ExamVLMExtractor.isConfigured)
                     Button("仅本地离线切原图（Vision OCR）", systemImage: "desktopcomputer") {
-                        runCutRegions(for: sheet.id, preferCloud: false)
+                        let allowRectify = sheet.extractedDoc == nil && !sheet.isExtractingAI && !sheet.isExtractingSingleRegion
+                        runCutRegions(for: sheet.id, preferCloud: false, allowPerspectiveRectification: allowRectify)
                     }
                     Divider()
                     Button("仅重新 AI 净题提取（整页）", systemImage: "sparkles") {
@@ -1059,7 +1061,7 @@ public struct ExamCropView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(q.figureBoxes.indices, id: \.self) { fIdx in
-                                if let fig = ExamDocumentExporter.cropFigure(q.figureBoxes[fIdx], from: sheet.page) {
+                                if let fig = ExamDocumentExporter.cropFigurePreview(q.figureBoxes[fIdx], from: sheet.page) {
                                     ZStack(alignment: .topTrailing) {
                                         Image(decorative: fig, scale: 1)
                                             .resizable()
@@ -1204,13 +1206,14 @@ public struct ExamCropView: View {
     }
 
     private func runParallelExtraction(for sheetId: UUID) {
-        runCutRegions(for: sheetId, preferCloud: ExamVLMExtractor.isConfigured)
-        if ExamVLMExtractor.isConfigured {
+        let willRunAI = ExamVLMExtractor.isConfigured
+        runCutRegions(for: sheetId, preferCloud: willRunAI, allowPerspectiveRectification: !willRunAI)
+        if willRunAI {
             runAIExtraction(for: sheetId)
         }
     }
 
-    private func runCutRegions(for sheetId: UUID, preferCloud: Bool) {
+    private func runCutRegions(for sheetId: UUID, preferCloud: Bool, allowPerspectiveRectification: Bool = true) {
         guard let idx = sheets.firstIndex(where: { $0.id == sheetId }), !sheets[idx].isCutting else { return }
         sheets[idx].isCutting = true
         let pageSnapshot = sheets[idx].page
@@ -1244,16 +1247,48 @@ public struct ExamCropView: View {
                 }
             }
 
+            let canRectifyNow: Bool = {
+                guard allowPerspectiveRectification,
+                      let i = sheets.firstIndex(where: { $0.id == sheetId }) else { return false }
+                let s = sheets[i]
+                return s.extractedDoc == nil && !s.isExtractingAI && !s.isExtractingSingleRegion
+            }()
+
             do {
                 let scanned = try await Task.detached(priority: .userInitiated) {
-                    try ExamCropDetector.scan(existing: pageSnapshot)
+                    try ExamCropDetector.scan(
+                        existing: pageSnapshot,
+                        allowPerspectiveRectification: canRectifyNow
+                    )
                 }.value
                 if let i = sheets.firstIndex(where: { $0.id == sheetId }) {
-                    sheets[i].page = scanned
-                    sheets[i].regions = scanned.regions
-                    sheets[i].cutSourceLabel = String(format: "本地 Vision OCR · %.2f 秒", scanned.elapsed)
-                    if activeSheetId == sheetId && selectedRegionId == nil {
-                        selectedRegionId = scanned.regions.first?.id
+                    let aiAppearedDuringScan = sheets[i].extractedDoc != nil
+                        || sheets[i].isExtractingAI
+                        || sheets[i].isExtractingSingleRegion
+                    if scanned.didRectifyPerspective == pageSnapshot.didRectifyPerspective || !aiAppearedDuringScan {
+                        sheets[i].page = scanned
+                        sheets[i].regions = scanned.regions
+                        sheets[i].cutSourceLabel = String(format: "本地 Vision OCR · %.2f 秒", scanned.elapsed)
+                        if activeSheetId == sheetId && selectedRegionId == nil {
+                            selectedRegionId = scanned.regions.first?.id
+                        }
+                    } else {
+                        // AI extraction started on the unrectified image while offline scan rectified it;
+                        // re-scan in the original coordinate space so boxes and figures stay aligned.
+                        let aligned = try await Task.detached(priority: .userInitiated) {
+                            try ExamCropDetector.scan(
+                                existing: pageSnapshot,
+                                allowPerspectiveRectification: false
+                            )
+                        }.value
+                        if let j = sheets.firstIndex(where: { $0.id == sheetId }) {
+                            sheets[j].page = aligned
+                            sheets[j].regions = aligned.regions
+                            sheets[j].cutSourceLabel = String(format: "本地 Vision OCR · %.2f 秒", aligned.elapsed)
+                            if activeSheetId == sheetId && selectedRegionId == nil {
+                                selectedRegionId = aligned.regions.first?.id
+                            }
+                        }
                     }
                 }
             } catch {

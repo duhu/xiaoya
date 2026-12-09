@@ -129,6 +129,7 @@ public enum ExamWorksheetRenderer {
         let originalNumber: String
         let question: ExamExtractedQuestion
         let passage: ExamExtractedPassage?
+        let passageKey: String?
         let cleanedFigures: [CGImage]
     }
 
@@ -203,7 +204,10 @@ public enum ExamWorksheetRenderer {
         var rawEntries: [RawEntry] = []
         var orderCounter = 0
         for (sheetIndex, sheet) in sheets.enumerated() {
-            let passageMap = Dictionary(uniqueKeysWithValues: sheet.document.passages.map { ($0.id, $0) })
+            let passageMap = Dictionary(
+                sheet.document.passages.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             for q in sheet.document.questions where q.isIncluded {
                 let passage = q.passageId.flatMap { passageMap[$0] }
                 let group = canonicalTypeGroup(for: q.type, optionsCount: q.options.count)
@@ -231,6 +235,7 @@ public enum ExamWorksheetRenderer {
             orderedEntries = rawEntries
         }
 
+        var decodedSheetImages: [Int: CGImage] = [:]
         var result: [PreparedQuestion] = []
         var emittedGroups: [String] = []
         for (idx, entry) in orderedEntries.enumerated() {
@@ -248,9 +253,24 @@ public enum ExamWorksheetRenderer {
                 groupTitle = nil
             }
 
-            let cleanedFigs: [CGImage] = entry.question.figureBoxes.compactMap { box in
-                guard let cropped = ExamDocumentExporter.cropFigure(box, from: entry.page) else { return nil }
-                return ExamFigureCleaner.clean(cropped, options: options.figureOptions)
+            let cleanedFigs: [CGImage]
+            if entry.question.figureBoxes.isEmpty {
+                cleanedFigs = []
+            } else {
+                let sourceImage: CGImage
+                if let cached = decodedSheetImages[entry.sheetIndex] {
+                    sourceImage = cached
+                } else {
+                    let decoded = entry.page.image
+                    decodedSheetImages[entry.sheetIndex] = decoded
+                    sourceImage = decoded
+                }
+                cleanedFigs = entry.question.figureBoxes.compactMap { box in
+                    autoreleasepool {
+                        guard let cropped = ExamDocumentExporter.cropFigure(box, from: sourceImage) else { return nil }
+                        return ExamFigureCleaner.clean(cropped, options: options.figureOptions)
+                    }
+                }
             }
 
             result.append(PreparedQuestion(
@@ -259,6 +279,7 @@ public enum ExamWorksheetRenderer {
                 originalNumber: entry.question.number,
                 question: entry.question,
                 passage: entry.passage,
+                passageKey: entry.passage.map { "s\(entry.sheetIndex)_\($0.id)" },
                 cleanedFigures: cleanedFigs
             ))
         }
@@ -404,10 +425,141 @@ public enum ExamWorksheetRenderer {
             )
         }
 
+        let maxBodyHeight = pageH - marginTop - marginBottom
+
         func ensureSpace(_ needed: CGFloat) {
-            let maxBodyHeight = pageH - marginTop - marginBottom
-            if cursorY - needed < marginBottom && needed <= maxBodyHeight {
+            if cursorY - needed < marginBottom && cursorY < pageH - marginTop - 0.5 {
                 beginNewPage()
+            }
+        }
+
+        func drawPaginatedAttributed(_ attr: NSAttributedString, x: CGFloat, width: CGFloat) {
+            let framesetter = CTFramesetterCreateWithAttributedString(attr)
+            var charOffset = 0
+            let totalLen = attr.length
+            while charOffset < totalLen {
+                var availH = cursorY - marginBottom
+                if availH < 24 {
+                    beginNewPage()
+                    availH = cursorY - marginBottom
+                }
+                let probeFrame = CTFramesetterCreateFrame(
+                    framesetter,
+                    CFRange(location: charOffset, length: 0),
+                    CGPath(rect: CGRect(x: 0, y: 0, width: width, height: availH), transform: nil),
+                    nil
+                )
+                let visible = CTFrameGetVisibleStringRange(probeFrame)
+                guard visible.length > 0 else { break }
+
+                let sliceLen = visible.length
+                let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+                    framesetter,
+                    CFRange(location: charOffset, length: sliceLen),
+                    nil,
+                    CGSize(width: width, height: availH),
+                    nil
+                )
+                let sliceH = min(availH, ceil(suggested.height) + 4)
+                let drawRect = CGRect(x: x, y: cursorY - sliceH, width: width, height: sliceH)
+                let drawFrame = CTFramesetterCreateFrame(
+                    framesetter,
+                    CFRange(location: charOffset, length: sliceLen),
+                    CGPath(rect: drawRect, transform: nil),
+                    nil
+                )
+                pdf.saveGState()
+                pdf.textMatrix = .identity
+                CTFrameDraw(drawFrame, pdf)
+                pdf.restoreGState()
+
+                charOffset += sliceLen
+                cursorY -= sliceH
+                if charOffset < totalLen {
+                    beginNewPage()
+                }
+            }
+        }
+
+        func drawPaginatedPassage(_ attr: NSAttributedString) {
+            let textW = contentW - 24
+            let fullTextH = measureHeight(attr, width: textW)
+            let fullBoxH = fullTextH + 18
+            if fullBoxH <= maxBodyHeight {
+                ensureSpace(fullBoxH + 10)
+                let bgRect = CGRect(x: marginX, y: cursorY - fullBoxH, width: contentW, height: fullBoxH)
+                pdf.saveGState()
+                pdf.setFillColor(NSColor(white: 0.965, alpha: 1).cgColor)
+                pdf.setStrokeColor(NSColor(white: 0.86, alpha: 1).cgColor)
+                pdf.setLineWidth(0.6)
+                let rounded = CGPath(roundedRect: bgRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
+                pdf.addPath(rounded)
+                pdf.drawPath(using: .fillStroke)
+                pdf.restoreGState()
+                drawAttributed(attr, in: CGRect(x: marginX + 12, y: cursorY - 9 - fullTextH, width: textW, height: fullTextH), context: pdf)
+                cursorY -= (fullBoxH + 10)
+                return
+            }
+
+            if cursorY < pageH - marginTop - 0.5 && cursorY - marginBottom < 110 {
+                beginNewPage()
+            }
+            let framesetter = CTFramesetterCreateWithAttributedString(attr)
+            var charOffset = 0
+            let totalLen = attr.length
+            while charOffset < totalLen {
+                var availTextH = cursorY - marginBottom - 18
+                if availTextH < 36 {
+                    beginNewPage()
+                    availTextH = cursorY - marginBottom - 18
+                }
+                let probeFrame = CTFramesetterCreateFrame(
+                    framesetter,
+                    CFRange(location: charOffset, length: 0),
+                    CGPath(rect: CGRect(x: 0, y: 0, width: textW, height: availTextH), transform: nil),
+                    nil
+                )
+                let visible = CTFrameGetVisibleStringRange(probeFrame)
+                guard visible.length > 0 else { break }
+
+                let sliceLen = visible.length
+                let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+                    framesetter,
+                    CFRange(location: charOffset, length: sliceLen),
+                    nil,
+                    CGSize(width: textW, height: availTextH),
+                    nil
+                )
+                let sliceTextH = min(availTextH, ceil(suggested.height) + 4)
+                let sliceBoxH = sliceTextH + 18
+
+                let bgRect = CGRect(x: marginX, y: cursorY - sliceBoxH, width: contentW, height: sliceBoxH)
+                pdf.saveGState()
+                pdf.setFillColor(NSColor(white: 0.965, alpha: 1).cgColor)
+                pdf.setStrokeColor(NSColor(white: 0.86, alpha: 1).cgColor)
+                pdf.setLineWidth(0.6)
+                let rounded = CGPath(roundedRect: bgRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
+                pdf.addPath(rounded)
+                pdf.drawPath(using: .fillStroke)
+                pdf.restoreGState()
+
+                let drawRect = CGRect(x: marginX + 12, y: cursorY - 9 - sliceTextH, width: textW, height: sliceTextH)
+                let drawFrame = CTFramesetterCreateFrame(
+                    framesetter,
+                    CFRange(location: charOffset, length: sliceLen),
+                    CGPath(rect: drawRect, transform: nil),
+                    nil
+                )
+                pdf.saveGState()
+                pdf.textMatrix = .identity
+                CTFrameDraw(drawFrame, pdf)
+                pdf.restoreGState()
+
+                charOffset += sliceLen
+                cursorY -= (sliceBoxH + 10)
+                if charOffset < totalLen {
+                    beginNewPage()
+                }
             }
         }
 
@@ -469,32 +621,145 @@ public enum ExamWorksheetRenderer {
                 cursorY -= (secH + 10)
             }
 
-            // Optional Shared Reading Passage
-            if let passage = item.passage, !emittedPassageIds.contains(passage.id) {
-                emittedPassageIds.insert(passage.id)
+            // Optional Shared Reading Passage (scoped per sheet so identical passage IDs across pages never collide)
+            if let passage = item.passage, let passageKey = item.passageKey, !emittedPassageIds.contains(passageKey) {
+                emittedPassageIds.insert(passageKey)
                 let fullPassage = passage.title.isEmpty ? passage.content : "【\(passage.title)】\n\(passage.content)"
                 let pAttr = makeAttributed(fullPassage, fontSize: density.passageFontSize, weight: .regular, color: NSColor(white: 0.16, alpha: 1), lineSpacing: density.lineSpacing)
-                let pTextH = measureHeight(pAttr, width: contentW - 24)
-                let boxH = pTextH + 18
-                ensureSpace(boxH + 10)
-                let bgRect = CGRect(x: marginX, y: cursorY - boxH, width: contentW, height: boxH)
-                pdf.saveGState()
-                pdf.setFillColor(NSColor(white: 0.965, alpha: 1).cgColor)
-                pdf.setStrokeColor(NSColor(white: 0.86, alpha: 1).cgColor)
-                pdf.setLineWidth(0.6)
-                let rounded = CGPath(roundedRect: bgRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
-                pdf.addPath(rounded)
-                pdf.drawPath(using: .fillStroke)
-                pdf.restoreGState()
-                drawAttributed(pAttr, in: CGRect(x: marginX + 12, y: cursorY - 9 - pTextH, width: contentW - 24, height: pTextH), context: pdf)
-                cursorY -= (boxH + 10)
+                drawPaginatedPassage(pAttr)
             }
 
-            // Measure FULL question height before drawing so it stays atomically together on one page!
-            let plan = buildQuestionRenderPlan(item: item, contentW: contentW, options: options)
-            ensureSpace(plan.totalHeight)
-            drawQuestion(plan: plan, originX: marginX, topY: cursorY, contentW: contentW, options: options, context: pdf)
-            cursorY -= (plan.totalHeight + density.questionBottomGap)
+            // Measure FULL question height before drawing so normal questions stay atomically together,
+            // while oversized questions (> 1 page) flow cleanly across pages without clipping.
+            var plan = buildQuestionRenderPlan(item: item, contentW: contentW, options: options)
+            if plan.totalHeight <= maxBodyHeight {
+                ensureSpace(plan.totalHeight)
+                drawQuestion(plan: plan, originX: marginX, topY: cursorY, contentW: contentW, options: options, context: pdf)
+                cursorY -= (plan.totalHeight + density.questionBottomGap)
+            } else {
+                if case .sideBySideRight = plan.figurePlacement {
+                    plan = buildQuestionRenderPlan(
+                        item: item,
+                        contentW: contentW,
+                        options: options,
+                        allowSideBySideFigure: false
+                    )
+                }
+                if cursorY < pageH - marginTop - 0.5 && cursorY - marginBottom < min(160, plan.stemHeight + 24) {
+                    beginNewPage()
+                }
+
+                // 1. Stem (paginated)
+                drawPaginatedAttributed(plan.stemAttr, x: marginX, width: plan.textColumnWidth)
+
+                // 2. Figures (page-break cleanly per figure/row)
+                if case let .belowCentered(images, rowLayout, _) = plan.figurePlacement {
+                    cursorY -= 8
+                    if rowLayout {
+                        let totalRowW = images.reduce(0) { $0 + $1.1.width } + CGFloat(max(0, images.count - 1)) * 20
+                        let maxH = images.map(\.1.height).max() ?? 0
+                        ensureSpace(maxH + 10)
+                        var figX = marginX + max(0, (contentW - totalRowW) / 2)
+                        for (fig, sz) in images {
+                            let figY = cursorY - maxH + (maxH - sz.height) / 2
+                            pdf.draw(fig, in: CGRect(x: figX, y: figY, width: sz.width, height: sz.height))
+                            figX += sz.width + 20
+                        }
+                        cursorY -= (maxH + 10)
+                    } else {
+                        for (fig, sz) in images {
+                            let clampedScale = min(1.0, (maxBodyHeight - 24) / max(1, sz.height))
+                            let drawW = sz.width * clampedScale
+                            let drawH = sz.height * clampedScale
+                            ensureSpace(drawH + 10)
+                            let figX = marginX + max(0, (contentW - drawW) / 2)
+                            pdf.draw(fig, in: CGRect(x: figX, y: cursorY - drawH, width: drawW, height: drawH))
+                            cursorY -= (drawH + 10)
+                        }
+                    }
+                }
+
+                // 3. Arithmetic grid row-by-row
+                if let grid = plan.arithmeticGrid {
+                    cursorY -= 6
+                    let colW = (contentW - 14) / CGFloat(grid.columns)
+                    let rows = Int(ceil(Double(grid.equations.count) / Double(grid.columns)))
+                    for row in 0..<rows {
+                        ensureSpace(density.mathGridRowHeight)
+                        let rowTopY = cursorY
+                        for col in 0..<grid.columns {
+                            let idx = row * grid.columns + col
+                            guard idx < grid.equations.count else { continue }
+                            let cellX = marginX + 14 + CGFloat(col) * colW
+                            drawArithmeticCell(grid.equations[idx], x: cellX, baselineTopY: rowTopY, density: density, context: pdf)
+                        }
+                        cursorY -= density.mathGridRowHeight
+                    }
+                    cursorY -= 2
+                }
+
+                // 4. Trailing text (paginated)
+                if let trailingAttr = plan.trailingAttr {
+                    cursorY -= 4
+                    drawPaginatedAttributed(trailingAttr, x: marginX + 14, width: contentW - 14)
+                    cursorY -= 2
+                }
+
+                // 5. Choice options row-by-row
+                let opts = plan.item.question.options
+                if !opts.isEmpty {
+                    cursorY -= 4
+                    let optIndent: CGFloat = 14
+                    let optAvailW = plan.textColumnWidth - optIndent
+                    let colW = (optAvailW - CGFloat(plan.optionColumns - 1) * 12) / CGFloat(plan.optionColumns)
+                    for (rowIndex, rowH) in plan.optionRowHeights.enumerated() {
+                        ensureSpace(rowH)
+                        for col in 0..<plan.optionColumns {
+                            let idx = rowIndex * plan.optionColumns + col
+                            guard idx < opts.count else { continue }
+                            let attr = makeAttributed(opts[idx], fontSize: density.optionFontSize, weight: .regular, color: NSColor(white: 0.14, alpha: 1), lineSpacing: 3.5)
+                            let x = marginX + optIndent + CGFloat(col) * (colW + 12)
+                            drawAttributed(attr, in: CGRect(x: x, y: cursorY - rowH, width: colW, height: rowH), context: pdf)
+                        }
+                        cursorY -= rowH
+                    }
+                }
+
+                // 6. Answer lines line-by-line
+                if plan.answerLinesCount > 0 {
+                    let showDaPrefix = plan.item.question.type.contains("应用") || plan.item.question.type.contains("解答") || plan.item.question.type.contains("解决")
+                    for lineIdx in 0..<plan.answerLinesCount {
+                        ensureSpace(density.answerLineGap)
+                        cursorY -= density.answerLineGap
+                        let isLast = (lineIdx == plan.answerLinesCount - 1)
+                        let lineStartX: CGFloat
+                        if showDaPrefix && isLast {
+                            drawSingleBoxText(
+                                "答：",
+                                fontSize: density.stemFontSize - 1,
+                                weight: .medium,
+                                color: NSColor(white: 0.30, alpha: 1),
+                                alignment: .left,
+                                in: CGRect(x: marginX + 14, y: cursorY - 2, width: 26, height: 18),
+                                context: pdf
+                            )
+                            lineStartX = marginX + 38
+                        } else {
+                            lineStartX = marginX + 14
+                        }
+                        pdf.saveGState()
+                        pdf.setStrokeColor(NSColor(white: 0.72, alpha: 1).cgColor)
+                        pdf.setLineWidth(0.7)
+                        pdf.setLineDash(phase: 0, lengths: [2.5, 2.5])
+                        pdf.move(to: CGPoint(x: lineStartX, y: cursorY))
+                        pdf.addLine(to: CGPoint(x: marginX + contentW, y: cursorY))
+                        pdf.strokePath()
+                        pdf.restoreGState()
+                    }
+                }
+
+                cursorY -= density.questionBottomGap
+            }
         }
 
         if pageNum > 0 { pdf.endPDFPage() }
@@ -535,7 +800,8 @@ public enum ExamWorksheetRenderer {
     private static func buildQuestionRenderPlan(
         item: PreparedQuestion,
         contentW: CGFloat,
-        options: ExamWorksheetOptions
+        options: ExamWorksheetOptions,
+        allowSideBySideFigure: Bool = true
     ) -> QuestionRenderPlan {
         let d = options.density
         let q = item.question
@@ -573,7 +839,7 @@ public enum ExamWorksheetRenderer {
         let figurePlacement: FigurePlacement
         if item.cleanedFigures.isEmpty {
             figurePlacement = .none
-        } else if item.cleanedFigures.count == 1, grid == nil,
+        } else if allowSideBySideFigure, item.cleanedFigures.count == 1, grid == nil,
                   let fig = item.cleanedFigures.first,
                   CGFloat(fig.width) / max(1, CGFloat(fig.height)) <= 1.55 {
             let maxFigW = contentW * 0.34

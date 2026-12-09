@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
+import PDFKit
 import Testing
 import UniformTypeIdentifiers
 @testable import ExamCropKit
@@ -451,4 +452,175 @@ private func pixelAt(in image: CGImage, x: Int, y: Int) throws -> [UInt8] {
     ))
     context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
     return data
+}
+
+@Test func cropFigurePreviewUsesPreviewResolutionWhileExportUsesFullResolution() throws {
+    let context = try makeContext(width: 3_200, height: 800)
+    context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 3_200, height: 800))
+    let img = try #require(context.makeImage())
+    let data = NSMutableData()
+    let dest = try #require(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(dest, img, nil)
+    try #require(CGImageDestinationFinalize(dest))
+
+    let page = try ExamCropDetector.loadFast(data: data as Data)
+    #expect(page.previewImage.width == 1_800)
+    #expect(page.imageSize.width == 3_200)
+
+    let box = ExamNormalizedBox(x1: 0.2, y1: 0.2, x2: 0.7, y2: 0.7)
+    let previewCrop = try #require(ExamDocumentExporter.cropFigurePreview(box, from: page))
+    #expect(previewCrop.width == 900 && previewCrop.height == 225)
+
+    let fullCrop = try #require(ExamDocumentExporter.cropFigure(box, from: page))
+    #expect(fullCrop.width == 1_600 && fullCrop.height == 400)
+}
+
+@Test func scanExistingPreservesCoordinateSpaceWhenRectificationIsDisabled() throws {
+    let context = try makeContext(width: 1_000, height: 1_200)
+    // Dark desk background with an inset white exam sheet so document segmentation could trigger
+    context.setFillColor(red: 0.15, green: 0.12, blue: 0.10, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 1_000, height: 1_200))
+    context.setFillColor(gray: 0.96, alpha: 1)
+    context.fill(CGRect(x: 110, y: 120, width: 780, height: 960))
+    context.setFillColor(gray: 0.05, alpha: 1)
+    let font = CTFontCreateWithName("Helvetica" as CFString, 28, nil)
+    let attrs = [NSAttributedString.Key(kCTFontAttributeName as String): font]
+    let lines: [(Int, Int, String)] = [
+        (160, 260, "1. Calculate the sum of 12 and 18."),
+        (180, 320, "Write your answer clearly below."),
+        (160, 560, "2. Compare the two rectangles."),
+        (180, 620, "Explain which perimeter is larger."),
+    ]
+    for (x, y, text) in lines {
+        context.textPosition = CGPoint(x: x, y: 1_200 - y)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+        CTLineDraw(line, context)
+    }
+    let img = try #require(context.makeImage())
+    let data = NSMutableData()
+    let dest = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(dest, img, nil)
+    try #require(CGImageDestinationFinalize(dest))
+
+    let fastPage = try ExamCropDetector.loadFast(data: data as Data)
+    let aligned = try ExamCropDetector.scan(existing: fastPage, allowPerspectiveRectification: false)
+    #expect(aligned.didRectifyPerspective == false)
+    #expect(aligned.imageSize == fastPage.imageSize)
+    #expect(aligned.regions.map(\.number) == [1, 2])
+}
+
+@Test func duplicateVLMIdsDecodeSafelyAndMultiPagePassagesDoNotCollide() throws {
+    let rawJSON = """
+    {
+      "modelName": "test-vlm",
+      "modelId": "vlm-1",
+      "durationMs": 420,
+      "passages": [
+        {"id": "p1", "section": "一", "title": "重复材料A", "content": "材料正文第一段。"},
+        {"id": "p1", "section": "一", "title": "重复材料B", "content": "材料正文第二段。"}
+      ],
+      "questions": [
+        {"id": "q1", "section": "一", "sectionTitle": "阅读", "number": "1", "type": "阅读理解", "stem": "请概括主旨。", "passageId": "p1"},
+        {"id": "q1", "section": "一", "sectionTitle": "阅读", "number": "2", "type": "阅读理解", "stem": "请写出感悟。", "passageId": "p1"}
+      ]
+    }
+    """
+    let decoded = try JSONDecoder().decode(ExamExtractedDocument.self, from: Data(rawJSON.utf8))
+    #expect(Set(decoded.passages.map(\.id)).count == 2)
+    #expect(Set(decoded.questions.map(\.id)).count == 2)
+
+    let ctx = try makeContext(width: 200, height: 200)
+    ctx.setFillColor(gray: 0.9, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+    let page = ExamCropPage(image: try #require(ctx.makeImage()), regions: [], elapsed: 0.01)
+
+    // Both pages independently use passage id "p1" — and sheet 1 even contains a duplicate "p1" entry
+    let doc1 = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 100,
+        passages: [
+            ExamExtractedPassage(id: "p1", title: "第一页古诗", content: "床前明月光，疑是地上霜。"),
+            ExamExtractedPassage(id: "p1", title: "重复项", content: "应安全去重不崩溃。")
+        ],
+        questions: [
+            ExamExtractedQuestion(id: "q1", number: "1", type: "阅读理解", stem: "这首诗表达了什么情感？", passageId: "p1")
+        ]
+    )
+    let doc2 = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 100,
+        passages: [
+            ExamExtractedPassage(id: "p1", title: "第二页短文", content: "春风又绿江南岸，明月何时照我还。")
+        ],
+        questions: [
+            ExamExtractedQuestion(id: "q2", number: "2", type: "阅读理解", stem: "句中哪个字用得最传神？", passageId: "p1")
+        ]
+    )
+
+    let sheets = [
+        ExamDocumentExporter.ExportSheetInput(title: "第1页", page: page, document: doc1),
+        ExamDocumentExporter.ExportSheetInput(title: "第2页", page: page, document: doc2)
+    ]
+
+    let pdfData = try ExamWorksheetRenderer.renderPDFData(sheets: sheets)
+    let pdfDoc = try #require(PDFDocument(data: pdfData))
+    let fullText = (0..<pdfDoc.pageCount).compactMap { pdfDoc.page(at: $0)?.string }.joined(separator: "\n")
+    #expect(fullText.contains("第一页古诗"))
+    #expect(fullText.contains("第二页短文"))
+    #expect(fullText.contains("春风又绿江南岸"))
+
+    let tmpDir = FileManager.default.temporaryDirectory.appending(path: "exam-dup-passages-\(UUID())", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let mdBundle = try ExamDocumentExporter.exportCombinedMarkdownBundle(sheets: sheets, to: tmpDir, basename: "双页阅读")
+    let mdText = try String(contentsOf: mdBundle.appending(path: "双页阅读-净题整理.md"), encoding: .utf8)
+    #expect(mdText.contains("第一页古诗"))
+    #expect(mdText.contains("第二页短文"))
+}
+
+@Test func oversizedPassageAndQuestionPaginateCleanlyAcrossMultipleA4Pages() throws {
+    let ctx = try makeContext(width: 300, height: 220)
+    ctx.setFillColor(red: 0.92, green: 0.92, blue: 0.90, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 300, height: 220))
+    ctx.setFillColor(red: 0.1, green: 0.3, blue: 0.5, alpha: 1)
+    ctx.fill(CGRect(x: 30, y: 30, width: 240, height: 160))
+    let page = ExamCropPage(image: try #require(ctx.makeImage()), regions: [], elapsed: 0.01)
+
+    let repeatedParagraph = String(
+        repeating: "这是一段用于测试超长阅读理解材料自动分页的示例文字，确保单段高度超过一页 A4 纸正文区域时不会溢出截断。",
+        count: 35
+    )
+    let longPassageContent = "【开头段落】\n" + repeatedParagraph + "\n【结尾落款】"
+    let longStem = "【超长题首】" + String(repeating: "请认真观察下方多幅实验示意图并写出完整推理过程。", count: 18) + "【超长题尾】"
+    let fiveFigures = Array(repeating: ExamNormalizedBox(x1: 0.05, y1: 0.05, x2: 0.95, y2: 0.95), count: 5)
+
+    let doc = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 100,
+        passages: [ExamExtractedPassage(id: "p_long", title: "长阅读材料", content: longPassageContent)],
+        questions: [
+            ExamExtractedQuestion(
+                id: "q_huge",
+                number: "1",
+                type: "解答题",
+                stem: longStem,
+                options: ["A. 选项一验证分页完整性", "B. 选项二验证分页完整性", "C. 选项三验证分页完整性", "D. 选项四验证分页完整性"],
+                passageId: "p_long",
+                figureBoxes: fiveFigures
+            )
+        ]
+    )
+
+    let input = ExamDocumentExporter.ExportSheetInput(title: "超长测试", page: page, document: doc)
+    let pdfData = try ExamWorksheetRenderer.renderPDFData(
+        sheets: [input],
+        options: ExamWorksheetOptions(title: "超长分页验收卷", density: .juniorLarge)
+    )
+    let pdfDoc = try #require(PDFDocument(data: pdfData))
+    #expect(pdfDoc.pageCount >= 3)
+
+    let combinedText = (0..<pdfDoc.pageCount).compactMap { pdfDoc.page(at: $0)?.string }.joined(separator: "\n")
+    #expect(combinedText.contains("【开头段落】"))
+    #expect(combinedText.contains("【结尾落款】"))
+    #expect(combinedText.contains("【超长题首】"))
+    #expect(combinedText.contains("【超长题尾】"))
+    #expect(combinedText.contains("共 \(pdfDoc.pageCount) 页"))
 }

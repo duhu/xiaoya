@@ -73,7 +73,7 @@ public struct ExamCropPage: Sendable {
     public let elapsed: TimeInterval
     public let didRectifyPerspective: Bool
     let source: ExamCropSource?
-    private let rectificationQuad: DocumentQuad?
+    let rectificationQuad: DocumentQuad?
     private let rectifiedSize: CGSize?
 
     init(
@@ -727,17 +727,35 @@ public enum ExamCropDetector {
         return try scan(source: source)
     }
 
-    public static func scan(existing page: ExamCropPage) throws -> ExamCropPage {
+    public static func scan(
+        existing page: ExamCropPage,
+        allowPerspectiveRectification: Bool = true
+    ) throws -> ExamCropPage {
         guard let source = page.source else { return page }
-        return try scan(source: source)
+        return try scan(
+            source: source,
+            existingQuad: page.rectificationQuad,
+            allowPerspectiveRectification: allowPerspectiveRectification
+        )
     }
 
-    private static func scan(source: ExamCropSource) throws -> ExamCropPage {
+    private static func scan(
+        source: ExamCropSource,
+        existingQuad: DocumentQuad? = nil,
+        allowPerspectiveRectification: Bool = true
+    ) throws -> ExamCropPage {
         let start = ContinuousClock.now
         let decodedPreview = try source.decode(maxEdge: 2_400)
 
         // Step 1: Guarded perspective rectification (applied identically to preview and full-res export)
-        let quad = ExamCropPreprocessor.detectDocumentQuad(in: decodedPreview)
+        let quad: DocumentQuad?
+        if let existingQuad {
+            quad = existingQuad
+        } else if allowPerspectiveRectification {
+            quad = ExamCropPreprocessor.detectDocumentQuad(in: decodedPreview)
+        } else {
+            quad = nil
+        }
         let workingPreview: CGImage
         let rectifiedFullSize: CGSize?
         if let quad, let warpedPreview = ExamCropPreprocessor.applyPerspectiveCorrection(decodedPreview, quad: quad) {
