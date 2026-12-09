@@ -216,10 +216,52 @@ public actor ExamQuestionBankStore {
         CREATE INDEX IF NOT EXISTS idx_exam_attempts_question ON exam_attempts(question_id);
         """)
 
+        // Book catalog & hierarchical node tree (optional overlay for canonical workbooks)
+        try execute("""
+        CREATE TABLE IF NOT EXISTS book_sources (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            publisher TEXT NOT NULL DEFAULT '',
+            edition TEXT NOT NULL DEFAULT '',
+            subject TEXT NOT NULL DEFAULT '',
+            grade_stage TEXT NOT NULL DEFAULT '',
+            semester TEXT NOT NULL DEFAULT '',
+            main_pdf_sha256 TEXT,
+            answer_pdf_sha256 TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS book_nodes (
+            id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL REFERENCES book_sources(id) ON DELETE CASCADE,
+            parent_id TEXT,
+            node_type TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            title TEXT NOT NULL,
+            printed_page_start INTEGER,
+            printed_page_end INTEGER,
+            answer_page_start INTEGER,
+            answer_page_end INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_book_nodes_book ON book_nodes(book_id, sort_order);
+        """)
+
         // Idempotent incremental migrations for existing databases
         let sheetColumns = try tableColumnNames(table: "exam_sheets")
         if !sheetColumns.contains("source_image_sha256") {
             try execute("ALTER TABLE exam_sheets ADD COLUMN source_image_sha256 TEXT;")
+        }
+        if !sheetColumns.contains("source_kind") {
+            try execute("ALTER TABLE exam_sheets ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'student_scan';")
+        }
+        if !sheetColumns.contains("book_id") {
+            try execute("ALTER TABLE exam_sheets ADD COLUMN book_id TEXT;")
+        }
+        if !sheetColumns.contains("book_node_id") {
+            try execute("ALTER TABLE exam_sheets ADD COLUMN book_node_id TEXT;")
+        }
+        if !sheetColumns.contains("printed_pages_json") {
+            try execute("ALTER TABLE exam_sheets ADD COLUMN printed_pages_json TEXT;")
         }
         try execute("CREATE INDEX IF NOT EXISTS idx_exam_sheets_source_sha ON exam_sheets(source_image_sha256);")
 
@@ -239,7 +281,30 @@ public actor ExamQuestionBankStore {
         if !existingColumns.contains("figure_dhashes_json") {
             try execute("ALTER TABLE exam_questions ADD COLUMN figure_dhashes_json TEXT NOT NULL DEFAULT '[]';")
         }
+        if !existingColumns.contains("source_kind") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'student_scan';")
+        }
+        if !existingColumns.contains("book_id") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN book_id TEXT;")
+        }
+        if !existingColumns.contains("book_node_id") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN book_node_id TEXT;")
+        }
+        if !existingColumns.contains("item_role") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN item_role TEXT NOT NULL DEFAULT 'exercise';")
+        }
+        if !existingColumns.contains("difficulty_tier") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN difficulty_tier INTEGER;")
+        }
+        if !existingColumns.contains("source_provenance_json") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN source_provenance_json TEXT;")
+        }
+        if !existingColumns.contains("qa_status") {
+            try execute("ALTER TABLE exam_questions ADD COLUMN qa_status TEXT;")
+        }
         try execute("CREATE INDEX IF NOT EXISTS idx_exam_questions_canonical ON exam_questions(canonical_hash);")
+        try execute("CREATE INDEX IF NOT EXISTS idx_exam_questions_source_kind ON exam_questions(source_kind);")
+        try execute("CREATE INDEX IF NOT EXISTS idx_exam_questions_book_node ON exam_questions(book_node_id);")
 
         // One-time safe deduplication & fingerprint backfill for legacy databases
         try deduplicateExistingBankIfNeeded()
@@ -1197,21 +1262,22 @@ public actor ExamQuestionBankStore {
 
     // MARK: - Queries & Cross-Sheet A4 Export Bridge
 
-    public func loadStats() throws -> ExamBankStats {
+    public func loadStats(includeUnpracticedWorkbook: Bool = false) throws -> ExamBankStats {
         _ = try ensureOpen()
-        let total = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0;")
-        let wrongActive = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND mastery_status = 'wrong_active';")
-        let correct = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND latest_grading_status = 'correct';")
-        let ungraded = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND (latest_grading_status IS NULL OR latest_grading_status = 'unanswered');")
-        let mastered = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND mastery_status = 'mastered';")
-        let sheets = try queryInt("SELECT COUNT(DISTINCT sheet_id) FROM exam_questions WHERE is_archived = 0;")
+        let scope = includeUnpracticedWorkbook ? "1=1" : "(source_kind != 'workbook_canonical' OR practice_count > 0)"
+        let total = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND \(scope);")
+        let wrongActive = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND \(scope) AND mastery_status = 'wrong_active';")
+        let correct = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND \(scope) AND latest_grading_status = 'correct';")
+        let ungraded = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND \(scope) AND (latest_grading_status IS NULL OR latest_grading_status = 'unanswered');")
+        let mastered = try queryInt("SELECT COUNT(*) FROM exam_questions WHERE is_archived = 0 AND \(scope) AND mastery_status = 'mastered';")
+        let sheets = try queryInt("SELECT COUNT(DISTINCT sheet_id) FROM exam_questions WHERE is_archived = 0 AND \(scope);")
 
         var subjects: [String] = []
         let db = try ensureOpen()
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(
             db,
-            "SELECT DISTINCT subject FROM exam_questions WHERE is_archived = 0 AND subject != '' ORDER BY subject;",
+            "SELECT DISTINCT subject FROM exam_questions WHERE is_archived = 0 AND \(scope) AND subject != '' ORDER BY subject;",
             -1, &stmt, nil
         ) == SQLITE_OK, let stmt else {
             return ExamBankStats(
@@ -1242,9 +1308,81 @@ public actor ExamQuestionBankStore {
         )
     }
 
+    public func loadBookSources() throws -> [ExamBookSource] {
+        let db = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT id, title, publisher, edition, subject, grade_stage, semester, main_pdf_sha256, answer_pdf_sha256, created_at FROM book_sources ORDER BY created_at DESC;",
+            -1, &stmt, nil
+        ) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        var list: [ExamBookSource] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            list.append(ExamBookSource(
+                id: columnText(stmt, 0) ?? "",
+                title: columnText(stmt, 1) ?? "",
+                publisher: columnText(stmt, 2) ?? "",
+                edition: columnText(stmt, 3) ?? "",
+                subject: columnText(stmt, 4) ?? "",
+                gradeStage: columnText(stmt, 5) ?? "",
+                semester: columnText(stmt, 6) ?? "",
+                mainPdfSha256: columnText(stmt, 7),
+                answerPdfSha256: columnText(stmt, 8),
+                createdAt: Self.parseISO(columnText(stmt, 9)) ?? Date()
+            ))
+        }
+        return list
+    }
+
+    public func loadBookNodes(bookId: String) throws -> [ExamBookNode] {
+        let db = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT id, book_id, parent_id, node_type, sort_order, title, printed_page_start, printed_page_end, answer_page_start, answer_page_end FROM book_nodes WHERE book_id = ? ORDER BY sort_order ASC;",
+            -1, &stmt, nil
+        ) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, bookId)
+        var list: [ExamBookNode] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            func optInt(_ idx: Int32) -> Int? {
+                sqlite3_column_type(stmt, idx) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, idx))
+            }
+            list.append(ExamBookNode(
+                id: columnText(stmt, 0) ?? "",
+                bookId: columnText(stmt, 1) ?? "",
+                parentId: columnText(stmt, 2),
+                nodeType: columnText(stmt, 3) ?? "lesson",
+                sortOrder: Int(sqlite3_column_int(stmt, 4)),
+                title: columnText(stmt, 5) ?? "",
+                printedPageStart: optInt(6),
+                printedPageEnd: optInt(7),
+                answerPageStart: optInt(8),
+                answerPageEnd: optInt(9)
+            ))
+        }
+        return list
+    }
+
     public func queryQuestions(filter: ExamBankFilter = ExamBankFilter()) throws -> [ExamBankQuestion] {
         _ = try ensureOpen()
         var all = try fetchQuestionsInternal(sheetIdFilter: nil)
+
+        let browsingBook = (filter.bookId != nil) || (filter.bookNodeId != nil) || filter.includeUnpracticedWorkbook
+        if !browsingBook {
+            all = all.filter { $0.sourceKind != .workbookCanonical || $0.practiceCount > 0 }
+        }
+        if let bookId = filter.bookId, !bookId.isEmpty {
+            all = all.filter { $0.bookId == bookId }
+        }
+        if let bookNodeId = filter.bookNodeId, !bookNodeId.isEmpty {
+            all = all.filter { $0.bookNodeId == bookNodeId }
+        }
+        if let tier = filter.difficultyTier {
+            all = all.filter { $0.difficultyTier == tier }
+        }
 
         switch filter.gradingFilter {
         case .all:
@@ -1355,7 +1493,8 @@ public actor ExamQuestionBankStore {
             q.canonical_hash, q.text_simhash, q.figure_dhashes_json,
             q.latest_grading_status,
             q.answer_marks_json, q.mastery_status, q.wrong_count, q.practice_count,
-            q.mistake_reason, q.tags_json, q.user_edited, q.revision, q.created_at, q.updated_at
+            q.mistake_reason, q.tags_json, q.user_edited, q.revision, q.created_at, q.updated_at,
+            q.source_kind, q.book_id, q.book_node_id, q.item_role, q.difficulty_tier, q.qa_status
         FROM exam_questions q
         JOIN exam_sheets s ON s.id = q.sheet_id
         LEFT JOIN exam_passages p ON p.id = q.passage_id
@@ -1420,6 +1559,12 @@ public actor ExamQuestionBankStore {
             let revision = Int(sqlite3_column_int(stmt, 34))
             let createdAt = Self.parseISO(columnText(stmt, 35)) ?? Date()
             let updatedAt = Self.parseISO(columnText(stmt, 36)) ?? Date()
+            let sourceKind = columnText(stmt, 37).flatMap(ExamQuestionSourceKind.init(rawValue:)) ?? .studentScan
+            let bookId = columnText(stmt, 38)
+            let bookNodeId = columnText(stmt, 39)
+            let itemRole = columnText(stmt, 40).flatMap(ExamQuestionItemRole.init(rawValue:)) ?? .exercise
+            let difficultyTier: Int? = sqlite3_column_type(stmt, 41) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 41))
+            let qaStatus = columnText(stmt, 42)
 
             let resolvedStructured = storedStructured ?? ExamQuestionStructurer.structure(
                 displayNumber: displayNumber,
@@ -1472,6 +1617,12 @@ public actor ExamQuestionBankStore {
                 tags: tags,
                 userEdited: userEdited,
                 revision: revision,
+                sourceKind: sourceKind,
+                bookId: bookId,
+                bookNodeId: bookNodeId,
+                itemRole: itemRole,
+                difficultyTier: difficultyTier,
+                qaStatus: qaStatus,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 attempts: []

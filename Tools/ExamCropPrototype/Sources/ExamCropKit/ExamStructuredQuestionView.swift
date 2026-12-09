@@ -599,6 +599,28 @@ public struct ExamStructuredSolutionView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.indigo.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
+        case .figure:
+            VStack(alignment: .leading, spacing: 5) {
+                if let path = block.assetPath,
+                   let img = ExamQuestionBankStore.shared.loadNSImage(relativePath: path) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: compact ? 110 : 160)
+                        .padding(6)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.indigo.opacity(0.18), lineWidth: 0.8)
+                        )
+                }
+                if let caption = block.label ?? block.content, !caption.isEmpty {
+                    Text(caption)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
         case .text:
             Text(block.content ?? "")
                 .font(.system(size: compact ? 12.0 : 12.5))

@@ -31,22 +31,118 @@ public enum ExamBankGradingFilter: String, CaseIterable, Equatable, Sendable, Id
     public var id: String { rawValue }
 }
 
+public enum ExamQuestionSourceKind: String, CaseIterable, Codable, Equatable, Sendable, Identifiable {
+    case studentScan = "student_scan"
+    case workbookCanonical = "workbook_canonical"
+    case examPaper = "exam_paper"
+
+    public var id: String { rawValue }
+}
+
+public enum ExamQuestionItemRole: String, CaseIterable, Codable, Equatable, Sendable, Identifiable {
+    case exercise = "exercise"
+    case workedExample = "worked_example"
+    case extensionChallenge = "extension"
+
+    public var id: String { rawValue }
+}
+
+public struct ExamBookSource: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var title: String
+    public var publisher: String
+    public var edition: String
+    public var subject: String
+    public var gradeStage: String
+    public var semester: String
+    public var mainPdfSha256: String?
+    public var answerPdfSha256: String?
+    public let createdAt: Date
+
+    public init(
+        id: String,
+        title: String,
+        publisher: String = "",
+        edition: String = "",
+        subject: String = "",
+        gradeStage: String = "",
+        semester: String = "",
+        mainPdfSha256: String? = nil,
+        answerPdfSha256: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.publisher = publisher
+        self.edition = edition
+        self.subject = subject
+        self.gradeStage = gradeStage
+        self.semester = semester
+        self.mainPdfSha256 = mainPdfSha256
+        self.answerPdfSha256 = answerPdfSha256
+        self.createdAt = createdAt
+    }
+}
+
+public struct ExamBookNode: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let bookId: String
+    public var parentId: String?
+    public var nodeType: String
+    public var sortOrder: Int
+    public var title: String
+    public var printedPageStart: Int?
+    public var printedPageEnd: Int?
+    public var answerPageStart: Int?
+    public var answerPageEnd: Int?
+
+    public init(
+        id: String,
+        bookId: String,
+        parentId: String? = nil,
+        nodeType: String,
+        sortOrder: Int,
+        title: String,
+        printedPageStart: Int? = nil,
+        printedPageEnd: Int? = nil,
+        answerPageStart: Int? = nil,
+        answerPageEnd: Int? = nil
+    ) {
+        self.id = id
+        self.bookId = bookId
+        self.parentId = parentId
+        self.nodeType = nodeType
+        self.sortOrder = sortOrder
+        self.title = title
+        self.printedPageStart = printedPageStart
+        self.printedPageEnd = printedPageEnd
+        self.answerPageStart = answerPageStart
+        self.answerPageEnd = answerPageEnd
+    }
+}
+
 public struct ExamBankFigureAsset: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public var box: ExamNormalizedBox
     public var cleanAssetPath: String?
     public var className: Int?
+    public var caption: String?
+    public var role: String?
 
     public init(
         id: String = UUID().uuidString,
         box: ExamNormalizedBox,
         cleanAssetPath: String? = nil,
-        className: Int? = nil
+        className: Int? = nil,
+        caption: String? = nil,
+        role: String? = nil
     ) {
         self.id = id
         self.box = box
         self.cleanAssetPath = cleanAssetPath
         self.className = className
+        self.caption = caption
+        self.role = role
     }
 }
 
@@ -163,6 +259,12 @@ public struct ExamBankQuestion: Identifiable, Codable, Equatable, Sendable {
     public var tags: [String]
     public var userEdited: Bool
     public var revision: Int
+    public var sourceKind: ExamQuestionSourceKind = .studentScan
+    public var bookId: String? = nil
+    public var bookNodeId: String? = nil
+    public var itemRole: ExamQuestionItemRole = .exercise
+    public var difficultyTier: Int? = nil
+    public var qaStatus: String? = nil
     public let createdAt: Date
     public var updatedAt: Date
     public var attempts: [ExamBankAttempt]
@@ -229,15 +331,27 @@ public struct ExamBankFilter: Equatable, Sendable {
     public var gradingFilter: ExamBankGradingFilter
     public var subject: String?
     public var searchText: String
+    public var includeUnpracticedWorkbook: Bool
+    public var bookId: String?
+    public var bookNodeId: String?
+    public var difficultyTier: Int?
 
     public init(
         gradingFilter: ExamBankGradingFilter = .all,
         subject: String? = nil,
-        searchText: String = ""
+        searchText: String = "",
+        includeUnpracticedWorkbook: Bool = false,
+        bookId: String? = nil,
+        bookNodeId: String? = nil,
+        difficultyTier: Int? = nil
     ) {
         self.gradingFilter = gradingFilter
         self.subject = subject
         self.searchText = searchText
+        self.includeUnpracticedWorkbook = includeUnpracticedWorkbook
+        self.bookId = bookId
+        self.bookNodeId = bookNodeId
+        self.difficultyTier = difficultyTier
     }
 }
 

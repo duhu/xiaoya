@@ -25,6 +25,7 @@ public enum ExamStructuredKind: String, Codable, Equatable, Sendable {
     case shortAnswer = "shortAnswer"
     case experiment = "experiment"
     case writing = "writing"
+    case drawOrCircle = "drawOrCircle"
 
     public var displayName: String {
         switch self {
@@ -41,6 +42,7 @@ public enum ExamStructuredKind: String, Codable, Equatable, Sendable {
         case .shortAnswer: return "解答题"
         case .experiment: return "材料/实验题"
         case .writing: return "习作/写话"
+        case .drawOrCircle: return "画图/操作题"
         }
     }
 }
@@ -189,6 +191,7 @@ public enum ExamSolutionBlockType: String, Codable, Equatable, Sendable {
     case verticalMath = "verticalMath"
     case bulletList = "bulletList"
     case subAnswer = "subAnswer"
+    case figure = "figure"
 }
 
 public struct ExamSolutionBlock: Codable, Equatable, Sendable, Identifiable {
@@ -199,6 +202,7 @@ public struct ExamSolutionBlock: Codable, Equatable, Sendable, Identifiable {
     public var answer: String?
     public var content: String?
     public var items: [String]
+    public var assetPath: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -207,7 +211,8 @@ public struct ExamSolutionBlock: Codable, Equatable, Sendable, Identifiable {
         label: String? = nil,
         answer: String? = nil,
         content: String? = nil,
-        items: [String] = []
+        items: [String] = [],
+        assetPath: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -216,10 +221,11 @@ public struct ExamSolutionBlock: Codable, Equatable, Sendable, Identifiable {
         self.answer = answer
         self.content = content
         self.items = items
+        self.assetPath = assetPath
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, type, title, label, answer, content, items
+        case id, type, title, label, answer, content, items, assetPath
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,6 +237,7 @@ public struct ExamSolutionBlock: Codable, Equatable, Sendable, Identifiable {
         answer = try c.decodeIfPresent(String.self, forKey: .answer)
         content = try c.decodeIfPresent(String.self, forKey: .content)
         items = try c.decodeIfPresent([String].self, forKey: .items) ?? []
+        assetPath = try c.decodeIfPresent(String.self, forKey: .assetPath)
     }
 }
 
