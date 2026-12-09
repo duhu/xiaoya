@@ -328,4 +328,97 @@ struct XiaoyaAITests {
             for try await _ in transport.streamChat(req) {}
         }
     }
+
+    @Test("WAV encoder produces valid 16kHz 16-bit mono RIFF/WAVE payload")
+    func wavEncoderProducesValid16kHzMonoPCM() {
+        // 0.5 seconds at 48kHz -> 8000 samples at 16kHz -> 16000 PCM bytes + 44 header bytes = 16044 bytes
+        let samples = [Float](repeating: 0.25, count: 24_000)
+        let wav = XiaoyaAIWAVEncoder.encodeMono16BitWAV(samples: samples, sourceSampleRate: 48_000, targetSampleRate: 16_000)
+        #expect(wav.count == 44 + 8_000 * 2)
+        #expect(String(decoding: wav[0..<4], as: UTF8.self) == "RIFF")
+        #expect(String(decoding: wav[8..<12], as: UTF8.self) == "WAVE")
+        #expect(String(decoding: wav[36..<40], as: UTF8.self) == "data")
+        #expect(XiaoyaAIWAVEncoder.encodeMono16BitWAV(samples: [], sourceSampleRate: 48_000).isEmpty)
+    }
+
+    @Test("Platform speech client handles Qwen-ASR, TTS binary audio, 401 revocation, redirect block, and env redaction")
+    func platformSpeechClientWireAndEnvTests() async throws {
+        let asrURL = URL(string: "http://xiaoya-speech-test.local:8087/api/v1/device/models/speech/transcriptions")!
+        let ttsURL = URL(string: "http://xiaoya-speech-test.local:8087/api/v1/device/models/speech/tts")!
+        let chatURL = URL(string: "http://xiaoya-speech-test.local:8087/api/v1/device/models/chat/completions")!
+
+        let env = XiaoyaAIHelperEnvironment.makeEnvironment(
+            chatURL: chatURL,
+            authorization: "Bearer speech-secret-tok-777",
+            asrURL: asrURL,
+            ttsURL: ttsURL
+        )
+        let speechCfg = try #require(XiaoyaAIHelperEnvironment.loadPlatformSpeechConfig(from: env))
+        #expect(speechCfg.transcriptionsURL == asrURL)
+        #expect(speechCfg.ttsURL == ttsURL)
+        #expect(!String(describing: speechCfg).contains("speech-secret-tok-777"))
+
+        // Reject file:// scheme
+        var badEnv = env
+        badEnv[XiaoyaAIHelperEnvironment.asrURLKey] = "file:///etc/passwd"
+        #expect(XiaoyaAIHelperEnvironment.loadPlatformSpeechConfig(from: badEnv) == nil)
+
+        final class MockSpeechProtocol: URLProtocol, @unchecked Sendable {
+            private static let lock = NSLock()
+            nonisolated(unsafe) private static var handler: ((URLRequest) -> (Int, [String: String], Data))?
+            static func setHandler(_ fn: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) {
+                lock.withLock { handler = fn }
+            }
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let fn = Self.lock.withLock { Self.handler }
+                guard let fn, let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let (status, headers, body) = fn(request)
+                let res = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+                client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
+                if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let client = XiaoyaAIPlatformSpeechClient(config: speechCfg, protocolClasses: [MockSpeechProtocol.self])
+
+        // 1. ASR 200 JSON
+        MockSpeechProtocol.setHandler { req in
+            #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer speech-secret-tok-777")
+            #expect(req.value(forHTTPHeaderField: "Content-Type") == "audio/wav")
+            return (200, ["Content-Type": "application/json"], Data(#"{"text":"这道题怎么做","durationMs":1120}"#.utf8))
+        }
+        let transcript = try await client.transcribe(wavData: Data([0x52, 0x49, 0x46, 0x46]))
+        #expect(transcript == XiaoyaAISpeechTranscription(text: "这道题怎么做", durationMs: 1120))
+
+        // 2. TTS 200 binary audio + X-Xiaoya-Voice-Id
+        MockSpeechProtocol.setHandler { _ in
+            (200, ["Content-Type": "audio/mpeg", "X-Xiaoya-Voice-Id": "dabing_warm_v2"], Data([0x49, 0x44, 0x33, 0x03]))
+        }
+        let tts = try await client.synthesize(XiaoyaAISpeechTTSRequest(text: "我们先看条件"))
+        #expect(tts.audioData == Data([0x49, 0x44, 0x33, 0x03]))
+        #expect(tts.voiceId == "dabing_warm_v2")
+
+        // 3. ASR 401 -> deviceAuthRequired
+        MockSpeechProtocol.setHandler { _ in
+            (401, ["Content-Type": "application/json"], Data(#"{"message":"revoked"}"#.utf8))
+        }
+        await #expect(throws: XiaoyaAIChatError.deviceAuthRequired("revoked")) {
+            _ = try await client.transcribe(wavData: Data([0x01, 0x02]))
+        }
+
+        // 4. TTS 302 redirect -> blocked!
+        MockSpeechProtocol.setHandler { _ in
+            (302, ["Location": "https://evil.example/audio"], Data())
+        }
+        await #expect(throws: XiaoyaAIChatError.httpStatus(302, "")) {
+            _ = try await client.synthesize(XiaoyaAISpeechTTSRequest(text: "test"))
+        }
+    }
 }

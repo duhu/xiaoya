@@ -209,6 +209,7 @@ targets:
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         NSCameraUsageDescription: "试卷拍切工作台需要访问外接或内置摄像头以实时预览并拍摄试卷和作业。"
+        NSMicrophoneUsageDescription: "小芽作业台仅在你按住麦克风进行伴读语音提问时使用麦克风。"
         NSLocalNetworkUsageDescription: "试卷逐题切图需要局域网权限以接收手机扫码拍卷投屏，并连接小芽家庭后台调用识别模型。"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

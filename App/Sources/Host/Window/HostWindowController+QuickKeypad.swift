@@ -248,7 +248,13 @@ extension HostWindowController {
                 guard let self else { return }
                 let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
                 let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
-                self.examCropTool.open(inKiosk: self.isKioskMode, examExtractCredentials: creds, aiChatCredentials: aiCreds) { [weak self] message in
+                let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
+                self.examCropTool.open(
+                    inKiosk: self.isKioskMode,
+                    examExtractCredentials: creds,
+                    aiChatCredentials: aiCreds,
+                    speechCredentials: speechCreds
+                ) { [weak self] message in
                     self?.glassDesktopViewModel?.showNotice(message, isError: true)
                 }
             }

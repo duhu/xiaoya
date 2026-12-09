@@ -87,7 +87,13 @@ extension HostWindowController {
                 Task { @MainActor in
                     let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
                     let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
-                    self.examCropTool.open(inKiosk: self.isKioskMode, examExtractCredentials: creds, aiChatCredentials: aiCreds) { message in
+                    let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
+                    self.examCropTool.open(
+                        inKiosk: self.isKioskMode,
+                        examExtractCredentials: creds,
+                        aiChatCredentials: aiCreds,
+                        speechCredentials: speechCreds
+                    ) { message in
                         viewModel?.showNotice(message, isError: true)
                     }
                 }
@@ -97,7 +103,14 @@ extension HostWindowController {
                 Task { @MainActor in
                     let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
                     let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
-                    self.examCropTool.openWithCastImage(image, inKiosk: self.isKioskMode, examExtractCredentials: creds, aiChatCredentials: aiCreds) { message in
+                    let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
+                    self.examCropTool.openWithCastImage(
+                        image,
+                        inKiosk: self.isKioskMode,
+                        examExtractCredentials: creds,
+                        aiChatCredentials: aiCreds,
+                        speechCredentials: speechCreds
+                    ) { message in
                         viewModel?.showNotice(message, isError: true)
                     }
                 }

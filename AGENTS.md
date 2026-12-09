@@ -6,6 +6,7 @@
 
 ## 1. 仓库结构速览
 
+- `Packages/XiaoyaAI/`：全桌面 OS 共享的基础 AI 与语音协议底座（零三方依赖：`XiaoyaAIChatTransport`、`XiaoyaAIPromptProfile`、`XiaoyaAIASRTransport`、`XiaoyaAITTSTransport`、`XiaoyaAIWAVEncoder`、双通道路由与安全环境变量透传）
 - `Packages/XiaoyaCore/`：领域模型、状态机、Bridge v2 路由、桌面布局与核心纯逻辑（SwiftPM）
 - `Packages/XiaoyaPlatform/`：SQLite WAL 存储、家长 PIN（`AdminPolicyStore` / `ParentPinVerifier`）、平台同步、`FocusCompanionStateMachine`、宿主在线更新器（`LauncherUpdater`）
 - `App/Sources/`：macOS 宿主应用（`Host/{Widgets,LittleForest,DabingPet,Desktop,Window}/`、`ParentUI/`、`Kiosk/`、`Cast/`、`Recovery/`）
@@ -155,3 +156,27 @@ Debug 产物放在 `build/DerivedData/Build/Products/Debug/`。同一 macOS 账�
 **当前代码尚未实现上述应用级隔离。** 现有 Debug 与 Release 共用 Bundle ID、用户数据与配对路径，Debug 启动时也会检查配对后台的在线更新。本机账号已有正式版数据时，使用独立的 macOS 测试账号试跑 Debug，只配对开发后台或保持未配对，并且不注册正式版登录监督。独立账号仍会读取机器级 `/Library/Application Support/XiaoyaLauncher/` 的策略和管理员 PIN。需要验证独立策略或监督时，使用没有正式版系统级配置的测试 Mac 或虚拟机。
 
 验收隔离时，在同一账号中分别启动两套包，核对 Bundle ID、偏好域、SQLite 路径、配对目标与更新入口。修改 Debug 的设置或配对后，复查正式版设置、配对及监督状态。
+
+---
+
+## 6. OS 级基础能力复用规范（禁止重复造轮子）
+
+面向整个小芽学习桌面 OS 的基础能力（**多模态/文本大模型对话与评分、语音识别 ASR、语音合成 TTS、书桌拍照录入与多端采集舞台、模型配置路由**）必须遵循**「统一协议 + 共享底座 + 统一采集界面 + 场景策略解耦」**原则：
+
+1. **AI 对话 / 视觉推理 / 拍照评分的唯一真源在 `Packages/XiaoyaAI/`**：
+   - 大模型对话、视觉理解与拍照评分（伴读答疑、作业批改、字词默写自检打分、问生字、阅读器等）统一通过 `XiaoyaAIChatTransport`、`XiaoyaAIPromptProfile`、`XiaoyaAIRoutingChatTransport` 实现；
+   - 语音识别与合成统一通过 `XiaoyaAIASRTransport`、`XiaoyaAITTSTransport`、`XiaoyaAIPlatformSpeechClient`、`XiaoyaAIWAVEncoder` 实现；
+   - **禁止**在任何单个业务视图、子功能或独立 Helper 里重复手写 HTTP/SSE 客户端、重复封装私有的 VLM/ASR/TTS 网络请求或复制粘贴底层协议代码。
+2. **全 OS 优先复用家庭后台 `/admin/models` 托管能力**：
+   - 主桌面经由 `PlatformDesktopSync`（`streamAIChat`、`transcribeSpeech`、`synthesizeSpeech`）调用；
+   - 沙盒 Helper 由宿主通过 `XiaoyaAIHelperEnvironment` 安全环境变量透传（非 argv、不落盘）复用同一套家庭模型路由（Chat/Vision、Qwen-ASR、平台 TTS）；
+   - 仅当未配对家庭账号、离线独立运行或平台对应槽位未开启时，才由统一底座平滑降级到本地直连或系统语音能力。
+3. **书桌拍照录入与采集界面统一复用（严禁各业务自建相机/扫码拍照页）**：
+   - 任何需要「书桌俯拍、拍照录入、手机 USB/扫码传图、手写纸面拍摄自检与整理」的功能（包括但不限于**试卷拍切、作业批改、伴读答疑、字词默写拍照评分与错字整理**等），**必须**走统一的采集接口与取景舞台（复用 `ExamDeskCameraEngine` 相机/校准/旋转/防重复拍、`ExamCastReceiver` 手机 USB `/desk` 与局域网扫码投屏、以及统一取景舞台与图片回调契约）；
+   - **禁止**在默写字词、问生字或其他业务模块中各自另写一套 `AVCaptureSession` 相机视图、重复起一套手机扫码传图服务或另造一套独立拍照界面；
+   - 各业务功能只通过统一的拍照录入接口获取规范化图像，并挂载自身的 `XiaoyaAIPromptProfile` 与业务结果面板（评分、错字整理、复盘等），共享同一套相机校准、手机机位连接与省电/画质优化成果。
+4. **底层与场景解耦、控制成本**：
+   - 底层底座只维护通用安全护栏（防看图编造、禁止 3xx 重定向、密钥日志 `<redacted>` 脱敏、合法 HTTP(S) 校验、无原始 LaTeX），不写死单一业务教学流程；
+   - 各业务场景以 `XiaoyaAIPromptProfile` 注入专属人设与评分/教学策略，并按能力槽位（`vision` vs `llm`）及静止帧去重、前缀缓存友好原则精打细算控制 Token 成本。
+5. **Swift 6 并发与系统回调红线**：
+   - 涉及 macOS TCC 权限回调（`AVCaptureDevice.requestAccess`、`SFSpeechRecognizer.requestAuthorization`）、CoreAudio 实时音频 Tap（`AVAudioInputNode.installTap`）与语音识别回调时，必须从 `nonisolated` 函数中创建回调闭包，严禁在 `@MainActor` 方法内直接传递捕获主线程隔离的闭包（避免后台线程触发 `dispatch_assert_queue` SIGTRAP 闪退）。

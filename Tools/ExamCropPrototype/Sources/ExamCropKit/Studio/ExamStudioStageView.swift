@@ -1150,6 +1150,10 @@ public struct ExamStudioStageView: View {
     @ViewBuilder
     private func statusBadgeText(for status: ExamStudioSheetStatus) -> some View {
         switch status {
+        case .idle:
+            Text("待切题")
+                .font(.system(size: 10))
+                .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
         case .queued:
             Text("排队中")
                 .font(.system(size: 10))

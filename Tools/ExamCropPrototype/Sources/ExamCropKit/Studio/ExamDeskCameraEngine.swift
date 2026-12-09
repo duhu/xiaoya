@@ -491,17 +491,16 @@ public final class ExamDeskCameraEngine: ObservableObject {
             startCurrentDevice()
         case .notDetermined:
             statusMessage = "正在请求摄像头访问权限…"
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
-                    if granted {
-                        self.refreshDevices(autoSelectIfNeeded: true)
-                        self.startCurrentDevice()
-                    } else {
-                        self.errorMessage = "未授予摄像头权限，请在「系统设置 → 隐私与安全性 → 摄像头」中允许访问。"
-                        self.statusMessage = "未授权摄像头"
-                    }
+            Task { @MainActor [weak self] in
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                guard let self else { return }
+                self.authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
+                if granted {
+                    self.refreshDevices(autoSelectIfNeeded: true)
+                    self.startCurrentDevice()
+                } else {
+                    self.errorMessage = "未授予摄像头权限，请在「系统设置 → 隐私与安全性 → 摄像头」中允许访问。"
+                    self.statusMessage = "未授权摄像头"
                 }
             }
         case .denied, .restricted:

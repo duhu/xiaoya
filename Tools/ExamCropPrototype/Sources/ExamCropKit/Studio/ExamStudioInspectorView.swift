@@ -148,6 +148,35 @@ public struct ExamStudioInspectorView: View {
     @ViewBuilder
     private func sheetContent(_ sheet: ExamStudioSheet) -> some View {
         switch sheet.status {
+        case .idle:
+            VStack(spacing: 12) {
+                Image(systemName: "doc.viewfinder")
+                    .font(.system(size: 32))
+                    .foregroundStyle(XiaoyaStudioPalette.forestAccent)
+                Text("试卷已载入，尚未切题批改")
+                    .font(.headline)
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                Text("在「伴读答疑」传图不会自动消耗切题/批改额度，现在可以按需开始识别。")
+                    .font(.caption)
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+                HStack(spacing: 10) {
+                    Button("开始智能切题") {
+                        coordinator.retryRecognition(for: sheet.id, fullPageGrade: false)
+                    }
+                    .buttonStyle(XiaoyaStudioPrimaryButtonStyle(compact: false))
+                    if coordinator.isMarkReady {
+                        Button("整页批改与解析") {
+                            coordinator.retryRecognition(for: sheet.id, fullPageGrade: true)
+                        }
+                        .buttonStyle(XiaoyaStudioChipButtonStyle())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
+
         case .queued, .cutting, .grading:
             VStack(spacing: 12) {
                 ProgressView()

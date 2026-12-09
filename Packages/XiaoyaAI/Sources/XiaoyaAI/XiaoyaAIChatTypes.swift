@@ -199,11 +199,15 @@ public enum XiaoyaAIHelperEnvironment {
     public static let chatURLKey = "XIAOYA_PLATFORM_CHAT_URL"
     public static let chatAuthKey = "XIAOYA_PLATFORM_CHAT_AUTH"
     public static let modelsURLKey = "XIAOYA_PLATFORM_MODELS_URL"
+    public static let asrURLKey = "XIAOYA_PLATFORM_ASR_URL"
+    public static let ttsURLKey = "XIAOYA_PLATFORM_TTS_URL"
 
     public static func makeEnvironment(
         chatURL: URL,
         authorization: String,
-        modelsURL: URL? = nil
+        modelsURL: URL? = nil,
+        asrURL: URL? = nil,
+        ttsURL: URL? = nil
     ) -> [String: String] {
         var env: [String: String] = [
             chatURLKey: chatURL.absoluteString,
@@ -211,6 +215,12 @@ public enum XiaoyaAIHelperEnvironment {
         ]
         if let modelsURL {
             env[modelsURLKey] = modelsURL.absoluteString
+        }
+        if let asrURL {
+            env[asrURLKey] = asrURL.absoluteString
+        }
+        if let ttsURL {
+            env[ttsURLKey] = ttsURL.absoluteString
         }
         return env
     }
@@ -246,6 +256,25 @@ public enum XiaoyaAIHelperEnvironment {
             chatCompletionsURL: url,
             authorization: auth,
             modelsRegistryURL: modelsURL
+        )
+    }
+
+    public static func loadPlatformSpeechConfig(
+        from env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> XiaoyaAISpeechEndpointConfig? {
+        guard let rawASR = env[asrURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let rawTTS = env[ttsURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawASR.isEmpty, !rawTTS.isEmpty,
+              let asrURL = URL(string: rawASR), isValidHTTPURL(asrURL),
+              let ttsURL = URL(string: rawTTS), isValidHTTPURL(ttsURL),
+              let auth = env[chatAuthKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !auth.isEmpty else {
+            return nil
+        }
+        return XiaoyaAISpeechEndpointConfig(
+            transcriptionsURL: asrURL,
+            ttsURL: ttsURL,
+            authorization: auth
         )
     }
 }

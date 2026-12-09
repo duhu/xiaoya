@@ -177,7 +177,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         chunks: ["我们先看题目：", "一共有 303 个花瓶，每 8 个装一箱，", "应该用什么运算呢？"],
         usage: ExamCompanionUsage(promptTokens: 900, completionTokens: 45, totalTokens: 945, estimatedCostYuan: 0.003)
     )
-    let controller = ExamCompanionController(transport: mock)
+    let controller = ExamCompanionController(transport: mock, voice: ExamCompanionVoiceEngine(autoSpeakReplies: false, enableSystemAudio: false))
     let page1 = try makeSyntheticExamCGImage(width: 800, height: 600)
     let page2 = try makeSyntheticExamCGImage(width: 800, height: 600)
     let selectedRect = CGRect(x: 0.15, y: 0.20, width: 0.50, height: 0.35)
@@ -246,7 +246,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         chunks: ["我看到右侧这张三年级数学试卷了，第 3 题的计算有进位错误。"],
         usage: ExamCompanionUsage(promptTokens: 600, completionTokens: 25, totalTokens: 625)
     )
-    let controller = ExamCompanionController(transport: mock)
+    let controller = ExamCompanionController(transport: mock, voice: ExamCompanionVoiceEngine(autoSpeakReplies: false, enableSystemAudio: false))
     let fullDesk = try makeSyntheticExamCGImage(width: 1600, height: 1200)
 
     // Ask directly WITHOUT calling lockRegion or binding a question -> defaults to `.freeDesk`!
@@ -281,7 +281,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         chunks: ["你前面列式很清楚，再检查一下十位进位那一步哦，应该加几呢？"],
         usage: ExamCompanionUsage(promptTokens: 820, completionTokens: 32, totalTokens: 852)
     )
-    let controller = ExamCompanionController(transport: mock)
+    let controller = ExamCompanionController(transport: mock, voice: ExamCompanionVoiceEngine(autoSpeakReplies: false, enableSystemAudio: false))
     controller.config = ExamCompanionConfig(visionModelId: "qwen3-vl-plus", customBaseURL: "", customAPIKey: "sk-test")
     let sheetImg = try makeSyntheticExamCGImage(width: 1600, height: 2000)
     let qBox = CGRect(x: 0.08, y: 0.22, width: 0.84, height: 0.18)
@@ -342,7 +342,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         chunks: ["你手指的是数字 7。"],
         usage: ExamCompanionUsage(promptTokens: 580, completionTokens: 16, totalTokens: 596)
     )
-    let controller = ExamCompanionController(transport: mock)
+    let controller = ExamCompanionController(transport: mock, voice: ExamCompanionVoiceEngine(autoSpeakReplies: false, enableSystemAudio: false))
     let frame1 = try makeSyntheticExamCGImage(width: 1280, height: 960, variant: 0)
     let frame2Changed = try makeSyntheticExamCGImage(width: 1280, height: 960, variant: 1)
 
@@ -399,7 +399,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(turn3Parts.count == 2) // 1 fresh image + 1 text
 
     // Meanwhile, static imported sheet (`isLiveCameraSource: false`) sends image ONLY on Turn 1!
-    let staticController = ExamCompanionController(transport: mock)
+    let staticController = ExamCompanionController(transport: mock, voice: ExamCompanionVoiceEngine(autoSpeakReplies: false, enableSystemAudio: false))
     staticController.sendQuestion(
         text: "第1轮看静态图",
         scenario: nil,
@@ -464,6 +464,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
 
     let controller = ExamCompanionController(
         transport: transport,
+        voice: ExamCompanionVoiceEngine(autoSpeakReplies: false, enableSystemAudio: false),
         platformAvailabilityProvider: { true }
     )
     controller.config = ExamCompanionConfig(
@@ -508,4 +509,29 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(counter.platformCalls == 1)
     #expect(counter.directCalls == 2)
     #expect(controller.activeRouteOrigin == .directOpenAI)
+}
+
+@Test func companionSpeechChunkerSplitsSentencesPreservesDecimalsAndSanitizesMathForTTS() {
+    var chunker = ExamCompanionSpeechChunker(minimumFlushLength: 6)
+
+    // Partial fragments before punctuation emit nothing yet
+    #expect(chunker.appendDelta("我们先看 **第 3 题**，圆周率约 ").isEmpty)
+    // Decimal "3.14" MUST NOT prematurely split on the dot!
+    #expect(chunker.appendDelta("3.14，算式是 303 ÷ 8 = 37 …… 7").isEmpty)
+
+    // Sentence terminator flushes clean Chinese speech with markdown/emoji stripped & math operators verbalized
+    let firstBatch = chunker.appendDelta("。🌱 接下来你想想余数该比谁小呢？最后一步")
+    #expect(firstBatch.count == 2)
+    #expect(firstBatch[0].contains("第 3 题"))
+    #expect(!firstBatch[0].contains("**"))
+    #expect(firstBatch[0].contains("3.14"))
+    #expect(firstBatch[0].contains("除以"))
+    #expect(firstBatch[0].contains("等于"))
+    #expect(!firstBatch[1].contains("🌱"))
+    #expect(firstBatch[1].contains("余数该比谁小呢？"))
+
+    // End-of-stream flushes remaining fragment
+    let tail = chunker.flushRemaining()
+    #expect(tail == "最后一步")
+    #expect(chunker.flushRemaining() == nil)
 }

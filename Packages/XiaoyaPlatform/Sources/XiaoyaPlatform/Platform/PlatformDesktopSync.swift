@@ -671,6 +671,25 @@ public actor PlatformDesktopSync {
         )
     }
 
+    /// Returns authenticated platform speech endpoints (`/models/speech/transcriptions` + `/models/speech/tts`)
+    /// so helper apps reuse the exact same family Qwen-ASR & TTS pipeline as Dabing and Hanzi.
+    public func helperSpeechCredentials() -> XiaoyaAISpeechEndpointConfig? {
+        guard let binding = activeBinding else { return nil }
+        let asrReq = binding.request(path: "models/speech/transcriptions")
+        let ttsReq = binding.request(path: "models/speech/tts")
+        guard let asrURL = asrReq.url,
+              let ttsURL = ttsReq.url,
+              let auth = asrReq.value(forHTTPHeaderField: "Authorization"),
+              !auth.isEmpty else {
+            return nil
+        }
+        return XiaoyaAISpeechEndpointConfig(
+            transcriptionsURL: asrURL,
+            ttsURL: ttsURL,
+            authorization: auth
+        )
+    }
+
     /// Creates a platform-authenticated streaming AI chat transport backed by family `/admin/models`.
     public func makePlatformAIChatTransport() -> XiaoyaAIOpenAIChatTransport? {
         guard let config = helperAIChatCredentials() else { return nil }

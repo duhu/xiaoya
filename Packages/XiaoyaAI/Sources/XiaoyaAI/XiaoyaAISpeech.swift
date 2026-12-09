@@ -1,0 +1,258 @@
+import Foundation
+
+// MARK: - Unified OS-Level Speech Protocols & Wire Models (Aligned with /api/v1/device/models/speech/*)
+
+public struct XiaoyaAISpeechTranscription: Decodable, Equatable, Sendable {
+    public let text: String
+    public let durationMs: Int
+
+    public init(text: String, durationMs: Int = 0) {
+        self.text = text
+        self.durationMs = durationMs
+    }
+}
+
+public struct XiaoyaAISpeechTTSRequest: Codable, Equatable, Sendable {
+    public let text: String
+    public let voiceProfile: String
+    public let style: String?
+    public let format: String
+
+    public init(
+        text: String,
+        voiceProfile: String = "dabing_default",
+        style: String? = nil,
+        format: String = "mp3"
+    ) {
+        self.text = text
+        self.voiceProfile = voiceProfile
+        self.style = style
+        self.format = format
+    }
+}
+
+public struct XiaoyaAISpeechTTSResult: Equatable, Sendable {
+    public let audioData: Data
+    public let mimeType: String
+    public let voiceId: String?
+
+    public init(audioData: Data, mimeType: String, voiceId: String? = nil) {
+        self.audioData = audioData
+        self.mimeType = mimeType
+        self.voiceId = voiceId
+    }
+}
+
+public protocol XiaoyaAIASRTransport: Sendable {
+    func transcribe(wavData: Data) async throws -> XiaoyaAISpeechTranscription
+}
+
+public protocol XiaoyaAITTSTransport: Sendable {
+    func synthesize(_ request: XiaoyaAISpeechTTSRequest) async throws -> XiaoyaAISpeechTTSResult
+}
+
+// MARK: - Platform Speech Endpoint Configuration (Redacted Logging)
+
+public struct XiaoyaAISpeechEndpointConfig: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let transcriptionsURL: URL
+    public let ttsURL: URL
+    public let authorization: String
+
+    public init(transcriptionsURL: URL, ttsURL: URL, authorization: String) {
+        self.transcriptionsURL = transcriptionsURL
+        self.ttsURL = ttsURL
+        self.authorization = authorization
+    }
+
+    public var description: String {
+        "speechEndpoint(asr: \(transcriptionsURL.absoluteString), tts: \(ttsURL.absoluteString), auth: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+}
+
+// MARK: - Unified XiaoyaPlatform Speech Client (Reuses Family Qwen-ASR & Platform TTS)
+
+private final class XiaoyaAISpeechNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+public struct XiaoyaAIPlatformSpeechClient: XiaoyaAIASRTransport, XiaoyaAITTSTransport {
+    public let config: XiaoyaAISpeechEndpointConfig
+    public let asrTimeoutSeconds: TimeInterval
+    public let ttsTimeoutSeconds: TimeInterval
+    private let customProtocolClasses: [AnyClass]?
+
+    public init(
+        config: XiaoyaAISpeechEndpointConfig,
+        asrTimeoutSeconds: TimeInterval = 25,
+        ttsTimeoutSeconds: TimeInterval = 12,
+        protocolClasses: [AnyClass]? = nil
+    ) {
+        self.config = config
+        self.asrTimeoutSeconds = asrTimeoutSeconds
+        self.ttsTimeoutSeconds = ttsTimeoutSeconds
+        self.customProtocolClasses = protocolClasses
+    }
+
+    public func transcribe(wavData: Data) async throws -> XiaoyaAISpeechTranscription {
+        guard XiaoyaAIHelperEnvironment.isValidHTTPURL(config.transcriptionsURL) else {
+            throw XiaoyaAIChatError.missingEndpoint
+        }
+        let cleanAuth = config.authorization.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanAuth.isEmpty else { throw XiaoyaAIChatError.missingCredential }
+        guard !wavData.isEmpty else {
+            throw XiaoyaAIChatError.httpStatus(400, "录音内容为空")
+        }
+
+        var req = URLRequest(url: config.transcriptionsURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = asrTimeoutSeconds
+        req.setValue(cleanAuth, forHTTPHeaderField: "Authorization")
+        req.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        req.httpBody = wavData
+
+        let (data, http) = try await perform(req, timeout: asrTimeoutSeconds)
+        guard http.statusCode == 200 else {
+            throw mapError(status: http.statusCode, data: data)
+        }
+        do {
+            return try JSONDecoder().decode(XiaoyaAISpeechTranscription.self, from: data)
+        } catch {
+            throw XiaoyaAIChatError.networkFailure("语音识别响应格式无效")
+        }
+    }
+
+    public func synthesize(_ request: XiaoyaAISpeechTTSRequest) async throws -> XiaoyaAISpeechTTSResult {
+        guard XiaoyaAIHelperEnvironment.isValidHTTPURL(config.ttsURL) else {
+            throw XiaoyaAIChatError.missingEndpoint
+        }
+        let cleanAuth = config.authorization.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanAuth.isEmpty else { throw XiaoyaAIChatError.missingCredential }
+
+        var req = URLRequest(url: config.ttsURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = ttsTimeoutSeconds
+        req.setValue(cleanAuth, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(request)
+
+        let (data, http) = try await perform(req, timeout: ttsTimeoutSeconds)
+        guard http.statusCode == 200 else {
+            throw mapError(status: http.statusCode, data: data)
+        }
+        guard !data.isEmpty else {
+            throw XiaoyaAIChatError.networkFailure("语音合成返回空音频")
+        }
+        let mimeType = http.mimeType ?? http.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
+        let voiceId = http.value(forHTTPHeaderField: "X-Xiaoya-Voice-Id")
+        return XiaoyaAISpeechTTSResult(audioData: data, mimeType: mimeType, voiceId: voiceId)
+    }
+
+    private func perform(_ request: URLRequest, timeout: TimeInterval) async throws -> (Data, HTTPURLResponse) {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.urlCache = nil
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout + 5
+        if let customProtocolClasses {
+            cfg.protocolClasses = customProtocolClasses
+        }
+        let delegate = XiaoyaAISpeechNoRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw XiaoyaAIChatError.networkFailure("未收到有效 HTTP 响应")
+            }
+            return (data, http)
+        } catch let err as XiaoyaAIChatError {
+            throw err
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw XiaoyaAIChatError.networkFailure(error.localizedDescription)
+        }
+    }
+
+    private func mapError(status: Int, data: Data) -> XiaoyaAIChatError {
+        let snippet = XiaoyaAISSEParser.extractErrorSnippet(from: data)
+        if status == 401 {
+            return .deviceAuthRequired(snippet)
+        }
+        if status == 404 || status == 501 {
+            return .platformEndpointNotDeployed
+        }
+        return .httpStatus(status, snippet)
+    }
+}
+
+// MARK: - Pure 16kHz Mono 16-bit PCM WAV Encoder (Unit-Testable)
+
+public enum XiaoyaAIWAVEncoder {
+    /// Resamples Float32 mono samples from `sourceSampleRate` to `targetSampleRate` (default 16 kHz)
+    /// and encodes a standard RIFF/WAVE 16-bit signed PCM payload ready for `Qwen3-ASR`.
+    public static func encodeMono16BitWAV(
+        samples: [Float],
+        sourceSampleRate: Double,
+        targetSampleRate: Int = 16_000
+    ) -> Data {
+        guard !samples.isEmpty, sourceSampleRate > 0, targetSampleRate > 0 else {
+            return Data()
+        }
+
+        let ratio = sourceSampleRate / Double(targetSampleRate)
+        let outCount = max(1, Int(Double(samples.count) / ratio))
+        var pcm16 = [Int16](repeating: 0, count: outCount)
+
+        for i in 0..<outCount {
+            let srcPos = Double(i) * ratio
+            let idx0 = min(samples.count - 1, Int(srcPos))
+            let idx1 = min(samples.count - 1, idx0 + 1)
+            let frac = Float(srcPos - Double(idx0))
+            let interpolated = samples[idx0] * (1.0 - frac) + samples[idx1] * frac
+            let clamped = max(-1.0, min(1.0, interpolated))
+            pcm16[i] = Int16((clamped * Float(Int16.max)).rounded())
+        }
+
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let byteRate = UInt32(targetSampleRate) * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let blockAlign = numChannels * (bitsPerSample / 8)
+        let dataBytes = UInt32(pcm16.count * 2)
+        let riffChunkSize = 36 + dataBytes
+
+        var wav = Data(capacity: 44 + Int(dataBytes))
+        wav.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
+        appendLE(riffChunkSize, to: &wav)
+        wav.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
+        wav.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
+        appendLE(UInt32(16), to: &wav)                    // Subchunk1Size (PCM)
+        appendLE(UInt16(1), to: &wav)                     // AudioFormat (1 = PCM)
+        appendLE(numChannels, to: &wav)
+        appendLE(UInt32(targetSampleRate), to: &wav)
+        appendLE(byteRate, to: &wav)
+        appendLE(blockAlign, to: &wav)
+        appendLE(bitsPerSample, to: &wav)
+        wav.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
+        appendLE(dataBytes, to: &wav)
+        for sample in pcm16 {
+            appendLE(sample.littleEndian, to: &wav)
+        }
+        return wav
+    }
+
+    private static func appendLE<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+}

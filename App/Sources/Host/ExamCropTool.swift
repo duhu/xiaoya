@@ -18,6 +18,7 @@ final class ExamCropTool {
         inKiosk: Bool,
         examExtractCredentials: (url: URL, authorization: String)? = nil,
         aiChatCredentials: XiaoyaAIEndpointConfig? = nil,
+        speechCredentials: XiaoyaAISpeechEndpointConfig? = nil,
         initialFile: URL? = nil,
         onFailure: @escaping (String) -> Void
     ) {
@@ -26,7 +27,8 @@ final class ExamCropTool {
 
         let incomingFingerprint = Self.credentialsFingerprint(
             examExtractCredentials: examExtractCredentials,
-            aiChatCredentials: aiChatCredentials
+            aiChatCredentials: aiChatCredentials,
+            speechCredentials: speechCredentials
         )
         if let application, !application.isTerminated {
             if launchedCredentialsFingerprint == incomingFingerprint {
@@ -73,10 +75,16 @@ final class ExamCropTool {
             for (k, v) in XiaoyaAIHelperEnvironment.makeEnvironment(
                 chatURL: chatURL,
                 authorization: auth,
-                modelsURL: modelsURL
+                modelsURL: modelsURL,
+                asrURL: speechCredentials?.transcriptionsURL,
+                ttsURL: speechCredentials?.ttsURL
             ) {
                 helperEnv[k] = v
             }
+        } else if let speech = speechCredentials {
+            helperEnv[XiaoyaAIHelperEnvironment.asrURLKey] = speech.transcriptionsURL.absoluteString
+            helperEnv[XiaoyaAIHelperEnvironment.ttsURLKey] = speech.ttsURL.absoluteString
+            helperEnv[XiaoyaAIHelperEnvironment.chatAuthKey] = speech.authorization
         }
         if !helperEnv.isEmpty {
             configuration.environment = helperEnv
@@ -132,6 +140,7 @@ final class ExamCropTool {
         inKiosk: Bool,
         examExtractCredentials: (url: URL, authorization: String)? = nil,
         aiChatCredentials: XiaoyaAIEndpointConfig? = nil,
+        speechCredentials: XiaoyaAISpeechEndpointConfig? = nil,
         onFailure: @escaping (String) -> Void
     ) {
         guard let tiff = image.tiffRepresentation,
@@ -151,6 +160,7 @@ final class ExamCropTool {
                 inKiosk: inKiosk,
                 examExtractCredentials: examExtractCredentials,
                 aiChatCredentials: aiChatCredentials,
+                speechCredentials: speechCredentials,
                 initialFile: fileURL,
                 onFailure: onFailure
             )
@@ -215,7 +225,8 @@ final class ExamCropTool {
 
     private static func credentialsFingerprint(
         examExtractCredentials: (url: URL, authorization: String)?,
-        aiChatCredentials: XiaoyaAIEndpointConfig?
+        aiChatCredentials: XiaoyaAIEndpointConfig?,
+        speechCredentials: XiaoyaAISpeechEndpointConfig?
     ) -> String {
         var material = ""
         if let extract = examExtractCredentials {
@@ -223,6 +234,9 @@ final class ExamCropTool {
         }
         if case let .platformManaged(chatURL, auth, modelsURL)? = aiChatCredentials {
             material += "chat|\(chatURL.absoluteString)|\(auth)|\(modelsURL?.absoluteString ?? "")|"
+        }
+        if let speech = speechCredentials {
+            material += "speech|\(speech.transcriptionsURL.absoluteString)|\(speech.ttsURL.absoluteString)|\(speech.authorization)|"
         }
         if material.isEmpty { return "none" }
         let digest = SHA256.hash(data: Data(material.utf8))

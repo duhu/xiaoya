@@ -14,6 +14,7 @@ public final class ExamCompanionController: ObservableObject {
     @Published public var config: ExamCompanionConfig = ExamCompanionConfig.load()
     @Published public var errorMessage: String?
     @Published public private(set) var activeRouteOrigin: XiaoyaAIRouteOrigin?
+    public let voice: ExamCompanionVoiceEngine
 
     private let transport: ExamCompanionTransport
     private let platformAvailabilityProvider: () -> Bool
@@ -21,11 +22,13 @@ public final class ExamCompanionController: ObservableObject {
 
     public init(
         transport: ExamCompanionTransport = ArkDirectCompanionTransport(),
+        voice: ExamCompanionVoiceEngine = ExamCompanionVoiceEngine(),
         platformAvailabilityProvider: @escaping () -> Bool = {
             XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil
         }
     ) {
         self.transport = transport
+        self.voice = voice
         self.platformAvailabilityProvider = platformAvailabilityProvider
     }
 
@@ -148,6 +151,7 @@ public final class ExamCompanionController: ObservableObject {
 
     public func unbindQuestionContext() {
         stopStreaming()
+        voice.stopSpeaking()
         activeQuestionContext = nil
         activeAnchor = nil
         turns.removeAll()
@@ -162,6 +166,7 @@ public final class ExamCompanionController: ObservableObject {
 
     public func resetSession() {
         stopStreaming()
+        voice.shutdown()
         turns.removeAll()
         activeAnchor = nil
         activeQuestionContext = nil
@@ -172,6 +177,7 @@ public final class ExamCompanionController: ObservableObject {
         streamTask?.cancel()
         streamTask = nil
         isStreaming = false
+        voice.stopSpeaking()
         if let lastIdx = turns.indices.last, turns[lastIdx].isStreaming {
             turns[lastIdx].isStreaming = false
         }
@@ -338,6 +344,7 @@ public final class ExamCompanionController: ObservableObject {
         let currentTransport = transport
 
         streamTask = Task { [weak self] in
+            var speechChunker = ExamCompanionSpeechChunker()
             do {
                 let stream = currentTransport.streamReply(
                     turns: historySnapshot,
@@ -347,6 +354,20 @@ public final class ExamCompanionController: ObservableObject {
                 )
                 for try await event in stream {
                     if Task.isCancelled { break }
+                    let completedSentences: [String]
+                    let trailingSentence: String?
+                    switch event {
+                    case .delta(let chunk):
+                        completedSentences = speechChunker.appendDelta(chunk)
+                        trailingSentence = nil
+                    case .finished:
+                        completedSentences = []
+                        trailingSentence = speechChunker.flushRemaining()
+                    case .routeSelected, .usage:
+                        completedSentences = []
+                        trailingSentence = nil
+                    }
+
                     await MainActor.run { [weak self] in
                         guard let self, let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }) else { return }
                         switch event {
@@ -357,21 +378,33 @@ public final class ExamCompanionController: ObservableObject {
                             }
                         case .delta(let chunk):
                             self.turns[idx].text += chunk
+                            if self.voice.autoSpeakReplies && !self.voice.isListening {
+                                for sentence in completedSentences {
+                                    self.voice.enqueueSentence(sentence, turnId: tutorTurnId)
+                                }
+                            }
                         case .usage(let usage):
                             onUsage(usage)
                         case .finished:
                             self.turns[idx].text = ExamVolcMarkClient.prettifyMathText(self.turns[idx].text)
                             self.turns[idx].isStreaming = false
                             self.isStreaming = false
+                            if let tail = trailingSentence, self.voice.autoSpeakReplies && !self.voice.isListening {
+                                self.voice.enqueueSentence(tail, turnId: tutorTurnId)
+                            }
                             onStatusMessage("小芽已回复")
                         }
                     }
                 }
+                let finalTail = speechChunker.flushRemaining()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     if let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }), self.turns[idx].isStreaming {
                         self.turns[idx].text = ExamVolcMarkClient.prettifyMathText(self.turns[idx].text)
                         self.turns[idx].isStreaming = false
+                    }
+                    if let finalTail, self.voice.autoSpeakReplies && !self.voice.isListening {
+                        self.voice.enqueueSentence(finalTail, turnId: tutorTurnId)
                     }
                     self.isStreaming = false
                 }
@@ -396,6 +429,7 @@ public final class ExamCompanionController: ObservableObject {
 
 public struct ExamCompanionView: View {
     @ObservedObject var companion: ExamCompanionController
+    @ObservedObject private var voice: ExamCompanionVoiceEngine
     let isLiveCameraAvailable: Bool
     let isLiveStageActive: Bool
     let isAPIKeyReady: Bool
@@ -407,6 +441,8 @@ public struct ExamCompanionView: View {
     let onStatusMessage: (String) -> Void
 
     @State private var draftInput: String = ""
+    @State private var pttPressStartedAt: Date?
+    @State private var pttStartedListeningOnDown: Bool = false
 
     public init(
         companion: ExamCompanionController,
@@ -421,6 +457,7 @@ public struct ExamCompanionView: View {
         onStatusMessage: @escaping (String) -> Void
     ) {
         self.companion = companion
+        self.voice = companion.voice
         self.isLiveCameraAvailable = isLiveCameraAvailable
         self.isLiveStageActive = isLiveStageActive ?? isLiveCameraAvailable
         self.isAPIKeyReady = isAPIKeyReady
@@ -461,7 +498,7 @@ public struct ExamCompanionView: View {
                 chatScrollArea
             }
 
-            if let err = companion.errorMessage {
+            if let err = companion.errorMessage ?? voice.voiceErrorMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(XiaoyaStudioPalette.warmAmber)
@@ -472,6 +509,7 @@ public struct ExamCompanionView: View {
                     Spacer()
                     Button("关闭") {
                         companion.errorMessage = nil
+                        voice.voiceErrorMessage = nil
                     }
                     .font(.caption2.weight(.semibold))
                     .buttonStyle(.borderless)
@@ -530,6 +568,38 @@ public struct ExamCompanionView: View {
             }
 
             Spacer()
+
+            if voice.isSpeaking {
+                Button {
+                    voice.stopSpeaking()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("停止朗读")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .buttonStyle(XiaoyaStudioChipButtonStyle(accent: XiaoyaStudioPalette.coralRed, isSelected: true))
+                .help("立即停止小芽语音朗读")
+            } else {
+                Button {
+                    voice.autoSpeakReplies.toggle()
+                    onStatusMessage(voice.autoSpeakReplies ? "已开启小芽分句柔和朗读" : "已静音小芽自动朗读")
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: voice.autoSpeakReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(voice.autoSpeakReplies ? "自动朗读" : "已静音")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .buttonStyle(XiaoyaStudioChipButtonStyle(
+                    accent: voice.autoSpeakReplies ? XiaoyaStudioPalette.forestAccent : XiaoyaStudioPalette.inkSecondary,
+                    isSelected: voice.autoSpeakReplies
+                ))
+                .help(voice.autoSpeakReplies ? "点击静音自动朗读" : "点击开启自动分句朗读")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -722,6 +792,23 @@ public struct ExamCompanionView: View {
                                 .padding(.vertical, 2)
                                 .background(XiaoyaStudioPalette.forestLight, in: Capsule())
                         }
+                        if !turn.isStreaming && !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let isSpeakingThis = voice.isSpeaking && voice.speakingTurnId == turn.id
+                            Button {
+                                if isSpeakingThis {
+                                    voice.stopSpeaking()
+                                } else {
+                                    voice.speakFullReply(turn.text, turnId: turn.id)
+                                }
+                            } label: {
+                                Image(systemName: isSpeakingThis ? "stop.circle.fill" : "speaker.wave.2")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(isSpeakingThis ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaStudioPointerHover()
+                            .help(isSpeakingThis ? "停止朗读" : "朗读这条回复")
+                        }
                     } else if turn.isFreshHandwritingCheck {
                         Label("已抓最新纸笔画面", systemImage: "camera.viewfinder")
                             .font(.system(size: 10, weight: .semibold))
@@ -909,50 +996,204 @@ public struct ExamCompanionView: View {
             }
 
             HStack(spacing: 8) {
-                TextField(
-                    inputPlaceholder,
-                    text: $draftInput
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
-                .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(XiaoyaStudioPalette.cardSoftSurface, in: Capsule())
-                .overlay(Capsule().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
-                .onSubmit {
-                    submitDraft()
-                }
-                .disabled(companion.isStreaming)
+                micPTTButton
 
-                if companion.isStreaming {
-                    Button {
-                        companion.stopStreaming()
-                        onStatusMessage("已停止生成")
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .frame(width: 20, height: 20)
+                if voice.isListening {
+                    listeningVoiceBar
+                } else if voice.isTranscribing {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("正在识别语音（家庭语音模型）…")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                        Spacer()
+                        Button {
+                            voice.cancelListening()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .buttonStyle(XiaoyaStudioChipButtonStyle(accent: XiaoyaStudioPalette.inkSecondary, isSelected: false))
                     }
-                    .buttonStyle(XiaoyaStudioPrimaryButtonStyle(accent: XiaoyaStudioPalette.coralRed, compact: true))
-                    .help("停止生成")
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(XiaoyaStudioPalette.cardSoftSurface, in: Capsule())
+                    .overlay(Capsule().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
                 } else {
-                    Button {
+                    TextField(
+                        inputPlaceholder,
+                        text: $draftInput
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(XiaoyaStudioPalette.cardSoftSurface, in: Capsule())
+                    .overlay(Capsule().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
+                    .onSubmit {
                         submitDraft()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 13, weight: .bold))
-                            .frame(width: 20, height: 20)
                     }
-                    .buttonStyle(XiaoyaStudioPrimaryButtonStyle(accent: XiaoyaStudioPalette.forestAccent, compact: true))
-                    .disabled(draftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && companion.activeAnchor == nil && companion.activeQuestionContext == nil)
-                    .help("发送提问 (回车)")
+                    .disabled(companion.isStreaming)
+
+                    if companion.isStreaming {
+                        Button {
+                            companion.stopStreaming()
+                            onStatusMessage("已停止生成")
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(XiaoyaStudioPrimaryButtonStyle(accent: XiaoyaStudioPalette.coralRed, compact: true))
+                        .help("停止生成")
+                    } else {
+                        Button {
+                            submitDraft()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 13, weight: .bold))
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(XiaoyaStudioPrimaryButtonStyle(accent: XiaoyaStudioPalette.forestAccent, compact: true))
+                        .disabled(draftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && companion.activeAnchor == nil && companion.activeQuestionContext == nil)
+                        .help("发送提问 (回车)")
+                    }
                 }
             }
             .padding(.horizontal, 14)
+            .animation(XiaoyaStudioMotion.micro, value: voice.isListening)
         }
         .padding(.vertical, 11)
         .background(XiaoyaStudioPalette.cardSurface)
+    }
+
+    private var micPTTButton: some View {
+        let active = voice.isListening
+        let ringScale = active ? CGFloat(1.0 + voice.audioLevel * 0.24) : 1.0
+
+        return ZStack {
+            if active {
+                Circle()
+                    .fill(XiaoyaStudioPalette.coralRed.opacity(0.22))
+                    .frame(width: 34, height: 34)
+                    .scaleEffect(ringScale)
+                    .animation(.easeOut(duration: 0.08), value: voice.audioLevel)
+            }
+            Circle()
+                .fill(active ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.forestLight)
+                .frame(width: 34, height: 34)
+                .overlay(Circle().stroke(active ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.sageBorder, lineWidth: 1))
+            Image(systemName: active ? "waveform" : "mic.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(active ? Color.white : XiaoyaStudioPalette.forestDeep)
+        }
+        .contentShape(Circle())
+        .xiaoyaStudioPointerHover()
+        .opacity((companion.isStreaming || voice.isTranscribing) ? 0.45 : 1)
+        .allowsHitTesting(!companion.isStreaming && !voice.isTranscribing)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard pttPressStartedAt == nil else { return }
+                    pttPressStartedAt = Date()
+                    if voice.isListening {
+                        pttStartedListeningOnDown = false
+                    } else {
+                        pttStartedListeningOnDown = true
+                        startVoiceCapture()
+                    }
+                }
+                .onEnded { _ in
+                    let held = Date().timeIntervalSince(pttPressStartedAt ?? Date())
+                    let startedOnDown = pttStartedListeningOnDown
+                    pttPressStartedAt = nil
+                    pttStartedListeningOnDown = false
+
+                    if !startedOnDown {
+                        // Was already in hands-free mode -> tap finishes & sends
+                        if voice.isListening {
+                            voice.stopListeningAndCommit()
+                        }
+                    } else if held >= 0.28 {
+                        // Walkie-talkie press-and-hold -> release auto-sends
+                        if voice.isListening {
+                            voice.stopListeningAndCommit()
+                        }
+                    }
+                    // Otherwise quick tap (< 0.28s) stays in hands-free listening until user taps Send/Mic/Cancel
+                }
+        )
+        .help(active ? "松开或轻点发送语音（Esc 取消）" : "按住说话松开发送，或轻点开始语音提问（自动静音朗读防回声）")
+    }
+
+    private var listeningVoiceBar: some View {
+        HStack(spacing: 10) {
+            voiceWaveformBars
+
+            Text(voice.partialTranscript.isEmpty ? "正在聆听，请直接说出你的问题…" : voice.partialTranscript)
+                .font(.system(size: 13.5, weight: voice.partialTranscript.isEmpty ? .regular : .medium))
+                .foregroundStyle(voice.partialTranscript.isEmpty ? XiaoyaStudioPalette.inkSecondary : XiaoyaStudioPalette.inkPrimary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                voice.cancelListening()
+                onStatusMessage("已取消语音提问")
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .buttonStyle(XiaoyaStudioChipButtonStyle(accent: XiaoyaStudioPalette.inkSecondary, isSelected: false))
+            .help("取消语音提问 (Esc)")
+
+            Button {
+                voice.stopListeningAndCommit()
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(XiaoyaStudioPrimaryButtonStyle(accent: XiaoyaStudioPalette.forestAccent, compact: true))
+            .help("结束说话并发送")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(XiaoyaStudioPalette.forestLight.opacity(0.65), in: Capsule())
+        .overlay(Capsule().stroke(XiaoyaStudioPalette.forestAccent.opacity(0.55), lineWidth: 1.4))
+    }
+
+    private var voiceWaveformBars: some View {
+        let level = max(0.12, voice.audioLevel)
+        let weights: [Double] = [0.55, 0.9, 1.0, 0.85, 0.5]
+        return HStack(spacing: 2.5) {
+            ForEach(0..<weights.count, id: \.self) { i in
+                Capsule()
+                    .fill(XiaoyaStudioPalette.coralRed)
+                    .frame(width: 3, height: CGFloat(6 + 14 * level * weights[i]))
+            }
+        }
+        .frame(height: 22)
+        .animation(.easeOut(duration: 0.08), value: voice.audioLevel)
+    }
+
+    private func startVoiceCapture() {
+        onStatusMessage("小芽正在听你说话（已暂停朗读防回声）…")
+        voice.startListening { transcript in
+            let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let stageImg = freshFrameProvider()
+            companion.sendQuestion(
+                text: trimmed,
+                scenario: nil,
+                freshImageForCheck: nil,
+                fallbackStageImage: stageImg,
+                isLiveCameraSource: isLiveStageActive,
+                apiKey: apiKeyProvider(),
+                onUsage: onUsage,
+                onStatusMessage: onStatusMessage
+            )
+        }
     }
 
     private var inputPlaceholder: String {

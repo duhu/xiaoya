@@ -135,13 +135,14 @@ public struct ExamStudioView: View {
         }
         .frame(minWidth: 1080, minHeight: 700)
         .onAppear {
+            coordinator.deferAutoProcessing = (workspaceMode == .companionTutor)
             coordinator.refreshBankStats()
             castSession.onPhotoCaptured = { data, name in
                 coordinator.enqueueImageData(
                     data,
                     title: name.isEmpty ? "手机拍卷" : name,
                     sourceLabel: "手机扫码",
-                    keepLiveCameraStage: coordinator.stageMode == .liveCamera
+                    keepLiveCameraStage: workspaceMode == .cutAndGrade && coordinator.stageMode == .liveCamera
                 )
             }
             castSession.onUSBDeskLiveFrame = { cgImage, deviceName, resolution in
@@ -165,14 +166,22 @@ public struct ExamStudioView: View {
             drainExternalInbox()
             if let initialFile {
                 workspaceMode = .cutAndGrade
+                coordinator.deferAutoProcessing = false
                 coordinator.enqueueFileURLs([initialFile])
             }
             installKeyboardTriggerMonitor()
+        }
+        .onChange(of: workspaceMode) { _, nextMode in
+            coordinator.deferAutoProcessing = (nextMode == .companionTutor)
+            if nextMode == .cutAndGrade {
+                coordinator.processDeferredSheetsIfNeeded()
+            }
         }
         .onDisappear {
             remoteCaptureTimeoutTask?.cancel()
             remoteCaptureTimeoutTask = nil
             removeKeyboardTriggerMonitor()
+            companion.voice.shutdown()
             camera.stop()
             castSession.stop()
         }
@@ -720,6 +729,7 @@ public struct ExamStudioView: View {
         let urls = ExamExternalFileInbox.shared.drain()
         if !urls.isEmpty {
             workspaceMode = .cutAndGrade
+            coordinator.deferAutoProcessing = false
             coordinator.enqueueFileURLs(urls)
         }
     }
@@ -745,8 +755,13 @@ public struct ExamStudioView: View {
                 return nil
             }
 
-            // Escape (53) -> return to live camera from inspected sheet or clear companion anchor
+            // Escape (53) -> cancel active voice recording, return to live camera, or clear companion anchor
             if event.keyCode == 53 {
+                if companion.voice.isListening {
+                    companion.voice.cancelListening()
+                    coordinator.statusMessage = "已取消语音提问"
+                    return nil
+                }
                 if case .inspectSheet = coordinator.stageMode {
                     coordinator.stageMode = .liveCamera
                     camera.startIfAuthorized()

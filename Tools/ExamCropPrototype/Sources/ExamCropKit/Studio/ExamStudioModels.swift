@@ -27,6 +27,7 @@ public enum ExamStudioQuestionFilter: String, CaseIterable, Identifiable, Sendab
 }
 
 public enum ExamStudioSheetStatus: Equatable, Sendable {
+    case idle
     case queued
     case cutting
     case grading
@@ -42,6 +43,7 @@ public enum ExamStudioSheetStatus: Equatable, Sendable {
 
     public var shortLabel: String {
         switch self {
+        case .idle: return "待切题"
         case .queued: return "排队中"
         case .cutting: return "切题中…"
         case .grading: return "批改中…"
@@ -150,6 +152,9 @@ public final class ExamStudioCoordinator: ObservableObject {
     @Published public var bankStats: ExamBankStats = .empty
     @Published public var bankRefreshToken: Int = 0
     @Published public var statusMessage: String = "就绪 · 放入试卷后按空格键拍照"
+    /// When `true` (inside「伴读答疑」), imported/cast/captured images are displayed on stage without
+    /// firing cloud cut/grade API calls until the user switches to「作业批改」.
+    public var deferAutoProcessing: Bool = true
 
     // Token & estimated cost telemetry (displayed exclusively in the understated bottom status strip)
     @Published public var sessionPromptTokens: Int = 0
@@ -286,6 +291,25 @@ public final class ExamStudioCoordinator: ObservableObject {
         sourceLabel: String,
         keepLiveCameraStage: Bool
     ) {
+        if deferAutoProcessing {
+            let sheet = ExamStudioSheet(
+                title: title,
+                sourceLabel: sourceLabel,
+                page: page,
+                status: .idle
+            )
+            sheets.append(sheet)
+            if editingQuestionId == nil {
+                activeSheetId = sheet.id
+                selectedQuestionId = nil
+            }
+            if !keepLiveCameraStage {
+                stageMode = .inspectSheet(sheet.id)
+            }
+            statusMessage = "已载入画面：\(title)（伴读模式下不自动切题批改，切到「作业批改」后再开始）"
+            return
+        }
+
         let shouldAutoProcess = volcConfig.enabled && isCutReady
         let sheet = ExamStudioSheet(
             title: title,
@@ -310,6 +334,27 @@ public final class ExamStudioCoordinator: ObservableObject {
         } else {
             // Local offline fast region fallback if no cloud key configured yet
             runOfflineLocalCut(for: sheet.id)
+        }
+    }
+
+    /// Starts cutting/grading for any sheets that were loaded while in「伴读答疑」mode (`status == .idle`).
+    public func processDeferredSheetsIfNeeded() {
+        let deferredIds = sheets.filter { $0.status == .idle }.map(\.id)
+        guard !deferredIds.isEmpty else { return }
+
+        let shouldAutoProcess = volcConfig.enabled && isCutReady
+        if shouldAutoProcess {
+            for id in deferredIds {
+                guard let idx = sheets.firstIndex(where: { $0.id == id }) else { continue }
+                sheets[idx].status = .queued
+                scheduler.enqueue(id)
+            }
+            pumpQueue()
+            statusMessage = "已开始处理 \(deferredIds.count) 页待批改试卷…"
+        } else {
+            for id in deferredIds {
+                runOfflineLocalCut(for: id)
+            }
         }
     }
 
