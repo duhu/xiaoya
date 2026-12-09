@@ -378,12 +378,10 @@ public enum ExamVLMExtractor {
         doc.passages = doc.passages.map { p in
             ExamExtractedPassage(id: remapPassageIds[p.id] ?? p.id, section: p.section, title: p.title, content: p.content)
         }
+        let pageSize = page.imageSize
         doc.questions = doc.questions.enumerated().map { idx, q in
-            let remappedFigs: [ExamNormalizedBox]
-            if region.continuationBounds == nil {
-                remappedFigs = q.figureBoxes.map { remapRegionBox($0, inside: region.bounds) }
-            } else {
-                remappedFigs = []
+            let remappedFigs = q.figureBoxes.compactMap {
+                remapRegionBox($0, for: region, pageSize: pageSize)
             }
             return ExamExtractedQuestion(
                 id: "\(prefix)_q\(idx + 1)",
@@ -413,6 +411,53 @@ public enum ExamVLMExtractor {
             x2: max(0, min(1, rx + localBox.x2 * rw)),
             y2: max(0, min(1, ry + localBox.y2 * rh))
         )
+    }
+
+    /// Maps a figure box returned from single-region extraction back into full-page normalized coordinates,
+    /// supporting both single-box regions and vertically-stacked cross-column continuation regions.
+    static func remapRegionBox(
+        _ localBox: ExamNormalizedBox,
+        for region: ExamRegion,
+        pageSize: CGSize
+    ) -> ExamNormalizedBox? {
+        guard let continuation = region.continuationBounds else {
+            return remapRegionBox(localBox, inside: region.bounds)
+        }
+        let pageW = max(1.0, Double(pageSize.width))
+        let pageH = max(1.0, Double(pageSize.height))
+        let w1 = max(1.0, (Double(region.bounds.width) * pageW).rounded())
+        let h1 = max(1.0, (Double(region.bounds.height) * pageH).rounded())
+        let w2 = max(1.0, (Double(continuation.width) * pageW).rounded())
+        let h2 = max(1.0, (Double(continuation.height) * pageH).rounded())
+        let totalW = max(w1, w2)
+        let gap = Double(min(24, max(8, Int(totalW) / 50)))
+        let totalH = h1 + gap + h2
+
+        let px1 = localBox.x1 * totalW
+        let px2 = localBox.x2 * totalW
+        let py1 = localBox.y1 * totalH
+        let py2 = localBox.y2 * totalH
+
+        let overlapFirst = max(0, min(py2, h1) - max(py1, 0))
+        let secondTop = h1 + gap
+        let overlapSecond = max(0, min(py2, totalH) - max(py1, secondTop))
+        guard overlapFirst > 0 || overlapSecond > 0 else { return nil }
+
+        if overlapFirst >= overlapSecond {
+            let cx1 = max(0, min(w1, px1)) / w1
+            let cx2 = max(0, min(w1, px2)) / w1
+            let cy1 = max(0, min(h1, py1)) / h1
+            let cy2 = max(0, min(h1, py2)) / h1
+            guard cx2 - cx1 >= 0.01, cy2 - cy1 >= 0.01 else { return nil }
+            return remapRegionBox(ExamNormalizedBox(x1: cx1, y1: cy1, x2: cx2, y2: cy2), inside: region.bounds)
+        } else {
+            let cx1 = max(0, min(w2, px1)) / w2
+            let cx2 = max(0, min(w2, px2)) / w2
+            let cy1 = max(0, min(h2, py1 - secondTop)) / h2
+            let cy2 = max(0, min(h2, py2 - secondTop)) / h2
+            guard cx2 - cx1 >= 0.01, cy2 - cy1 >= 0.01 else { return nil }
+            return remapRegionBox(ExamNormalizedBox(x1: cx1, y1: cy1, x2: cx2, y2: cy2), inside: continuation)
+        }
     }
 
     private static func extract(image: CGImage) async throws -> ExamExtractedDocument {
@@ -681,5 +726,126 @@ public enum ExamDocumentExporter {
     ) throws -> URL {
         let resolvedOptions = options ?? ExamWorksheetOptions(title: "\(basename) · 错题重做练习卷")
         return try ExamWorksheetRenderer.exportPDF(sheets: sheets, options: resolvedOptions, to: folder, basename: basename)
+    }
+}
+
+// MARK: - Region <-> VLM Question Matching (Geometry + Occurrence-Rank Disambiguation)
+
+enum ExamRegionMatcher {
+    static func leadingQuestionNumber(from text: String) -> Int? {
+        let digits = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(while: \.isNumber)
+        return digits.isEmpty ? nil : Int(digits)
+    }
+
+    static func overlapScore(between a: CGRect, and b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        guard !inter.isNull, !inter.isEmpty else { return 0 }
+        let interArea = inter.width * inter.height
+        let minArea = min(a.width * a.height, b.width * b.height)
+        guard minArea > 0 else { return 0 }
+        return interArea / minArea
+    }
+
+    static func bestOverlap(region: ExamRegion, questionBox: CGRect) -> CGFloat {
+        let primary = overlapScore(between: region.bounds, and: questionBox)
+        if let cont = region.continuationBounds {
+            return max(primary, overlapScore(between: cont, and: questionBox))
+        }
+        return primary
+    }
+
+    static func matchQuestionIndex(
+        for region: ExamRegion,
+        in questions: [ExamExtractedQuestion],
+        allRegions: [ExamRegion]
+    ) -> Int? {
+        var bestNumberMatched: (index: Int, score: CGFloat)?
+        var bestAnyOverlap: (index: Int, score: CGFloat)?
+        for (idx, q) in questions.enumerated() {
+            guard let qBox = q.questionBox?.cgRect else { continue }
+            let score = bestOverlap(region: region, questionBox: qBox)
+            guard score >= 0.15 else { continue }
+            if leadingQuestionNumber(from: q.number) == region.number {
+                if bestNumberMatched == nil || score > bestNumberMatched!.score {
+                    bestNumberMatched = (idx, score)
+                }
+            }
+            if score >= 0.25 && (bestAnyOverlap == nil || score > bestAnyOverlap!.score) {
+                bestAnyOverlap = (idx, score)
+            }
+        }
+        if let hit = bestNumberMatched { return hit.index }
+        if let hit = bestAnyOverlap { return hit.index }
+
+        let sameNumQuestionIndices = questions.indices.filter {
+            leadingQuestionNumber(from: questions[$0].number) == region.number
+        }
+        guard !sameNumQuestionIndices.isEmpty else { return nil }
+        if sameNumQuestionIndices.count == 1 { return sameNumQuestionIndices[0] }
+
+        let sameNumRegionIds = allRegions.filter { $0.number == region.number }.map(\.id)
+        if let rank = sameNumRegionIds.firstIndex(of: region.id),
+           rank < sameNumQuestionIndices.count {
+            return sameNumQuestionIndices[rank]
+        }
+        return sameNumQuestionIndices.first
+    }
+
+    static func matchRegionIndex(
+        for question: ExamExtractedQuestion,
+        in regions: [ExamRegion],
+        allQuestions: [ExamExtractedQuestion]
+    ) -> Int? {
+        let qNum = leadingQuestionNumber(from: question.number)
+        if let qBox = question.questionBox?.cgRect {
+            var bestNumberMatched: (index: Int, score: CGFloat)?
+            var bestAnyOverlap: (index: Int, score: CGFloat)?
+            for (idx, r) in regions.enumerated() {
+                let score = bestOverlap(region: r, questionBox: qBox)
+                guard score >= 0.15 else { continue }
+                if let qNum, r.number == qNum {
+                    if bestNumberMatched == nil || score > bestNumberMatched!.score {
+                        bestNumberMatched = (idx, score)
+                    }
+                }
+                if score >= 0.25 && (bestAnyOverlap == nil || score > bestAnyOverlap!.score) {
+                    bestAnyOverlap = (idx, score)
+                }
+            }
+            if let hit = bestNumberMatched { return hit.index }
+            if let hit = bestAnyOverlap { return hit.index }
+        }
+
+        guard let qNum else { return nil }
+        let sameNumRegionIndices = regions.indices.filter { regions[$0].number == qNum }
+        guard !sameNumRegionIndices.isEmpty else { return nil }
+        if sameNumRegionIndices.count == 1 { return sameNumRegionIndices[0] }
+
+        let sameNumQuestionIds = allQuestions.filter { leadingQuestionNumber(from: $0.number) == qNum }.map(\.id)
+        if let rank = sameNumQuestionIds.firstIndex(of: question.id),
+           rank < sameNumRegionIndices.count {
+            return sameNumRegionIndices[rank]
+        }
+        return sameNumRegionIndices.first
+    }
+
+    static func mergeSingleRegionExtraction(
+        existing: ExamExtractedDocument,
+        partial: ExamExtractedDocument,
+        for region: ExamRegion,
+        allRegions: [ExamRegion]
+    ) -> ExamExtractedDocument {
+        var merged = existing
+        if let matchedIdx = matchQuestionIndex(for: region, in: merged.questions, allRegions: allRegions) {
+            merged.questions.remove(at: matchedIdx)
+            merged.questions.insert(contentsOf: partial.questions, at: matchedIdx)
+        } else {
+            merged.questions.append(contentsOf: partial.questions)
+        }
+        let existingPassageIds = Set(merged.passages.map(\.id))
+        for p in partial.passages where !existingPassageIds.contains(p.id) {
+            merged.passages.append(p)
+        }
+        return merged
     }
 }

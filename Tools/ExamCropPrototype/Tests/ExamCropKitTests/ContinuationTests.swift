@@ -624,3 +624,102 @@ private func pixelAt(in image: CGImage, x: Int, y: Int) throws -> [UInt8] {
     #expect(combinedText.contains("【超长题尾】"))
     #expect(combinedText.contains("共 \(pdfDoc.pageCount) 页"))
 }
+
+@Test func continuationRegionRemapsFiguresIntoPrimaryAndContinuationBounds() throws {
+    let region = ExamRegion(
+        number: 6,
+        bounds: CGRect(x: 0.05, y: 0.70, width: 0.40, height: 0.25),
+        continuationBounds: CGRect(x: 0.55, y: 0.05, width: 0.40, height: 0.25)
+    )
+    let pageSize = CGSize(width: 1_000, height: 1_000)
+
+    // Stacked height = 250 + 8 + 250 = 508, width = 400
+    let topFig = try #require(ExamVLMExtractor.remapRegionBox(
+        ExamNormalizedBox(x1: 0.25, y1: 0.10, x2: 0.75, y2: 0.40),
+        for: region,
+        pageSize: pageSize
+    ))
+    #expect(topFig.x1 >= 0.14 && topFig.x2 <= 0.36)
+    #expect(topFig.y1 >= 0.74 && topFig.y2 <= 0.92)
+
+    let bottomFig = try #require(ExamVLMExtractor.remapRegionBox(
+        ExamNormalizedBox(x1: 0.25, y1: 0.60, x2: 0.75, y2: 0.90),
+        for: region,
+        pageSize: pageSize
+    ))
+    #expect(bottomFig.x1 >= 0.64 && bottomFig.x2 <= 0.86)
+    #expect(bottomFig.y1 >= 0.08 && bottomFig.y2 <= 0.28)
+}
+
+@Test func regionMatcherDisambiguatesResetQuestionNumbersAcrossSections() throws {
+    let sec1Q1Region = ExamRegion(number: 1, bounds: CGRect(x: 0.05, y: 0.10, width: 0.85, height: 0.15))
+    let sec1Q2Region = ExamRegion(number: 2, bounds: CGRect(x: 0.05, y: 0.28, width: 0.85, height: 0.15))
+    let sec2Q1Region = ExamRegion(number: 1, bounds: CGRect(x: 0.05, y: 0.60, width: 0.85, height: 0.18))
+    let allRegions = [sec1Q1Region, sec1Q2Region, sec2Q1Region]
+
+    // Case 1: With VLM questionBox geometry
+    let q1Sec1 = ExamExtractedQuestion(
+        id: "s1_q1", section: "一", number: "1", stem: "一、第1题原文",
+        questionBox: ExamNormalizedBox(x1: 0.05, y1: 0.10, x2: 0.90, y2: 0.25)
+    )
+    let q2Sec1 = ExamExtractedQuestion(
+        id: "s1_q2", section: "一", number: "2", stem: "一、第2题原文",
+        questionBox: ExamNormalizedBox(x1: 0.05, y1: 0.28, x2: 0.90, y2: 0.43)
+    )
+    let q1Sec2 = ExamExtractedQuestion(
+        id: "s2_q1", section: "二", number: "1", stem: "二、第1题旧文",
+        questionBox: ExamNormalizedBox(x1: 0.05, y1: 0.60, x2: 0.90, y2: 0.78)
+    )
+    let existing = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 200,
+        passages: [],
+        questions: [q1Sec1, q2Sec1, q1Sec2]
+    )
+
+    #expect(ExamRegionMatcher.matchQuestionIndex(for: sec2Q1Region, in: existing.questions, allRegions: allRegions) == 2)
+    #expect(ExamRegionMatcher.matchRegionIndex(for: q1Sec2, in: allRegions, allQuestions: existing.questions) == 2)
+
+    let replacement = ExamExtractedDocument(
+        modelName: "test", modelId: "m", durationMs: 120,
+        passages: [],
+        questions: [
+            ExamExtractedQuestion(
+                id: "reg_new", section: "二", number: "1", stem: "二、第1题新提",
+                questionBox: ExamNormalizedBox(rect: sec2Q1Region.bounds)
+            )
+        ]
+    )
+    let merged = ExamRegionMatcher.mergeSingleRegionExtraction(
+        existing: existing,
+        partial: replacement,
+        for: sec2Q1Region,
+        allRegions: allRegions
+    )
+    #expect(merged.questions.count == 3)
+    #expect(merged.questions[0].stem == "一、第1题原文")
+    #expect(merged.questions[1].stem == "一、第2题原文")
+    #expect(merged.questions[2].stem == "二、第1题新提")
+
+    // Case 2: Without questionBox geometry (falls back to occurrence rank)
+    let noBoxQuestions = [
+        ExamExtractedQuestion(id: "nb_1", section: "一", number: "1", stem: "A"),
+        ExamExtractedQuestion(id: "nb_2", section: "一", number: "2", stem: "B"),
+        ExamExtractedQuestion(id: "nb_3", section: "二", number: "1", stem: "C"),
+    ]
+    #expect(ExamRegionMatcher.matchQuestionIndex(for: sec1Q1Region, in: noBoxQuestions, allRegions: allRegions) == 0)
+    #expect(ExamRegionMatcher.matchQuestionIndex(for: sec2Q1Region, in: noBoxQuestions, allRegions: allRegions) == 2)
+    #expect(ExamRegionMatcher.matchRegionIndex(for: noBoxQuestions[2], in: allRegions, allQuestions: noBoxQuestions) == 2)
+}
+
+@Test func chunkedTransferEncodingDecodesMultiChunkAndRejectsOversizedOrMalformed() {
+    let valid = Data("5\r\nHello\r\n6;ext=1\r\n World\r\n0\r\n\r\n".utf8)
+    #expect(ExamCastLANServer.decodeChunkedBody(valid, maxBytes: 64) == .complete(Data("Hello World".utf8)))
+
+    let incomplete = Data("5\r\nHel".utf8)
+    #expect(ExamCastLANServer.decodeChunkedBody(incomplete, maxBytes: 64) == .incomplete)
+
+    #expect(ExamCastLANServer.decodeChunkedBody(valid, maxBytes: 8) == .payloadTooLarge)
+
+    let malformed = Data("ZZ\r\nabc\r\n".utf8)
+    #expect(ExamCastLANServer.decodeChunkedBody(malformed, maxBytes: 64) == .malformed)
+}

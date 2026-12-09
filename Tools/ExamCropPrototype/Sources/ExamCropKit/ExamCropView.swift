@@ -54,12 +54,14 @@ public struct ExamCropView: View {
     @State private var activeSheetId: UUID?
     @State private var selectedRegionId: UUID?
     @State private var selectedQuestionId: String?
+    @State private var editingPassageId: String?
 
     @State private var showLeftCastPane = true
     @State private var showOriginalBoxes = true
     @State private var showFigureBoxes = true
     @State private var showQRPopover = false
     @State private var showPrintPreview = false
+    @State private var showClearAllConfirmation = false
 
     @State private var isPicking = false
     @State private var isLoadingImage = false
@@ -158,6 +160,18 @@ public struct ExamCropView: View {
             for url in ExamExternalFileInbox.shared.drain() {
                 addSheetFromFile(url)
             }
+        }
+        .alert("清空本轮所有试卷页？", isPresented: $showClearAllConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认清空", role: .destructive) {
+                sheets.removeAll()
+                activeSheetId = nil
+                selectedRegionId = nil
+                selectedQuestionId = nil
+                editingPassageId = nil
+            }
+        } message: {
+            Text("当前共 \(sheets.count) 页试卷及已编辑的题框、净题内容将被移除，且无法撤销。")
         }
         .sheet(isPresented: $showPrintPreview) {
             let exportInputs: [ExamDocumentExporter.ExportSheetInput] = sheets.compactMap { sheet in
@@ -453,10 +467,7 @@ public struct ExamCropView: View {
                 Spacer()
                 if sheets.count > 1 {
                     Button("清空") {
-                        sheets.removeAll()
-                        activeSheetId = nil
-                        selectedRegionId = nil
-                        selectedQuestionId = nil
+                        showClearAllConfirmation = true
                     }
                     .font(.caption)
                     .buttonStyle(.borderless)
@@ -863,19 +874,74 @@ public struct ExamCropView: View {
                         ScrollView(.vertical, showsIndicators: true) {
                             VStack(alignment: .leading, spacing: 10) {
                                 if !doc.passages.isEmpty {
-                                    ForEach(doc.passages) { passage in
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Label(passage.title.isEmpty ? "共享阅读材料" : "阅读材料 · \(passage.title)", systemImage: "doc.text")
+                                    ForEach(doc.passages.indices, id: \.self) { pIdx in
+                                        let passage = doc.passages[pIdx]
+                                        let isEditingPassage = (editingPassageId == passage.id)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            HStack(spacing: 6) {
+                                                Label(
+                                                    passage.title.isEmpty ? "共享阅读材料" : "阅读材料 · \(passage.title)",
+                                                    systemImage: "doc.text"
+                                                )
                                                 .font(.caption.weight(.bold))
                                                 .foregroundStyle(.teal)
-                                            Text(passage.content)
+                                                Spacer()
+                                                Button(isEditingPassage ? "完成" : "编辑") {
+                                                    editingPassageId = isEditingPassage ? nil : passage.id
+                                                }
+                                                .font(.caption2)
+                                                .buttonStyle(.borderless)
+                                                .foregroundStyle(.teal)
+                                            }
+                                            if isEditingPassage {
+                                                TextField("材料标题（可选）", text: Binding(
+                                                    get: {
+                                                        guard sheets.indices.contains(sheetIdx),
+                                                              sheets[sheetIdx].extractedDoc?.passages.indices.contains(pIdx) == true else { return "" }
+                                                        return sheets[sheetIdx].extractedDoc?.passages[pIdx].title ?? ""
+                                                    },
+                                                    set: { next in
+                                                        guard sheets.indices.contains(sheetIdx),
+                                                              sheets[sheetIdx].extractedDoc?.passages.indices.contains(pIdx) == true else { return }
+                                                        sheets[sheetIdx].extractedDoc?.passages[pIdx].title = next
+                                                    }
+                                                ))
+                                                .textFieldStyle(.roundedBorder)
                                                 .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(4)
+
+                                                TextEditor(text: Binding(
+                                                    get: {
+                                                        guard sheets.indices.contains(sheetIdx),
+                                                              sheets[sheetIdx].extractedDoc?.passages.indices.contains(pIdx) == true else { return "" }
+                                                        return sheets[sheetIdx].extractedDoc?.passages[pIdx].content ?? ""
+                                                    },
+                                                    set: { next in
+                                                        guard sheets.indices.contains(sheetIdx),
+                                                              sheets[sheetIdx].extractedDoc?.passages.indices.contains(pIdx) == true else { return }
+                                                        sheets[sheetIdx].extractedDoc?.passages[pIdx].content = next
+                                                    }
+                                                ))
+                                                .font(.caption)
+                                                .frame(minHeight: 72, maxHeight: 180)
+                                                .scrollContentBackground(.hidden)
+                                                .padding(6)
+                                                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                                            } else {
+                                                Text(passage.content)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(4)
+                                            }
                                         }
                                         .padding(10)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .background(Color.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            if !isEditingPassage {
+                                                editingPassageId = passage.id
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1023,6 +1089,69 @@ public struct ExamCropView: View {
                 }
 
                 if isSelected {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 4) {
+                            Text("题号")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            TextField("1", text: Binding(
+                                get: {
+                                    guard sheets.indices.contains(sheetIdx),
+                                          sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true else { return "" }
+                                    return sheets[sheetIdx].extractedDoc?.questions[qIdx].number ?? ""
+                                },
+                                set: { next in
+                                    guard sheets.indices.contains(sheetIdx),
+                                          sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true else { return }
+                                    sheets[sheetIdx].extractedDoc?.questions[qIdx].number = next
+                                }
+                            ))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption)
+                            .frame(width: 54)
+                        }
+
+                        HStack(spacing: 4) {
+                            Text("题型")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            TextField("题目", text: Binding(
+                                get: {
+                                    guard sheets.indices.contains(sheetIdx),
+                                          sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true else { return "" }
+                                    return sheets[sheetIdx].extractedDoc?.questions[qIdx].type ?? ""
+                                },
+                                set: { next in
+                                    guard sheets.indices.contains(sheetIdx),
+                                          sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true else { return }
+                                    sheets[sheetIdx].extractedDoc?.questions[qIdx].type = next
+                                }
+                            ))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption)
+                            .frame(width: 88)
+                        }
+
+                        Menu {
+                            ForEach(["选择题", "填空题", "计算题", "判断题", "阅读理解", "应用题", "解答题", "简答题"], id: \.self) { preset in
+                                Button(preset) {
+                                    if sheets.indices.contains(sheetIdx),
+                                       sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true {
+                                        sheets[sheetIdx].extractedDoc?.questions[qIdx].type = preset
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down.circle")
+                                .font(.caption)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("快速选择常用题型")
+
+                        Spacer()
+                    }
+
                     TextEditor(text: Binding(
                         get: {
                             guard sheets.indices.contains(sheetIdx),
@@ -1046,9 +1175,49 @@ public struct ExamCropView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if !q.options.isEmpty {
+                if isSelected {
+                    if !q.options.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(q.options.indices, id: \.self) { optIdx in
+                                HStack(spacing: 6) {
+                                    TextField("选项", text: Binding(
+                                        get: {
+                                            guard sheets.indices.contains(sheetIdx),
+                                                  let doc = sheets[sheetIdx].extractedDoc,
+                                                  doc.questions.indices.contains(qIdx),
+                                                  doc.questions[qIdx].options.indices.contains(optIdx) else { return "" }
+                                            return doc.questions[qIdx].options[optIdx]
+                                        },
+                                        set: { next in
+                                            guard sheets.indices.contains(sheetIdx),
+                                                  sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true,
+                                                  sheets[sheetIdx].extractedDoc?.questions[qIdx].options.indices.contains(optIdx) == true else { return }
+                                            sheets[sheetIdx].extractedDoc?.questions[qIdx].options[optIdx] = next
+                                        }
+                                    ))
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12))
+
+                                    Button {
+                                        if sheets.indices.contains(sheetIdx),
+                                           sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true,
+                                           sheets[sheetIdx].extractedDoc?.questions[qIdx].options.indices.contains(optIdx) == true {
+                                            sheets[sheetIdx].extractedDoc?.questions[qIdx].options.remove(at: optIdx)
+                                        }
+                                    } label: {
+                                        Image(systemName: "minus.circle")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help("删除此选项")
+                                }
+                            }
+                        }
+                        .padding(.leading, 4)
+                    }
+                } else if !q.options.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(q.options, id: \.self) { opt in
+                        ForEach(Array(q.options.enumerated()), id: \.offset) { _, opt in
                             Text(opt)
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
@@ -1088,7 +1257,7 @@ public struct ExamCropView: View {
                 }
 
                 if isSelected {
-                    HStack {
+                    HStack(spacing: 8) {
                         Button("添加配图框", systemImage: "photo.badge.plus") {
                             let defaultBox = q.questionBox ?? ExamNormalizedBox(x1: 0.45, y1: 0.25, x2: 0.85, y2: 0.45)
                             if sheets.indices.contains(sheetIdx),
@@ -1098,6 +1267,18 @@ public struct ExamCropView: View {
                             }
                         }
                         .controlSize(.small)
+
+                        Button("添加选项", systemImage: "list.bullet.indent") {
+                            if sheets.indices.contains(sheetIdx),
+                               sheets[sheetIdx].extractedDoc?.questions.indices.contains(qIdx) == true {
+                                let nextIndex = sheets[sheetIdx].extractedDoc?.questions[qIdx].options.count ?? 0
+                                let letters = ["A", "B", "C", "D", "E", "F"]
+                                let prefix = nextIndex < letters.count ? "\(letters[nextIndex]). " : "\(nextIndex + 1). "
+                                sheets[sheetIdx].extractedDoc?.questions[qIdx].options.append(prefix)
+                            }
+                        }
+                        .controlSize(.small)
+
                         Spacer()
                     }
                 }
@@ -1120,29 +1301,25 @@ public struct ExamCropView: View {
 
     // MARK: - Bidirectional Selection Sync (Center <-> Right)
 
-    private func leadingQuestionNumber(from text: String) -> Int? {
-        let digits = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(while: \.isNumber)
-        return digits.isEmpty ? nil : Int(digits)
-    }
-
     private func selectRegionAndSyncQuestion(_ region: ExamRegion, in sheet: ExamSheetItem) {
         selectedRegionId = region.id
         if let doc = sheet.extractedDoc,
-           let matched = doc.questions.first(where: { leadingQuestionNumber(from: $0.number) == region.number }) {
-            selectedQuestionId = matched.id
+           let idx = ExamRegionMatcher.matchQuestionIndex(for: region, in: doc.questions, allRegions: sheet.regions) {
+            selectedQuestionId = doc.questions[idx].id
         }
     }
 
     private func selectQuestionAndSyncRegion(_ question: ExamExtractedQuestion, in sheet: ExamSheetItem) {
         selectedQuestionId = question.id
-        if let num = leadingQuestionNumber(from: question.number),
-           let matchedRegion = sheet.regions.first(where: { $0.number == num }) {
-            selectedRegionId = matchedRegion.id
+        let allQuestions = sheet.extractedDoc?.questions ?? []
+        if let idx = ExamRegionMatcher.matchRegionIndex(for: question, in: sheet.regions, allQuestions: allQuestions) {
+            selectedRegionId = sheet.regions[idx].id
         }
     }
 
     private func selectSheet(_ id: UUID) {
         activeSheetId = id
+        editingPassageId = nil
         if let sheet = sheets.first(where: { $0.id == id }) {
             selectedRegionId = sheet.regions.first?.id
             selectedQuestionId = sheet.extractedDoc?.questions.first?.id
@@ -1345,18 +1522,13 @@ public struct ExamCropView: View {
             do {
                 let partial = try await ExamVLMExtractor.extractSingleRegion(region, from: pageSnapshot)
                 guard let i = sheets.firstIndex(where: { $0.id == sheetId }) else { return }
-                if var existing = sheets[i].extractedDoc {
-                    // Replace existing questions matching this region number, or append
-                    let num = region.number
-                    let insertIndex = existing.questions.firstIndex(where: { leadingQuestionNumber(from: $0.number) == num })
-                    existing.questions.removeAll { leadingQuestionNumber(from: $0.number) == num }
-                    if let insertIndex, insertIndex <= existing.questions.count {
-                        existing.questions.insert(contentsOf: partial.questions, at: insertIndex)
-                    } else {
-                        existing.questions.append(contentsOf: partial.questions)
-                    }
-                    existing.passages.append(contentsOf: partial.passages)
-                    sheets[i].extractedDoc = existing
+                if let existing = sheets[i].extractedDoc {
+                    sheets[i].extractedDoc = ExamRegionMatcher.mergeSingleRegionExtraction(
+                        existing: existing,
+                        partial: partial,
+                        for: region,
+                        allRegions: sheets[i].regions
+                    )
                 } else {
                     sheets[i].extractedDoc = partial
                 }
@@ -1430,9 +1602,18 @@ public struct ExamCropView: View {
 
     private func pasteImageFromClipboard() {
         let pb = NSPasteboard.general
-        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            for url in urls { addSheetFromFile(url) }
-            return
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            let imageFiles = urls.filter { url in
+                guard url.isFileURL else { return false }
+                if let type = UTType(filenameExtension: url.pathExtension) {
+                    return type.conforms(to: .image)
+                }
+                return true
+            }
+            if !imageFiles.isEmpty {
+                for url in imageFiles { addSheetFromFile(url) }
+                return
+            }
         }
         let nextNum = sheets.count + 1
         if let png = pb.data(forType: .png) {
@@ -1440,6 +1621,13 @@ public struct ExamCropView: View {
             return
         }
         if let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            addSheetFromData(png, title: "剪贴板 · 第 \(nextNum) 页")
+            return
+        }
+        if let image = NSImage(pasteboard: pb),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             addSheetFromData(png, title: "剪贴板 · 第 \(nextNum) 页")
             return

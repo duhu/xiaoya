@@ -152,6 +152,26 @@ final class ExamCastLANServer: @unchecked Sendable {
 
     // MARK: - HTTP/1.1 Handling
 
+    enum ChunkedDecodeResult: Equatable {
+        case incomplete
+        case complete(Data)
+        case payloadTooLarge
+        case malformed
+    }
+
+    private struct ParsedHTTPHeader {
+        let method: String
+        let path: String
+        let headers: [String: String]
+        let isChunked: Bool
+        let contentLength: Int
+    }
+
+    private final class HTTPReceiveBuffer: @unchecked Sendable {
+        var data = Data()
+        var parsedHeader: ParsedHTTPHeader?
+    }
+
     private func handleConnection(_ connection: NWConnection) {
         let id = ObjectIdentifier(connection)
         connections[id] = connection
@@ -168,28 +188,37 @@ final class ExamCastLANServer: @unchecked Sendable {
             connection.cancel()
         }
         connection.start(queue: queue)
-        receiveHTTPRequest(on: connection, buffer: Data())
+        receiveHTTPRequest(on: connection, state: HTTPReceiveBuffer())
     }
 
-    private func receiveHTTPRequest(on connection: NWConnection, buffer: Data) {
+    private func receiveHTTPRequest(on connection: NWConnection, state: HTTPReceiveBuffer) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
             guard let self, self.connections[ObjectIdentifier(connection)] != nil else {
                 connection.cancel()
                 return
             }
-            var accumulated = buffer
             if let chunk, !chunk.isEmpty {
-                accumulated.append(chunk)
+                state.data.append(chunk)
             }
 
-            let separator = Data("\r\n\r\n".utf8)
-            if let headerRange = accumulated.range(of: separator) {
+            if state.parsedHeader == nil {
+                let separator = Data("\r\n\r\n".utf8)
+                guard let headerRange = state.data.range(of: separator) else {
+                    if isComplete || error != nil || state.data.count > Self.maxHeaderBytes {
+                        connection.cancel()
+                        return
+                    }
+                    self.receiveHTTPRequest(on: connection, state: state)
+                    return
+                }
                 guard headerRange.lowerBound <= Self.maxHeaderBytes else {
                     connection.cancel()
                     return
                 }
-                let headerData = accumulated.subdata(in: 0..<headerRange.lowerBound)
-                let bodyStart = headerRange.upperBound
+                let headerData = state.data.subdata(in: 0..<headerRange.lowerBound)
+                let bodyRemainder = state.data.subdata(in: headerRange.upperBound..<state.data.endIndex)
+                state.data = bodyRemainder
+
                 let headerText = String(data: headerData, encoding: .utf8) ?? ""
                 let lines = headerText.components(separatedBy: "\r\n")
                 let requestLine = lines.first ?? ""
@@ -207,35 +236,118 @@ final class ExamCastLANServer: @unchecked Sendable {
                     }
                 }
 
-                guard let contentLength = Int(headers["content-length"] ?? "0"), contentLength >= 0 else {
-                    self.sendResponse(on: connection, status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Invalid content length\"}".utf8))
-                    return
-                }
-                if contentLength > Self.maxFrameBytes {
-                    self.sendResponse(on: connection, status: "413 Payload Too Large", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Frame too large\"}".utf8))
-                    return
-                }
-
-                let currentBodyLength = accumulated.count - bodyStart
-                guard currentBodyLength >= contentLength else {
-                    if isComplete || error != nil {
-                        connection.cancel()
-                    } else {
-                        self.receiveHTTPRequest(on: connection, buffer: accumulated)
+                let isChunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
+                let contentLength: Int
+                if isChunked {
+                    contentLength = 0
+                } else if let rawCL = headers["content-length"] {
+                    guard let parsedCL = Int(rawCL), parsedCL >= 0 else {
+                        self.sendResponse(on: connection, status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Invalid content length\"}".utf8))
+                        return
                     }
+                    if parsedCL > Self.maxFrameBytes {
+                        self.sendResponse(on: connection, status: "413 Payload Too Large", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Frame too large\"}".utf8))
+                        return
+                    }
+                    contentLength = parsedCL
+                } else if method == "POST" || method == "PUT" {
+                    self.sendResponse(on: connection, status: "411 Length Required", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Content-Length required\"}".utf8))
                     return
+                } else {
+                    contentLength = 0
                 }
 
-                let body = accumulated.subdata(in: bodyStart..<(bodyStart + contentLength))
-                self.routeRequest(method: method, path: path, headers: headers, body: body, on: connection)
-                return
+                state.parsedHeader = ParsedHTTPHeader(
+                    method: method,
+                    path: path,
+                    headers: headers,
+                    isChunked: isChunked,
+                    contentLength: contentLength
+                )
             }
 
-            if isComplete || error != nil || accumulated.count > Self.maxHeaderBytes {
+            guard let header = state.parsedHeader else {
                 connection.cancel()
                 return
             }
-            self.receiveHTTPRequest(on: connection, buffer: accumulated)
+
+            if header.isChunked {
+                switch Self.decodeChunkedBody(state.data, maxBytes: Self.maxFrameBytes) {
+                case .complete(let body):
+                    self.routeRequest(method: header.method, path: header.path, headers: header.headers, body: body, on: connection)
+                case .payloadTooLarge:
+                    self.sendResponse(on: connection, status: "413 Payload Too Large", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Frame too large\"}".utf8))
+                case .malformed:
+                    self.sendResponse(on: connection, status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Malformed chunked body\"}".utf8))
+                case .incomplete:
+                    if isComplete || error != nil || state.data.count > Self.maxFrameBytes + 65536 {
+                        connection.cancel()
+                    } else {
+                        self.receiveHTTPRequest(on: connection, state: state)
+                    }
+                }
+                return
+            }
+
+            guard state.data.count >= header.contentLength else {
+                if isComplete || error != nil {
+                    connection.cancel()
+                } else {
+                    self.receiveHTTPRequest(on: connection, state: state)
+                }
+                return
+            }
+
+            let body = state.data.count == header.contentLength
+                ? state.data
+                : state.data.subdata(in: 0..<header.contentLength)
+            self.routeRequest(method: header.method, path: header.path, headers: header.headers, body: body, on: connection)
+        }
+    }
+
+    static func decodeChunkedBody(_ data: Data, maxBytes: Int) -> ChunkedDecodeResult {
+        let crlf = Data("\r\n".utf8)
+        let doubleCRLF = Data("\r\n\r\n".utf8)
+        var offset = data.startIndex
+        var output = Data()
+
+        while true {
+            guard let lineEnd = data.range(of: crlf, in: offset..<data.endIndex) else {
+                return .incomplete
+            }
+            guard let sizeLine = String(data: data[offset..<lineEnd.lowerBound], encoding: .ascii) else {
+                return .malformed
+            }
+            let hexPart = sizeLine.split(separator: ";", maxSplits: 1).first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            guard !hexPart.isEmpty, let chunkSize = Int(hexPart, radix: 16), chunkSize >= 0 else {
+                return .malformed
+            }
+
+            let chunkStart = lineEnd.upperBound
+            if chunkSize == 0 {
+                // Zero-length terminator chunk: followed immediately by CRLF or optional trailer lines ending in CRLF CRLF
+                if data.endIndex - chunkStart >= 2, data[chunkStart..<(chunkStart + 2)] == crlf {
+                    return .complete(output)
+                }
+                if data.range(of: doubleCRLF, in: chunkStart..<data.endIndex) != nil {
+                    return .complete(output)
+                }
+                return .incomplete
+            }
+
+            if output.count + chunkSize > maxBytes {
+                return .payloadTooLarge
+            }
+            guard data.endIndex - chunkStart >= chunkSize + 2 else {
+                return .incomplete
+            }
+            let chunkEnd = chunkStart + chunkSize
+            guard data[chunkEnd..<(chunkEnd + 2)] == crlf else {
+                return .malformed
+            }
+            output.append(data[chunkStart..<chunkEnd])
+            offset = chunkEnd + 2
         }
     }
 
@@ -341,7 +453,7 @@ final class ExamCastLANServer: @unchecked Sendable {
                 <span>📸 拍一张试卷（高清自动识别）</span>
                 <input id="camInput" type="file" accept="image/*" capture="environment" />
               </label>
-              <label class="file-btn">
+              <label id="albumBtn" class="file-btn">
                 <span>🖼️ 相册多选试卷</span>
                 <input id="imgInput" type="file" accept="image/*" multiple />
               </label>
@@ -359,6 +471,7 @@ final class ExamCastLANServer: @unchecked Sendable {
             const previewEl = document.getElementById('preview');
             const camInput = document.getElementById('camInput');
             const imgInput = document.getElementById('imgInput');
+            const albumBtn = document.getElementById('albumBtn');
             const liveBtn = document.getElementById('liveBtn');
             const stopBtn = document.getElementById('stopBtn');
             const video = document.getElementById('video');
@@ -369,6 +482,12 @@ final class ExamCastLANServer: @unchecked Sendable {
             let liveStream = null;
             let liveTimer = null;
             let sending = false;
+            let lastPreviewObjectURL = null;
+
+            if (!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+              liveBtn.style.display = 'none';
+              albumBtn.style.gridColumn = '1 / -1';
+            }
 
             function setStatus(msg) { statusEl.textContent = msg; }
             function bumpCounter() {
@@ -418,7 +537,9 @@ final class ExamCastLANServer: @unchecked Sendable {
                 setStatus('正在上传第 ' + (i + 1) + '/' + files.length + ' 页到工作台…');
                 try {
                   const blob = await compressImageFile(files[i]);
-                  previewEl.src = URL.createObjectURL(blob);
+                  if (lastPreviewObjectURL) { URL.revokeObjectURL(lastPreviewObjectURL); }
+                  lastPreviewObjectURL = URL.createObjectURL(blob);
+                  previewEl.src = lastPreviewObjectURL;
                   previewEl.style.display = 'block';
                   const ok = await sendBlob(blob, 'photo');
                   if (ok) {

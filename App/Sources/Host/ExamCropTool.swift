@@ -115,9 +115,10 @@ final class ExamCropTool {
             onFailure("无法编码当前投屏画面，请重试。")
             return
         }
-        let handoffDir = FileManager.default.temporaryDirectory.appending(path: "xiaoya-cast-exam", directoryHint: .isDirectory)
+        let handoffDir = Self.handoffDirectory()
         do {
             try FileManager.default.createDirectory(at: handoffDir, withIntermediateDirectories: true)
+            Self.pruneStaleHandoffFiles(in: handoffDir, keepNewest: 8, maxAge: 3600)
             let stamp = Int(Date().timeIntervalSince1970 * 1000)
             let fileURL = handoffDir.appending(path: "投屏试卷-\(stamp).png")
             try png.write(to: fileURL, options: .atomic)
@@ -136,6 +137,34 @@ final class ExamCropTool {
         isShuttingDown = true
         application?.terminate()
         clearApplication()
+        Self.pruneStaleHandoffFiles(in: Self.handoffDirectory(), keepNewest: 0, maxAge: 60)
+    }
+
+    private static func handoffDirectory() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "xiaoya-cast-exam", directoryHint: .isDirectory)
+    }
+
+    private static func pruneStaleHandoffFiles(in directory: URL, keepNewest: Int, maxAge: TimeInterval) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let now = Date()
+        let sorted = urls
+            .filter { $0.pathExtension.lowercased() == "png" }
+            .sorted { lhs, rhs in
+                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lDate > rDate
+            }
+        for (idx, fileURL) in sorted.enumerated() {
+            let modDate = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if idx >= keepNewest || now.timeIntervalSince(modDate) > maxAge {
+                try? fm.removeItem(at: fileURL)
+            }
+        }
     }
 
     private func closePreviousInstances(at url: URL) async -> Bool {
