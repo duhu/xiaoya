@@ -4,8 +4,8 @@ import Foundation
 // MARK: - Right-Panel Mode Switcher
 
 public enum ExamStudioRightMode: String, CaseIterable, Identifiable, Sendable {
-    case cutAndGrade = "切题与批改"
-    case companionTutor = "伴读问答"
+    case companionTutor = "伴读答疑"
+    case cutAndGrade = "作业批改"
 
     public var id: String { rawValue }
 }
@@ -31,6 +31,89 @@ public enum ExamSocraticStage: String, Codable, Equatable, Sendable {
 public enum ExamCompanionTurnRole: String, Codable, Equatable, Sendable {
     case child
     case tutor
+}
+
+/// Structured question context handed off from「作业批改」to「伴读答疑」.
+/// Gives the guided tutor exact problem text, student work, and private grading notes without spoiling answers.
+public struct ExamCompanionQuestionContext: Equatable, Sendable {
+    public let sheetId: UUID
+    public let sheetTitle: String
+    public let questionId: String
+    public let displayNumber: String
+    public let questionKindName: String
+    public let stem: String
+    public let options: [String]
+    public let passageContent: String?
+    public let gradingStatus: ExamGradingStatus?
+    public let handwrittenText: String?
+    public let teacherSolutionNotes: String?
+    public let teacherAnswerSummary: String?
+    public let normalizedBox: CGRect?
+
+    public init(
+        sheetId: UUID,
+        sheetTitle: String,
+        questionId: String,
+        displayNumber: String,
+        questionKindName: String,
+        stem: String,
+        options: [String] = [],
+        passageContent: String? = nil,
+        gradingStatus: ExamGradingStatus? = nil,
+        handwrittenText: String? = nil,
+        teacherSolutionNotes: String? = nil,
+        teacherAnswerSummary: String? = nil,
+        normalizedBox: CGRect? = nil
+    ) {
+        self.sheetId = sheetId
+        self.sheetTitle = sheetTitle
+        self.questionId = questionId
+        self.displayNumber = displayNumber
+        self.questionKindName = questionKindName
+        self.stem = stem
+        self.options = options
+        self.passageContent = passageContent
+        self.gradingStatus = gradingStatus
+        self.handwrittenText = handwrittenText
+        self.teacherSolutionNotes = teacherSolutionNotes
+        self.teacherAnswerSummary = teacherAnswerSummary
+        self.normalizedBox = normalizedBox
+    }
+
+    public var badgeTitle: String {
+        switch gradingStatus {
+        case .wrong: return "错题订正"
+        case .correct: return "已对巩固"
+        case .pending: return "待确认"
+        case .unanswered, .none: return "单题引导"
+        }
+    }
+}
+
+/// Pluggable scenario profile decoupling the foundational multimodal LLM client
+/// from per-scene assistant/pedagogical behavior across the Xiaoya OS ecosystem.
+public enum ExamCompanionScenario: Equatable, Sendable {
+    /// Open-ended desk/paper visual Q&A: answer directly, naturally, and honestly without forced Socratic templates.
+    case freeDesk
+    /// Focused single-question guided tutoring (from an extracted question card or explicit guided-help action).
+    case questionTutor(stage: ExamSocraticStage, context: ExamCompanionQuestionContext?)
+
+    public var isGuidedTutor: Bool {
+        if case .questionTutor = self { return true }
+        return false
+    }
+
+    public var turnBadgeLabel: String? {
+        switch self {
+        case .freeDesk:
+            return nil
+        case .questionTutor(let stage, let context):
+            if context?.gradingStatus == .wrong && stage == .understand {
+                return "错题引导"
+            }
+            return stage.displayName
+        }
+    }
 }
 
 /// Captures a selected region on either the live desk camera or an inspected original sheet.
@@ -98,24 +181,30 @@ public struct ExamCompanionVisualAnchor: Identifiable, Sendable {
     }
 }
 
-/// Dual-image visual payload sent on demand to the multimodal Socratic tutor.
+/// Visual payload sent on demand to the multimodal Socratic tutor.
+/// Supports both:
+/// - Focused region mode (`isFullFrameOnly == false`): annotated full-page context + zoomed close-up.
+/// - Direct full-desk mode (`isFullFrameOnly == true`): single clean full-page image when the user asks directly without drawing a red box.
 public struct ExamCompanionVisualPacket: Sendable {
-    /// Annotated full-page context JPEG (`<= 1024px` long edge, with red selection box / pointer arrow).
+    public let isFullFrameOnly: Bool
+    /// Annotated full-page context JPEG (`<= 1024px` with red box) OR clean full-desk JPEG (`<= 1440px`).
     public let annotatedContextJPEG: Data
     public let contextSize: CGSize
-    /// High-resolution cropped close-up JPEG (`<= 1280px` long edge, +6% safety margin).
+    /// High-resolution cropped close-up JPEG (`<= 1280px` long edge, +6% safety margin); empty when `isFullFrameOnly == true`.
     public let closeupJPEG: Data
     public let closeupSize: CGSize
-    /// Lightweight preview image of the cropped close-up for the right-panel header badge.
+    /// Lightweight preview image shown in the chat bubble / anchor header.
     public let closeupPreview: CGImage
 
     public init(
+        isFullFrameOnly: Bool = false,
         annotatedContextJPEG: Data,
         contextSize: CGSize,
         closeupJPEG: Data,
         closeupSize: CGSize,
         closeupPreview: CGImage
     ) {
+        self.isFullFrameOnly = isFullFrameOnly
         self.annotatedContextJPEG = annotatedContextJPEG
         self.contextSize = contextSize
         self.closeupJPEG = closeupJPEG
@@ -129,6 +218,8 @@ public struct ExamCompanionTurn: Identifiable, Sendable {
     public let role: ExamCompanionTurnRole
     public var text: String
     public let stage: ExamSocraticStage
+    public let scenarioBadgeLabel: String?
+    public let isGuidedTutor: Bool
     public let createdAt: Date
     public let isFreshHandwritingCheck: Bool
     public let visualPacket: ExamCompanionVisualPacket?
@@ -139,6 +230,8 @@ public struct ExamCompanionTurn: Identifiable, Sendable {
         role: ExamCompanionTurnRole,
         text: String,
         stage: ExamSocraticStage = .understand,
+        scenarioBadgeLabel: String? = nil,
+        isGuidedTutor: Bool = false,
         createdAt: Date = Date(),
         isFreshHandwritingCheck: Bool = false,
         visualPacket: ExamCompanionVisualPacket? = nil,
@@ -148,6 +241,8 @@ public struct ExamCompanionTurn: Identifiable, Sendable {
         self.role = role
         self.text = text
         self.stage = stage
+        self.scenarioBadgeLabel = scenarioBadgeLabel
+        self.isGuidedTutor = isGuidedTutor
         self.createdAt = createdAt
         self.isFreshHandwritingCheck = isFreshHandwritingCheck
         self.visualPacket = visualPacket

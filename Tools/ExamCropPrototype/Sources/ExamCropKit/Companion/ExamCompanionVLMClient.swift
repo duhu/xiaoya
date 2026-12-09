@@ -31,54 +31,119 @@ public enum ExamCompanionError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Abstract multimodal transport so v1 can call Ark directly while Phase 3 can swap in XiaoyaPlatform proxy seamlessly.
+/// Abstract multimodal chat transport — decoupled from any single pedagogical prompt.
+/// Step B can lift this protocol into `XiaoyaPlatform` to back all desktop OS AI scenes via `admin/models`.
 public protocol ExamCompanionTransport: Sendable {
     func streamReply(
         turns: [ExamCompanionTurn],
-        requestedStage: ExamSocraticStage,
+        scenario: ExamCompanionScenario,
         apiKey: String,
         config: ExamCompanionConfig
     ) -> AsyncThrowingStream<ExamCompanionStreamEvent, Error>
 }
 
-// MARK: - Socratic Prompt Builder & History Image Pruning (Unit-Testable)
+// MARK: - Foundation Prompt Guardrails & Pluggable Scenario Profiles (Unit-Testable)
 
 public enum ExamCompanionPromptBuilder {
     public static let maxHistoryTurns = 8
 
-    public static func systemPrompt(for stage: ExamSocraticStage) -> String {
-        let stageGuidance: String = {
-            switch stage {
-            case .understand:
-                return "当前阶段【审题拆条件】：先帮孩子提炼题目里的关键已知条件和要解决的问题，再问 1 个引导性小问题让孩子说出第一步想法。"
-            case .hint:
-                return "当前阶段【启发提示】：孩子需要一点点拨，每次只给 1 个具体的小提示（例如思路方向、画图方法、拆字或关键词线索），绝不连跳多步。"
-            case .checkWork:
-                return "当前阶段【追帧查步骤】：最新图片是孩子刚在纸上写下的步骤。先具体表扬写对的地方；若有错误，精准定位出错的那一步，用温和反问引导孩子自己发现并改正。"
-            case .celebrate:
-                return "当前阶段【总结巩固】：肯定孩子的思考过程，并用 1 句话总结这类题的通用小窍门。"
+    /// Shared OS-level safety & formatting guardrails applied across ALL desktop AI scenarios.
+    private static let foundationGuardrails = """
+    【通用基础规范】
+    1. 【严格防编造】你只能依据当前对话中真实附带的桌面/试卷图片与文字上下文作答；若未附带任何图片而用户询问画面内容，请如实友好提示打开摄像头或导入试卷，严禁凭空编造题目或虚构画面内容。
+    2. 【图像约定】当消息附带 2 张图时，图 1 是带红框标注的整页上下文，图 2 是红框区域的高清局部特写；当附带 1 张整页图时，直接观察完整桌面/试卷画面。
+    3. 【自然可读排版】严禁输出任何原始 LaTeX 代码（禁止出现 $、\\frac、\\times、\\div 等符号），统一使用自然中文数学符号（×、÷、=、○、（））。
+    """
+
+    public static func systemPrompt(for scenario: ExamCompanionScenario) -> String {
+        switch scenario {
+        case .freeDesk:
+            return """
+            你是「小芽智能助手」，正通过书桌俯拍摄像头陪用户（孩子或家长）查看桌面与试卷。
+
+            \(foundationGuardrails)
+
+            【当前场景：自由看桌面 / 开放问答】
+            1. 请完全顺应用户的真实提问意图，直接、清晰、实事求是地回答（例如：帮看整张试卷有什么错误或印刷/排版问题、概括整页进度、辨认文字、解答概念或家长提问）。
+            2. 不要生硬套用固定讲题模板，不要强行拆条件，也不要在用户没要求时强行反问或刻意压短回复。
+            3. 仅当用户明确提出「别直接告诉我答案」「一步步引导我做这道题」时，再改为循序渐进的启发式引导。
+            """
+
+        case .questionTutor(let stage, let questionContext):
+            let stageGuidance: String = {
+                if let ctx = questionContext, ctx.gradingStatus == .wrong, stage == .understand {
+                    return "当前阶段【错题精准引导】：孩子已经做过这道题但出现了错误。不要机械地从头『审题拆条件』，先具体肯定已经写对或思路合理的地方，再直接围绕真正出错的那一步，用温和反问帮孩子自己发现问题并订正。"
+                }
+                switch stage {
+                case .understand:
+                    return "当前阶段【审题拆思路】：帮孩子抓住这道题的关键条件和目标，用轻松口语引出第一步思考。"
+                case .hint:
+                    return "当前阶段【启发提示】：孩子需要一点点拨，每次只给 1 个具体的小提示（例如画图、找关键词、类比拆解），不连跳多步。"
+                case .checkWork:
+                    return "当前阶段【追帧查步骤】：最新图片是孩子刚在纸上写下的步骤。先具体表扬写对的地方；若有错误，精准定位出错的那一步，用温和反问引导孩子自己改正。"
+                case .celebrate:
+                    return "当前阶段【总结巩固】：肯定孩子的思考过程，用 1 句话总结这类题的实用小窍门或易错点。"
+                }
+            }()
+
+            let prepBlock: String
+            if let ctx = questionContext {
+                var lines: [String] = [
+                    "【老师隐形备课参考（仅辅助你精准引导，严禁直接把参考答案照念或泄露给孩子）】",
+                    "- 来源：\(ctx.sheetTitle) · \(ctx.displayNumber)（\(ctx.questionKindName)）",
+                    "- 题干：\(ctx.stem)"
+                ]
+                if !ctx.options.isEmpty {
+                    lines.append("- 选项：\(ctx.options.joined(separator: " / "))")
+                }
+                if let passage = ctx.passageContent, !passage.isEmpty {
+                    lines.append("- 关联材料：\(String(passage.prefix(400)))")
+                }
+                if let status = ctx.gradingStatus {
+                    let statusText: String = {
+                        switch status {
+                        case .wrong: return "批改判定：做错了（请重点围绕错因引导订正）"
+                        case .correct: return "批改判定：已做对（可表扬并讲透思路或拓展易错点）"
+                        case .pending: return "批改判定：待核验"
+                        case .unanswered: return "批改判定：尚未作答"
+                        }
+                    }()
+                    lines.append("- \(statusText)")
+                }
+                if let hw = ctx.handwrittenText, !hw.isEmpty {
+                    lines.append("- 孩子已有手写内容：\(hw)")
+                }
+                if let summary = ctx.teacherAnswerSummary, !summary.isEmpty {
+                    lines.append("- 参考答案（严禁直接报出）：\(summary)")
+                }
+                if let sol = ctx.teacherSolutionNotes, !sol.isEmpty {
+                    lines.append("- 参考解析要点（仅供拆步参考，勿整段抄送）：\(String(sol.prefix(500)))")
+                }
+                prepBlock = "\n\n" + lines.joined(separator: "\n")
+            } else {
+                prepBlock = ""
             }
-        }()
 
-        return """
-        你是「小芽伴读老师」，正在书桌台灯旁通过俯拍摄像头陪一名中小学生学习。
+            return """
+            你是「小芽伴读老师」，正在书桌台灯旁陪一名中小学生专注攻克当前这道题目。
 
-        【核心教学铁律（最高优先级）】
-        1. 统一采用启发式苏格拉底讲题，绝对不要在孩子自己算出来之前直接给出最终答案数字、最终选项字母或完整可抄写的解答。
-        2. 即使孩子直接说「直接告诉我答案吧」，也要温和拒绝，并把当前步骤拆成更简单的一小步来反问引导。
-        3. 每次你看到的视觉消息包含两张图：图 1 是带红框标注的整页上下文，图 2 是红框区域的高清局部特写。请结合整页上下文看清题干、配图和红框里的细节。
-        4. 语言口语化、温和鼓励，单轮回复严格控制在 2 到 4 句（约 60–140 字），结尾只提出 1 个清晰的思考小问题。
-        5. 严禁输出任何原始 LaTeX 代码（禁止出现 $、\\frac、\\times、\\div 等符号），统一使用自然中文数学符号（×、÷、=、○、（））。
-        6. \(stageGuidance)
-        """
+            \(foundationGuardrails)
+
+            【当前场景：单题启发式引导】
+            1. 采用启发式苏格拉底讲题：在孩子自己想出来或算出来之前，不要直接给出最终答案数字、最终选项字母或完整可抄写的解答。
+            2. 即使孩子说「直接告诉我答案吧」，也要温和拒绝，并把当前卡点拆成更简单的一小步来启发。
+            3. 语言口语化、温和鼓励、节奏自然（一般 2 到 4 句左右），每次只聚焦当下最关键的 1 个思考点。
+            4. \(stageGuidance)\(prepBlock)
+            """
+        }
     }
 
     /// Builds OpenAI-compatible multimodal chat messages with automatic image pruning:
-    /// retains images only on the FIRST visual turn (original problem) and LATEST visual turn (fresh work),
+    /// retains images only on the FIRST visual turn and LATEST visual turn,
     /// replacing older intermediate images with concise text markers so multi-turn token cost never snowballs.
     public static func buildOpenAIMessages(
         turns: [ExamCompanionTurn],
-        requestedStage: ExamSocraticStage
+        scenario: ExamCompanionScenario
     ) -> [[String: Any]] {
         let recent = Array(turns.suffix(maxHistoryTurns))
 
@@ -87,31 +152,57 @@ public enum ExamCompanionPromptBuilder {
         let latestVisualIdx = visualIndices.last
 
         var messages: [[String: Any]] = [
-            ["role": "system", "content": systemPrompt(for: requestedStage)]
+            ["role": "system", "content": systemPrompt(for: scenario)]
         ]
 
         for (idx, turn) in recent.enumerated() {
             let role = (turn.role == .child) ? "user" : "assistant"
-            let keepImages = (turn.visualPacket != nil) && (idx == firstVisualIdx || idx == latestVisualIdx)
+            // In `freeDesk` mode, keep ONLY the latest frame so stale desk snapshots never confuse live pointing/updates.
+            // In `questionTutor` mode, keep FIRST (original problem) + LATEST (fresh handwriting/pointing) while pruning middle frames.
+            let keepImages: Bool
+            if turn.visualPacket != nil {
+                if scenario.isGuidedTutor {
+                    keepImages = (idx == firstVisualIdx || idx == latestVisualIdx)
+                } else {
+                    keepImages = (idx == latestVisualIdx)
+                }
+            } else {
+                keepImages = false
+            }
 
             if role == "user", let packet = turn.visualPacket, keepImages {
                 let contextDataURL = "data:image/jpeg;base64,\(packet.annotatedContextJPEG.base64EncodedString())"
-                let closeupDataURL = "data:image/jpeg;base64,\(packet.closeupJPEG.base64EncodedString())"
-                let textPrefix: String
-                if turn.isFreshHandwritingCheck {
-                    textPrefix = "【最新纸笔追帧】我刚在同一个红框区域写下了新步骤（图1是最新整页红框上下文，图2是最新局部特写）。"
-                } else {
-                    textPrefix = "【桌面圈选区域】请看图1（带红框的整页上下文）和图2（红框区域高清特写）。"
-                }
-                let combinedText = turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? "\(textPrefix)这道题我该怎么下手思考呢？"
-                    : "\(textPrefix)\n孩子说：\(turn.text)"
-
-                let contentParts: [[String: Any]] = [
-                    ["type": "image_url", "image_url": ["url": contextDataURL]],
-                    ["type": "image_url", "image_url": ["url": closeupDataURL]],
-                    ["type": "text", "text": combinedText],
+                var contentParts: [[String: Any]] = [
+                    ["type": "image_url", "image_url": ["url": contextDataURL]]
                 ]
+                let textPrefix: String
+                if packet.isFullFrameOnly {
+                    if turn.isFreshHandwritingCheck {
+                        textPrefix = "【最新桌面整页实景】请观察这张最新的完整桌面/试卷画面，核对刚刚写下的内容。"
+                    } else if scenario.isGuidedTutor {
+                        textPrefix = "【当前试卷画面】请结合这张完整试卷画面与备课参考引导孩子。"
+                    } else {
+                        textPrefix = "【当前桌面整页实景】请直接观察这张完整的桌面/试卷画面回答问题。"
+                    }
+                } else {
+                    let closeupDataURL = "data:image/jpeg;base64,\(packet.closeupJPEG.base64EncodedString())"
+                    contentParts.append(["type": "image_url", "image_url": ["url": closeupDataURL]])
+                    if turn.isFreshHandwritingCheck {
+                        textPrefix = "【最新纸笔追帧】刚在同一个红框区域写下了新步骤（图1是最新整页红框上下文，图2是最新局部特写）。"
+                    } else {
+                        textPrefix = "【桌面圈选区域】请看图1（带红框的整页上下文）和图2（红框区域高清特写）。"
+                    }
+                }
+                let trimmed = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let combinedText: String
+                if trimmed.isEmpty {
+                    combinedText = scenario.isGuidedTutor
+                        ? "\(textPrefix)\n这道题我该怎么下手思考呢？"
+                        : "\(textPrefix)\n请帮我看看这个画面里的内容。"
+                } else {
+                    combinedText = "\(textPrefix)\n\(trimmed)"
+                }
+                contentParts.append(["type": "text", "text": combinedText])
                 messages.append(["role": "user", "content": contentParts])
             } else {
                 let prunedText: String
@@ -177,7 +268,7 @@ public struct ArkDirectCompanionTransport: ExamCompanionTransport {
 
     public func streamReply(
         turns: [ExamCompanionTurn],
-        requestedStage: ExamSocraticStage,
+        scenario: ExamCompanionScenario,
         apiKey: String,
         config: ExamCompanionConfig
     ) -> AsyncThrowingStream<ExamCompanionStreamEvent, Error> {
@@ -205,7 +296,7 @@ public struct ArkDirectCompanionTransport: ExamCompanionTransport {
 
                     let messages = ExamCompanionPromptBuilder.buildOpenAIMessages(
                         turns: turns,
-                        requestedStage: requestedStage
+                        scenario: scenario
                     )
                     var payload: [String: Any] = [
                         "model": modelId,
@@ -213,7 +304,7 @@ public struct ArkDirectCompanionTransport: ExamCompanionTransport {
                         "stream": true,
                         "stream_options": ["include_usage": true],
                         "temperature": 0.4,
-                        "max_tokens": 420,
+                        "max_tokens": scenario.isGuidedTutor ? 480 : 1024,
                     ]
                     // Keep hybrid-reasoning Ark Seed 1.6 models snappy (<2s TTFT) for interactive kid tutoring
                     if (endpoint.host?.contains("volces.com") == true),

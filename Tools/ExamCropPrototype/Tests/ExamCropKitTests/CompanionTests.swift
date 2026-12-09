@@ -3,16 +3,27 @@ import Foundation
 import Testing
 @testable import ExamCropKit
 
-private struct MockCompanionTransport: ExamCompanionTransport {
+private final class RecordingMockCompanionTransport: ExamCompanionTransport, @unchecked Sendable {
     let chunks: [String]
     let usage: ExamCompanionUsage
+    private let lock = NSLock()
+    private(set) var lastScenario: ExamCompanionScenario?
+
+    init(chunks: [String], usage: ExamCompanionUsage) {
+        self.chunks = chunks
+        self.usage = usage
+    }
 
     func streamReply(
         turns: [ExamCompanionTurn],
-        requestedStage: ExamSocraticStage,
+        scenario: ExamCompanionScenario,
         apiKey: String,
         config: ExamCompanionConfig
     ) -> AsyncThrowingStream<ExamCompanionStreamEvent, Error> {
+        lock.lock()
+        lastScenario = scenario
+        lock.unlock()
+
         let chunks = self.chunks
         let usage = self.usage
         return AsyncThrowingStream { continuation in
@@ -79,6 +90,15 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     #expect(tiny == nil)
 }
 
+@Test func companionFreeDeskScenarioAnswersNaturallyWithoutForcedSocraticTemplate() throws {
+    let sys = ExamCompanionPromptBuilder.systemPrompt(for: .freeDesk)
+    #expect(sys.contains("自由看桌面"))
+    #expect(sys.contains("严格防编造"))
+    #expect(sys.contains("严禁输出任何原始 LaTeX"))
+    #expect(!sys.contains("启发式苏格拉底讲题"))
+    #expect(!sys.contains("结尾只提出 1 个清晰的思考小问题"))
+}
+
 @Test func companionPromptBuilderEnforcesSocraticRulesAndPrunesIntermediateImages() throws {
     let full = try makeSyntheticExamCGImage(width: 800, height: 600)
     let pkt = try #require(ExamVisualPromptPackager.package(fullImage: full, normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.4)))
@@ -91,12 +111,15 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
         ExamCompanionTurn(role: .child, text: "第3轮最新追帧", stage: .checkWork, isFreshHandwritingCheck: true, visualPacket: pkt),
     ]
 
-    let messages = ExamCompanionPromptBuilder.buildOpenAIMessages(turns: turns, requestedStage: .checkWork)
+    let messages = ExamCompanionPromptBuilder.buildOpenAIMessages(
+        turns: turns,
+        scenario: .questionTutor(stage: .checkWork, context: nil)
+    )
     #expect(messages.count == 6) // 1 system + 5 turns
 
     let sys = try #require(messages[0]["content"] as? String)
     #expect(sys.contains("启发式苏格拉底"))
-    #expect(sys.contains("不要在孩子自己算出来之前直接给出最终答案"))
+    #expect(sys.contains("不要直接给出最终答案"))
     #expect(sys.contains("严禁输出任何原始 LaTeX"))
 
     // Turn 0 (index 1) keeps dual images + text (3 parts)
@@ -133,7 +156,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
 }
 
 @Test @MainActor func companionControllerStreamsRepliesAndRefreshesSameAnchorForHandwritingCheck() async throws {
-    let mock = MockCompanionTransport(
+    let mock = RecordingMockCompanionTransport(
         chunks: ["我们先看题目：", "一共有 303 个花瓶，每 8 个装一箱，", "应该用什么运算呢？"],
         usage: ExamCompanionUsage(promptTokens: 900, completionTokens: 45, totalTokens: 945, estimatedCostYuan: 0.003)
     )
@@ -148,7 +171,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     var recordedUsage: ExamCompanionUsage?
     controller.sendQuestion(
         text: "这题怎么下手？",
-        stage: .understand,
+        scenario: .questionTutor(stage: .understand, context: nil),
         apiKey: "test-key",
         onUsage: { recordedUsage = $0 },
         onStatusMessage: { _ in }
@@ -160,12 +183,13 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     #expect(controller.turns[0].isFreshHandwritingCheck == false)
     #expect(controller.turns[1].text.contains("303"))
     #expect(controller.turns[1].isStreaming == false)
+    #expect(controller.turns[1].isGuidedTutor == true)
     #expect(recordedUsage?.totalTokens == 945)
 
     // Fresh handwriting check reuses the EXACT SAME red selection rect!
     controller.sendQuestion(
         text: "我写好了你看对不对",
-        stage: .checkWork,
+        scenario: .questionTutor(stage: .checkWork, context: nil),
         freshImageForCheck: page2,
         apiKey: "test-key",
         onUsage: { _ in },
@@ -185,7 +209,7 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let cfg = ExamCompanionConfig(
-        visionModelId: "qwen-vl-max",
+        visionModelId: "qwen3-vl-plus",
         customBaseURL: ExamCompanionConfig.dashScopeBaseURL,
         customAPIKey: "sk-bailian-123"
     )
@@ -198,4 +222,165 @@ private func makeSyntheticExamCGImage(width: Int, height: Int) throws -> CGImage
     let fallbackCfg = ExamCompanionConfig(visionModelId: "ep-123", customBaseURL: "", customAPIKey: "")
     #expect(fallbackCfg.effectiveAPIKey(fallback: "ark-key") == "ark-key")
     #expect(fallbackCfg.resolvedChatCompletionsURL?.absoluteString == "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
+}
+
+@Test @MainActor func companionAutoCapturesFullDeskFrameInFreeDeskModeWhenAskingWithoutRedBox() async throws {
+    let mock = RecordingMockCompanionTransport(
+        chunks: ["我看到右侧这张三年级数学试卷了，第 3 题的计算有进位错误。"],
+        usage: ExamCompanionUsage(promptTokens: 600, completionTokens: 25, totalTokens: 625)
+    )
+    let controller = ExamCompanionController(transport: mock)
+    let fullDesk = try makeSyntheticExamCGImage(width: 1600, height: 1200)
+
+    // Ask directly WITHOUT calling lockRegion or binding a question -> defaults to `.freeDesk`!
+    controller.sendQuestion(
+        text: "看一下右侧的试卷有什么问题？",
+        scenario: nil,
+        fallbackStageImage: fullDesk,
+        apiKey: "sk-test",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 120_000_000)
+
+    #expect(mock.lastScenario == .freeDesk)
+    #expect(controller.turns.count == 2)
+    #expect(controller.turns[1].isGuidedTutor == false)
+    #expect(controller.turns[1].scenarioBadgeLabel == nil)
+
+    let attached = try #require(controller.turns[0].visualPacket)
+    #expect(attached.isFullFrameOnly == true)
+    #expect(!attached.annotatedContextJPEG.isEmpty)
+    #expect(attached.closeupJPEG.isEmpty)
+
+    // Verify OpenAI payload sends 1 full-page image + 1 text part (2 parts total)
+    let msgs = ExamCompanionPromptBuilder.buildOpenAIMessages(turns: [controller.turns[0]], scenario: .freeDesk)
+    let userParts = try #require(msgs[1]["content"] as? [[String: Any]])
+    #expect(userParts.count == 2)
+}
+
+@Test @MainActor func companionBoundWrongQuestionEntersGuidedTutorWithPrepContextAndCanUnbind() async throws {
+    let mock = RecordingMockCompanionTransport(
+        chunks: ["你前面列式很清楚，再检查一下十位进位那一步哦，应该加几呢？"],
+        usage: ExamCompanionUsage(promptTokens: 820, completionTokens: 32, totalTokens: 852)
+    )
+    let controller = ExamCompanionController(transport: mock)
+    controller.config = ExamCompanionConfig(visionModelId: "qwen3-vl-plus", customBaseURL: "", customAPIKey: "sk-test")
+    let sheetImg = try makeSyntheticExamCGImage(width: 1600, height: 2000)
+    let qBox = CGRect(x: 0.08, y: 0.22, width: 0.84, height: 0.18)
+
+    let ctx = ExamCompanionQuestionContext(
+        sheetId: UUID(),
+        sheetTitle: "三年级数学练习卷",
+        questionId: "q-3",
+        displayNumber: "第 3 题",
+        questionKindName: "应用题",
+        stem: "每箱装 8 个花瓶，303 个花瓶最多装满几箱？还剩几个？",
+        gradingStatus: .wrong,
+        handwrittenText: "303 ÷ 8 = 37 …… 8",
+        teacherSolutionNotes: "余数必须小于除数 8，正确应为 37 箱余 7 个。",
+        teacherAnswerSummary: "37箱，剩7个",
+        normalizedBox: qBox
+    )
+
+    // Verify system prompt for wrong bound question injects private teacher notes & targeted error guidance
+    let sysPrompt = ExamCompanionPromptBuilder.systemPrompt(for: .questionTutor(stage: .understand, context: ctx))
+    #expect(sysPrompt.contains("错题精准引导"))
+    #expect(sysPrompt.contains("老师隐形备课参考"))
+    #expect(sysPrompt.contains("余数必须小于除数 8"))
+    #expect(sysPrompt.contains("严禁直接把参考答案照念或泄露给孩子"))
+
+    controller.bindExtractedQuestion(
+        context: ctx,
+        sheetImage: sheetImg,
+        autoStart: true,
+        apiKey: "",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 120_000_000)
+
+    #expect(controller.activeQuestionContext == ctx)
+    #expect(controller.activeAnchor?.normalizedRect == qBox)
+    #expect(mock.lastScenario == .questionTutor(stage: .understand, context: ctx))
+    #expect(controller.turns.count == 2)
+    #expect(controller.turns[1].isGuidedTutor == true)
+    #expect(controller.turns[1].scenarioBadgeLabel == "错题引导")
+
+    // Unbinding cleanly returns to freeDesk mode
+    controller.unbindQuestionContext()
+    #expect(controller.activeQuestionContext == nil)
+    #expect(controller.activeAnchor == nil)
+    #expect(controller.turns.isEmpty)
+}
+
+@Test @MainActor func companionLiveCameraRefreshesEveryTurnAndFreeDeskKeepsOnlyLatestFrame() async throws {
+    let mock = RecordingMockCompanionTransport(
+        chunks: ["你手指的是数字 7。"],
+        usage: ExamCompanionUsage(promptTokens: 580, completionTokens: 16, totalTokens: 596)
+    )
+    let controller = ExamCompanionController(transport: mock)
+    let frame1 = try makeSyntheticExamCGImage(width: 1280, height: 960)
+    let frame2 = try makeSyntheticExamCGImage(width: 1280, height: 960)
+
+    // Turn 1 on live camera
+    controller.sendQuestion(
+        text: "桌面上是什么？",
+        scenario: nil,
+        fallbackStageImage: frame1,
+        isLiveCameraSource: true,
+        apiKey: "sk-test",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 100_000_000)
+
+    // Turn 2 on live camera -> MUST auto-capture fresh frame2!
+    controller.sendQuestion(
+        text: "我手指的是几？",
+        scenario: nil,
+        fallbackStageImage: frame2,
+        isLiveCameraSource: true,
+        apiKey: "sk-test",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 100_000_000)
+
+    #expect(controller.turns.count == 4)
+    #expect(controller.turns[0].visualPacket != nil)
+    #expect(controller.turns[2].visualPacket != nil)
+
+    // In freeDesk mode, OpenAI payload prunes stale Turn 1 image to text and sends ONLY Turn 2's fresh image!
+    let msgs = ExamCompanionPromptBuilder.buildOpenAIMessages(turns: [controller.turns[0], controller.turns[1], controller.turns[2]], scenario: .freeDesk)
+    #expect(msgs.count == 4)
+    let turn1Pruned = try #require(msgs[1]["content"] as? String)
+    #expect(turn1Pruned.contains("该轮桌面画面已审阅"))
+    let turn2Parts = try #require(msgs[3]["content"] as? [[String: Any]])
+    #expect(turn2Parts.count == 2) // 1 fresh image + 1 text
+
+    // Meanwhile, static imported sheet (`isLiveCameraSource: false`) sends image ONLY on Turn 1!
+    let staticController = ExamCompanionController(transport: mock)
+    staticController.sendQuestion(
+        text: "第1轮看静态图",
+        scenario: nil,
+        fallbackStageImage: frame1,
+        isLiveCameraSource: false,
+        apiKey: "sk-test",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    staticController.sendQuestion(
+        text: "第2轮追问静态图",
+        scenario: nil,
+        fallbackStageImage: frame1,
+        isLiveCameraSource: false,
+        apiKey: "sk-test",
+        onUsage: { _ in },
+        onStatusMessage: { _ in }
+    )
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    #expect(staticController.turns[0].visualPacket != nil)
+    #expect(staticController.turns[2].visualPacket == nil)
 }

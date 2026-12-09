@@ -11,6 +11,28 @@ import UniformTypeIdentifiers
 /// 2. High-resolution cropped close-up (`<= 1280px`, JPEG 0.88) with +6% safety margin around the selected region.
 /// Also renders a high-resolution annotated PNG (`<= 2048px`) for 1-click copying to external apps (e.g., Doubao).
 public enum ExamVisualPromptPackager {
+    /// Packages a single clean full-desk image (no red box overlay) when the user asks a direct question
+    /// about the whole visible sheet without drawing a selection rectangle first.
+    public static func packageFullFrame(
+        fullImage: CGImage,
+        maxLongEdge: CGFloat = 1440
+    ) -> ExamCompanionVisualPacket? {
+        guard let scaled = resizeIfNeeded(fullImage, maxLongEdge: maxLongEdge),
+              let jpeg = encodeJPEG(scaled, quality: 0.85) else {
+            return nil
+        }
+        let preview = resizeIfNeeded(scaled, maxLongEdge: 360) ?? scaled
+        let size = CGSize(width: scaled.width, height: scaled.height)
+        return ExamCompanionVisualPacket(
+            isFullFrameOnly: true,
+            annotatedContextJPEG: jpeg,
+            contextSize: size,
+            closeupJPEG: Data(),
+            closeupSize: .zero,
+            closeupPreview: preview
+        )
+    }
+
     public static func package(
         fullImage: CGImage,
         normalizedRect: CGRect,

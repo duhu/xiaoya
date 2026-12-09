@@ -8,6 +8,7 @@ import SwiftUI
 public struct ExamStudioInspectorView: View {
     @ObservedObject var coordinator: ExamStudioCoordinator
     let onOpenPrintPreview: () -> Void
+    let onAskCompanionForQuestion: ((ExamStudioSheet, ExamExtractedQuestion, ExamExtractedPassage?) -> Void)?
 
     private static let figureImageCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -20,16 +21,19 @@ public struct ExamStudioInspectorView: View {
 
     public init(
         coordinator: ExamStudioCoordinator,
-        onOpenPrintPreview: @escaping () -> Void
+        onOpenPrintPreview: @escaping () -> Void,
+        onAskCompanionForQuestion: ((ExamStudioSheet, ExamExtractedQuestion, ExamExtractedPassage?) -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.onOpenPrintPreview = onOpenPrintPreview
+        self.onAskCompanionForQuestion = onAskCompanionForQuestion
     }
 
     public var body: some View {
         VStack(spacing: 0) {
             inspectorHeader
             Divider()
+                .overlay(XiaoyaStudioPalette.sageBorder.opacity(0.6))
 
             if let sheet = coordinator.activeSheet {
                 sheetContent(sheet)
@@ -37,57 +41,79 @@ public struct ExamStudioInspectorView: View {
                 emptyWorkbenchGuide
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(XiaoyaStudioPalette.cardSurface)
     }
 
     // MARK: - Header
 
     private var inspectorHeader: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let sheet = coordinator.activeSheet {
+        HStack(spacing: 10) {
+            if let sheet = coordinator.activeSheet {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(sheet.title)
-                            .font(.subheadline.weight(.bold))
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
                             .lineLimit(1)
                         if let subj = sheet.extractedDoc?.subjectName, !subj.isEmpty {
                             Text(subj)
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.teal)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Color.teal.opacity(0.12), in: Capsule())
+                                .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(XiaoyaStudioPalette.forestLight, in: Capsule())
                         }
                     }
-                } else {
-                    Text("切题与批改")
-                        .font(.subheadline.weight(.bold))
+                    if let doc = sheet.extractedDoc {
+                        let wrongCount = doc.questions.filter { $0.gradingStatus == .wrong }.count
+                        Text("共 \(doc.questions.count) 题 · 已选 \(doc.questions.filter(\.isIncluded).count) 题打印\(wrongCount > 0 ? " · 错题 \(wrongCount)" : "")")
+                            .font(.caption2)
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(XiaoyaStudioPalette.forestLight)
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("作业批改与整理")
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                        Text("拍照自动切题 · 按需批改 · 排版打印")
+                            .font(.caption2)
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    }
                 }
             }
 
             Spacer()
 
             if let sheet = coordinator.activeSheet {
-                // Filter pills
-                Picker("", selection: $coordinator.questionFilter) {
+                HStack(spacing: 4) {
                     ForEach(ExamStudioQuestionFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
+                        Button(f.rawValue) {
+                            coordinator.questionFilter = f
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(XiaoyaStudioChipButtonStyle(isSelected: coordinator.questionFilter == f))
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 156)
 
                 if coordinator.isMarkReady {
                     Button {
                         coordinator.retryRecognition(for: sheet.id, fullPageGrade: true)
                     } label: {
                         Label("整页批改", systemImage: "checkmark.seal")
+                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(XiaoyaStudioChipButtonStyle())
                     .disabled(sheet.status.isBusy)
-                    .help("对本页全部题目判对错并生成参考答案与解析")
                 }
 
                 Menu {
@@ -106,15 +132,15 @@ public struct ExamStudioInspectorView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.subheadline)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .disabled(sheet.status.isBusy)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     // MARK: - Sheet Questions List
@@ -162,75 +188,40 @@ public struct ExamStudioInspectorView: View {
                 let filtered = filteredQuestions(in: doc)
                 let passageMap = Dictionary(doc.passages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-                VStack(spacing: 0) {
-                    // Quick selection summary bar
-                    HStack(spacing: 10) {
-                        let includedCount = doc.questions.filter(\.isIncluded).count
-                        let wrongCount = doc.questions.filter { $0.gradingStatus == .wrong }.count
-                        Text("共 \(doc.questions.count) 题 · 已选 \(includedCount) 题打印")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if wrongCount > 0 {
-                            Text("错题 \(wrongCount)")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.red)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Color.red.opacity(0.10), in: Capsule())
+                if filtered.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.title2)
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary.opacity(0.6))
+                        Text("当前筛选条件下暂无题目")
+                            .font(.subheadline)
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                        Button("显示全部题目") {
+                            coordinator.questionFilter = .all
                         }
-                        Spacer()
-                        Button {
-                            onOpenPrintPreview()
-                        } label: {
-                            Label("排版打印 (\(coordinator.totalIncludedQuestionsCount)题)", systemImage: "printer")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(!coordinator.canExportA4)
+                        .buttonStyle(XiaoyaStudioChipButtonStyle())
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.025))
-
-                    Divider()
-
-                    if filtered.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "line.3.horizontal.decrease.circle")
-                                .font(.title2)
-                                .foregroundStyle(.tertiary)
-                            Text("当前筛选条件下暂无题目")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Button("显示全部题目") {
-                                coordinator.questionFilter = .all
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollViewReader { scrollProxy in
+                        ScrollView {
+                            LazyVStack(spacing: 12) {
+                                ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, question in
+                                    questionCard(
+                                        sheet: sheet,
+                                        question: question,
+                                        fallbackIndex: idx + 1,
+                                        passage: question.passageId.flatMap { passageMap[$0] }
+                                    )
+                                    .id(question.id)
+                                }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .padding(16)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollViewReader { scrollProxy in
-                            ScrollView {
-                                LazyVStack(spacing: 10) {
-                                    ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, question in
-                                        questionCard(
-                                            sheet: sheet,
-                                            question: question,
-                                            fallbackIndex: idx + 1,
-                                            passage: question.passageId.flatMap { passageMap[$0] }
-                                        )
-                                        .id(question.id)
-                                    }
-                                }
-                                .padding(14)
-                            }
-                            .onChange(of: coordinator.selectedQuestionId) { _, newId in
-                                guard let newId else { return }
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    scrollProxy.scrollTo(newId, anchor: .center)
-                                }
+                        .onChange(of: coordinator.selectedQuestionId) { _, newId in
+                            guard let newId else { return }
+                            withAnimation(XiaoyaStudioMotion.micro) {
+                                scrollProxy.scrollTo(newId, anchor: .center)
                             }
                         }
                     }
@@ -322,6 +313,22 @@ public struct ExamStudioInspectorView: View {
                     .help("标记为已掌握/正确")
                 }
 
+                // One-click handoff to guided Socratic tutoring for this specific extracted question
+                if let onAskCompanionForQuestion {
+                    let isWrong = question.gradingStatus == .wrong
+                    Button {
+                        onAskCompanionForQuestion(sheet, question, passage)
+                    } label: {
+                        Label(isWrong ? "引导订正" : "问小芽", systemImage: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(XiaoyaStudioPrimaryButtonStyle(
+                        accent: isWrong ? XiaoyaStudioPalette.coralRed : XiaoyaStudioPalette.forestAccent,
+                        compact: true
+                    ))
+                    .help(isWrong ? "带着这道错题和诊断上下文，让小芽引导孩子自己订正" : "带着这道题的题干与原图进入引导式伴读")
+                }
+
                 // Single-question on-demand AI grade/solution
                 if coordinator.isMarkReady {
                     Button {
@@ -334,12 +341,11 @@ public struct ExamStudioInspectorView: View {
                                     .font(.caption2)
                             }
                         } else {
-                            Label(hasSolution ? "重批" : "批改/解析", systemImage: "sparkles")
+                            Label(hasSolution ? "重批" : "批改/解析", systemImage: "checkmark.seal")
                                 .font(.caption2.weight(.medium))
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .buttonStyle(XiaoyaStudioChipButtonStyle())
                     .disabled(isGrading)
                 }
 
@@ -437,12 +443,12 @@ public struct ExamStudioInspectorView: View {
                 }
             }
         }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .padding(14)
+        .background(XiaoyaStudioPalette.cardSoftSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .stroke(
-                    isSelected ? Color.accentColor : (question.gradingStatus == .wrong ? Color.red.opacity(0.32) : Color.primary.opacity(0.08)),
+                    isSelected ? XiaoyaStudioPalette.forestAccent : (question.gradingStatus == .wrong ? XiaoyaStudioPalette.coralRed.opacity(0.45) : XiaoyaStudioPalette.sageBorder),
                     lineWidth: isSelected ? 1.8 : 1
                 )
         )
@@ -455,50 +461,66 @@ public struct ExamStudioInspectorView: View {
     private func gradingPill(_ status: ExamGradingStatus) -> some View {
         let color: Color = {
             switch status {
-            case .correct: return .green
-            case .wrong: return .red
-            case .pending: return .orange
-            case .unanswered: return .secondary
+            case .correct: return XiaoyaStudioPalette.forestAccent
+            case .wrong: return XiaoyaStudioPalette.coralRed
+            case .pending: return XiaoyaStudioPalette.warmAmber
+            case .unanswered: return XiaoyaStudioPalette.inkSecondary
             }
         }()
         return Text(status.studioDisplayName)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(0.12), in: Capsule())
     }
 
     private var emptyWorkbenchGuide: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "camera.viewfinder")
-                .font(.system(size: 38))
-                .foregroundStyle(.tertiary)
-            Text("固定机位连拍工作台已就绪")
-                .font(.headline)
-            VStack(alignment: .leading, spacing: 8) {
-                guideStep("1", "将试卷或作业放在左侧摄像头视野内，确认绿框与清晰度提示")
-                guideStep("2", "按 空格键 / 回车 / 脚踏板 触发拍摄，后台自动切题并存入题库")
-                guideStep("3", "可连续翻页拍完一整叠试卷，右侧实时审题、按需批改或一键排版打印 A4 错题卷")
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(XiaoyaStudioPalette.forestLight)
+                    .frame(width: 60, height: 60)
+                Image(systemName: "doc.text.viewfinder")
+                    .font(.system(size: 25))
+                    .foregroundStyle(XiaoyaStudioPalette.forestDeep)
             }
-            .frame(maxWidth: 340, alignment: .leading)
-            .padding(14)
-            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+            VStack(spacing: 5) {
+                Text("放入试卷或作业，开始极速批改")
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                Text("支持连续翻页拍摄、按需单题批改与 A4 错题卷打印")
+                    .font(.caption)
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                guideStep("1", "将整页试卷放进左侧镜头视野，按空格键即可连拍入队")
+                guideStep("2", "后台自动去畸变、逐题切分与清洗配图，不打断翻页")
+                guideStep("3", "点击单题「批改/解析」或一键「排版打印」输出出版级 A4 卷")
+            }
+            .frame(maxWidth: 330, alignment: .leading)
+            .padding(16)
+            .background(XiaoyaStudioPalette.cardSoftSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1)
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
     }
 
     private func guideStep(_ num: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 9) {
             Text(num)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 18, height: 18)
-                .background(Color.accentColor, in: Circle())
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                .frame(width: 20, height: 20)
+                .background(XiaoyaStudioPalette.forestLight, in: Circle())
             Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12.5))
+                .foregroundStyle(XiaoyaStudioPalette.inkPrimary.opacity(0.88))
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

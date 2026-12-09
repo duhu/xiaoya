@@ -447,7 +447,8 @@ final class ExamCastLANServer: @unchecked Sendable {
             let resolution = headers["x-resolution"] ?? ""
             recordDebugFrame(mode: mode, device: deviceName)
             onFrameReceived?(body, deviceName, mode, resolution)
-            sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8))
+            let seq = currentCaptureCommandSeq()
+            sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true,\"seq\":\(seq)}".utf8))
 
         case ("POST", "/api/scan/disconnect"), ("POST", "/api/cast/disconnect"):
             onClientDisconnected?()
@@ -810,9 +811,14 @@ final class ExamCastLANServer: @unchecked Sendable {
                 }
               } catch (_) {}
             }
+            let autoDimTimer = null;
             function stopCamera(notifyServer) {
               running = false;
               loopToken += 1;
+              if (autoDimTimer) {
+                clearTimeout(autoDimTimer);
+                autoDimTimer = null;
+              }
               if (stream) {
                 try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
               }
@@ -853,51 +859,76 @@ final class ExamCastLANServer: @unchecked Sendable {
               setTimeout(() => flash.classList.remove('on'), 150);
             }
 
+            function withTimeout(promise, ms, label) {
+              return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error(label + '超时')), ms);
+                Promise.resolve(promise).then(
+                  (v) => { clearTimeout(timer); resolve(v); },
+                  (e) => { clearTimeout(timer); reject(e); }
+                );
+              });
+            }
+
             async function syncInitialSeq() {
               try {
-                const r = await fetch('/api/desk/command', { cache: 'no-store' });
+                const r = await withTimeout(fetch('/api/desk/command', { cache: 'no-store' }), 1500, '连接工作台');
                 const j = await r.json();
                 if (typeof j.seq === 'number') lastCommandSeq = j.seq;
               } catch (_) {}
             }
 
-            let startingCamera = false;
-            async function startCamera() {
-              if (startingCamera || running) return;
-              startingCamera = true;
+            let startGen = 0;
+            async function startCamera(forceRestart) {
+              if (running && !forceRestart) return;
+              const myGen = ++startGen;
               stopCamera(false);
               errText.textContent = '';
-              statusText.textContent = '正在启动后置高清镜头…';
+              statusText.textContent = '正在请求后置高清镜头…';
               try {
                 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                   throw new Error('当前浏览器不支持实时摄像头，请确认通过 Chrome 访问 http://127.0.0.1:19821/desk');
                 }
                 const attempts = [
-                  { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } },
-                  { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+                  { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15, max: 15 } } },
+                  { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
                   { audio: false, video: { facingMode: 'environment' } },
                   { audio: false, video: true }
                 ];
                 let lastErr = null;
                 for (const c of attempts) {
+                  if (myGen !== startGen) return;
                   try {
-                    stream = await navigator.mediaDevices.getUserMedia(c);
+                    stream = await withTimeout(navigator.mediaDevices.getUserMedia(c), 4500, '打开摄像头');
                     break;
                   } catch (e) {
                     lastErr = e;
                   }
                 }
+                if (myGen !== startGen) {
+                  if (stream) stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+                  return;
+                }
                 if (!stream) {
                   throw lastErr || new Error('无法打开手机摄像头');
                 }
+
+                statusText.textContent = '正在启动取景画面…';
+                video.muted = true;
+                video.playsInline = true;
                 video.srcObject = stream;
                 try {
-                  await video.play();
+                  await withTimeout(video.play(), 2500, '启动预览');
                 } catch (playErr) {
-                  if (!playErr || playErr.name !== 'AbortError') throw playErr;
+                  if (playErr && playErr.name !== 'AbortError') {
+                    // Proceed if video frames still decode; otherwise surface actionable message
+                    if (!video.videoWidth && video.readyState < 2) throw playErr;
+                  }
                 }
+                if (myGen !== startGen) return;
+
                 // Wait briefly for video dimensions if metadata hasn't settled yet
                 for (let w = 0; w < 15 && (!video.videoWidth || video.readyState < 2); w++) {
+                  if (myGen !== startGen) return;
                   await new Promise(r => setTimeout(r, 80));
                 }
 
@@ -909,7 +940,7 @@ final class ExamCastLANServer: @unchecked Sendable {
                     if (caps.focusMode && caps.focusMode.includes('continuous')) adv.push({ focusMode: 'continuous' });
                     if (caps.exposureMode && caps.exposureMode.includes('continuous')) adv.push({ exposureMode: 'continuous' });
                     if (adv.length > 0 && videoTrack.applyConstraints) {
-                      await videoTrack.applyConstraints({ advanced: adv }).catch(() => {});
+                      await withTimeout(videoTrack.applyConstraints({ advanced: adv }), 1200, '对焦参数').catch(() => {});
                     }
                     if (caps.torch) {
                       torchBtn.style.display = 'inline-block';
@@ -930,8 +961,11 @@ final class ExamCastLANServer: @unchecked Sendable {
                   }
                 }
 
-                await requestWakeLock();
+                if (myGen !== startGen) return;
+                await withTimeout(requestWakeLock(), 1000, '常亮').catch(() => {});
                 await syncInitialSeq();
+                if (myGen !== startGen) return;
+
                 startOverlay.style.display = 'none';
                 dot.classList.add('live');
                 running = true;
@@ -941,29 +975,87 @@ final class ExamCastLANServer: @unchecked Sendable {
                 statusText.textContent = 'USB 直连就绪 · 电脑按空格键远程高清拍照';
                 reportClientError('');
                 const myToken = ++loopToken;
+                scheduleAutoDim();
                 previewLoop(myToken);
                 commandPollLoop(myToken);
               } catch (e) {
-                const msg = e && e.message ? (e.name + ': ' + e.message) : String(e);
+                if (myGen !== startGen) return;
+                const msg = e && e.message ? ((e.name ? e.name + ': ' : '') + e.message) : String(e);
                 errText.textContent = msg;
                 startOverlay.style.display = 'flex';
-                statusText.textContent = '开启失败，请先关闭手机上多余的旧标签页后点击重试';
+                statusText.textContent = '开启失败，点击上方绿色按钮重试（若旧标签占用镜头请先关闭）';
                 reportClientError(msg);
-              } finally {
-                startingCamera = false;
+              }
+            }
+
+            const motionCanvas = document.createElement('canvas');
+            motionCanvas.width = 24;
+            motionCanvas.height = 18;
+            const motionCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+            let prevLuma = null;
+            let lastMotionAt = performance.now();
+            let lastSeqCheckAt = 0;
+
+            function scheduleAutoDim() {
+              if (autoDimTimer) clearTimeout(autoDimTimer);
+              autoDimTimer = setTimeout(() => {
+                if (running) dimCurtain.classList.add('on');
+              }, 30000);
+            }
+
+            function handleRemoteCommandSeq(seq) {
+              if (typeof seq !== 'number') return false;
+              lastSeqCheckAt = performance.now();
+              if (lastCommandSeq < 0) {
+                lastCommandSeq = seq;
+                return false;
+              }
+              if (seq > lastCommandSeq) {
+                lastCommandSeq = seq;
+                return true;
+              }
+              return false;
+            }
+
+            function detectDeskMotion() {
+              try {
+                motionCtx.drawImage(video, 0, 0, 24, 18);
+                const data = motionCtx.getImageData(0, 0, 24, 18).data;
+                const count = 24 * 18;
+                const luma = new Uint8Array(count);
+                let diffSum = 0;
+                for (let i = 0; i < count; i++) {
+                  const p = i * 4;
+                  const y = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+                  luma[i] = y;
+                  if (prevLuma) diffSum += Math.abs(y - prevLuma[i]);
+                }
+                const hadPrev = prevLuma !== null;
+                prevLuma = luma;
+                if (!hadPrev) return true;
+                return (diffSum / count) > 4.2;
+              } catch (_) {
+                return true;
               }
             }
 
             async function previewLoop(token) {
               let sentFrames = 0;
               let windowStart = performance.now();
+              lastMotionAt = performance.now();
+              prevLuma = null;
               while (running && token === loopToken) {
                 const t0 = performance.now();
+                let isIdle = false;
                 if (!capturingHighRes && video.readyState >= 2 && video.videoWidth > 0) {
                   try {
+                    const moved = detectDeskMotion();
+                    if (moved) lastMotionAt = t0;
+                    isIdle = (t0 - lastMotionAt) > 2200;
+
                     const vw = video.videoWidth;
                     const vh = video.videoHeight;
-                    const maxW = 1080;
+                    const maxW = 860;
                     const scale = vw > maxW ? (maxW / vw) : 1;
                     const tw = Math.max(2, Math.round(vw * scale));
                     const th = Math.max(2, Math.round(vh * scale));
@@ -972,7 +1064,7 @@ final class ExamCastLANServer: @unchecked Sendable {
                       previewCanvas.height = th;
                     }
                     previewCtx.drawImage(video, 0, 0, tw, th);
-                    const blob = await new Promise(res => previewCanvas.toBlob(res, 'image/jpeg', 0.72));
+                    const blob = await new Promise(res => previewCanvas.toBlob(res, 'image/jpeg', 0.66));
                     if (blob && running && !capturingHighRes) {
                       const res = await fetch('/api/scan/frame', {
                         method: 'POST',
@@ -988,10 +1080,16 @@ final class ExamCastLANServer: @unchecked Sendable {
                         fpsText.textContent = 'HTTP ' + res.status;
                       } else {
                         sentFrames += 1;
+                        try {
+                          const ack = await res.json();
+                          if (handleRemoteCommandSeq(ack && ack.seq)) {
+                            await captureHighResAndSend();
+                          }
+                        } catch (_) {}
                         const now = performance.now();
-                        if (now - windowStart >= 1500) {
+                        if (now - windowStart >= 1800) {
                           const fps = (sentFrames * 1000 / (now - windowStart)).toFixed(1);
-                          fpsText.textContent = fps + ' fps';
+                          fpsText.textContent = isIdle ? (fps + ' fps · 节能') : (fps + ' fps');
                           sentFrames = 0;
                           windowStart = now;
                         }
@@ -999,11 +1097,12 @@ final class ExamCastLANServer: @unchecked Sendable {
                     }
                   } catch (err) {
                     fpsText.textContent = '重连中…';
-                    await new Promise(r => setTimeout(r, 300));
+                    await new Promise(r => setTimeout(r, 450));
                   }
                 }
+                const targetInterval = isIdle ? 1000 : 240;
                 const elapsed = performance.now() - t0;
-                await new Promise(r => setTimeout(r, Math.max(20, 85 - elapsed)));
+                await new Promise(r => setTimeout(r, Math.max(40, targetInterval - elapsed)));
               }
             }
 
@@ -1054,28 +1153,31 @@ final class ExamCastLANServer: @unchecked Sendable {
 
             async function commandPollLoop(token) {
               while (running && token === loopToken) {
-                try {
-                  const r = await fetch('/api/desk/command', { cache: 'no-store' });
-                  if (r.ok) {
-                    const j = await r.json();
-                    if (typeof j.seq === 'number') {
-                      if (lastCommandSeq < 0) {
-                        lastCommandSeq = j.seq;
-                      } else if (j.seq > lastCommandSeq) {
-                        lastCommandSeq = j.seq;
+                if (!capturingHighRes && (performance.now() - lastSeqCheckAt) >= 380) {
+                  try {
+                    const r = await fetch('/api/desk/command', { cache: 'no-store' });
+                    if (r.ok) {
+                      const j = await r.json();
+                      if (handleRemoteCommandSeq(j && j.seq)) {
                         await captureHighResAndSend();
                       }
                     }
-                  }
-                } catch (_) {}
-                await new Promise(r => setTimeout(r, 140));
+                  } catch (_) {}
+                }
+                await new Promise(r => setTimeout(r, 420));
               }
             }
 
-            startBtn.addEventListener('click', startCamera);
-            shutterBtn.addEventListener('click', captureHighResAndSend);
-            dimBtn.addEventListener('click', () => dimCurtain.classList.add('on'));
-            dimCurtain.addEventListener('click', () => dimCurtain.classList.remove('on'));
+            startBtn.addEventListener('click', () => startCamera(true));
+            shutterBtn.addEventListener('click', () => { scheduleAutoDim(); captureHighResAndSend(); });
+            dimBtn.addEventListener('click', () => {
+              if (autoDimTimer) clearTimeout(autoDimTimer);
+              dimCurtain.classList.add('on');
+            });
+            dimCurtain.addEventListener('click', () => {
+              dimCurtain.classList.remove('on');
+              scheduleAutoDim();
+            });
             torchBtn.addEventListener('click', async () => {
               if (!videoTrack || !videoTrack.applyConstraints) return;
               torchOn = !torchOn;

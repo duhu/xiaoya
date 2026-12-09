@@ -2,23 +2,22 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// New modular v2 frontend for XiaoyaExamCrop:
-/// - Reusable Left Large Desk-Stage (overhead camera / Android & iOS phone scan / original sheet inspector + filmstrip queue)
-/// - Focused Right Workspace (v1: Exam Cutting & Grading; extensible for future AI companion / finger-reading modules)
-/// - Full-width Question Bank tab + Publication-grade A4 Worksheet Preview
-/// - Non-destructive toggle to switch back to the original `ExamCropView` prototype anytime
+/// Product-grade Xiaoya Workbench (`小芽作业台`):
+/// - Single airy 54pt Morning-Paper top bar with ONLY 2 primary modes (`伴读答疑` | `作业批改`)
+/// - Reusable Left Immersive Desk Stage (`20pt` rounded forest-charcoal mat + Liquid Glass floating HUD)
+/// - Focused Right Warm-Paper Card (Socratic Companion Tutor OR Homework Cutting & Grading)
+/// - Question Bank silently auto-synced in background & accessible discreetly from Settings menu
 public struct ExamStudioView: View {
     private let initialFile: URL?
     private let revealExportsInFinder: Bool
-    private let onSwitchToLegacyPrototype: (() -> Void)?
 
     @StateObject private var camera = ExamDeskCameraEngine()
     @StateObject private var castSession = ExamCastSession()
     @StateObject private var coordinator = ExamStudioCoordinator()
     @StateObject private var companion = ExamCompanionController()
 
-    @State private var activeTab: ExamStudioTab = .workbench
-    @State private var rightMode: ExamStudioRightMode = .cutAndGrade
+    @State private var workspaceMode: ExamStudioRightMode = .companionTutor
+    @State private var showBankSheet = false
     @State private var showConfigPopover = false
     @State private var revealAPIKey = false
     @State private var revealCompanionAPIKey = false
@@ -30,114 +29,109 @@ public struct ExamStudioView: View {
 
     public init(
         initialFile: URL? = nil,
-        revealExportsInFinder: Bool = true,
-        onSwitchToLegacyPrototype: (() -> Void)? = nil
+        revealExportsInFinder: Bool = true
     ) {
         self.initialFile = initialFile
         self.revealExportsInFinder = revealExportsInFinder
-        self.onSwitchToLegacyPrototype = onSwitchToLegacyPrototype
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            Divider()
+        ZStack {
+            XiaoyaStudioPalette.canvasBackground
+                .ignoresSafeArea()
 
-            if activeTab == .workbench {
-                HSplitView {
-                    ExamStudioStageView(
-                        camera: camera,
-                        castSession: castSession,
-                        coordinator: coordinator,
-                        isCompanionMode: rightMode == .companionTutor,
-                        companionAnchorRect: companion.activeAnchor?.normalizedRect,
-                        onCompanionRegionSelected: { normRect, image, sourceDesc in
-                            if companion.lockRegion(normalizedRect: normRect, fullImage: image, sourceDescription: sourceDesc) {
-                                coordinator.statusMessage = "已锁定桌面红框区域，可提问小芽或一键复制给外部应用"
-                            }
-                        },
-                        onCompanionAskNow: {
-                            companion.sendQuestion(
-                                text: "这道题我该怎么下手思考？",
-                                stage: .understand,
-                                freshImageForCheck: nil,
-                                apiKey: coordinator.volcConfig.apiKey,
-                                onUsage: { usage in
-                                    coordinator.sessionPromptTokens += usage.promptTokens
-                                    coordinator.sessionCompletionTokens += usage.completionTokens
-                                    coordinator.sessionTotalTokens += usage.totalTokens
-                                    coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
-                                },
-                                onStatusMessage: { msg in
-                                    coordinator.statusMessage = msg
-                                }
-                            )
-                        },
-                        onCompanionCopyAnnotated: {
-                            if companion.copyAnchorImageToClipboard() {
-                                coordinator.statusMessage = "已复制带红框高清图，可直接 ⌘V 粘贴到豆包等外部应用"
-                            }
-                        },
-                        onCompanionClearSelection: {
-                            companion.clearAnchor()
-                            coordinator.statusMessage = "已清除红框选区"
-                        },
-                        onOpenFilePicker: { isPickingFiles = true },
-                        onPasteFromClipboard: { pasteFromClipboard() },
-                        onTriggerCapture: { force in triggerCameraCapture(force: force) }
-                    )
-                    .frame(minWidth: 500, idealWidth: 680, maxWidth: .infinity)
+            VStack(spacing: 0) {
+                unifiedTopBar
 
-                    VStack(spacing: 0) {
-                        rightPanelModeBar
-                        Divider()
-                        if rightMode == .cutAndGrade {
-                            ExamStudioInspectorView(
-                                coordinator: coordinator,
-                                onOpenPrintPreview: { showPrintPreview = true }
-                            )
-                        } else {
-                            ExamCompanionView(
-                                companion: companion,
-                                isLiveCameraAvailable: camera.isRunning && coordinator.stageMode == .liveCamera,
-                                isAPIKeyReady: !companion.config.effectiveAPIKey(fallback: coordinator.volcConfig.apiKey).isEmpty,
-                                apiKeyProvider: { coordinator.volcConfig.apiKey },
-                                freshFrameProvider: { camera.latestUprightFrameForCompanion() },
-                                onOpenConfig: { showConfigPopover = true },
-                                onUsage: { usage in
-                                    coordinator.sessionPromptTokens += usage.promptTokens
-                                    coordinator.sessionCompletionTokens += usage.completionTokens
-                                    coordinator.sessionTotalTokens += usage.totalTokens
-                                    coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
-                                },
-                                onStatusMessage: { msg in
-                                    coordinator.statusMessage = msg
+                // Floating dual-card workbench on warm morning-paper canvas
+                GeometryReader { geo in
+                    let spacing: CGFloat = 14
+                    let availW = max(600, geo.size.width - 28 - spacing)
+                    let leftW = max(460, min(availW * 0.56, availW - 400))
+
+                    HStack(spacing: spacing) {
+                        ExamStudioStageView(
+                            camera: camera,
+                            castSession: castSession,
+                            coordinator: coordinator,
+                            isCompanionMode: workspaceMode == .companionTutor,
+                            companionAnchorRect: companion.activeAnchor?.normalizedRect,
+                            onCompanionRegionSelected: { normRect, image, sourceDesc in
+                                if companion.lockRegion(normalizedRect: normRect, fullImage: image, sourceDescription: sourceDesc) {
+                                    coordinator.statusMessage = "已选中桌面区域，可以直接问小芽或复制红框图"
                                 }
-                            )
+                            },
+                            onCompanionAskNow: {
+                                companion.sendQuestion(
+                                    text: "这道题我该怎么下手思考？",
+                                    scenario: .questionTutor(stage: .understand, context: companion.activeQuestionContext),
+                                    freshImageForCheck: nil,
+                                    apiKey: coordinator.volcConfig.apiKey,
+                                    onUsage: recordCompanionUsage,
+                                    onStatusMessage: { coordinator.statusMessage = $0 }
+                                )
+                            },
+                            onCompanionCopyAnnotated: {
+                                if companion.copyAnchorImageToClipboard() {
+                                    coordinator.statusMessage = "已复制带红框高清图，可直接 ⌘V 粘贴到其他应用"
+                                }
+                            },
+                            onCompanionClearSelection: {
+                                companion.clearAnchor()
+                                coordinator.statusMessage = "已清除选区"
+                            },
+                            onOpenFilePicker: { isPickingFiles = true },
+                            onPasteFromClipboard: { pasteFromClipboard() },
+                            onTriggerCapture: { force in triggerCameraCapture(force: force) }
+                        )
+                        .frame(width: leftW)
+                        .frame(maxHeight: .infinity)
+
+                        Group {
+                            if workspaceMode == .companionTutor {
+                                ExamCompanionView(
+                                    companion: companion,
+                                    isLiveCameraAvailable: camera.isRunning,
+                                    isLiveStageActive: camera.isRunning && coordinator.stageMode == .liveCamera,
+                                    isAPIKeyReady: !companion.config.effectiveAPIKey(fallback: coordinator.volcConfig.apiKey).isEmpty,
+                                    apiKeyProvider: { coordinator.volcConfig.apiKey },
+                                    freshFrameProvider: {
+                                        if case .inspectSheet(let sid) = coordinator.stageMode,
+                                           let sheet = coordinator.sheets.first(where: { $0.id == sid }) {
+                                            return sheet.page.image
+                                        }
+                                        return camera.latestUprightFrameForCompanion()
+                                    },
+                                    liveCameraFrameProvider: {
+                                        camera.latestUprightFrameForCompanion()
+                                    },
+                                    onOpenConfig: { showConfigPopover = true },
+                                    onUsage: recordCompanionUsage,
+                                    onStatusMessage: { coordinator.statusMessage = $0 }
+                                )
+                                .transition(.opacity)
+                            } else {
+                                ExamStudioInspectorView(
+                                    coordinator: coordinator,
+                                    onOpenPrintPreview: { showPrintPreview = true },
+                                    onAskCompanionForQuestion: { sheet, question, passage in
+                                        startGuidedCompanion(sheet: sheet, question: question, passage: passage)
+                                    }
+                                )
+                                .transition(.opacity)
+                            }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .xiaoyaStudioCard(cornerRadius: 20)
                     }
-                    .frame(minWidth: 420, idealWidth: 540, maxWidth: .infinity)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
+                    .animation(XiaoyaStudioMotion.panel, value: workspaceMode)
                 }
-            } else {
-                ExamQuestionBankView(
-                    store: .shared,
-                    revealExportsInFinder: revealExportsInFinder,
-                    isVolcMarkConfigured: coordinator.isMarkReady,
-                    refreshToken: coordinator.bankRefreshToken,
-                    onStatsChanged: { stats in
-                        coordinator.bankStats = stats
-                    },
-                    onUsageRecorded: { prompt, completion, total, cost in
-                        coordinator.sessionPromptTokens += prompt
-                        coordinator.sessionCompletionTokens += completion
-                        coordinator.sessionTotalTokens += total
-                        coordinator.sessionEstimatedCostYuan += cost
-                    }
-                )
-            }
 
-            Divider()
-            bottomStatusStrip
+                understatedFooterStrip
+            }
         }
         .frame(minWidth: 1080, minHeight: 700)
         .onAppear {
@@ -170,6 +164,7 @@ public struct ExamStudioView: View {
             camera.startIfAuthorized()
             drainExternalInbox()
             if let initialFile {
+                workspaceMode = .cutAndGrade
                 coordinator.enqueueFileURLs([initialFile])
             }
             installKeyboardTriggerMonitor()
@@ -206,201 +201,215 @@ public struct ExamStudioView: View {
                 }
             )
         }
-    }
-
-    // MARK: - Right Panel Mode Switcher
-
-    private var rightPanelModeBar: some View {
-        HStack(spacing: 8) {
-            Picker("", selection: $rightMode) {
-                ForEach(ExamStudioRightMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+        .sheet(isPresented: $showBankSheet) {
+            VStack(spacing: 0) {
+                HStack {
+                    Label("我的题库", systemImage: "books.vertical.fill")
+                        .font(.headline)
+                        .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                    Spacer()
+                    Button("关闭") {
+                        showBankSheet = false
+                    }
+                    .buttonStyle(XiaoyaStudioChipButtonStyle())
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 210)
-
-            Spacer()
-
-            if rightMode == .companionTutor {
-                Text("左侧框选题目 · 右侧启发引导")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.bar)
-    }
-
-    // MARK: - Top Navigation Bar
-
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            // Segmented Primary Tabs
-            HStack(spacing: 4) {
-                topTabButton(.workbench, title: "采集工作台", icon: "camera.viewfinder", badge: coordinator.sheets.count > 0 ? "\(coordinator.sheets.count)" : nil)
-                topTabButton(.bank, title: "我的题库", icon: "books.vertical", badge: coordinator.bankStats.totalQuestions > 0 ? "\(coordinator.bankStats.totalQuestions)" : nil)
-            }
-            .padding(3)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-            // Service status pill
-            Button {
-                showConfigPopover.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(coordinator.isCutReady ? Color.green : Color.orange)
-                        .frame(width: 7, height: 7)
-                    Text(coordinator.isMarkReady ? "切题 + 批改就绪" : (coordinator.isCutReady ? "智能切题就绪" : "配置识别服务"))
-                        .font(.caption.weight(.medium))
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    (coordinator.isCutReady ? Color.green.opacity(0.10) : Color.orange.opacity(0.10)),
-                    in: Capsule()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(XiaoyaStudioPalette.canvasBackground)
+                Divider()
+                ExamQuestionBankView(
+                    store: .shared,
+                    revealExportsInFinder: revealExportsInFinder,
+                    isVolcMarkConfigured: coordinator.isMarkReady,
+                    refreshToken: coordinator.bankRefreshToken,
+                    onStatsChanged: { coordinator.bankStats = $0 },
+                    onUsageRecorded: { prompt, completion, total, cost in
+                        coordinator.sessionPromptTokens += prompt
+                        coordinator.sessionCompletionTokens += completion
+                        coordinator.sessionTotalTokens += total
+                        coordinator.sessionEstimatedCostYuan += cost
+                    }
                 )
             }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showConfigPopover, arrowEdge: .bottom) {
-                serviceConfigPopover
+            .frame(minWidth: 1020, minHeight: 680)
+        }
+    }
+
+    // MARK: - Single Unified Xiaoya Top Bar (Zero Stacked Toolbars!)
+
+    private var unifiedTopBar: some View {
+        HStack(spacing: 14) {
+            // Xiaoya botanical brand badge
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(XiaoyaStudioPalette.forestLight)
+                        .frame(width: 32, height: 32)
+                    Image(systemName: "leaf.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                }
+                Text("小芽作业台")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
             }
+
+            // ONLY 2 Primary Task Modes: 「伴读答疑」 | 「作业批改」
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(XiaoyaStudioMotion.panel) {
+                        workspaceMode = .companionTutor
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("伴读答疑")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                }
+                .buttonStyle(XiaoyaStudioNavPillButtonStyle(isActive: workspaceMode == .companionTutor))
+
+                Button {
+                    withAnimation(XiaoyaStudioMotion.panel) {
+                        workspaceMode = .cutAndGrade
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("作业批改")
+                            .font(.system(size: 13, weight: .semibold))
+                        if coordinator.sheets.count > 0 {
+                            Text("\(coordinator.sheets.count)")
+                                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    workspaceMode == .cutAndGrade ? Color.white.opacity(0.24) : XiaoyaStudioPalette.forestAccent.opacity(0.14),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                }
+                .buttonStyle(XiaoyaStudioNavPillButtonStyle(isActive: workspaceMode == .cutAndGrade))
+            }
+            .padding(4)
+            .background(XiaoyaStudioPalette.cardSurface, in: Capsule())
+            .overlay(Capsule().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
+            .shadow(color: .black.opacity(0.03), radius: 5, y: 2)
 
             Spacer()
 
-            if activeTab == .workbench {
-                Button("粘贴", systemImage: "doc.on.clipboard") {
-                    pasteFromClipboard()
-                }
-                .keyboardShortcut("v", modifiers: .command)
-                .controlSize(.small)
-
-                Button("打开照片", systemImage: "folder") {
+            // Minimal context-aware primary actions
+            if workspaceMode == .cutAndGrade {
+                Button {
                     isPickingFiles = true
+                } label: {
+                    Label("导入照片", systemImage: "photo.badge.plus")
+                        .font(.system(size: 12.5, weight: .medium))
                 }
-                .controlSize(.small)
+                .buttonStyle(XiaoyaStudioChipButtonStyle())
 
                 Button {
                     showPrintPreview = true
                 } label: {
                     Label(
                         coordinator.totalIncludedQuestionsCount > 0 ? "排版打印 (\(coordinator.totalIncludedQuestionsCount)题)" : "排版打印",
-                        systemImage: "printer"
+                        systemImage: "printer.fill"
                     )
+                    .font(.system(size: 12.5, weight: .semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(XiaoyaStudioPrimaryButtonStyle(compact: false))
                 .keyboardShortcut("p", modifiers: .command)
                 .disabled(!coordinator.canExportA4)
-            }
-
-            if let onSwitchToLegacyPrototype {
-                Menu {
-                    Button("切换回旧版原型界面", systemImage: "arrow.uturn.backward") {
-                        onSwitchToLegacyPrototype()
+            } else {
+                if companion.activeAnchor != nil {
+                    Button {
+                        if companion.copyAnchorImageToClipboard() {
+                            coordinator.statusMessage = "已复制带红框高清图，可直接 ⌘V 粘贴"
+                        }
+                    } label: {
+                        Label("复制红框图", systemImage: "doc.on.doc")
+                            .font(.system(size: 12.5, weight: .medium))
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(XiaoyaStudioChipButtonStyle())
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("界面选项")
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(.bar)
-    }
 
-    private func topTabButton(_ tab: ExamStudioTab, title: String, icon: String, badge: String?) -> some View {
-        let selected = (activeTab == tab)
-        return Button {
-            activeTab = tab
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.caption)
-                Text(title)
-                    .font(.caption.weight(selected ? .semibold : .regular))
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08), in: Capsule())
+                if !companion.turns.isEmpty || companion.activeAnchor != nil || companion.activeQuestionContext != nil {
+                    Button {
+                        companion.resetSession()
+                        coordinator.statusMessage = "已开启新对话，可直接自由提问或画框聚焦"
+                    } label: {
+                        Label("新对话", systemImage: "plus.bubble")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .buttonStyle(XiaoyaStudioPrimaryButtonStyle(compact: false))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(selected ? Color(nsColor: .controlBackgroundColor) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .foregroundStyle(selected ? .primary : .secondary)
+
+            // Discreet service settings & secondary tools button
+            Button {
+                showConfigPopover.toggle()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(XiaoyaStudioPalette.cardSurface, in: Circle())
+                        .overlay(Circle().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
+                    Circle()
+                        .fill(isActiveModeReady ? XiaoyaStudioPalette.forestAccent : XiaoyaStudioPalette.warmAmber)
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(XiaoyaStudioPalette.canvasBackground, lineWidth: 1.5))
+                        .offset(x: 1, y: -1)
+                }
+            }
+            .buttonStyle(.plain)
+            .xiaoyaStudioPointerHover()
+            .help("服务配置与更多选项")
+            .popover(isPresented: $showConfigPopover, arrowEdge: .bottom) {
+                serviceConfigPopover
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
-    // MARK: - Service Configuration Popover
+    private var isActiveModeReady: Bool {
+        if workspaceMode == .companionTutor {
+            return companion.isVisionModelConfigured
+                && !companion.config.effectiveAPIKey(fallback: coordinator.volcConfig.apiKey).isEmpty
+        }
+        return coordinator.isCutReady
+    }
+
+    // MARK: - Clean Service Configuration Popover
 
     private var serviceConfigPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("识别与批改服务配置", systemImage: "slider.horizontal.3")
-                    .font(.headline)
+                Label("服务与模型设置", systemImage: "slider.horizontal.3")
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
                 Spacer()
                 if coordinator.isCutReady {
-                    Text(coordinator.isMarkReady ? "切题+批改就绪" : "智能切题就绪")
+                    Text(coordinator.isMarkReady ? "切题+批改就绪" : "切题就绪")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.12), in: Capsule())
+                        .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(XiaoyaStudioPalette.forestLight, in: Capsule())
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("API Key（必填 · 解锁智能切题）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    if revealAPIKey {
-                        TextField("粘贴 API Key", text: $coordinator.volcConfig.apiKey)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
-                    } else {
-                        SecureField("粘贴 API Key", text: $coordinator.volcConfig.apiKey)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
-                    }
-                    Button {
-                        revealAPIKey.toggle()
-                    } label: {
-                        Image(systemName: revealAPIKey ? "eye.slash" : "eye")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Bot ID（选填 · 解锁单题/整页批改）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                TextField("例如：7662576113400022566", text: $coordinator.volcConfig.botId)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
-            }
-
-            Divider()
-
+            // Section 1: Companion Tutor Model
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("伴读问答视觉模型（兼容百炼 / 多模态 API）")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.indigo)
+                    Text("伴读答疑视觉模型")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(XiaoyaStudioPalette.forestDeep)
                     Spacer()
                     Button("百炼预设") {
                         companion.config.customBaseURL = ExamCompanionConfig.dashScopeBaseURL
@@ -408,7 +417,7 @@ public struct ExamStudioView: View {
                             companion.config.visionModelId = "qwen3-vl-plus"
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(XiaoyaStudioChipButtonStyle(isSelected: false))
                     .controlSize(.mini)
 
                     Button("恢复默认") {
@@ -417,31 +426,31 @@ public struct ExamStudioView: View {
                     }
                     .buttonStyle(.borderless)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Base URL（选填 · 留空使用默认地址）")
+                    Text("视觉模型 ID")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    TextField("例如：https://dashscope.aliyuncs.com/compatible-mode/v1", text: $companion.config.customBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("视觉模型 ID（必填以开启伴读问答）")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                     TextField("例如：qwen3-vl-plus / qwen3.5-omni-plus / ep-...", text: $companion.config.visionModelId)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("伴读独立 API Key（选填 · 留空复用上方 Key）")
+                    Text("Base URL（留空自动匹配）")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    TextField("https://dashscope.aliyuncs.com/compatible-mode/v1", text: $companion.config.customBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("伴读独立 API Key（留空复用下方切题 Key）")
+                        .font(.caption2)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                     HStack(spacing: 6) {
                         if revealCompanionAPIKey {
                             TextField("粘贴百炼 sk-... 或留空", text: $companion.config.customAPIKey)
@@ -463,51 +472,97 @@ public struct ExamStudioView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("拍摄进图默认动作")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Picker("", selection: $coordinator.volcConfig.defaultMode) {
-                    ForEach(ExamVolcDefaultMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+            Divider()
+
+            // Section 2: Homework Cut & Grade
+            VStack(alignment: .leading, spacing: 8) {
+                Text("作业切题与批改服务")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("API Key")
+                        .font(.caption2)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    HStack(spacing: 6) {
+                        if revealAPIKey {
+                            TextField("粘贴 API Key", text: $coordinator.volcConfig.apiKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                        } else {
+                            SecureField("粘贴 API Key", text: $coordinator.volcConfig.apiKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                        }
+                        Button {
+                            revealAPIKey.toggle()
+                        } label: {
+                            Image(systemName: revealAPIKey ? "eye.slash" : "eye")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(!coordinator.isMarkReady)
-            }
 
-            Toggle("拍摄或导入后自动后台识别并入库", isOn: $coordinator.volcConfig.enabled)
-                .font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Bot ID（选填 · 解锁单题/整页批改）")
+                        .font(.caption2)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    TextField("例如：7662576113400022566", text: $coordinator.volcConfig.botId)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                }
 
-            if coordinator.isMarkReady {
-                Toggle("整页批改开启跨栏续题（双栏试卷开启）", isOn: $coordinator.volcConfig.enableCrossJudge)
+                Toggle("拍照或导入后自动后台切题并保存", isOn: $coordinator.volcConfig.enabled)
                     .font(.caption)
+
+                if coordinator.isMarkReady {
+                    Toggle("整页批改开启双栏跨栏续题", isOn: $coordinator.volcConfig.enableCrossJudge)
+                        .font(.caption)
+                }
             }
+
+            Divider()
 
             HStack {
+                if coordinator.bankStats.totalQuestions > 0 {
+                    Button {
+                        showConfigPopover = false
+                        showBankSheet = true
+                    } label: {
+                        Label("题库 (\(coordinator.bankStats.totalQuestions))", systemImage: "books.vertical")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                }
+
                 Spacer()
+
                 Button("保存配置") {
                     coordinator.saveVolcConfig()
                     companion.saveConfig()
                     showConfigPopover = false
-                    coordinator.statusMessage = "已保存识别与伴读服务配置"
+                    coordinator.statusMessage = "已保存服务与模型配置"
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(XiaoyaStudioPrimaryButtonStyle(compact: true))
             }
         }
         .padding(16)
-        .frame(width: 390)
+        .frame(width: 400)
     }
 
-    // MARK: - Bottom Status Strip (Exclusive Place for Token & Cost Telemetry)
+    // MARK: - Understated Morning-Paper Footer Strip (Exclusive Place for Token & Cost Telemetry)
 
-    private var bottomStatusStrip: some View {
+    private var understatedFooterStrip: some View {
         HStack(spacing: 12) {
+            Circle()
+                .fill(camera.isRunning ? XiaoyaStudioPalette.forestAccent : XiaoyaStudioPalette.inkSecondary.opacity(0.4))
+                .frame(width: 6, height: 6)
+
             Text(coordinator.statusMessage)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
@@ -523,15 +578,62 @@ public struct ExamStudioView: View {
                     }
                 }
                 .font(.caption2.monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(XiaoyaStudioPalette.inkSecondary.opacity(0.7))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .background(.bar)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 7)
+        .padding(.top, 2)
     }
 
     // MARK: - Actions & Keyboard Trigger Monitor
+
+    private func recordCompanionUsage(_ usage: ExamCompanionUsage) {
+        coordinator.sessionPromptTokens += usage.promptTokens
+        coordinator.sessionCompletionTokens += usage.completionTokens
+        coordinator.sessionTotalTokens += usage.totalTokens
+        coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
+    }
+
+    private func startGuidedCompanion(
+        sheet: ExamStudioSheet,
+        question: ExamExtractedQuestion,
+        passage: ExamExtractedPassage?
+    ) {
+        let structured = question.resolvedStructured(passage: passage)
+        let displayNum = question.number.isEmpty ? "这道题" : "第 \(question.number) 题"
+        let context = ExamCompanionQuestionContext(
+            sheetId: sheet.id,
+            sheetTitle: sheet.title,
+            questionId: question.id,
+            displayNumber: displayNum,
+            questionKindName: structured.questionKind.displayName,
+            stem: question.stem,
+            options: question.options,
+            passageContent: passage?.content,
+            gradingStatus: question.gradingStatus,
+            handwrittenText: question.handwrittenText,
+            teacherSolutionNotes: question.solution,
+            teacherAnswerSummary: question.answerSummary,
+            normalizedBox: question.questionBox?.cgRect
+        )
+
+        coordinator.selectedQuestionId = question.id
+        coordinator.stageMode = .inspectSheet(sheet.id)
+
+        withAnimation(XiaoyaStudioMotion.panel) {
+            workspaceMode = .companionTutor
+        }
+
+        companion.bindExtractedQuestion(
+            context: context,
+            sheetImage: sheet.page.image,
+            autoStart: true,
+            apiKey: coordinator.volcConfig.apiKey,
+            onUsage: recordCompanionUsage,
+            onStatusMessage: { coordinator.statusMessage = $0 }
+        )
+    }
 
     private func triggerCameraCapture(force: Bool) {
         if camera.isUsingUSBAndroidDesk {
@@ -545,7 +647,6 @@ public struct ExamStudioView: View {
             remoteCaptureTimeoutTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_800_000_000)
                 guard !Task.isCancelled, camera.isWaitingForRemoteShutter else { return }
-                // Fallback to latest live HD preview frame if phone browser didn't respond in time
                 switch camera.captureLatestUSBPreviewFallback(force: remoteCaptureForceFlag) {
                 case .captured(let snapshot):
                     coordinator.enqueueCapturedSnapshot(snapshot)
@@ -599,6 +700,7 @@ public struct ExamStudioView: View {
     private func drainExternalInbox() {
         let urls = ExamExternalFileInbox.shared.drain()
         if !urls.isEmpty {
+            workspaceMode = .cutAndGrade
             coordinator.enqueueFileURLs(urls)
         }
     }
@@ -606,29 +708,35 @@ public struct ExamStudioView: View {
     private func installKeyboardTriggerMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Never intercept while typing in any TextField / TextEditor or with modifier keys
             let mods = event.modifierFlags.intersection([.command, .control, .option])
             guard mods.isEmpty else { return event }
             if NSApp.keyWindow?.firstResponder is NSTextView {
                 return event
             }
-            guard !showConfigPopover && !showPrintPreview && activeTab == .workbench else {
+            guard !showConfigPopover && !showPrintPreview && !showBankSheet else {
                 return event
             }
 
-            // Space (49) or Return (36) or Enter (76) -> trigger desk camera capture in liveCamera mode
+            // Space (49) or Return (36) or Enter (76) -> trigger capture in Homework Grading live mode
             if (event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76),
+               workspaceMode == .cutAndGrade,
                coordinator.stageMode == .liveCamera,
                camera.isRunning {
                 triggerCameraCapture(force: false)
                 return nil
             }
 
-            // Escape (53) -> return to live camera stage from inspected sheet
-            if event.keyCode == 53, case .inspectSheet = coordinator.stageMode {
-                coordinator.stageMode = .liveCamera
-                camera.startIfAuthorized()
-                return nil
+            // Escape (53) -> return to live camera from inspected sheet or clear companion anchor
+            if event.keyCode == 53 {
+                if case .inspectSheet = coordinator.stageMode {
+                    coordinator.stageMode = .liveCamera
+                    camera.startIfAuthorized()
+                    return nil
+                }
+                if workspaceMode == .companionTutor, companion.activeAnchor != nil {
+                    companion.clearAnchor()
+                    return nil
+                }
             }
 
             return event
