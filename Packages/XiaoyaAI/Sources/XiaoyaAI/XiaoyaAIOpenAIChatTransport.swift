@@ -340,8 +340,10 @@ public struct XiaoyaAIOpenAIChatTransport: XiaoyaAIChatTransport {
 // MARK: - Dual-Channel Routing Transport (Platform Managed -> Transparent Direct Fallback)
 
 /// Routes requests to `XiaoyaPlatform` managed proxy first when enabled and available,
-/// transparently falling back to a local OpenAI-compatible direct endpoint ONLY when
-/// the platform endpoint is not yet deployed (`404`/`501`).
+/// transparently falling back to a local OpenAI-compatible direct endpoint when:
+/// - the platform endpoint is not yet deployed (`404`/`501`), OR
+/// - the platform host is unreachable / timed out before emitting any bytes (e.g., outside home LAN or macOS Local Network blocked).
+/// Never masks `401` device auth revocation.
 public struct XiaoyaAIRoutingChatTransport: XiaoyaAIChatTransport {
     public typealias TransportFactory = @Sendable (XiaoyaAIEndpointConfig) -> any XiaoyaAIChatTransport
 
@@ -356,13 +358,18 @@ public struct XiaoyaAIRoutingChatTransport: XiaoyaAIChatTransport {
         directEndpoint: XiaoyaAIEndpointConfig?,
         preferPlatform: Bool = true,
         onRouteSelected: (@Sendable (XiaoyaAIRouteOrigin) -> Void)? = nil,
-        transportFactory: @escaping TransportFactory = { XiaoyaAIOpenAIChatTransport(endpoint: $0) }
+        transportFactory: TransportFactory? = nil
     ) {
         self.platformEndpoint = platformEndpoint
         self.directEndpoint = directEndpoint
         self.preferPlatform = preferPlatform
         self.onRouteSelected = onRouteSelected
-        self.makeTransport = transportFactory
+        let hasFallback = (directEndpoint != nil)
+        self.makeTransport = transportFactory ?? { ep in
+            // Use a snappy 10s request timeout on platformManaged when a direct fallback is ready so LAN drops fail over fast
+            let reqTimeout: TimeInterval = (ep.isPlatformManaged && hasFallback) ? 10 : 45
+            return XiaoyaAIOpenAIChatTransport(endpoint: ep, requestTimeoutSeconds: reqTimeout)
+        }
     }
 
     public func streamChat(_ request: XiaoyaAIChatRequest) -> AsyncThrowingStream<XiaoyaAIStreamEvent, Error> {
@@ -386,9 +393,16 @@ public struct XiaoyaAIRoutingChatTransport: XiaoyaAIChatTransport {
                             }
                             continuation.finish()
                             return
-                        } catch XiaoyaAIChatError.platformEndpointNotDeployed {
-                            guard !emittedAny, let directEndpoint else {
-                                throw XiaoyaAIChatError.platformEndpointNotDeployed
+                        } catch let aiErr as XiaoyaAIChatError {
+                            let shouldFallback: Bool
+                            switch aiErr {
+                            case .platformEndpointNotDeployed, .networkFailure:
+                                shouldFallback = !emittedAny && (directEndpoint != nil)
+                            default:
+                                shouldFallback = false
+                            }
+                            guard shouldFallback, let directEndpoint else {
+                                throw aiErr
                             }
                             onRouteSelected?(.fallbackDirectOpenAI)
                             for try await event in makeTransport(directEndpoint).streamChat(request) {

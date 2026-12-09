@@ -13,6 +13,7 @@ public final class ExamCompanionController: ObservableObject {
     @Published public var isStreaming: Bool = false
     @Published public var config: ExamCompanionConfig = ExamCompanionConfig.load()
     @Published public var errorMessage: String?
+    @Published public var routeNoticeMessage: String?
     @Published public private(set) var activeRouteOrigin: XiaoyaAIRouteOrigin?
     public let voice: ExamCompanionVoiceEngine
 
@@ -374,7 +375,11 @@ public final class ExamCompanionController: ObservableObject {
                         case .routeSelected(let origin):
                             self.activeRouteOrigin = origin
                             if origin == .fallbackDirectOpenAI {
-                                onStatusMessage("家庭后台暂未开放对话代理，已自动切换本地直连模型")
+                                let notice = "家庭后台暂不可达或未开启对话代理（局域网内请检查「本地网络」权限），已自动切换本地直连模型。"
+                                self.routeNoticeMessage = notice
+                                onStatusMessage(notice)
+                            } else if origin == .platformManaged {
+                                self.routeNoticeMessage = nil
                             }
                         case .delta(let chunk):
                             self.turns[idx].text += chunk
@@ -496,6 +501,29 @@ public struct ExamCompanionView: View {
                 emptyCompanionGuide
             } else {
                 chatScrollArea
+            }
+
+            if let notice = companion.routeNoticeMessage, companion.errorMessage == nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(XiaoyaStudioPalette.forestAccent)
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("知道了") {
+                        companion.routeNoticeMessage = nil
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(XiaoyaStudioPalette.forestLight.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
             }
 
             if let err = companion.errorMessage ?? voice.voiceErrorMessage {

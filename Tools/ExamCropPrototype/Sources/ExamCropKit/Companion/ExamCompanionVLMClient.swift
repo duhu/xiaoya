@@ -328,16 +328,14 @@ private final class PlatformFallbackCooldown: @unchecked Sendable {
 
 public struct ArkDirectCompanionTransport: ExamCompanionTransport {
     private let platformConfigProvider: @Sendable () -> XiaoyaAIEndpointConfig?
-    private let transportFactory: XiaoyaAIRoutingChatTransport.TransportFactory
+    private let transportFactory: XiaoyaAIRoutingChatTransport.TransportFactory?
     private let cooldown = PlatformFallbackCooldown()
 
     public init(
         platformConfigProvider: @escaping @Sendable () -> XiaoyaAIEndpointConfig? = {
             XiaoyaAIHelperEnvironment.loadPlatformConfig()
         },
-        transportFactory: @escaping XiaoyaAIRoutingChatTransport.TransportFactory = {
-            XiaoyaAIOpenAIChatTransport(endpoint: $0)
-        }
+        transportFactory: XiaoyaAIRoutingChatTransport.TransportFactory? = nil
     ) {
         self.platformConfigProvider = platformConfigProvider
         self.transportFactory = transportFactory

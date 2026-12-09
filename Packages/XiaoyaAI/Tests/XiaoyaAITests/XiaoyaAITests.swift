@@ -135,6 +135,27 @@ struct XiaoyaAITests {
         #expect(collected == [.delta("本地直连回复"), .finished])
         #expect(recorder.routes == [.platformManaged, .fallbackDirectOpenAI])
 
+        // Case 1b: Platform times out / LAN unreachable before emitting bytes -> auto fallback to direct!
+        let timeoutRecorder = RouteRecorder()
+        let timeoutRouter = XiaoyaAIRoutingChatTransport(
+            platformEndpoint: platformEP,
+            directEndpoint: directEP,
+            preferPlatform: true,
+            onRouteSelected: { timeoutRecorder.routes.append($0) },
+            transportFactory: { ep in
+                if ep.isPlatformManaged {
+                    return StubTransport(result: .failure(XiaoyaAIChatError.networkFailure("The request timed out.")))
+                }
+                return StubTransport(result: .success([.delta("超时自动兜底成功"), .finished]))
+            }
+        )
+        var timeoutCollected: [XiaoyaAIStreamEvent] = []
+        for try await event in timeoutRouter.streamChat(sampleReq) {
+            timeoutCollected.append(event)
+        }
+        #expect(timeoutCollected == [.delta("超时自动兜底成功"), .finished])
+        #expect(timeoutRecorder.routes == [.platformManaged, .fallbackDirectOpenAI])
+
         // Case 2: Platform returns 401 deviceAuthRequired -> MUST NOT mask auth failure with fallback!
         let authRouter = XiaoyaAIRoutingChatTransport(
             platformEndpoint: platformEP,
