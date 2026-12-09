@@ -219,7 +219,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         platformSpeechClient != nil
     }
 
-    private static let autoSpeakKey = "xiaoya.examStudio.companion.autoSpeakReplies.v1"
+    private static let autoSpeakKey = "xiaoya.examStudio.companion.autoSpeakReplies.v2"
 
     private let enableSystemAudio: Bool
     private let platformSpeechClient: XiaoyaAIPlatformSpeechClient?
@@ -256,7 +256,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         if let explicit = autoSpeakReplies {
             self.autoSpeakReplies = explicit
         } else if defaults.object(forKey: Self.autoSpeakKey) == nil {
-            self.autoSpeakReplies = true
+            self.autoSpeakReplies = false
         } else {
             self.autoSpeakReplies = defaults.bool(forKey: Self.autoSpeakKey)
         }

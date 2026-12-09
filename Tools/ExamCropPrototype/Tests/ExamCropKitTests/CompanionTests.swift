@@ -574,12 +574,36 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     let streamingBlocks = ExamCompanionMarkdownParser.parse(midStream, isStreaming: true)
     #expect(streamingBlocks.contains(.diagramLoading))
 
-    // prettifyPreservingFencesAndMarkdown keeps **bold** and JSON untouched while cleaning LaTeX
-    let mixed = "这里用 **总座位** 计算 \\(228 + 24\\)：\n```xiaoya-diagram\n{\"type\":\"number_line\",\"min\":-5,\"max\":5,\"ticks\":[-5,0,5]}\n```"
-    let cleaned = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(mixed)
-    #expect(cleaned.contains("**总座位**"))
-    #expect(cleaned.contains("\"min\":-5"))
-    #expect(!cleaned.contains("\\("))
+    // prettifyPreservingFencesAndMarkdown keeps **bold**, JSON, and fence newlines intact so finished turns never revert to raw code!
+    let screenshotReply = """
+    这是最合适的图类型：**tape（条形对比图）**，展示三年级与二年级人数的2倍关系：
+    ```xiaoya-diagram
+    {
+      "type": "tape",
+      "title": "三年级 vs 二年级参赛人数关系",
+      "rows": [
+        {"label": "三年级", "split": 108, "unit": "人", "tone": "green"},
+        {"label": "二年级", "split": 54, "unit": "人", "tone": "amber"}
+      ],
+      "total": "三年级人数 = 2 × 二年级人数"
+    }
+    ```
+    - 绿色长条代表三年级：108人
+    - 橙色短条代表二年级：54人
+    """
+    let prettified = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(screenshotReply)
+    let reparsed = ExamCompanionMarkdownParser.parse(prettified, isStreaming: false)
+    #expect(reparsed.contains {
+        if case .diagram(.tape(let t)) = $0 {
+            return t.rows.count == 2
+                && t.rows[0].parts.first?.weight == 108
+                && t.rows[1].parts.first?.weight == 54
+                && !t.rows[0].isFullWidthComparison
+        }
+        return false
+    })
+    #expect(reparsed.contains { if case .listItem(_, false, let txt) = $0 { return txt.contains("绿色长条") } else { return false } })
+    #expect(!reparsed.contains { if case .codeBlock = $0 { return true } else { return false } })
 }
 
 @Test func companionDiagramParserSupportsAllFiveTypesAndForgivesMinorJSONQuirks() {

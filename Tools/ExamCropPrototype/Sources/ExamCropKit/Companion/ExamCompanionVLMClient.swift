@@ -100,7 +100,7 @@ public enum ExamCompanionPromptBuilder {
     public static let visualDiagramGuide: String = """
     【画图与排版规范（仅当用户要求画图或图解更直观时画 1 张，平时纯文字问答勿强行画图；严禁用点号/字符拼 ASCII 图）】
     画图时输出单个 ```xiaoya-diagram 纯 JSON 块（无注释），支持 5 种 type（tone 可选 green/amber/coral/blue/gray）：
-    1. tape（线段/条形对比）：{"type":"tape","title":"标题","rows":[{"label":"6辆车","split":6,"unit":"?人","tone":"green"},{"label":"人数+空位","parts":[{"text":"已坐228人","w":228,"tone":"green"},{"text":"空位24个","w":24,"tone":"amber","dashed":true}]}],"total":"总座位 = 228 + 24 = 252"}
+    1. tape（线段/条形对比；上下行按 w 比例画长短，split 仅用于≤10等分）：{"type":"tape","title":"标题","rows":[{"label":"6辆车","split":6,"unit":"?人","tone":"green"},{"label":"人数+空位","parts":[{"text":"已坐228人","w":228,"tone":"green"},{"text":"空位24个","w":24,"tone":"amber","dashed":true}]}],"total":"总座位 = 228 + 24 = 252"}
     2. groups（分组/容器）：{"type":"groups","title":"标题","items":[{"label":"车1","fill":1,"note":"满座","tone":"green"},{"label":"车6","fill":0.43,"note":"剩24空位","tone":"amber"}],"summary":"说明"}
     3. number_line（数轴/行程）：{"type":"number_line","title":"标题","min":0,"max":10,"ticks":[0,3,8,10],"jumps":[{"from":3,"to":8,"label":"+5","tone":"green"}]}
     4. geometry（几何0~100坐标）：{"type":"geometry","title":"标题","shapes":[{"kind":"rect|polygon|circle|line|right_angle","points":[[15,20],[85,20],[85,75],[15,75]],"x":50,"y":50,"r":25,"label":"","tone":"green","dashed":false}],"labels":[{"x":50,"y":12,"text":"长8cm"}]}

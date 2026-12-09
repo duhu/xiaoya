@@ -78,6 +78,19 @@ public struct ExamTapePart: Equatable, Sendable {
 public struct ExamTapeRow: Equatable, Sendable {
     public let label: String
     public let parts: [ExamTapePart]
+    /// `true` for equal-split rows (`split: 2...12`) that always span 100% width to align with another total row;
+    /// `false` for proportional quantity rows (`parts` with `w`, or `split > 12`) whose lengths scale relative to the largest row.
+    public let isFullWidthComparison: Bool
+
+    public init(label: String, parts: [ExamTapePart], isFullWidthComparison: Bool = false) {
+        self.label = label
+        self.parts = parts
+        self.isFullWidthComparison = isFullWidthComparison
+    }
+
+    public var totalWeight: Double {
+        parts.reduce(0) { $0 + $1.weight }
+    }
 }
 
 public struct ExamTapeDiagram: Equatable, Sendable {
@@ -219,6 +232,8 @@ public enum ExamCompanionDiagramParser {
             let label = ((rawRow["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             var parts: [ExamTapePart] = []
 
+            var isEqualSplitRow = false
+
             if let rawParts = rawRow["parts"] as? [[String: Any]], !rawParts.isEmpty {
                 for p in rawParts.prefix(10) {
                     let text = ((p["text"] as? String) ?? (p["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,18 +243,24 @@ public enum ExamCompanionDiagramParser {
                     parts.append(ExamTapePart(text: text, weight: weight, tone: tone, dashed: dashed))
                 }
             } else if let splitCount = parseDouble(rawRow["split"]).map({ Int($0.rounded()) }), splitCount >= 2 {
-                let clamped = min(12, splitCount)
                 let unit = ((rawRow["unit"] as? String) ?? "?").trimmingCharacters(in: .whitespacesAndNewlines)
                 let tone = ExamCompanionDiagramTone(rawFlexible: rawRow["tone"] as? String)
                 let dashed = (rawRow["dashed"] as? Bool) ?? false
-                for idx in 1...clamped {
-                    let segText = clamped <= 8 ? "\(unit)" : "\(idx)"
-                    parts.append(ExamTapePart(text: segText, weight: 1.0, tone: tone, dashed: dashed))
+                if splitCount > 12 {
+                    // Model passed a numeric magnitude (e.g. split: 108 vs split: 54) -> render as a single proportional bar!
+                    let barText = unit == "?" ? "\(splitCount)" : "\(splitCount)\(unit)"
+                    parts.append(ExamTapePart(text: barText, weight: Double(splitCount), tone: tone, dashed: dashed))
+                } else {
+                    isEqualSplitRow = true
+                    for idx in 1...splitCount {
+                        let segText = splitCount <= 8 ? "\(unit)" : "\(idx)"
+                        parts.append(ExamTapePart(text: segText, weight: 1.0, tone: tone, dashed: dashed))
+                    }
                 }
             }
 
             if !parts.isEmpty {
-                rows.append(ExamTapeRow(label: label, parts: parts))
+                rows.append(ExamTapeRow(label: label, parts: parts, isFullWidthComparison: isEqualSplitRow))
             }
         }
         guard !rows.isEmpty else { return nil }
@@ -400,24 +421,38 @@ public enum ExamCompanionContentBlock: Equatable, Sendable {
 
 public enum ExamCompanionMarkdownParser {
     /// Cleans stray LaTeX in prose while keeping fenced `xiaoya-diagram` JSON blocks
-    /// and Markdown emphasis (`**bold**`) completely intact.
+    /// (including surrounding newlines) and Markdown emphasis (`**bold**`) completely intact.
     public static func prettifyPreservingFencesAndMarkdown(_ raw: String) -> String {
         guard !raw.isEmpty else { return raw }
         let segments = raw.components(separatedBy: "```")
         guard segments.count > 1 else {
             return prettifyProseKeepingBold(raw)
         }
-        var out: [String] = []
-        out.reserveCapacity(segments.count)
+        var out = ""
         for (idx, seg) in segments.enumerated() {
             if idx % 2 == 1 {
-                // Inside fenced code / xiaoya-diagram block: preserve verbatim!
-                out.append(seg)
+                // Inside fenced code / xiaoya-diagram block: always start/end fence on its own line!
+                if !out.isEmpty && !out.hasSuffix("\n") {
+                    out += "\n"
+                }
+                out += "```" + seg
+                if idx < segments.count - 1 {
+                    if !out.hasSuffix("\n") {
+                        out += "\n"
+                    }
+                    out += "```"
+                }
             } else {
-                out.append(prettifyProseKeepingBold(seg))
+                let cleaned = prettifyProseKeepingBold(seg)
+                if !cleaned.isEmpty {
+                    if !out.isEmpty && !out.hasSuffix("\n") {
+                        out += "\n"
+                    }
+                    out += cleaned
+                }
             }
         }
-        return out.joined(separator: "```")
+        return out
     }
 
     private static func prettifyProseKeepingBold(_ prose: String) -> String {
@@ -428,9 +463,11 @@ public enum ExamCompanionMarkdownParser {
     }
 
     public static func parse(_ markdown: String, isStreaming: Bool = false) -> [ExamCompanionContentBlock] {
+        // Normalize CRLF and ensure any inline ``` fence starts on its own line so diagram blocks always parse reliably.
         let normalized = markdown
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: #"([^\n])```"#, with: "$1\n```", options: .regularExpression)
         let lines = normalized.components(separatedBy: "\n")
 
         var blocks: [ExamCompanionContentBlock] = []
@@ -881,7 +918,13 @@ struct ExamCompanionDiagramCardView: View {
 private struct TapeDiagramView: View {
     let model: ExamTapeDiagram
 
+    private var maxProportionalTotal: Double {
+        let totals = model.rows.filter { !$0.isFullWidthComparison }.map(\.totalWeight)
+        return max(0.01, totals.max() ?? 1.0)
+    }
+
     var body: some View {
+        let referenceTotal = maxProportionalTotal
         VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                 VStack(alignment: .leading, spacing: 4) {
@@ -891,12 +934,16 @@ private struct TapeDiagramView: View {
                             .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                     }
                     GeometryReader { geo in
-                        let totalWeight = max(0.01, row.parts.reduce(0) { $0 + $1.weight })
+                        let rowTotal = max(0.01, row.totalWeight)
+                        let rowFraction: CGFloat = row.isFullWidthComparison
+                            ? 1.0
+                            : CGFloat(min(1.0, max(0.18, rowTotal / referenceTotal)))
+                        let rowWidth = max(44, geo.size.width * rowFraction)
                         let gap: CGFloat = 3
-                        let usableWidth = max(40, geo.size.width - gap * CGFloat(max(0, row.parts.count - 1)))
+                        let usableWidth = max(36, rowWidth - gap * CGFloat(max(0, row.parts.count - 1)))
                         HStack(spacing: gap) {
                             ForEach(Array(row.parts.enumerated()), id: \.offset) { _, part in
-                                let segWidth = max(24, usableWidth * CGFloat(part.weight / totalWeight))
+                                let segWidth = max(24, usableWidth * CGFloat(part.weight / rowTotal))
                                 Text(part.text)
                                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                                     .monospacedDigit()
@@ -919,6 +966,7 @@ private struct TapeDiagramView: View {
                                             )
                                     )
                             }
+                            Spacer(minLength: 0)
                         }
                     }
                     .frame(height: 32)
