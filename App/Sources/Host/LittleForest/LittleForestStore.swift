@@ -236,6 +236,33 @@ final class LittleForestStore: ObservableObject {
             )
         }
 
+        let mappedRules = ForestGrowthRules(
+            dictationMinAccuracy: remote.growthRules.dictationMinAccuracy,
+            dictationExcellentAccuracy: remote.growthRules.dictationExcellentAccuracy,
+            handwritingMinScore: remote.growthRules.handwritingMinScore,
+            handwritingExcellentScore: remote.growthRules.handwritingExcellentScore,
+            pestWrongThreshold: remote.growthRules.pestWrongThreshold,
+            enablePests: remote.growthRules.enablePests,
+            thirstyDaysThreshold: remote.growthRules.thirstyDaysThreshold,
+            enableThirsty: remote.growthRules.enableThirsty,
+            fertilizerEnergy: remote.growthRules.fertilizerEnergy
+        )
+        let mappedGifts = remote.gifts.map { g in
+            ForestGiftItem(
+                id: g.id, title: g.title, description: g.description, emoji: g.emoji,
+                costType: g.costType, costAmount: g.costAmount, stockLimit: g.stockLimit,
+                isActive: g.isActive, pendingCount: g.pendingCount, fulfilledCount: g.fulfilledCount,
+                redeemedCount: g.redeemedCount
+            )
+        }
+        let mappedRedemptions = remote.giftRedemptions.map { r in
+            ForestGiftRedemption(
+                id: r.id, giftId: r.giftId, giftTitle: r.giftTitle, giftEmoji: r.giftEmoji,
+                costType: r.costType, costAmount: r.costAmount, status: r.status,
+                parentNote: r.parentNote, requestedAt: r.requestedAt, resolvedAt: r.resolvedAt
+            )
+        }
+
         snapshot = LittleForestSnapshot(
             trees: mappedTrees,
             fruits: mappedFruits,
@@ -262,7 +289,10 @@ final class LittleForestStore: ObservableObject {
             isThirsty: remote.isThirsty,
             daysInactive: remote.daysInactive,
             outfitCatalog: mappedOutfits,
-            campaigns: mappedCampaigns
+            campaigns: mappedCampaigns,
+            growthRules: mappedRules,
+            gifts: mappedGifts,
+            giftRedemptions: mappedRedemptions
         )
         UserDefaults.standard.set(scopeKey, forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
         save()
@@ -619,6 +649,98 @@ final class LittleForestStore: ObservableObject {
 
     var totalSeedCount: Int {
         snapshot.seedInventory.values.reduce(0, +)
+    }
+
+    var fulfilledGiftCount: Int {
+        snapshot.giftRedemptions.filter { $0.status == "fulfilled" }.count
+    }
+
+    var pendingGiftCount: Int {
+        snapshot.giftRedemptions.filter { $0.status == "pending" }.count
+    }
+
+    var dashboardBadgeCount: Int {
+        claimableQuestCount + snapshot.activePests.count
+    }
+
+    func currentBalance(forCostType costType: String) -> Int {
+        switch costType {
+        case "tickets": return snapshot.outfitTickets
+        case "fruits": return totalAvailableFruits
+        case "stars": return snapshot.starBalance
+        case "energy": return snapshot.totalEnergy
+        default: return 0
+        }
+    }
+
+    func canRedeemGift(_ gift: ForestGiftItem) -> Bool {
+        guard gift.isActive, !gift.isSoldOut else { return false }
+        return currentBalance(forCostType: gift.costType) >= gift.costAmount
+    }
+
+    @discardableResult
+    func requestGiftRedemption(_ gift: ForestGiftItem) -> Bool {
+        guard gift.isActive else {
+            showToast("这份心愿礼物暂未开放哦")
+            return false
+        }
+        guard !gift.isSoldOut else {
+            showToast("这份心愿礼物已经申请或兑现满次数啦！")
+            return false
+        }
+        let current = currentBalance(forCostType: gift.costType)
+        guard current >= gift.costAmount else {
+            showToast("距离「\(gift.title)」还差 \(gift.costAmount - current)，继续加油！")
+            return false
+        }
+
+        // Optimistically lock/deduct matching backend atomic semantics
+        switch gift.costType {
+        case "tickets":
+            snapshot.outfitTickets = max(0, snapshot.outfitTickets - gift.costAmount)
+        case "stars":
+            snapshot.starBalance = max(0, snapshot.starBalance - gift.costAmount)
+        case "fruits":
+            var remain = gift.costAmount
+            let sortedKeys = snapshot.basket.keys.sorted {
+                let lhs = snapshot.basket[$0]?.availableCount ?? 0
+                let rhs = snapshot.basket[$1]?.availableCount ?? 0
+                if lhs != rhs { return lhs > rhs }
+                return $0 < $1
+            }
+            for sp in sortedKeys where remain > 0 {
+                guard var item = snapshot.basket[sp], item.availableCount > 0 else { continue }
+                let take = min(remain, item.availableCount)
+                item.availableCount -= take
+                snapshot.basket[sp] = item
+                remain -= take
+            }
+        case "energy":
+            break // Milestone — never deducts energy
+        default:
+            return false
+        }
+
+        if let idx = snapshot.gifts.firstIndex(where: { $0.id == gift.id }) {
+            snapshot.gifts[idx].pendingCount += 1
+            snapshot.gifts[idx].redeemedCount += 1
+        }
+        let localRedemption = ForestGiftRedemption(
+            id: "gred_local_\(UUID().uuidString.prefix(10).lowercased())",
+            giftId: gift.id,
+            giftTitle: gift.title,
+            giftEmoji: gift.emoji,
+            costType: gift.costType,
+            costAmount: gift.costAmount,
+            status: "pending",
+            parentNote: "",
+            requestedAt: Int(Date().timeIntervalSince1970),
+            resolvedAt: nil
+        )
+        snapshot.giftRedemptions.insert(localRedemption, at: 0)
+        enqueueEvent(kind: "request_gift", sourceAppId: "os.forest", payload: ["giftId": gift.id])
+        showToast("已向爸妈申请兑换「\(gift.emoji) \(gift.title)」，等爸妈在后台确认兑现哦！")
+        return true
     }
 
     @discardableResult

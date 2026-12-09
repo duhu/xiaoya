@@ -333,6 +333,12 @@ struct LiquidGlassDesktopPrototypeView: View {
                         }
                         openLittleForest()
                     },
+                    onOpenChineseStudy: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showFootprints = false
+                        }
+                        openChineseStudy()
+                    },
                     onClose: {
                         withAnimation(.easeInOut(duration: 0.22)) {
                             showFootprints = false

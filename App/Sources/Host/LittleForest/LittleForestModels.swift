@@ -174,6 +174,89 @@ struct ForestCampaignItem: Identifiable, Codable, Equatable, Sendable {
     var quests: [ForestQuestItem]
 }
 
+struct ForestGrowthRules: Codable, Equatable, Sendable {
+    var dictationMinAccuracy: Double = 0.60
+    var dictationExcellentAccuracy: Double = 0.90
+    var handwritingMinScore: Int = 12
+    var handwritingExcellentScore: Int = 22
+    var pestWrongThreshold: Int = 3
+    var enablePests: Bool = true
+    var thirstyDaysThreshold: Int = 2
+    var enableThirsty: Bool = true
+    var fertilizerEnergy: Int = 15
+
+    static let `default` = ForestGrowthRules()
+}
+
+struct ForestGiftItem: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let description: String
+    let emoji: String
+    let costType: String // tickets | fruits | stars | energy
+    let costAmount: Int
+    let stockLimit: Int
+    let isActive: Bool
+    var pendingCount: Int
+    var fulfilledCount: Int
+    var redeemedCount: Int
+
+    var isMilestone: Bool { costType == "energy" }
+    var isSoldOut: Bool { stockLimit > 0 && redeemedCount >= stockLimit }
+
+    var costDisplayText: String {
+        switch costType {
+        case "tickets": return "🎟️ \(costAmount) 张礼券"
+        case "fruits": return "🍎 \(costAmount) 颗熟果"
+        case "stars": return "⭐ \(costAmount) 颗小星星"
+        case "energy": return "⚡ 累计 \(costAmount) 能量（不扣减）"
+        default: return "\(costAmount)"
+        }
+    }
+
+    static let defaultExamples: [ForestGiftItem] = [
+        ForestGiftItem(
+            id: "gift_snack_local",
+            title: "周末挑一份喜欢的小点心",
+            description: "攒够 5 张装扮礼券即可向爸妈申请兑换",
+            emoji: "🍦",
+            costType: "tickets",
+            costAmount: 5,
+            stockLimit: 0,
+            isActive: true,
+            pendingCount: 0,
+            fulfilledCount: 0,
+            redeemedCount: 0
+        ),
+        ForestGiftItem(
+            id: "gift_xmas_local",
+            title: "圣诞心愿小礼物",
+            description: "小森林累计满 300 能量里程碑即可申请领取 1 次（不扣除能量）",
+            emoji: "🎁",
+            costType: "energy",
+            costAmount: 300,
+            stockLimit: 1,
+            isActive: true,
+            pendingCount: 0,
+            fulfilledCount: 0,
+            redeemedCount: 0
+        ),
+    ]
+}
+
+struct ForestGiftRedemption: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let giftId: String
+    let giftTitle: String
+    let giftEmoji: String
+    let costType: String
+    let costAmount: Int
+    let status: String // pending | fulfilled | rejected
+    let parentNote: String
+    let requestedAt: Int
+    let resolvedAt: Int?
+}
+
 struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var trees: [ForestTreeInstance]
     var fruits: [ForestFruitInstance]
@@ -201,12 +284,16 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var daysInactive: Int = 0
     var outfitCatalog: [ForestOutfitOption] = ForestOutfitOption.defaultCatalog
     var campaigns: [ForestCampaignItem] = []
+    var growthRules: ForestGrowthRules = .default
+    var gifts: [ForestGiftItem] = ForestGiftItem.defaultExamples
+    var giftRedemptions: [ForestGiftRedemption] = []
 
     enum CodingKeys: String, CodingKey {
         case trees, fruits, basket, starBalance, totalEnergy, totalSessions, totalFocusMinutes
         case streakDays, affection, equippedScarf, unlockedScarves, weekDays, nextTreeId, nextFruitId, hasStudyActivity
         case fertilizerBalance, outfitTickets, equippedOutfit, unlockedOutfits, seedInventory
         case activePests, pestSlowdownActive, isThirsty, daysInactive, outfitCatalog, campaigns
+        case growthRules, gifts, giftRedemptions
     }
 
     init(
@@ -235,7 +322,10 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         isThirsty: Bool = false,
         daysInactive: Int = 0,
         outfitCatalog: [ForestOutfitOption] = ForestOutfitOption.defaultCatalog,
-        campaigns: [ForestCampaignItem] = []
+        campaigns: [ForestCampaignItem] = [],
+        growthRules: ForestGrowthRules = .default,
+        gifts: [ForestGiftItem] = ForestGiftItem.defaultExamples,
+        giftRedemptions: [ForestGiftRedemption] = []
     ) {
         self.trees = trees
         self.fruits = fruits
@@ -263,6 +353,9 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         self.daysInactive = daysInactive
         self.outfitCatalog = outfitCatalog
         self.campaigns = campaigns
+        self.growthRules = growthRules
+        self.gifts = gifts
+        self.giftRedemptions = giftRedemptions
     }
 
     init(from decoder: Decoder) throws {
@@ -293,6 +386,9 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         daysInactive = try c.decodeIfPresent(Int.self, forKey: .daysInactive) ?? 0
         outfitCatalog = try c.decodeIfPresent([ForestOutfitOption].self, forKey: .outfitCatalog) ?? ForestOutfitOption.defaultCatalog
         campaigns = try c.decodeIfPresent([ForestCampaignItem].self, forKey: .campaigns) ?? []
+        growthRules = try c.decodeIfPresent(ForestGrowthRules.self, forKey: .growthRules) ?? .default
+        gifts = try c.decodeIfPresent([ForestGiftItem].self, forKey: .gifts) ?? ForestGiftItem.defaultExamples
+        giftRedemptions = try c.decodeIfPresent([ForestGiftRedemption].self, forKey: .giftRedemptions) ?? []
     }
 
     /// Clean blank ledger for a new child account (0 sessions, 0 minutes, 1 Lv.1 starter sprout).

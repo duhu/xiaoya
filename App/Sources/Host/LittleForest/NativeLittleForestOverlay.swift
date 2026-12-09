@@ -145,7 +145,7 @@ struct NativeLittleForestOverlay: View {
 
             if let onOpenFootprints {
                 Button(action: onOpenFootprints) {
-                    Label("成长足迹", systemImage: "star.fill")
+                    Label("成长看板", systemImage: "chart.bar.doc.horizontal.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(Color(red: 0.706, green: 0.325, blue: 0.035))
                         .padding(.horizontal, 12)

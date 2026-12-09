@@ -197,6 +197,97 @@ public struct PlatformGrowthCampaignDTO: Codable, Equatable, Sendable, Identifia
     public let quests: [PlatformGrowthQuestDTO]
 }
 
+public struct PlatformGrowthRulesDTO: Codable, Equatable, Sendable {
+    public let dictationMinAccuracy: Double
+    public let dictationExcellentAccuracy: Double
+    public let handwritingMinScore: Int
+    public let handwritingExcellentScore: Int
+    public let pestWrongThreshold: Int
+    public let enablePests: Bool
+    public let thirstyDaysThreshold: Int
+    public let enableThirsty: Bool
+    public let fertilizerEnergy: Int
+
+    public static let `default` = PlatformGrowthRulesDTO(
+        dictationMinAccuracy: 0.60,
+        dictationExcellentAccuracy: 0.90,
+        handwritingMinScore: 12,
+        handwritingExcellentScore: 22,
+        pestWrongThreshold: 3,
+        enablePests: true,
+        thirstyDaysThreshold: 2,
+        enableThirsty: true,
+        fertilizerEnergy: 15
+    )
+
+    public init(
+        dictationMinAccuracy: Double = 0.60,
+        dictationExcellentAccuracy: Double = 0.90,
+        handwritingMinScore: Int = 12,
+        handwritingExcellentScore: Int = 22,
+        pestWrongThreshold: Int = 3,
+        enablePests: Bool = true,
+        thirstyDaysThreshold: Int = 2,
+        enableThirsty: Bool = true,
+        fertilizerEnergy: Int = 15
+    ) {
+        self.dictationMinAccuracy = dictationMinAccuracy
+        self.dictationExcellentAccuracy = dictationExcellentAccuracy
+        self.handwritingMinScore = handwritingMinScore
+        self.handwritingExcellentScore = handwritingExcellentScore
+        self.pestWrongThreshold = pestWrongThreshold
+        self.enablePests = enablePests
+        self.thirstyDaysThreshold = thirstyDaysThreshold
+        self.enableThirsty = enableThirsty
+        self.fertilizerEnergy = fertilizerEnergy
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case dictationMinAccuracy, dictationExcellentAccuracy, handwritingMinScore, handwritingExcellentScore
+        case pestWrongThreshold, enablePests, thirstyDaysThreshold, enableThirsty, fertilizerEnergy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dictationMinAccuracy = try c.decodeIfPresent(Double.self, forKey: .dictationMinAccuracy) ?? 0.60
+        dictationExcellentAccuracy = try c.decodeIfPresent(Double.self, forKey: .dictationExcellentAccuracy) ?? 0.90
+        handwritingMinScore = try c.decodeIfPresent(Int.self, forKey: .handwritingMinScore) ?? 12
+        handwritingExcellentScore = try c.decodeIfPresent(Int.self, forKey: .handwritingExcellentScore) ?? 22
+        pestWrongThreshold = try c.decodeIfPresent(Int.self, forKey: .pestWrongThreshold) ?? 3
+        enablePests = try c.decodeIfPresent(Bool.self, forKey: .enablePests) ?? true
+        thirstyDaysThreshold = try c.decodeIfPresent(Int.self, forKey: .thirstyDaysThreshold) ?? 2
+        enableThirsty = try c.decodeIfPresent(Bool.self, forKey: .enableThirsty) ?? true
+        fertilizerEnergy = try c.decodeIfPresent(Int.self, forKey: .fertilizerEnergy) ?? 15
+    }
+}
+
+public struct PlatformGrowthGiftDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let description: String
+    public let emoji: String
+    public let costType: String
+    public let costAmount: Int
+    public let stockLimit: Int
+    public let isActive: Bool
+    public let pendingCount: Int
+    public let fulfilledCount: Int
+    public let redeemedCount: Int
+}
+
+public struct PlatformGrowthGiftRedemptionDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let giftId: String
+    public let giftTitle: String
+    public let giftEmoji: String
+    public let costType: String
+    public let costAmount: Int
+    public let status: String
+    public let parentNote: String
+    public let requestedAt: Int
+    public let resolvedAt: Int?
+}
+
 public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
     public let familyId: String
     public let starBalance: Int
@@ -219,6 +310,9 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
     public let daysInactive: Int
     public let outfitCatalog: [PlatformGrowthOutfitDTO]
     public let campaigns: [PlatformGrowthCampaignDTO]
+    public let growthRules: PlatformGrowthRulesDTO
+    public let gifts: [PlatformGrowthGiftDTO]
+    public let giftRedemptions: [PlatformGrowthGiftRedemptionDTO]
     public let trees: [PlatformGrowthTreeDTO]
     public let fruits: [PlatformGrowthFruitDTO]
     public let basket: [String: PlatformGrowthBasketItemDTO]
@@ -229,6 +323,7 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
         case streakDays, affection, equippedScarf, unlockedScarves, hasStudyActivity
         case fertilizerBalance, outfitTickets, equippedOutfit, unlockedOutfits, seedInventory
         case activePests, pestSlowdownActive, isThirsty, daysInactive, outfitCatalog, campaigns
+        case growthRules, gifts, giftRedemptions
         case trees, fruits, basket, weekDays
     }
 
@@ -255,6 +350,9 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
         daysInactive = try c.decodeIfPresent(Int.self, forKey: .daysInactive) ?? 0
         outfitCatalog = try c.decodeIfPresent([PlatformGrowthOutfitDTO].self, forKey: .outfitCatalog) ?? []
         campaigns = try c.decodeIfPresent([PlatformGrowthCampaignDTO].self, forKey: .campaigns) ?? []
+        growthRules = try c.decodeIfPresent(PlatformGrowthRulesDTO.self, forKey: .growthRules) ?? .default
+        gifts = try c.decodeIfPresent([PlatformGrowthGiftDTO].self, forKey: .gifts) ?? []
+        giftRedemptions = try c.decodeIfPresent([PlatformGrowthGiftRedemptionDTO].self, forKey: .giftRedemptions) ?? []
         trees = try c.decodeIfPresent([PlatformGrowthTreeDTO].self, forKey: .trees) ?? []
         fruits = try c.decodeIfPresent([PlatformGrowthFruitDTO].self, forKey: .fruits) ?? []
         basket = try c.decodeIfPresent([String: PlatformGrowthBasketItemDTO].self, forKey: .basket) ?? [:]

@@ -412,11 +412,11 @@ extension LiquidGlassDesktopPrototypeView {
             }
 
             menuActionRow(
-                title: "成长足迹",
-                subtitle: "连续 \(littleForestStore.snapshot.streakDays) 天 · 本周点亮 \(littleForestStore.weekActiveDays)/7 朵花",
-                symbol: "star.fill",
+                title: "成长看板",
+                subtitle: "⚡\(littleForestStore.snapshot.totalEnergy) · 🌿\(littleForestStore.snapshot.fertilizerBalance)袋 · 🎟️\(littleForestStore.snapshot.outfitTickets)券 · 规则与心愿",
+                symbol: "chart.bar.doc.horizontal.fill",
                 tint: Color(red: 0.851, green: 0.467, blue: 0.024),
-                trailingBadge: nil
+                trailingBadge: littleForestStore.dashboardBadgeCount > 0 ? "\(littleForestStore.dashboardBadgeCount)" : nil
             ) {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
