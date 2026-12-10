@@ -57,7 +57,15 @@ struct NativeChineseStudyOverlay: View {
                     )
 
                     Group {
-                        if controller.showWordEntrySheet {
+                        if let word = controller.inspectingStrokeWord {
+                            ChineseStudyStrokeOverlay(
+                                wordText: word,
+                                accent: brandGreen,
+                                onSpeak: { text in controller.speakPlainText(text) },
+                                onClose: { controller.inspectingStrokeWord = nil }
+                            )
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                        } else if controller.showWordEntrySheet {
                             kidWordEntryOverlay
                                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         } else if controller.showTodayDictationReport {
@@ -138,15 +146,6 @@ struct NativeChineseStudyOverlay: View {
                         )
                     }
                     .transition(.opacity)
-                }
-                if let word = controller.inspectingStrokeWord {
-                    ChineseStudyStrokeOverlay(
-                        wordText: word,
-                        accent: brandGreen,
-                        onSpeak: { text in controller.speakPlainText(text) },
-                        onClose: { controller.inspectingStrokeWord = nil }
-                    )
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
         }
@@ -233,7 +232,26 @@ struct NativeChineseStudyOverlay: View {
             Spacer()
 
             // Center: Focused Sub-Page Header OR 4-Segment Liquid Glass Navigation
-            if controller.showWordEntrySheet {
+            if let strokeWord = controller.inspectingStrokeWord {
+                HStack(spacing: 8) {
+                    Button {
+                        controller.inspectingStrokeWord = nil
+                    } label: {
+                        Label("返回", systemImage: "chevron.left")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
+
+                    Text("怎么写「\(strokeWord)」")
+                        .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.75), in: Capsule())
+                }
+            } else if controller.showWordEntrySheet {
                 HStack(spacing: 8) {
                     Button {
                         closeWordEntryModal()
@@ -4495,7 +4513,7 @@ private struct TianzigeBadge: View {
     }
 }
 
-/// Inline Liquid Glass Animated Stroke-Order Overlay (auto-animates brush strokes like NativeHanziOverlay!).
+/// In-place Stroke-Order Inspector strictly reusing 「问生字 · 学笔顺」's exact 50/50 split layout & `HanziDetailCardView`.
 private struct ChineseStudyStrokeOverlay: View {
     let wordText: String
     let accent: Color
@@ -4506,10 +4524,12 @@ private struct ChineseStudyStrokeOverlay: View {
     @State private var step = 0
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce = 0
+    @State private var jumpStep: Int? = nil
 
-    private let strokeDuration: TimeInterval = 0.72
+    private let strokeDuration: TimeInterval = 0.74
     private let ink = Color(red: 0.086, green: 0.196, blue: 0.165)
     private let muted = Color(red: 0.365, green: 0.455, blue: 0.420)
+    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
 
     private var chars: [HanziCharData] {
         HanziQueryEngine.lookup(rawQuery: wordText).chars
@@ -4520,134 +4540,159 @@ private struct ChineseStudyStrokeOverlay: View {
         return chars[selectedCharIdx]
     }
 
+    private var activeGlyph: HanziRenderedGlyph? {
+        activeChar.map(HanziRenderedGlyph.init)
+    }
+
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .onTapGesture { onClose() }
+        HStack(alignment: .top, spacing: 18) {
+            // Left 50%: Status Pill + Full Responsive Square 米字格 Writing Mat (1:1 parity with NativeHanziOverlay)
+            VStack(spacing: 12) {
+                let stepTitle: String = {
+                    guard let glyph = activeGlyph, !glyph.outlines.isEmpty else {
+                        return "「\(wordText)」"
+                    }
+                    return "「\(glyph.data.char)」   第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔"
+                }()
 
-            VStack(spacing: 16) {
-                HStack(spacing: 10) {
-                    Text("怎么写「\(wordText)」")
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
-                        .foregroundStyle(ink)
+                Text(stepTitle)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(greenDeep)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(Color(red: 0.890, green: 0.957, blue: 0.910), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(greenDeep.opacity(0.16), lineWidth: 1))
 
-                    if chars.count > 1 {
-                        HStack(spacing: 6) {
-                            ForEach(chars.indices, id: \.self) { idx in
-                                let isSelected = selectedCharIdx == idx
-                                Button {
-                                    selectedCharIdx = idx
-                                    replay()
-                                } label: {
-                                    Text(chars[idx].char)
-                                        .font(.custom("STKaiti", size: 16).weight(.bold))
-                                        .foregroundStyle(isSelected ? accent : ink)
-                                        .frame(width: 30, height: 30)
+                GeometryReader { area in
+                    let side = min(area.size.width, area.size.height)
+                    ZStack {
+                        if let glyph = activeGlyph {
+                            Button { replay(from: nil) } label: {
+                                TimelineView(.animation(paused: strokeStart == nil)) { tick in
+                                    HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
                                 }
-                                .buttonStyle(XiaoyaChipButtonStyle(accent: accent, isSelected: isSelected, shape: RoundedRectangle(cornerRadius: 8, style: .continuous)))
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .help("轻点米字格重新播放笔顺")
+                        } else {
+                            HanziWritingMatView()
+                            Text("离线笔顺库中暂未收录「\(wordText)」")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(muted)
+                                .padding(20)
+                        }
+                    }
+                    .frame(width: side, height: side)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Right 50%: Character Pills + Shared OS HanziDetailCardView + Crisp Bottom Actions
+            VStack(spacing: 12) {
+                // Multi-character selector row + Read / Replay quick buttons
+                HStack(spacing: 8) {
+                    if !chars.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                ForEach(Array(chars.enumerated()), id: \.offset) { idx, item in
+                                    let isSelected = idx == selectedCharIdx
+                                    Button {
+                                        selectedCharIdx = idx
+                                        replay(from: nil)
+                                    } label: {
+                                        Text(item.pinyin.isEmpty ? item.char : "\(item.char) \(item.pinyin)")
+                                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                                            .foregroundStyle(isSelected ? .white : ink)
+                                            .padding(.horizontal, 13)
+                                            .padding(.vertical, 6)
+                                            .background(isSelected ? greenDeep : Color.white.opacity(0.85), in: Capsule())
+                                            .overlay(Capsule().stroke(isSelected ? greenDeep : ink.opacity(0.10), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
+                                }
                             }
                         }
                     }
-
-                    Spacer()
-
+                    Spacer(minLength: 4)
                     Button {
-                        onSpeak(wordText)
+                        onSpeak(activeChar?.char ?? wordText)
                     } label: {
                         Label("读一遍", systemImage: "speaker.wave.2.fill")
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: accent))
 
                     Button {
-                        replay()
+                        replay(from: nil)
                     } label: {
                         Label("重播", systemImage: "arrow.counterclockwise")
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
-
-                    Button(action: onClose) {
-                        Label("记住啦", systemImage: "checkmark")
-                    }
-                    .buttonStyle(ChinesePrimaryPillButtonStyle(tint: accent))
                 }
+                .frame(height: 42)
 
-                if let data = activeChar {
-                    let glyph = HanziRenderedGlyph(data)
-                    HStack(alignment: .top, spacing: 20) {
-                        VStack(spacing: 10) {
-                            Button { replay() } label: {
-                                TimelineView(.animation(paused: strokeStart == nil)) { tick in
-                                    HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .frame(width: 230, height: 230)
-                            .xiaoyaPointerHover()
+                // Exact same shared OS textbook card as 「问生字 · 学笔顺」
+                HanziDetailCardView(
+                    charData: activeChar,
+                    glyph: activeGlyph,
+                    step: step,
+                    fallbackStatusText: "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法",
+                    isStatusError: false,
+                    onSelectStep: { idx in replay(from: idx) },
+                    onSpeakWord: { rw in onSpeak(rw) }
+                )
 
-                            Text("\(data.pinyin) · 第 \(min(step + 1, max(1, glyph.outlines.count))) / \(glyph.outlines.count) 笔")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .foregroundStyle(accent)
-                        }
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            if !data.tip.isEmpty {
-                                Label(data.tip, systemImage: "lightbulb.fill")
-                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(ink)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color(red: 0.996, green: 0.984, blue: 0.952), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            }
-                            HanziStepGridView(glyph: glyph, active: step) { idx in
-                                strokeStart = nil
-                                step = idx
-                            }
-                            .frame(minHeight: 196)
-                        }
-                    }
-                } else {
-                    Text("离线笔顺库中暂未收录「\(wordText)」的矢量数据")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(muted)
-                        .padding(40)
+                Button(action: onClose) {
+                    Label("记住啦，返回继续学习", systemImage: "checkmark.circle.fill")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(ChinesePrimaryPillButtonStyle(tint: accent))
             }
-            .padding(24)
-            .frame(width: 680)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white, lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.24), radius: 30, y: 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: playbackNonce) {
             await runStrokeAnimation()
         }
     }
 
-    private func replay() {
-        step = 0
-        playbackNonce += 1
+    private func replay(from index: Int?) {
+        jumpStep = index
+        step = index ?? 0
+        strokeStart = nil
+        playbackNonce &+= 1
     }
 
     private func strokeProgress(at now: Date) -> CGFloat {
         guard let start = strokeStart else { return 1 }
-        let elapsed = now.timeIntervalSince(start)
-        return CGFloat(min(1, max(0, elapsed / strokeDuration)))
+        let t = min(1, max(0, now.timeIntervalSince(start) / strokeDuration))
+        return 0.5 - 0.5 * cos(.pi * t)
     }
 
     private func runStrokeAnimation() async {
-        guard let data = activeChar else { return }
-        let count = HanziRenderedGlyph(data).outlines.count
-        guard count > 0 else { return }
-        for idx in 0..<count {
-            guard !Task.isCancelled else { return }
-            step = idx
-            strokeStart = Date()
-            try? await Task.sleep(for: .milliseconds(Int((strokeDuration + 0.14) * 1000)))
-        }
-        if !Task.isCancelled {
-            strokeStart = nil
+        guard let glyph = activeGlyph, !glyph.outlines.isEmpty else { return }
+        let steps = jumpStep.map { [$0] } ?? Array(glyph.outlines.indices)
+        do {
+            repeat {
+                for idx in steps {
+                    try Task.checkCancellation()
+                    step = idx
+                    strokeStart = .now
+                    try await Task.sleep(for: .milliseconds(740))
+                    strokeStart = nil
+                    if jumpStep == nil {
+                        try await Task.sleep(for: .milliseconds(220))
+                    }
+                }
+                if jumpStep == nil {
+                    try await Task.sleep(for: .milliseconds(700))
+                }
+            } while jumpStep == nil && !Task.isCancelled
+        } catch {
+            return
         }
     }
 }

@@ -119,6 +119,109 @@ struct HanziStepGridView: View {
     }
 }
 
+/// Shared OS-level textbook Hanzi Detail Card (Pinyin + Radical/Strokes/Structure + Step Grid + Common Words + Tip).
+/// Reused by both 「问生字 · 学笔顺」 (`NativeHanziOverlay`) and 「小芽语文」 (`ChineseStudyStrokeOverlay`).
+struct HanziDetailCardView: View {
+    let charData: HanziCharData?
+    let glyph: HanziRenderedGlyph?
+    let step: Int
+    let fallbackStatusText: String
+    let isStatusError: Bool
+    let onSelectStep: (Int) -> Void
+    var onSpeakWord: ((String) -> Void)? = nil
+
+    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
+    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
+    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(charData.map { $0.pinyin.isEmpty ? $0.char : $0.pinyin } ?? "—")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(greenDeep)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(charData?.metadataSummary ?? "部首 · 笔画 · 结构")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.82))
+                    .lineLimit(1)
+            }
+
+            Divider()
+
+            if let glyph, !glyph.outlines.isEmpty {
+                HanziStepGridView(glyph: glyph, active: step) { idx in
+                    onSelectStep(idx)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text("这里会展示语文课本同款「分步笔顺图解」")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Divider()
+
+            if let item = charData {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("小学常用组词")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(muted)
+                    if item.words.isEmpty {
+                        Text("暂未收录小学常用组词")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(muted)
+                    } else {
+                        HStack(spacing: 8) {
+                            ForEach(item.words.prefix(4), id: \.self) { word in
+                                if let onSpeakWord {
+                                    Button {
+                                        onSpeakWord(word)
+                                    } label: {
+                                        Text(word)
+                                            .font(.system(size: 15, weight: .bold))
+                                            .foregroundStyle(greenDeep)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .frame(maxWidth: .infinity)
+                                            .background(Color(red: 0.894, green: 0.953, blue: 0.914), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
+                                    .help("点一下听「\(word)」读音")
+                                } else {
+                                    Text(word)
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundStyle(greenDeep)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .frame(maxWidth: .infinity)
+                                        .background(Color(red: 0.894, green: 0.953, blue: 0.914), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                (charData?.tip.isEmpty == false)
+                    ? charData!.tip
+                    : (isStatusError ? fallbackStatusText : "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法")
+            )
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(isStatusError ? Color(red: 0.78, green: 0.35, blue: 0.12) : muted)
+            .lineLimit(2)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.9), lineWidth: 1))
+    }
+}
+
 // MARK: - Full Floating Liquid Glass Overlay: 「问生字 · 学笔顺」
 
 @MainActor
@@ -353,73 +456,14 @@ struct NativeHanziOverlay: View {
             }
             .frame(height: 36)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(controller.currentChar.map { $0.pinyin.isEmpty ? $0.char : $0.pinyin } ?? "—")
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .foregroundStyle(greenDeep)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(controller.currentChar?.metadataSummary ?? "部首 · 笔画 · 结构")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(ink.opacity(0.82))
-                        .lineLimit(1)
-                }
-
-                Divider()
-
-                if let glyph = activeGlyph, !glyph.outlines.isEmpty {
-                    HanziStepGridView(glyph: glyph, active: step) { idx in
-                        replay(from: idx)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    Text("这里会展示语文课本同款「分步笔顺图解」")
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(muted)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-
-                Divider()
-
-                if let item = controller.currentChar {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("小学常用组词")
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(muted)
-                        if item.words.isEmpty {
-                            Text("暂未收录小学常用组词")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(muted)
-                        } else {
-                            HStack(spacing: 8) {
-                                ForEach(item.words, id: \.self) { word in
-                                    Text(word)
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(greenDeep)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .frame(maxWidth: .infinity)
-                                        .background(Color(red: 0.894, green: 0.953, blue: 0.914), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    (controller.currentChar?.tip.isEmpty == false)
-                        ? controller.currentChar!.tip
-                        : (controller.isStatusError ? controller.statusText : "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法")
-                )
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(controller.isStatusError ? Color(red: 0.78, green: 0.35, blue: 0.12) : muted)
-                .lineLimit(2)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.64), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.75), lineWidth: 1))
+            HanziDetailCardView(
+                charData: controller.currentChar,
+                glyph: activeGlyph,
+                step: step,
+                fallbackStatusText: controller.statusText,
+                isStatusError: controller.isStatusError,
+                onSelectStep: { idx in replay(from: idx) }
+            )
 
             holdToTalkButton
         }
