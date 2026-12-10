@@ -796,7 +796,7 @@ public actor PlatformDesktopSync {
         }
         var request = binding.request(path: "models/speech/tts")
         request.httpMethod = "POST"
-        request.timeoutInterval = 10
+        request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(payload)
         let (data, response) = try await session.data(for: request)

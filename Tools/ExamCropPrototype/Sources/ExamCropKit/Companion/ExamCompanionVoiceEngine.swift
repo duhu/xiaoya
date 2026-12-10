@@ -236,6 +236,11 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
     private var pendingSentences: [(text: String, turnId: UUID?)] = []
     private var ttsQueueTask: Task<Void, Never>?
     private var activeSpeechGeneration: Int = 0
+    private var prefetchedItem: (text: String, task: Task<Data?, Never>)?
+    private var memoryAudioCache: [String: Data] = [:]
+    private var memoryAudioCacheOrder: [String] = []
+    private var lastTutorVoiceId: String = "tutor"
+    private static let maxMemoryCacheEntries = 64
 
     // Unified Family Qwen-ASR Capture (AVAudioEngine -> XiaoyaAIWAVEncoder -> /models/speech/transcriptions)
     private var audioEngine: AVAudioEngine?
@@ -289,6 +294,9 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             ttsQueueTask = Task { @MainActor [weak self] in
                 await self?.drainTTSQueue(generation: gen)
             }
+        } else {
+            // While the current sentence is already playing, immediately warm up the next queued sentence.
+            kickoffLookaheadPrefetchIfNeeded(generation: activeSpeechGeneration)
         }
     }
 
@@ -313,6 +321,8 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
     public func stopSpeaking() {
         activeSpeechGeneration += 1
         pendingSentences.removeAll()
+        prefetchedItem?.task.cancel()
+        prefetchedItem = nil
         ttsQueueTask?.cancel()
         ttsQueueTask = nil
         playbackWatchdog?.cancel()
@@ -344,6 +354,8 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
     private func drainTTSQueue(generation: Int) async {
         defer {
             if activeSpeechGeneration == generation {
+                prefetchedItem?.task.cancel()
+                prefetchedItem = nil
                 ttsQueueTask = nil
                 isSpeaking = false
                 speakingTurnId = nil
@@ -356,29 +368,89 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             speakingTurnId = item.turnId
             isSpeaking = true
 
+            // Consume matching lookahead synthesis if already kicked off, otherwise synthesize now.
+            let audioData: Data?
+            if let prefetched = prefetchedItem, prefetched.text == item.text {
+                prefetchedItem = nil
+                audioData = await prefetched.task.value
+            } else {
+                prefetchedItem?.task.cancel()
+                prefetchedItem = nil
+                audioData = await synthesizeTutorAudio(for: item.text, generation: generation)
+            }
+            guard !Task.isCancelled, activeSpeechGeneration == generation, !isListening else { break }
+
+            // Pipelined lookahead: synthesize sentence N+1 while sentence N is playing so transitions are seamless.
+            kickoffLookaheadPrefetchIfNeeded(generation: generation)
+
             var playedByPlatform = false
-            if let client = platformSpeechClient, !isPlatformTTSCoolingDown() {
-                do {
-                    let result = try await client.synthesize(
-                        XiaoyaAISpeechTTSRequest(
-                            text: item.text,
-                            voiceProfile: "dabing_default",
-                            style: "gentle",
-                            format: "mp3"
-                        )
-                    )
-                    guard !Task.isCancelled, activeSpeechGeneration == generation, !isListening else { break }
-                    playedByPlatform = await playAudioDataAndWait(result.audioData, generation: generation)
-                } catch is CancellationError {
-                    break
-                } catch {
-                    platformTTSUnavailableUntil = Date().addingTimeInterval(60)
-                }
+            if let audioData {
+                playedByPlatform = await playAudioDataAndWait(audioData, generation: generation)
             }
 
             if !playedByPlatform && !Task.isCancelled && activeSpeechGeneration == generation && !isListening {
                 await speakSystemUtteranceAndWait(item.text, generation: generation)
             }
+        }
+    }
+
+    private func kickoffLookaheadPrefetchIfNeeded(generation: Int) {
+        guard activeSpeechGeneration == generation, !isListening else { return }
+        guard prefetchedItem == nil, let nextText = pendingSentences.first?.text else { return }
+        guard platformSpeechClient != nil, !isPlatformTTSCoolingDown() else { return }
+        let task = Task { @MainActor [weak self] () -> Data? in
+            guard let self else { return nil }
+            return await self.synthesizeTutorAudio(for: nextText, generation: generation)
+        }
+        prefetchedItem = (text: nextText, task: task)
+    }
+
+    private func synthesizeTutorAudio(for text: String, generation: Int) async -> Data? {
+        guard let client = platformSpeechClient, !isPlatformTTSCoolingDown() else { return nil }
+        if let cached = memoryAudioCache[cacheKey(voiceId: lastTutorVoiceId, text: text)] {
+            return cached
+        }
+        do {
+            let result = try await client.synthesize(
+                XiaoyaAISpeechTTSRequest(
+                    text: text,
+                    voiceProfile: "tutor",
+                    style: "gentle",
+                    format: "wav"
+                )
+            )
+            guard !Task.isCancelled, activeSpeechGeneration == generation, !isListening else { return nil }
+            if let voiceId = result.voiceId, !voiceId.isEmpty {
+                if voiceId != lastTutorVoiceId {
+                    memoryAudioCache.removeAll()
+                    memoryAudioCacheOrder.removeAll()
+                    lastTutorVoiceId = voiceId
+                }
+            }
+            storeMemoryAudio(result.audioData, voiceId: lastTutorVoiceId, text: text)
+            return result.audioData
+        } catch is CancellationError {
+            return nil
+        } catch {
+            platformTTSUnavailableUntil = Date().addingTimeInterval(60)
+            return nil
+        }
+    }
+
+    private func cacheKey(voiceId: String, text: String) -> String {
+        "\(voiceId)::\(text)"
+    }
+
+    private func storeMemoryAudio(_ data: Data, voiceId: String, text: String) {
+        guard !data.isEmpty else { return }
+        let key = cacheKey(voiceId: voiceId, text: text)
+        if memoryAudioCache[key] == nil {
+            memoryAudioCacheOrder.append(key)
+        }
+        memoryAudioCache[key] = data
+        while memoryAudioCacheOrder.count > Self.maxMemoryCacheEntries {
+            let evicted = memoryAudioCacheOrder.removeFirst()
+            memoryAudioCache.removeValue(forKey: evicted)
         }
     }
 
@@ -457,18 +529,42 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         playbackWatchdog = nil
     }
 
+    private nonisolated static let roboticVoiceNames: Set<String> = [
+        "eddy", "flo", "grandma", "grandpa", "reed", "rocko", "sandy", "shelley",
+    ]
+
+    public nonisolated static func isRoboticSystemVoice(identifier: String, name: String) -> Bool {
+        let idLower = identifier.lowercased()
+        if idLower.contains("eloquence") || idLower.contains("speech.synthesis.voice") {
+            return true
+        }
+        let nameHead = name.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        return roboticVoiceNames.contains(nameHead)
+    }
+
     private nonisolated static func resolvePreferredChineseVoiceIdentifier() -> String? {
-        let zhVoices = AVSpeechSynthesisVoice.speechVoices().filter {
+        let allZh = AVSpeechSynthesisVoice.speechVoices().filter {
             let lang = $0.language.lowercased()
             return lang.hasPrefix("zh-cn") || lang == "zh_cn"
         }
-        if let premium = zhVoices.first(where: { $0.quality == .premium }) {
+        let natural = allZh.filter { !isRoboticSystemVoice(identifier: $0.identifier, name: $0.name) }
+        let candidates = natural.isEmpty ? allZh : natural
+        if let siri = candidates.first(where: { $0.identifier.lowercased().contains("siri") && $0.quality == .premium }) {
+            return siri.identifier
+        }
+        if let premium = candidates.first(where: { $0.quality == .premium }) {
             return premium.identifier
         }
-        if let enhanced = zhVoices.first(where: { $0.quality == .enhanced }) {
+        if let siriEnhanced = candidates.first(where: { $0.identifier.lowercased().contains("siri") }) {
+            return siriEnhanced.identifier
+        }
+        if let enhanced = candidates.first(where: { $0.quality == .enhanced }) {
             return enhanced.identifier
         }
-        return zhVoices.first?.identifier
+        if let tingting = candidates.first(where: { $0.name.lowercased().contains("tingting") || $0.name.contains("婷婷") }) {
+            return tingting.identifier
+        }
+        return candidates.first?.identifier
     }
 
     // MARK: - Unified Family Qwen-ASR Push-to-Talk (No System Dictation Fallback)

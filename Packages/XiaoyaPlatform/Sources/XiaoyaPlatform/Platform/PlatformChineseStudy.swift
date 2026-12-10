@@ -385,4 +385,167 @@ extension PlatformPairingClient {
         }
         return (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
     }
+
+    // MARK: - Mandatory Recitation & Poetry Writing APIs
+
+    public func fetchChineseRecitations(day: StudyDay) async throws -> ChineseRecitationDeviceSnapshot {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/recitations")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [URLQueryItem(name: "date", value: day.rawValue)]
+            req.url = comps.url
+        }
+        req.httpMethod = "GET"
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(ChineseRecitationDeviceSnapshot.self, from: data)
+    }
+
+    public func submitChineseRecitationSession(
+        _ payload: ChineseRecitationSessionRequest
+    ) async throws -> ChineseRecitationSessionResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/recitations/sessions")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(ChineseRecitationSessionResponse.self, from: data)
+    }
+}
+
+// MARK: - Recitation Library Wire Models
+
+public enum ChineseRecitationCategory: String, Codable, CaseIterable, Sendable {
+    case poem
+    case classical
+    case passage
+    case proverb
+
+    public var displayName: String {
+        switch self {
+        case .poem: return "古诗"
+        case .classical: return "文言文"
+        case .passage: return "课文"
+        case .proverb: return "日积月累"
+        }
+    }
+}
+
+public struct ChineseRecitationAnnotation: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { term + "|" + meaning }
+    public let term: String
+    public let meaning: String
+
+    public init(term: String, meaning: String) {
+        self.term = term
+        self.meaning = meaning
+    }
+}
+
+public struct ChineseRecitationItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let author: String
+    public let category: ChineseRecitationCategory
+    public let gradeTerm: String
+    public let unitTag: String
+    public let lessonTag: String
+    public let bodyLines: [String]
+    public let clozeLines: [String]
+    public let annotations: [ChineseRecitationAnnotation]
+    public let translation: String
+    public var status: String
+    public var srsStage: Int
+    public var nextReviewDay: String?
+    public var lastReviewedDay: String?
+    public var reviewCount: Int
+
+    public init(
+        id: String,
+        title: String,
+        author: String = "",
+        category: ChineseRecitationCategory = .poem,
+        gradeTerm: String = "",
+        unitTag: String = "",
+        lessonTag: String = "",
+        bodyLines: [String],
+        clozeLines: [String] = [],
+        annotations: [ChineseRecitationAnnotation] = [],
+        translation: String = "",
+        status: String = "active",
+        srsStage: Int = 0,
+        nextReviewDay: String? = nil,
+        lastReviewedDay: String? = nil,
+        reviewCount: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.category = category
+        self.gradeTerm = gradeTerm
+        self.unitTag = unitTag
+        self.lessonTag = lessonTag
+        self.bodyLines = bodyLines
+        self.clozeLines = clozeLines
+        self.annotations = annotations
+        self.translation = translation
+        self.status = status
+        self.srsStage = srsStage
+        self.nextReviewDay = nextReviewDay
+        self.lastReviewedDay = lastReviewedDay
+        self.reviewCount = reviewCount
+    }
+}
+
+public struct ChineseRecitationDeviceSnapshot: Codable, Equatable, Sendable {
+    public let day: String
+    public let items: [ChineseRecitationItem]
+    public let dueItemIds: [String]
+    public let completedTodayIds: [String]
+
+    public init(day: String, items: [ChineseRecitationItem], dueItemIds: [String], completedTodayIds: [String]) {
+        self.day = day
+        self.items = items
+        self.dueItemIds = dueItemIds
+        self.completedTodayIds = completedTodayIds
+    }
+}
+
+public struct ChineseRecitationSessionRequest: Codable, Equatable, Sendable {
+    public let itemId: String
+    public let day: String
+    public let mode: String
+    public let missedIndices: [Int]
+
+    public init(itemId: String, day: String, mode: String, missedIndices: [Int]) {
+        self.itemId = itemId
+        self.day = day
+        self.mode = mode
+        self.missedIndices = missedIndices
+    }
+}
+
+public struct ChineseRecitationSessionResponse: Codable, Equatable, Sendable {
+    public let sessionId: String
+    public let day: String
+    public let mode: String
+    public let totalLines: Int
+    public let correctLines: Int
+    public let missedIndices: [Int]
+    public let item: ChineseRecitationItem
+    public let reward: ChineseStudyGrowthRewardReceipt?
 }

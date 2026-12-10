@@ -662,3 +662,11 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(!replayCleaned.contains("xiaoya-diagram"))
     #expect(!replayCleaned.contains("{"))
 }
+
+@Test func companionVoiceEngineFiltersRoboticEloquenceVoices() {
+    #expect(ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.eloquence.zh-CN.Eddy", name: "Eddy (中文（中国大陆）)"))
+    #expect(ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.eloquence.zh-CN.Flo", name: "Flo (中文（中国大陆）)"))
+    #expect(ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.speech.synthesis.voice.zarvox", name: "Zarvox"))
+    #expect(!ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.voice.compact.zh-CN.Tingting", name: "Tingting"))
+    #expect(!ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.ttsbundle.siri_Yu-shu_zh-CN_compact", name: "Yu-shu"))
+}

@@ -11,8 +11,46 @@ import XiaoyaPlatform
 enum ChineseStudyScreen: Equatable {
     case home
     case dictation
+    case recitation
     case handwriting
     case wordBank
+}
+
+enum ChineseRecitationPracticeMode: String, CaseIterable, Equatable {
+    case listen = "listen"
+    case clozeWrite = "cloze_write"
+    case fullWrite = "full_write"
+
+    var title: String {
+        switch self {
+        case .listen: return "听读看译注"
+        case .clozeWrite: return "挖空默写"
+        case .fullWrite: return "整篇默写"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .listen: return "speaker.wave.2.fill"
+        case .clozeWrite: return "square.and.pencil"
+        case .fullWrite: return "doc.text.fill"
+        }
+    }
+}
+
+enum ChineseRecitationPhase: Equatable {
+    case study
+    case check
+    case done
+}
+
+struct ChineseRecitationResultSummary: Equatable {
+    let title: String
+    let mode: ChineseRecitationPracticeMode
+    let totalLines: Int
+    let correctLines: Int
+    let missedIndices: [Int]
+    let rewardMessage: String
 }
 
 enum ChineseStudyCaptureMode: String, Identifiable, Equatable {
@@ -88,12 +126,26 @@ struct ChineseFlyingWordEvent: Identifiable, Equatable {
 /// `NativeHomeworkController`, and `XiaoyaOSKernel.growth`.
 @MainActor
 final class ChineseStudyController: ObservableObject {
-    @Published var screen: ChineseStudyScreen = .home
+    @Published var screen: ChineseStudyScreen = .home {
+        didSet {
+            if screen != .dictation {
+                dictationPrefetchTask?.cancel()
+                dictationPrefetchTask = nil
+            }
+        }
+    }
     @Published var snapshot: ChineseStudyLocalSnapshot
     @Published var scope: PlatformGrowthScope?
 
     // Dictation playback runtime
-    @Published var dictationPhase: ChineseStudyDictationPhase = .speak
+    @Published var dictationPhase: ChineseStudyDictationPhase = .speak {
+        didSet {
+            if dictationPhase != .speak {
+                dictationPrefetchTask?.cancel()
+                dictationPrefetchTask = nil
+            }
+        }
+    }
     @Published var dictationQueue: [ChineseStudyDictationItem] = []
     @Published var currentIndex: Int = 0
     @Published var isWordMasked: Bool = true
@@ -138,6 +190,20 @@ final class ChineseStudyController: ObservableObject {
         .neatness: [true, true, true, true]
     ]
 
+    // Mandatory Recitation & Poetry Writing runtime
+    @Published var recitationItems: [ChineseRecitationItem] = []
+    @Published var dueRecitationIds: [String] = []
+    @Published var completedRecitationTodayIds: Set<String> = []
+    @Published var selectedRecitationId: String? = nil
+    @Published var recitationMode: ChineseRecitationPracticeMode = .listen
+    @Published var recitationPhase: ChineseRecitationPhase = .study
+    @Published var isRecitationPeeking: Bool = false
+    @Published var isRecitationSpeaking: Bool = false
+    @Published var speakingRecitationLineIndex: Int? = nil
+    @Published var recitationLineMarks: [Int: Bool] = [:]
+    @Published var isSubmittingRecitation: Bool = false
+    @Published var lastRecitationSummary: ChineseRecitationResultSummary? = nil
+
     // Shared UI sheets & voice input
     @Published var inspectingStrokeWord: String? = nil
     @Published var showWorksheetPrintSheet: Bool = false
@@ -150,6 +216,9 @@ final class ChineseStudyController: ObservableObject {
     private var peekTask: Task<Void, Never>?
     private var autoPlayTimerTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
+    private var dictationPrefetchTask: Task<Void, Never>?
+    private var recitationSpeakTask: Task<Void, Never>?
+    private var recitationPeekTask: Task<Void, Never>?
     private var activeAITask: Task<Void, Never>?
     private var voiceCapture: HanziAudioCapture?
     private var audioLockToken: UUID?
@@ -163,13 +232,18 @@ final class ChineseStudyController: ObservableObject {
     private var windowCardSlots: [Int: [UUID?]] = [:]
     private var userLockedStagedWordIds: Set<UUID> = []
     private var speechGeneration: Int = 0
-    private var lastKnownVoiceId: String = "dabing_default"
 
     init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
         self.pairing = pairing
         self.homework = homework
         let today = Self.localToday()
         self.snapshot = Self.starterSnapshot(day: today)
+        let starterRecs = Self.starterRecitations(day: today)
+        self.recitationItems = starterRecs
+        self.dueRecitationIds = starterRecs
+            .filter { $0.status == "active" && ($0.nextReviewDay ?? today.rawValue) <= today.rawValue }
+            .map(\.id)
+        self.selectedRecitationId = self.dueRecitationIds.first ?? starterRecs.first?.id
     }
 
     func attachHomework(_ homework: NativeHomeworkController) {
@@ -208,6 +282,23 @@ final class ChineseStudyController: ObservableObject {
                 guard scope == expectedScope else { return }
                 snapshot = Self.rolloverToTodayIfNeeded(remote, today: today)
             }
+            if let remoteRec = try? await pairing.fetchChineseRecitations(day: today) {
+                guard scope == expectedScope else { return }
+                applyRecitationSnapshot(remoteRec)
+            } else if recitationItems.allSatisfy({ $0.id.hasPrefix("seed-rc-") }) {
+                guard scope == expectedScope else { return }
+                recitationItems = []
+                dueRecitationIds = []
+                completedRecitationTodayIds = []
+                selectedRecitationId = nil
+            }
+        } else if recitationItems.isEmpty {
+            let starterRecs = Self.starterRecitations(day: today)
+            recitationItems = starterRecs
+            dueRecitationIds = starterRecs
+                .filter { $0.status == "active" && ($0.nextReviewDay ?? today.rawValue) <= today.rawValue }
+                .map(\.id)
+            selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
     }
 
@@ -320,6 +411,7 @@ final class ChineseStudyController: ObservableObject {
             let isAuto = snapshot.rules.dictationAdvanceMode == .auto
             isAutoPlaying = isAuto
             speakCurrentWord(autoAdvanceAfter: isAuto)
+            startDictationPrefetch(words: dictationQueue.map(\.text))
         }
     }
 
@@ -351,6 +443,7 @@ final class ChineseStudyController: ObservableObject {
         let isAuto = snapshot.rules.dictationAdvanceMode == .auto
         isAutoPlaying = isAuto
         speakCurrentWord(autoAdvanceAfter: isAuto)
+        startDictationPrefetch(words: dictationQueue.map(\.text))
     }
 
     /// Adds words from kid voice / photo extraction / manual input into local pool + platform backend.
@@ -568,20 +661,10 @@ final class ChineseStudyController: ObservableObject {
         speakTask?.cancel()
         speakTask = Task { @MainActor [weak self] in
             guard let self, self.speechGeneration == gen else { return }
-            if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
-                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: trimmed, voiceId: self.lastKnownVoiceId) {
-                    XiaoyaVoicePlayer.shared.playAudioData(cached, bypassFocusMute: true)
-                    return
-                }
-                if let tts = try? await XiaoyaOSKernel.shared.synthesizeSpeech(
-                    PlatformSpeechTTSRequest(text: trimmed, voiceProfile: "dabing_default", format: "mp3")
-                ), !Task.isCancelled, self.speechGeneration == gen {
-                    let resolvedVoiceId = tts.voiceId ?? "dabing_default"
-                    self.lastKnownVoiceId = resolvedVoiceId
-                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: trimmed, voiceId: resolvedVoiceId, mimeType: tts.mimeType)
-                    XiaoyaVoicePlayer.shared.playAudioData(tts.audioData, bypassFocusMute: true)
-                    return
-                }
+            if let audio = await self.resolveDictationAudio(for: trimmed, generation: gen),
+               !Task.isCancelled, self.speechGeneration == gen {
+                XiaoyaVoicePlayer.shared.playAudioData(audio, bypassFocusMute: true)
+                return
             }
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
             XiaoyaVoicePlayer.shared.speakSystemFallback(trimmed, bypassFocusMute: true)
@@ -640,20 +723,61 @@ final class ChineseStudyController: ObservableObject {
     }
 
     private func resolveDictationAudio(for word: String, generation gen: Int) async -> Data? {
+        if !XiaoyaOSKernel.shared.hasPlatformTTSConfigured && scope != nil {
+            await XiaoyaOSKernel.shared.refreshModelRegistry()
+            guard !Task.isCancelled, speechGeneration == gen else { return nil }
+        }
         guard XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return nil }
-        if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: lastKnownVoiceId) {
+        let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
+        let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
+        if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: cacheScope) {
             return cached
         }
         do {
-            let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dabing_default", format: "mp3")
+            let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
             let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
             guard !Task.isCancelled, speechGeneration == gen else { return nil }
-            let resolvedVoiceId = tts.voiceId ?? "dabing_default"
-            lastKnownVoiceId = resolvedVoiceId
-            XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedVoiceId, mimeType: tts.mimeType)
+            let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(tts.voiceId, forRole: "dictation", modelRevision: modelRev)
+            XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
             return tts.audioData
         } catch {
             return nil
+        }
+    }
+
+    /// Quietly warms the local LRU disk cache for upcoming dictation words so switching words has zero wait.
+    private func startDictationPrefetch(words: [String]) {
+        dictationPrefetchTask?.cancel()
+        let uniqueUpcoming = Array(words.dropFirst().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        guard !uniqueUpcoming.isEmpty else { return }
+        dictationPrefetchTask = Task { @MainActor [weak self] in
+            // Yield slightly so the very first word starts synthesizing immediately without contention.
+            try? await Task.sleep(for: .milliseconds(650))
+            guard let self, !Task.isCancelled, self.screen == .dictation else { return }
+            if !XiaoyaOSKernel.shared.hasPlatformTTSConfigured && self.scope != nil {
+                await XiaoyaOSKernel.shared.refreshModelRegistry()
+            }
+            guard !Task.isCancelled, self.screen == .dictation, XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return }
+            var seen = Set<String>()
+            for word in uniqueUpcoming {
+                guard !Task.isCancelled, self.screen == .dictation else { break }
+                guard seen.insert(word).inserted else { continue }
+                let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
+                let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
+                if XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: cacheScope) != nil {
+                    continue
+                }
+                do {
+                    let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
+                    let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
+                    guard !Task.isCancelled, self.screen == .dictation else { break }
+                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(tts.voiceId, forRole: "dictation", modelRevision: modelRev)
+                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
+                } catch {
+                    // Stop background warming on transient failure; active word playback still retries on demand.
+                    break
+                }
+            }
         }
     }
 
@@ -1563,6 +1687,7 @@ final class ChineseStudyController: ObservableObject {
     func cleanupOnClose() {
         cancelActiveAITask()
         stopDictationPlayback()
+        stopRecitationPlayback()
         stopVoiceWordLoop(cancelPendingFinal: true)
         voiceSessionId = nil
         if let capture = voiceCapture {
@@ -1570,6 +1695,448 @@ final class ChineseStudyController: ObservableObject {
             capture.stop()
         }
         cleanupVoiceLock()
+    }
+
+    // MARK: - Mandatory Recitation & Poetry Writing Studio
+
+    var selectedRecitation: ChineseRecitationItem? {
+        if let id = selectedRecitationId, let found = recitationItems.first(where: { $0.id == id }) {
+            return found
+        }
+        return recitationItems.first
+    }
+
+    var recitationPendingDueCount: Int {
+        dueRecitationIds.filter { !completedRecitationTodayIds.contains($0) }.count
+    }
+
+    var unmarkedRecitationLineCount: Int {
+        guard let item = selectedRecitation else { return 0 }
+        let total = item.bodyLines.count
+        let marked = (0..<total).filter { recitationLineMarks[$0] != nil }.count
+        return max(0, total - marked)
+    }
+
+    var allRecitationLinesMarked: Bool {
+        guard let item = selectedRecitation, !item.bodyLines.isEmpty else { return false }
+        return unmarkedRecitationLineCount == 0
+    }
+
+    private func applyRecitationSnapshot(_ remote: ChineseRecitationDeviceSnapshot) {
+        recitationItems = remote.items
+        dueRecitationIds = remote.dueItemIds
+        completedRecitationTodayIds = Set(remote.completedTodayIds)
+        if let current = selectedRecitationId, remote.items.contains(where: { $0.id == current }) {
+            return
+        }
+        let firstUnfinishedDue = remote.dueItemIds.first(where: { !completedRecitationTodayIds.contains($0) })
+        selectedRecitationId = firstUnfinishedDue ?? remote.dueItemIds.first ?? remote.items.first?.id
+    }
+
+    func openRecitationWorkspace(selectingId: String? = nil) {
+        stopDictationPlayback()
+        stopVoiceNoteCapture()
+        stopRecitationPlayback()
+        if let selectingId, recitationItems.contains(where: { $0.id == selectingId }) {
+            selectedRecitationId = selectingId
+        } else if selectedRecitationId == nil || !recitationItems.contains(where: { $0.id == selectedRecitationId }) {
+            let firstUnfinishedDue = dueRecitationIds.first(where: { !completedRecitationTodayIds.contains($0) })
+            selectedRecitationId = firstUnfinishedDue ?? dueRecitationIds.first ?? recitationItems.first?.id
+        }
+        recitationPhase = .study
+        recitationLineMarks = [:]
+        lastRecitationSummary = nil
+        screen = .recitation
+    }
+
+    func selectRecitation(id: String) {
+        stopRecitationPlayback()
+        selectedRecitationId = id
+        recitationPhase = .study
+        recitationLineMarks = [:]
+        isRecitationPeeking = false
+        lastRecitationSummary = nil
+    }
+
+    func setRecitationMode(_ mode: ChineseRecitationPracticeMode) {
+        stopRecitationPlayback()
+        recitationMode = mode
+        recitationPhase = .study
+        recitationLineMarks = [:]
+        isRecitationPeeking = false
+        lastRecitationSummary = nil
+    }
+
+    func speakRecitationLine(index: Int) {
+        guard let item = selectedRecitation, item.bodyLines.indices.contains(index) else { return }
+        let line = item.bodyLines[index].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        stopRecitationPlayback()
+        speechGeneration += 1
+        let gen = speechGeneration
+        isRecitationSpeaking = true
+        speakingRecitationLineIndex = index
+        recitationSpeakTask = Task { @MainActor [weak self] in
+            guard let self, self.speechGeneration == gen else { return }
+            defer {
+                if self.speechGeneration == gen {
+                    self.isRecitationSpeaking = false
+                    self.speakingRecitationLineIndex = nil
+                }
+            }
+            let audio = await self.resolveDictationAudio(for: line, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            await self.playSingleDictationPass(word: line, audioData: audio, generation: gen)
+        }
+    }
+
+    func speakRecitationFull() {
+        if isRecitationSpeaking {
+            stopRecitationPlayback()
+            return
+        }
+        guard let item = selectedRecitation, !item.bodyLines.isEmpty else { return }
+        stopDictationPlayback()
+        speechGeneration += 1
+        let gen = speechGeneration
+        isRecitationSpeaking = true
+        speakingRecitationLineIndex = nil
+
+        recitationSpeakTask = Task { @MainActor [weak self] in
+            guard let self, self.speechGeneration == gen else { return }
+            defer {
+                if self.speechGeneration == gen {
+                    self.isRecitationSpeaking = false
+                    self.speakingRecitationLineIndex = nil
+                }
+            }
+            let header = item.author.isEmpty ? item.title : "\(item.title)，\(item.author)"
+            let headerAudio = await self.resolveDictationAudio(for: header, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            await self.playSingleDictationPass(word: header, audioData: headerAudio, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+            for (idx, rawLine) in item.bodyLines.enumerated() {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !line.isEmpty else { continue }
+                self.speakingRecitationLineIndex = idx
+                let audio = await self.resolveDictationAudio(for: line, generation: gen)
+                guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                await self.playSingleDictationPass(word: line, audioData: audio, generation: gen)
+                guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                if idx < item.bodyLines.count - 1 {
+                    try? await Task.sleep(for: .milliseconds(550))
+                    guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                }
+            }
+        }
+    }
+
+    func stopRecitationPlayback() {
+        speechGeneration += 1
+        isRecitationSpeaking = false
+        speakingRecitationLineIndex = nil
+        isRecitationPeeking = false
+        recitationSpeakTask?.cancel()
+        recitationSpeakTask = nil
+        recitationPeekTask?.cancel()
+        recitationPeekTask = nil
+        XiaoyaVoicePlayer.shared.stop()
+    }
+
+    func peekRecitationForThreeSeconds() {
+        recitationPeekTask?.cancel()
+        if isRecitationPeeking {
+            isRecitationPeeking = false
+            return
+        }
+        isRecitationPeeking = true
+        recitationPeekTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled else { return }
+            self.isRecitationPeeking = false
+        }
+    }
+
+    func startRecitationSelfCheck() {
+        stopRecitationPlayback()
+        recitationLineMarks = [:]
+        recitationPhase = .check
+    }
+
+    func setRecitationLineMark(index: Int, isCorrect: Bool) {
+        recitationLineMarks[index] = isCorrect
+    }
+
+    func submitRecitationSession() async {
+        guard let item = selectedRecitation, !isSubmittingRecitation else { return }
+        if recitationMode != .listen && !allRecitationLinesMarked {
+            showBanner("还有 \(unmarkedRecitationLineCount) 句未核对，请逐句点「对了」或「错了」")
+            return
+        }
+        stopRecitationPlayback()
+        isSubmittingRecitation = true
+        defer { isSubmittingRecitation = false }
+
+        let totalLines = max(1, item.bodyLines.count)
+        let missedIndices: [Int]
+        if recitationMode == .listen {
+            missedIndices = []
+        } else {
+            missedIndices = (0..<item.bodyLines.count).filter { recitationLineMarks[$0] == false }
+        }
+        let correctLines = max(0, totalLines - missedIndices.count)
+        let allCorrect = missedIndices.isEmpty
+        let today = snapshot.day
+
+        if scope != nil && !item.id.hasPrefix("seed-rc-") {
+            do {
+                let req = ChineseRecitationSessionRequest(
+                    itemId: item.id,
+                    day: today.rawValue,
+                    mode: recitationMode.rawValue,
+                    missedIndices: missedIndices
+                )
+                let res = try await pairing.submitChineseRecitationSession(req)
+                if let idx = recitationItems.firstIndex(where: { $0.id == res.item.id }) {
+                    recitationItems[idx] = res.item
+                }
+                completedRecitationTodayIds.insert(item.id)
+                if allCorrect || recitationMode == .listen {
+                    dueRecitationIds.removeAll { $0 == item.id }
+                }
+                let msg = res.reward?.message ?? "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +3 🌱"
+                lastRecitationSummary = ChineseRecitationResultSummary(
+                    title: item.title,
+                    mode: recitationMode,
+                    totalLines: res.totalLines,
+                    correctLines: res.correctLines,
+                    missedIndices: res.missedIndices,
+                    rewardMessage: msg
+                )
+                recitationPhase = .done
+                showBanner(msg)
+                Task {
+                    await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+                }
+                return
+            } catch {
+                // Fall through to local offline update so kid progress is never lost
+            }
+        }
+
+        // Offline / starter fallback: update local SRS state & award local growth energy
+        let intervals = [1, 2, 4, 7, 15]
+        if let idx = recitationItems.firstIndex(where: { $0.id == item.id }) {
+            var updated = recitationItems[idx]
+            updated.reviewCount += 1
+            updated.lastReviewedDay = today.rawValue
+            if recitationMode != .listen {
+                if allCorrect {
+                    let nextStage = updated.srsStage + 1
+                    updated.srsStage = nextStage
+                    if nextStage >= intervals.count {
+                        updated.status = "mastered"
+                        updated.nextReviewDay = nil
+                    } else {
+                        updated.status = "active"
+                        updated.nextReviewDay = today.addingDays(intervals[nextStage]).rawValue
+                    }
+                } else {
+                    updated.srsStage = 0
+                    updated.status = "active"
+                    updated.nextReviewDay = today.addingDays(1).rawValue
+                }
+            }
+            recitationItems[idx] = updated
+        }
+        completedRecitationTodayIds.insert(item.id)
+        if allCorrect || recitationMode == .listen {
+            dueRecitationIds.removeAll { $0 == item.id }
+        }
+        let energy = (allCorrect && recitationMode != .listen) ? 3 : 2
+        if scope == nil {
+            _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
+                sourceAppId: "chinese-dictation",
+                kind: "recitation",
+                minutes: 5,
+                energy: energy,
+                stars: allCorrect ? 1 : 0,
+                note: "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句）",
+                eventId: "chinese-recitation-\(today.rawValue)-\(item.id)"
+            )
+        }
+        let msg = "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +\(energy) 🌱"
+        lastRecitationSummary = ChineseRecitationResultSummary(
+            title: item.title,
+            mode: recitationMode,
+            totalLines: totalLines,
+            correctLines: correctLines,
+            missedIndices: missedIndices,
+            rewardMessage: msg
+        )
+        recitationPhase = .done
+        showBanner(msg)
+    }
+
+    func moveToNextDueRecitation() {
+        let currentId = selectedRecitationId
+        if let nextDue = dueRecitationIds.first(where: { $0 != currentId && !completedRecitationTodayIds.contains($0) }) {
+            selectRecitation(id: nextDue)
+            return
+        }
+        if let nextAny = recitationItems.first(where: { $0.id != currentId && !completedRecitationTodayIds.contains($0.id) }) {
+            selectRecitation(id: nextAny.id)
+            return
+        }
+        recitationPhase = .study
+    }
+
+    private static func starterRecitations(day: StudyDay) -> [ChineseRecitationItem] {
+        [
+            ChineseRecitationItem(
+                id: "seed-rc-shanxing",
+                title: "山行",
+                author: "[唐] 杜牧",
+                category: .poem,
+                gradeTerm: "三年级上册",
+                unitTag: "第二单元",
+                lessonTag: "第4课 古诗三首",
+                bodyLines: [
+                    "远上寒山石径斜，",
+                    "白云生处有人家。",
+                    "停车坐爱枫林晚，",
+                    "霜叶红于二月花。"
+                ],
+                clozeLines: [
+                    "远上寒山____，",
+                    "____有人家。",
+                    "停车坐爱____，",
+                    "霜叶____。"
+                ],
+                annotations: [
+                    ChineseRecitationAnnotation(term: "寒山", meaning: "深秋时节的山。"),
+                    ChineseRecitationAnnotation(term: "石径", meaning: "石头小路。"),
+                    ChineseRecitationAnnotation(term: "生处", meaning: "白云产生、缭绕的地方。"),
+                    ChineseRecitationAnnotation(term: "坐", meaning: "因为。")
+                ],
+                translation: "沿着弯弯曲曲的石头小路登上深秋的寒山，在白云缭绕的地方有人家居住。停下马车是因为喜爱深秋枫林的晚景，经霜打过的枫叶比二月的春花还要红艳。",
+                status: "active",
+                srsStage: 0,
+                nextReviewDay: day.rawValue
+            ),
+            ChineseRecitationItem(
+                id: "seed-rc-baidicheng",
+                title: "早发白帝城",
+                author: "[唐] 李白",
+                category: .poem,
+                gradeTerm: "三年级上册",
+                unitTag: "第六单元",
+                lessonTag: "语文园地六",
+                bodyLines: [
+                    "朝辞白帝彩云间，",
+                    "千里江陵一日还。",
+                    "两岸猿声啼不住，",
+                    "轻舟已过万重山。"
+                ],
+                clozeLines: [
+                    "朝辞白帝____，",
+                    "千里江陵____。",
+                    "两岸猿声____，",
+                    "轻舟已过____。"
+                ],
+                annotations: [
+                    ChineseRecitationAnnotation(term: "辞", meaning: "告别。"),
+                    ChineseRecitationAnnotation(term: "还", meaning: "归来，返回。"),
+                    ChineseRecitationAnnotation(term: "啼", meaning: "啼叫。")
+                ],
+                translation: "清晨告别高入彩云之间的白帝城，千里之外的江陵一天就能到达。两岸猿猴的啼叫声还在耳边不停地回响，轻快的小船已经驶过层层叠叠的万重高山。",
+                status: "active",
+                srsStage: 0,
+                nextReviewDay: day.rawValue
+            ),
+            ChineseRecitationItem(
+                id: "seed-rc-simaguang",
+                title: "司马光",
+                author: "《宋史·司马光传》",
+                category: .classical,
+                gradeTerm: "三年级上册",
+                unitTag: "第八单元",
+                lessonTag: "第24课 司马光",
+                bodyLines: [
+                    "群儿戏于庭，一儿登瓮，足跌没水中。",
+                    "众皆弃去，光持石击瓮破之，水迸，儿得活。"
+                ],
+                clozeLines: [
+                    "群儿戏于庭，____，足跌没水中。",
+                    "众皆弃去，____，水迸，____。"
+                ],
+                annotations: [
+                    ChineseRecitationAnnotation(term: "庭", meaning: "庭院。"),
+                    ChineseRecitationAnnotation(term: "瓮", meaning: "口小肚大的陶器。"),
+                    ChineseRecitationAnnotation(term: "皆", meaning: "全，都。"),
+                    ChineseRecitationAnnotation(term: "迸", meaning: "涌出。")
+                ],
+                translation: "一群孩子在庭院里玩耍，一个孩子爬到大水缸上，失足掉进了水缸里被水淹没。别的孩子都吓跑了，只有司马光拿起石头把水缸砸破，水一下子涌了出来，掉进去的孩子得救了。",
+                status: "active",
+                srsStage: 0,
+                nextReviewDay: day.addingDays(1).rawValue
+            ),
+            ChineseRecitationItem(
+                id: "seed-rc-qiutian",
+                title: "秋天的雨（第 2 自然段）",
+                author: "陶金鸿",
+                category: .passage,
+                gradeTerm: "三年级上册",
+                unitTag: "第二单元",
+                lessonTag: "第6课 秋天的雨",
+                bodyLines: [
+                    "秋天的雨，有一盒五彩缤纷的颜料。",
+                    "你看，它把黄色给了银杏树，黄黄的叶子像一把把小扇子，扇哪扇哪，扇走了夏天的炎热。",
+                    "它把红色给了枫树，红红的枫叶像一枚枚邮票，飘哇飘哇，邮来了秋天的凉爽。"
+                ],
+                clozeLines: [
+                    "秋天的雨，有一盒____的颜料。",
+                    "你看，它把黄色给了银杏树，黄黄的叶子像____，扇哪扇哪，扇走了____。",
+                    "它把红色给了枫树，红红的枫叶像____，飘哇飘哇，邮来了____。"
+                ],
+                annotations: [
+                    ChineseRecitationAnnotation(term: "五彩缤纷", meaning: "形容色彩繁多而艳丽。")
+                ],
+                translation: "用比喻和拟人的手法，写出秋雨给银杏树、枫树带来的绚丽色彩与秋日凉爽。",
+                status: "active",
+                srsStage: 0,
+                nextReviewDay: day.addingDays(2).rawValue
+            ),
+            ChineseRecitationItem(
+                id: "seed-rc-yanyu3",
+                title: "语文园地三·明理谚语",
+                author: "日积月累",
+                category: .proverb,
+                gradeTerm: "三年级上册",
+                unitTag: "第三单元",
+                lessonTag: "语文园地三",
+                bodyLines: [
+                    "灯不拨不亮，理不辩不明。",
+                    "有理走遍天下，无理寸步难行。",
+                    "一时强弱在于力，万古胜负在于理。"
+                ],
+                clozeLines: [
+                    "灯不拨不亮，____。",
+                    "有理走遍天下，____。",
+                    "一时强弱在于力，____。"
+                ],
+                annotations: [
+                    ChineseRecitationAnnotation(term: "辩", meaning: "辩论，申辩。")
+                ],
+                translation: "道理要通过辩论才能越辩越清楚，凭借正理可以走遍天下，真正的长久胜负取决于是否合乎公理。",
+                status: "active",
+                srsStage: 0,
+                nextReviewDay: day.addingDays(3).rawValue
+            )
+        ]
     }
 
     // MARK: - Helpers (Persistence, Homework Sync, Offline Hanzi Lookup)

@@ -31,6 +31,7 @@ final class AIModelRegistryService: ObservableObject {
     private var revision = 0
 
     var enabledCount: Int { models.filter(\.isEnabled).count }
+    var currentRevision: Int { revision }
 
     private struct Snapshot: Decodable {
         let revision: Int

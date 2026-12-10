@@ -37,6 +37,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     private var onLevelCallback: ((Double) -> Void)?
     private var onFinishCallback: (() -> Void)?
     private var textToClip: [String: String] = [:]
+    private var resolvedVoiceByRole: [String: (revision: Int, voiceId: String)] = [:]
     private let cacheDirectory: URL
 
     private override init() {
@@ -105,6 +106,21 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     func playIfIndexed(text: String) {
         guard enabled && !isMutedForFocus, let clipName = textToClip[text] else { return }
         playClip(named: clipName)
+    }
+
+    func cacheScope(forRole role: String, modelRevision: Int) -> String {
+        if let entry = resolvedVoiceByRole[role], entry.revision == modelRevision, !entry.voiceId.isEmpty {
+            return "\(role)-r\(modelRevision)-\(entry.voiceId)"
+        }
+        return "\(role)-r\(modelRevision)"
+    }
+
+    func recordResolvedVoiceId(_ voiceId: String?, forRole role: String, modelRevision: Int) -> String {
+        let clean = (voiceId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty {
+            resolvedVoiceByRole[role] = (revision: modelRevision, voiceId: clean)
+        }
+        return cacheScope(forRole: role, modelRevision: modelRevision)
     }
 
     func cachedAudioData(text: String, voiceId: String?) -> Data? {
@@ -199,8 +215,8 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     func speakSystemFallback(
         _ text: String,
         bypassFocusMute: Bool = false,
-        rateFactor: Float = 1.02,
-        pitchMultiplier: Float = 1.22,
+        rateFactor: Float = 0.98,
+        pitchMultiplier: Float = 1.05,
         volume: Float = 1.0,
         onLevel: @escaping (Double) -> Void = { _ in },
         onFinish: @escaping () -> Void = {}
@@ -247,17 +263,42 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         }
     }
 
-    private static func preferredChineseVoice() -> AVSpeechSynthesisVoice? {
-        let zhVoices = AVSpeechSynthesisVoice.speechVoices().filter {
-            $0.language.lowercased().hasPrefix("zh-cn") || $0.language.lowercased() == "zh_cn"
+    private static let roboticVoiceNames: Set<String> = [
+        "eddy", "flo", "grandma", "grandpa", "reed", "rocko", "sandy", "shelley",
+    ]
+
+    private static func isRoboticSystemVoice(_ voice: AVSpeechSynthesisVoice) -> Bool {
+        let idLower = voice.identifier.lowercased()
+        if idLower.contains("eloquence") || idLower.contains("speech.synthesis.voice") {
+            return true
         }
-        if let premium = zhVoices.first(where: { $0.quality == .premium }) {
+        let nameHead = voice.name.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        return roboticVoiceNames.contains(nameHead)
+    }
+
+    private static func preferredChineseVoice() -> AVSpeechSynthesisVoice? {
+        let allZh = AVSpeechSynthesisVoice.speechVoices().filter {
+            let lang = $0.language.lowercased()
+            return lang.hasPrefix("zh-cn") || lang == "zh_cn"
+        }
+        let natural = allZh.filter { !isRoboticSystemVoice($0) }
+        let candidates = natural.isEmpty ? allZh : natural
+        if let siri = candidates.first(where: { $0.identifier.lowercased().contains("siri") && $0.quality == .premium }) {
+            return siri
+        }
+        if let premium = candidates.first(where: { $0.quality == .premium }) {
             return premium
         }
-        if let enhanced = zhVoices.first(where: { $0.quality == .enhanced }) {
+        if let siriEnhanced = candidates.first(where: { $0.identifier.lowercased().contains("siri") }) {
+            return siriEnhanced
+        }
+        if let enhanced = candidates.first(where: { $0.quality == .enhanced }) {
             return enhanced
         }
-        return zhVoices.first ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        if let tingting = candidates.first(where: { $0.name.lowercased().contains("tingting") || $0.name.contains("婷婷") }) {
+            return tingting
+        }
+        return candidates.first ?? AVSpeechSynthesisVoice(language: "zh-CN")
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -1015,6 +1056,10 @@ final class XiaoyaOSKernel: ObservableObject {
 
     var hasPlatformTTSConfigured: Bool {
         models.models.contains { $0.capability == "tts" && $0.isEnabled }
+    }
+
+    var modelRegistryRevision: Int {
+        models.currentRevision
     }
 
     func suggestedHanziWords(character: String, pinyin: String, candidates: [String]) async -> [String] {

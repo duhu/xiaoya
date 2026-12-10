@@ -66,7 +66,6 @@ final class DabingVoiceController: ObservableObject {
     private var audioLockToken: UUID?
     private var activeTurnToken: UUID?
     private var turnTask: Task<Void, Never>?
-    private var lastKnownVoiceId: String? = nil
 
     init(
         dabing: NativeDabingPetController,
@@ -589,8 +588,10 @@ final class DabingVoiceController: ObservableObject {
         turnToken: UUID
     ) async {
         guard !Task.isCancelled, activeTurnToken == turnToken else { return }
-        // 1. Check disk audio cache first (zero-latency replay for recurring replies).
-        if let cached = voicePlayer.cachedAudioData(text: text, voiceId: lastKnownVoiceId) {
+        let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
+        let cacheScope = voicePlayer.cacheScope(forRole: "dabing", modelRevision: modelRev)
+        // 1. Check role+revision-scoped disk audio cache first (zero-latency replay for recurring replies).
+        if let cached = voicePlayer.cachedAudioData(text: text, voiceId: cacheScope) {
             await playAudioWithMouthAnimation(cached, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
             return
         }
@@ -604,24 +605,22 @@ final class DabingVoiceController: ObservableObject {
             case .curious: "curious"
             }
             let result = try await XiaoyaOSKernel.shared.synthesizeSpeech(
-                PlatformSpeechTTSRequest(text: text, voiceProfile: "dabing_default", style: style, format: "mp3")
+                PlatformSpeechTTSRequest(text: text, voiceProfile: "dabing", style: style, format: "wav")
             )
             guard !Task.isCancelled, activeTurnToken == turnToken else { return }
-            if let voiceId = result.voiceId, !voiceId.isEmpty {
-                lastKnownVoiceId = voiceId
-            }
+            let resolvedScope = voicePlayer.recordResolvedVoiceId(result.voiceId, forRole: "dabing", modelRevision: modelRev)
             if cacheable {
                 voicePlayer.storeCachedAudio(
                     result.audioData,
                     text: text,
-                    voiceId: result.voiceId ?? lastKnownVoiceId,
+                    voiceId: resolvedScope,
                     mimeType: result.mimeType
                 )
             }
             await playAudioWithMouthAnimation(result.audioData, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
         } catch {
             guard !Task.isCancelled, activeTurnToken == turnToken else { return }
-            // Platform TTS unavailable (e.g. before Phase 2 backend deploy): fall back to local macOS Chinese speech.
+            // Platform TTS unavailable: fall back to natural macOS Chinese speech.
             await playSystemSpeechWithMouthAnimation(text, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
         }
     }
