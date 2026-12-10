@@ -227,6 +227,20 @@ def verify_bundle(bundle_dir: Path, expected_pubkey: str | None = None, *, verif
     ])
 
     zip_path = bundle_dir / meta["artifacts"]["clientZip"]
+    manifest_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
+    actual_zip_sha = sha256_file(zip_path)
+    if manifest_obj.get("sha256") != actual_zip_sha:
+        raise FlowError(
+            f"launcher-release.json sha256 与实际 ZIP 不一致：{manifest_obj.get('sha256')} != {actual_zip_sha}"
+        )
+    client_meta = meta.get("client") or {}
+    if manifest_obj.get("version") != client_meta.get("version") or int(manifest_obj.get("build", -1)) != int(client_meta.get("build", -2)):
+        raise FlowError(
+            f"launcher-release.json 版本与 release-bundle.json 不一致："
+            f"{manifest_obj.get('version')}(b{manifest_obj.get('build')}) != "
+            f"{client_meta.get('version')}(b{client_meta.get('build')})"
+        )
+
     zip_list = run_cmd(["/usr/bin/unzip", "-Z1", str(zip_path)], capture=True).stdout.splitlines()
     has_app = any(line.split("/", 1)[0] == "XiaoyaLauncher.app" for line in zip_list if line)
     has_extra = any(
@@ -693,10 +707,11 @@ else
   echo "    ✓ 后端版本目录已存在，直接复用 $TARGET_DIR"
 fi
 
+PREV_CURRENT="$(readlink "${PLATFORM_ROOT}/current" 2>/dev/null || true)"
 ln -sfn "releases/${COMMIT}" "${PLATFORM_ROOT}/current"
 
 PLIST_CHANGED="$("$PYTHON_BIN" - "$LAUNCH_PLIST" "$ENV_NAME" "$ENV_LABEL" <<'PY'
-import plistlib, sys
+import os, plistlib, sys
 from pathlib import Path
 plist_path = Path(sys.argv[1])
 env_name, env_label = sys.argv[2], sys.argv[3]
@@ -713,6 +728,7 @@ if changed:
     data["EnvironmentVariables"] = env
     with plist_path.open("wb") as fh:
         plistlib.dump(data, fh)
+    os.chmod(plist_path, 0o600)
     print("changed")
 else:
     print("unchanged")
@@ -742,20 +758,29 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   sleep 1
 done
 if [ -z "$HEALTH_OUT" ]; then
-  echo "健康检查超时：$HEALTH_URL" >&2
+  echo "健康检查超时：${HEALTH_URL}（原版本：${PREV_CURRENT:-unknown}，SQLite 备份：${BACKUP_FILE}）" >&2
+  for errlog in "$PLATFORM_ROOT/logs/stderr.log" "$PLATFORM_ROOT/logs/server-error.log"; do
+    if [ -f "$errlog" ]; then
+      echo "--- ${errlog} (tail 20) ---" >&2
+      tail -n 20 "$errlog" >&2 || true
+    fi
+  done
   exit 1
 fi
 
-"$PYTHON_BIN" - "$HEALTH_OUT" "$MIN_SCHEMA" <<'PY'
+"$PYTHON_BIN" - "$HEALTH_OUT" "$MIN_SCHEMA" "$ENV_NAME" <<'PY'
 import json, sys
 payload = json.loads(sys.argv[1])
 min_schema = int(sys.argv[2])
+expected_env = sys.argv[3]
 if payload.get("status") != "ok":
     raise SystemExit(f"健康检查状态异常：{payload}")
 schema_v = int(payload.get("schemaVersion") or 0)
 if schema_v < min_schema:
     raise SystemExit(f"数据库 schema 版本过低：v{schema_v} < v{min_schema}")
 env = payload.get("environment") or {}
+if env.get("name") != expected_env:
+    raise SystemExit(f"环境标识未生效：期望 {expected_env!r}，实际 {env!r}")
 print(f"HEALTH_SCHEMA={schema_v}")
 print(f"    ✓ 健康检查通过：schema=v{schema_v} | env={env.get('label', '?')} ({env.get('name', '?')})")
 PY
