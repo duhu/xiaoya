@@ -1,7 +1,9 @@
 import AppKit
 import AVFoundation
 import Foundation
+import os
 import SwiftUI
+import XiaoyaAI
 import XiaoyaCore
 import XiaoyaDeskCapture
 import XiaoyaPlatform
@@ -42,6 +44,44 @@ struct ChineseStudyDictationSummary: Equatable {
     let wrongWords: [String]
 }
 
+enum ChineseStudyStagedWordSource: String, Equatable {
+    case voice
+    case photo
+    case manual
+}
+
+struct ChineseStudyStagedWordItem: Identifiable, Equatable {
+    let id: UUID
+    var text: String
+    var pinyin: String
+    var source: ChineseStudyStagedWordSource
+    var isPending: Bool
+
+    init(
+        id: UUID = UUID(),
+        text: String,
+        pinyin: String = "",
+        source: ChineseStudyStagedWordSource = .voice,
+        isPending: Bool = false
+    ) {
+        self.id = id
+        self.text = text
+        self.pinyin = pinyin
+        self.source = source
+        self.isPending = isPending
+    }
+}
+
+struct ChineseFlyingWordEvent: Identifiable, Equatable {
+    let id: UUID
+    let text: String
+
+    init(id: UUID = UUID(), text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
 /// Pure-kid controller for the native Chinese Study overlay.
 /// Strictly reuses OS foundations: `XiaoyaDatabase` (via `PlatformPairingClient`), `HanziStrokeDatabase`,
 /// `XiaoyaVoicePlayer` / `XiaoyaOSKernel.synthesizeSpeech`, `HanziAudioCapture` / `XiaoyaOSKernel.transcribeSpeech`,
@@ -58,8 +98,12 @@ final class ChineseStudyController: ObservableObject {
     @Published var currentIndex: Int = 0
     @Published var isWordMasked: Bool = true
     @Published var isAutoPlaying: Bool = false
+    @Published var isDictationSpeaking: Bool = false
+    @Published var dictationReadPass: Int = 0
     @Published var pauseCountdownSeconds: Int = 0
     @Published var wrongSelections: Set<String> = []
+    /// Per-word verification map: `nil` = unchecked (neutral), `true` = correct, `false` = wrong.
+    @Published var gradeMarks: [String: Bool] = [:]
     @Published var lastDictationSummary: ChineseStudyDictationSummary?
     @Published var isComebackSession: Bool = false
 
@@ -74,6 +118,14 @@ final class ChineseStudyController: ObservableObject {
     @Published var extractedWordCandidates: [ChineseStudyExtractedWordCandidate] = []
     @Published var selectedExtractedWords: Set<String> = []
     @Published var manualWordsInput: String = ""
+    @Published var stagedEntryWords: [ChineseStudyStagedWordItem] = []
+    @Published var isVoiceWordLoopActive: Bool = false
+    @Published var isVoiceWordSpeakingNow: Bool = false
+    @Published var voiceAudioLevel: Double = 0
+    @Published var voiceWordHint: String = ""
+    @Published var highlightedStagedWordId: UUID? = nil
+    @Published var inFlightVoiceWordCount: Int = 0
+    @Published var flyingWordEvent: ChineseFlyingWordEvent? = nil
 
     // Handwriting 3-step wizard runtime
     @Published var handwritingStep: Int = 1 // 1...4
@@ -103,6 +155,13 @@ final class ChineseStudyController: ObservableObject {
     private var audioLockToken: UUID?
     private var voiceTargetCompletion: ((String) -> Void)?
     private var voiceSessionId: UUID?
+    private var voiceWordLoopId: UUID?
+    private var liveWordAudioEngine: AVAudioEngine?
+    private var liveWordSegmenter: LiveVoiceWordSegmenter?
+    private var liveWordWorkerTask: Task<Void, Never>?
+    private var pendingVoiceSnapshots: [LiveVoiceWordSnapshot] = []
+    private var windowCardSlots: [Int: [UUID?]] = [:]
+    private var userLockedStagedWordIds: Set<UUID> = []
     private var speechGeneration: Int = 0
     private var lastKnownVoiceId: String = "dabing_default"
 
@@ -251,11 +310,17 @@ final class ChineseStudyController: ObservableObject {
         currentIndex = 0
         isWordMasked = true
         wrongSelections = []
+        gradeMarks = [:]
         aiDictationGrade = nil
         lastDictationReward = nil
         isComebackSession = false
         dictationPhase = .speak
         screen = .dictation
+        if !dictationQueue.isEmpty {
+            let isAuto = snapshot.rules.dictationAdvanceMode == .auto
+            isAutoPlaying = isAuto
+            speakCurrentWord(autoAdvanceAfter: isAuto)
+        }
     }
 
     func startComebackDictation(wrongWords: [String]) {
@@ -277,11 +342,15 @@ final class ChineseStudyController: ObservableObject {
         currentIndex = 0
         isWordMasked = true
         wrongSelections = []
+        gradeMarks = [:]
         aiDictationGrade = nil
         lastDictationReward = nil
         isComebackSession = true
         dictationPhase = .speak
         screen = .dictation
+        let isAuto = snapshot.rules.dictationAdvanceMode == .auto
+        isAutoPlaying = isAuto
+        speakCurrentWord(autoAdvanceAfter: isAuto)
     }
 
     /// Adds words from kid voice / photo extraction / manual input into local pool + platform backend.
@@ -369,11 +438,14 @@ final class ChineseStudyController: ObservableObject {
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.extractedWordCandidates = candidates
                     self.selectedExtractedWords = Set(candidates.map(\.text))
+                    self.appendPhotoExtractedWordsToStage(candidates)
                     self.showWordEntrySheet = true
                     if candidates.isEmpty {
-                        self.showBanner("照片里没有识别到明显词语，可以换个角度或直接输入")
+                        self.voiceWordHint = "照片里没有识别到明显词语，可以直接开口说"
+                        self.showBanner("照片里没有识别到明显词语，可以直接开口说")
                     } else {
-                        self.showBanner("识取到 \(candidates.count) 个候选词语，勾选后一键加入！")
+                        self.voiceWordHint = "已从课本识出 \(candidates.count) 个词语，点词卡可以微调"
+                        self.showBanner("识取到 \(candidates.count) 个词语，核对后一键加入！")
                     }
                 } catch is CancellationError {
                     return
@@ -385,6 +457,9 @@ final class ChineseStudyController: ObservableObject {
 
         case .gradeDictation:
             aiStatusText = "小芽正在逐字批改你的默写纸…"
+            if dictationQueue.isEmpty {
+                dictationQueue = todayDictationItems
+            }
             let targets = dictationQueue.map(\.text)
             activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -399,13 +474,23 @@ final class ChineseStudyController: ObservableObject {
                     let graded = try await self.pairing.aiGradeChineseDictation(imageData: photo.jpegData, targetWords: targets)
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.aiDictationGrade = graded
-                    self.wrongSelections = Set(graded.items.filter(\.isWrong).map(\.text))
-                    self.showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，可轻点微调后提交！")
+                    let wrongSet = Set(graded.items.filter(\.isWrong).map(\.text))
+                    self.wrongSelections = wrongSet
+                    var aiMarks: [String: Bool] = [:]
+                    for item in self.dictationQueue {
+                        aiMarks[item.text] = !wrongSet.contains(item.text)
+                    }
+                    self.gradeMarks = aiMarks
+                    self.dictationPhase = .grade
+                    self.screen = .dictation
+                    self.showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，核对无误就可以交卷啦")
                 } catch is CancellationError {
                     return
                 } catch {
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
-                    self.showBanner("AI 批改暂不可用（\(error.localizedDescription)），可直接手动勾选错词")
+                    self.dictationPhase = .grade
+                    self.screen = .dictation
+                    self.showBanner("AI 批改暂不可用（\(error.localizedDescription)），可直接轻点标出错词")
                 }
             }
 
@@ -453,12 +538,16 @@ final class ChineseStudyController: ObservableObject {
                     if let fix = scored.suggestedFixChar, !fix.char.isEmpty {
                         self.snapshot.todayHandwriting.kidFixChar = fix
                     }
+                    self.handwritingStep = 1
+                    self.screen = .handwriting
                     self.persistSnapshot()
-                    self.showBanner("AI 打分完成：\(scored.aiTotal)/25 分！看看点评再确认提交吧 ✨")
+                    self.showBanner("AI 打分完成：\(scored.aiTotal)/25 分，确认一下就可以交卷啦")
                 } catch is CancellationError {
                     return
                 } catch {
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    self.handwritingStep = 1
+                    self.screen = .handwriting
                     self.showBanner("AI 写字评分暂不可用（\(error.localizedDescription)），可直接手动自评")
                 }
             }
@@ -471,51 +560,135 @@ final class ChineseStudyController: ObservableObject {
         persistSnapshot()
     }
 
+    func speakPlainText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        speechGeneration += 1
+        let gen = speechGeneration
+        speakTask?.cancel()
+        speakTask = Task { @MainActor [weak self] in
+            guard let self, self.speechGeneration == gen else { return }
+            if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
+                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: trimmed, voiceId: self.lastKnownVoiceId) {
+                    XiaoyaVoicePlayer.shared.playAudioData(cached, bypassFocusMute: true)
+                    return
+                }
+                if let tts = try? await XiaoyaOSKernel.shared.synthesizeSpeech(
+                    PlatformSpeechTTSRequest(text: trimmed, voiceProfile: "dabing_default", format: "mp3")
+                ), !Task.isCancelled, self.speechGeneration == gen {
+                    let resolvedVoiceId = tts.voiceId ?? "dabing_default"
+                    self.lastKnownVoiceId = resolvedVoiceId
+                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: trimmed, voiceId: resolvedVoiceId, mimeType: tts.mimeType)
+                    XiaoyaVoicePlayer.shared.playAudioData(tts.audioData, bypassFocusMute: true)
+                    return
+                }
+            }
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            XiaoyaVoicePlayer.shared.speakSystemFallback(trimmed, bypassFocusMute: true)
+        }
+    }
+
+    /// Reads ONLY the current word at full loud clear volume, waits exactly 1.0s, reads a second time,
+    /// and then either waits quietly (manual mode) or triggers the auto-advance countdown.
     func speakCurrentWord(autoAdvanceAfter: Bool) {
         guard let item = currentDictationItem else { return }
+        let word = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+
         speechGeneration += 1
         let gen = speechGeneration
         speakTask?.cancel()
         autoPlayTimerTask?.cancel()
         pauseCountdownSeconds = 0
-
-        let spokenText: String
-        if snapshot.rules.playbackContext && !item.contextWord.isEmpty {
-            spokenText = "第 \(currentIndex + 1) 个，\(item.text)。\(item.contextWord)。\(item.text)"
-        } else {
-            let repeats = Array(repeating: item.text, count: max(1, snapshot.rules.playbackRepeats)).joined(separator: "，")
-            spokenText = "第 \(currentIndex + 1) 个，\(repeats)"
-        }
+        isDictationSpeaking = true
+        dictationReadPass = 1
 
         speakTask = Task { @MainActor [weak self] in
             guard let self, self.speechGeneration == gen else { return }
-            let onSpeechComplete: @MainActor () -> Void = { [weak self] in
-                guard let self, self.speechGeneration == gen else { return }
-                if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
-                    self.startDynamicPauseCountdown(for: item.text)
+            defer {
+                if self.speechGeneration == gen {
+                    self.isDictationSpeaking = false
+                    self.dictationReadPass = 0
                 }
             }
 
-            if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
-                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: spokenText, voiceId: self.lastKnownVoiceId) {
-                    XiaoyaVoicePlayer.shared.playAudioData(cached, bypassFocusMute: true, onFinish: onSpeechComplete)
-                    return
+            // Prepare cached or platform TTS audio once so both passes play instantaneously at full volume
+            let preparedAudio = await self.resolveDictationAudio(for: word, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+            // Pass 1: Read current word loudly & clearly
+            self.dictationReadPass = 1
+            await self.playSingleDictationPass(word: word, audioData: preparedAudio, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+            // Exact 1.0 second natural pause before repeating
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+            // Pass 2: Read current word a second time
+            self.dictationReadPass = 2
+            await self.playSingleDictationPass(word: word, audioData: preparedAudio, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+            self.isDictationSpeaking = false
+            self.dictationReadPass = 0
+
+            if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
+                self.startDynamicPauseCountdown(for: word)
+            }
+        }
+    }
+
+    private func resolveDictationAudio(for word: String, generation gen: Int) async -> Data? {
+        guard XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return nil }
+        if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: lastKnownVoiceId) {
+            return cached
+        }
+        do {
+            let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dabing_default", format: "mp3")
+            let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
+            guard !Task.isCancelled, speechGeneration == gen else { return nil }
+            let resolvedVoiceId = tts.voiceId ?? "dabing_default"
+            lastKnownVoiceId = resolvedVoiceId
+            XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedVoiceId, mimeType: tts.mimeType)
+            return tts.audioData
+        } catch {
+            return nil
+        }
+    }
+
+    private func playSingleDictationPass(word: String, audioData: Data?, generation gen: Int) async {
+        guard !Task.isCancelled, speechGeneration == gen else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var resumed = false
+            let finishOnce: @MainActor () -> Void = {
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume()
+            }
+            if let audioData {
+                let started = XiaoyaVoicePlayer.shared.playAudioData(
+                    audioData,
+                    bypassFocusMute: true,
+                    volume: 1.0,
+                    onFinish: finishOnce
+                )
+                if !started {
+                    finishOnce()
                 }
-                do {
-                    let req = PlatformSpeechTTSRequest(text: spokenText, voiceProfile: "dabing_default", format: "mp3")
-                    let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
-                    guard !Task.isCancelled, self.speechGeneration == gen else { return }
-                    let resolvedVoiceId = tts.voiceId ?? "dabing_default"
-                    self.lastKnownVoiceId = resolvedVoiceId
-                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: spokenText, voiceId: resolvedVoiceId, mimeType: tts.mimeType)
-                    XiaoyaVoicePlayer.shared.playAudioData(tts.audioData, bypassFocusMute: true, onFinish: onSpeechComplete)
-                    return
-                } catch {
-                    // Gracefully fall back to system Chinese voice when offline or platform TTS unavailable
+            } else {
+                let started = XiaoyaVoicePlayer.shared.speakSystemFallback(
+                    word,
+                    bypassFocusMute: true,
+                    rateFactor: 0.88,
+                    pitchMultiplier: 1.02,
+                    volume: 1.0,
+                    onFinish: finishOnce
+                )
+                if !started {
+                    finishOnce()
                 }
             }
-            guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            XiaoyaVoicePlayer.shared.speakSystemFallback(spokenText, bypassFocusMute: true, onFinish: onSpeechComplete)
         }
     }
 
@@ -535,6 +708,9 @@ final class ChineseStudyController: ObservableObject {
         guard currentIndex > 0 else { return }
         currentIndex -= 1
         isWordMasked = true
+        if snapshot.rules.dictationAdvanceMode == .manual {
+            speakCurrentWord(autoAdvanceAfter: false)
+        }
     }
 
     func moveToNextWord() {
@@ -565,7 +741,10 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func stopDictationPlayback() {
+        speechGeneration += 1
         isAutoPlaying = false
+        isDictationSpeaking = false
+        dictationReadPass = 0
         pauseCountdownSeconds = 0
         speakTask?.cancel()
         speakTask = nil
@@ -599,17 +778,38 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    func toggleWrongSelection(for text: String) {
-        if wrongSelections.contains(text) {
+    var gradedWordCount: Int {
+        dictationQueue.filter { gradeMarks[$0.text] != nil }.count
+    }
+
+    var ungradedWordCount: Int {
+        max(0, dictationQueue.count - gradedWordCount)
+    }
+
+    var allDictationWordsGraded: Bool {
+        !dictationQueue.isEmpty && ungradedWordCount == 0
+    }
+
+    func setGradeMark(for text: String, isCorrect: Bool) {
+        gradeMarks[text] = isCorrect
+        if isCorrect {
             wrongSelections.remove(text)
         } else {
             wrongSelections.insert(text)
         }
     }
 
+    func toggleWrongSelection(for text: String) {
+        if gradeMarks[text] == false {
+            setGradeMark(for: text, isCorrect: true)
+        } else {
+            setGradeMark(for: text, isCorrect: false)
+        }
+    }
+
     func submitDictationGrading() {
         stopDictationPlayback()
-        guard !dictationQueue.isEmpty else { return }
+        guard allDictationWordsGraded else { return }
         let attempts = dictationQueue.map {
             DictationAttemptInput(text: $0.text, isWrong: wrongSelections.contains($0.text), lessonId: $0.lessonId)
         }
@@ -851,6 +1051,480 @@ final class ChineseStudyController: ObservableObject {
         voiceCapture?.stop()
     }
 
+    // MARK: - Live Real-Time Streaming Voice Word Studio (In-Process AVAudioEngine + Micro-Pause Slicer)
+
+    func prepareWordEntryStudio() {
+        extractedWordCandidates = []
+        selectedExtractedWords = []
+        manualWordsInput = ""
+        stagedEntryWords = []
+        voiceWordHint = ""
+        highlightedStagedWordId = nil
+        inFlightVoiceWordCount = 0
+        flyingWordEvent = nil
+        pendingVoiceSnapshots = []
+        windowCardSlots = [:]
+        userLockedStagedWordIds = []
+        showWordEntrySheet = true
+    }
+
+    func toggleVoiceWordLoop() {
+        if isVoiceWordLoopActive {
+            stopVoiceWordLoop(cancelPendingFinal: false)
+        } else {
+            startVoiceWordLoop()
+        }
+    }
+
+    func startVoiceWordLoop() {
+        if isRecordingVoiceNote {
+            stopVoiceNoteCapture()
+        }
+        guard !isVoiceWordLoopActive else { return }
+        guard let lockToken = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .chineseStudy) else {
+            voiceWordHint = "麦克风正被占用，稍等一下再试"
+            showBanner("麦克风正被占用，稍等一下再说哦")
+            return
+        }
+        audioLockToken = lockToken
+        let loopId = UUID()
+        voiceWordLoopId = loopId
+        isVoiceWordLoopActive = true
+        isVoiceWordSpeakingNow = false
+        voiceAudioLevel = 0
+        voiceWordHint = "正在听，连续说出词语，说一个飞出一个…"
+        XiaoyaVoicePlayer.shared.stop()
+
+        Task { @MainActor [weak self] in
+            guard let self, self.voiceWordLoopId == loopId, self.audioLockToken == lockToken else { return }
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .notDetermined {
+                let granted = await Self.requestMicAccessNonisolated()
+                guard self.voiceWordLoopId == loopId, self.audioLockToken == lockToken else { return }
+                if !granted {
+                    self.releaseVoiceWordLoopLock()
+                    self.voiceWordHint = "请先在系统设置允许小芽使用麦克风"
+                    self.showBanner("请先在系统设置允许小芽使用麦克风")
+                    return
+                }
+            } else if status != .authorized {
+                self.releaseVoiceWordLoopLock()
+                self.voiceWordHint = "请先在系统设置允许小芽使用麦克风"
+                self.showBanner("请先在系统设置允许小芽使用麦克风")
+                return
+            }
+            self.beginLiveWordAudioEngine(loopId: loopId)
+        }
+    }
+
+    func stopVoiceWordLoop(cancelPendingFinal: Bool = false) {
+        let segmenter = liveWordSegmenter
+        teardownLiveWordAudioEngineOnly()
+        isVoiceWordLoopActive = false
+        isVoiceWordSpeakingNow = false
+        voiceAudioLevel = 0
+
+        if cancelPendingFinal {
+            liveWordWorkerTask?.cancel()
+            liveWordWorkerTask = nil
+            pendingVoiceSnapshots.removeAll()
+            inFlightVoiceWordCount = 0
+            flyingWordEvent = nil
+            releaseVoiceWordLoopLock()
+            return
+        }
+
+        // Flush a final full-context snapshot if any new speech happened since last emission!
+        if let segmenter, let finalSnapshot = segmenter.flushFinalIfNeeded() {
+            enqueueLiveWordSnapshot(finalSnapshot)
+        }
+        releaseVoiceWordLoopLock()
+        voiceWordHint = stagedEntryWords.isEmpty
+            ? "已暂停收音，随时点麦克风继续"
+            : "已暂停收音，点右侧词卡可随时改错字"
+    }
+
+    private func beginLiveWordAudioEngine(loopId: UUID) {
+        guard isVoiceWordLoopActive, voiceWordLoopId == loopId else {
+            releaseVoiceWordLoopLock()
+            return
+        }
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            releaseVoiceWordLoopLock()
+            voiceWordHint = "未检测到可用的麦克风设备"
+            showBanner("未检测到可用的麦克风输入设备")
+            return
+        }
+
+        let startWindowId = (windowCardSlots.keys.max() ?? 0) + 1
+        let segmenter = LiveVoiceWordSegmenter(sampleRate: format.sampleRate, initialWindowId: startWindowId)
+        self.liveWordSegmenter = segmenter
+        self.liveWordAudioEngine = engine
+
+        Self.installLiveWordPCMStreamTap(
+            on: inputNode,
+            format: format,
+            segmenter: segmenter,
+            onTick: { [weak self] update in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isVoiceWordLoopActive, self.voiceWordLoopId == loopId else { return }
+                    self.voiceAudioLevel = self.voiceAudioLevel * 0.45 + update.level * 0.55
+                    if self.isVoiceWordSpeakingNow != update.isSpeaking {
+                        self.isVoiceWordSpeakingNow = update.isSpeaking
+                        if update.isSpeaking {
+                            self.voiceWordHint = "听到了！继续念下一个词…"
+                        }
+                    }
+                    if let snapshot = update.emittedSnapshot {
+                        self.enqueueLiveWordSnapshot(snapshot)
+                    }
+                    if update.didIdleTimeout {
+                        self.stopVoiceWordLoop(cancelPendingFinal: false)
+                        self.voiceWordHint = "好一会儿没说话，已自动暂停，点麦克风可继续"
+                    }
+                }
+            }
+        )
+
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            self.liveWordAudioEngine = nil
+            self.liveWordSegmenter = nil
+            releaseVoiceWordLoopLock()
+            voiceWordHint = "暂时无法开启麦克风，可以直接键盘输入或拍课本"
+            showBanner("暂时无法开启麦克风：\(error.localizedDescription)")
+        }
+    }
+
+    /// Strictly `nonisolated` CoreAudio tap creator per AGENTS.md §6.5 (no `@MainActor` closure capture on audio thread).
+    private nonisolated static func installLiveWordPCMStreamTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        segmenter: LiveVoiceWordSegmenter,
+        onTick: @escaping @Sendable (LiveVoiceWordTickUpdate) -> Void
+    ) {
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            guard let ch0 = buffer.floatChannelData?[0] else { return }
+            let count = Int(buffer.frameLength)
+            guard count > 0 else { return }
+            let update = segmenter.ingest(pointer: ch0, count: count)
+            onTick(update)
+        }
+    }
+
+    private func teardownLiveWordAudioEngineOnly() {
+        if let engine = liveWordAudioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            if engine.isRunning {
+                engine.stop()
+            }
+        }
+        liveWordAudioEngine = nil
+        liveWordSegmenter = nil
+    }
+
+    /// Serializes cumulative context snapshots: keeps only the latest snapshot per window so Qwen-ASR
+    /// always gets full intact audio with zero out-of-order races and zero chopped syllables.
+    private func enqueueLiveWordSnapshot(_ snapshot: LiveVoiceWordSnapshot) {
+        if let existingIdx = pendingVoiceSnapshots.firstIndex(where: { $0.windowId == snapshot.windowId }) {
+            pendingVoiceSnapshots[existingIdx] = snapshot
+        } else {
+            pendingVoiceSnapshots.append(snapshot)
+        }
+        guard liveWordWorkerTask == nil else { return }
+        liveWordWorkerTask = Task { @MainActor [weak self] in
+            await self?.drainPendingVoiceSnapshots()
+        }
+    }
+
+    private func drainPendingVoiceSnapshots() async {
+        defer {
+            liveWordWorkerTask = nil
+            inFlightVoiceWordCount = 0
+        }
+        while !pendingVoiceSnapshots.isEmpty {
+            guard !Task.isCancelled, showWordEntrySheet else { return }
+            let snapshot = pendingVoiceSnapshots.removeFirst()
+            inFlightVoiceWordCount = 1
+
+            let wavData = await Task.detached(priority: .userInitiated) {
+                Self.encodeHighFidelitySpeechWAV(samples: snapshot.samples, sourceSampleRate: snapshot.sampleRate)
+            }.value
+            guard !Task.isCancelled, showWordEntrySheet, wavData.count > 4000 else { continue }
+
+            do {
+                let res = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData)
+                guard !Task.isCancelled, showWordEntrySheet else { return }
+                let tokens = BulkWordParser.parse(res.text)
+                guard !tokens.isEmpty else { continue }
+                await reconcileWindowTokens(tokens, windowId: snapshot.windowId)
+            } catch is CancellationError {
+                return
+            } catch {
+                if showWordEntrySheet {
+                    voiceWordHint = "语音模型暂时繁忙，可稍等再说或直接在下方打字"
+                }
+            }
+        }
+    }
+
+    /// Diffs cumulative window tokens against cards already emitted for this window:
+    /// - New words fly out from the left Voice Orb one by one!
+    /// - Earlier unedited words auto-refine cleanly if fuller context improves Qwen-ASR's recognition!
+    /// - Cards the user manually edited or deleted are strictly preserved.
+    private func reconcileWindowTokens(_ tokens: [String], windowId: Int) async {
+        var slots = windowCardSlots[windowId] ?? []
+
+        // 1. Auto-refine any earlier unedited slots in this same window when fuller context sharpens accuracy
+        let overlapCount = min(slots.count, tokens.count)
+        for idx in 0..<overlapCount {
+            guard let cardId = slots[idx],
+                  !userLockedStagedWordIds.contains(cardId),
+                  let stagedIdx = stagedEntryWords.firstIndex(where: { $0.id == cardId }) else {
+                continue
+            }
+            let refined = tokens[idx]
+            if stagedEntryWords[stagedIdx].text != refined,
+               !stagedEntryWords.contains(where: { $0.id != cardId && !$0.isPending && $0.text == refined }) {
+                stagedEntryWords[stagedIdx].text = refined
+                stagedEntryWords[stagedIdx].pinyin = Self.lookupPinyin(for: refined)
+                flashHighlightedStagedWord(cardId)
+            }
+        }
+
+        // 2. Fly in newly appeared words from left to right!
+        if tokens.count > slots.count {
+            let newSlice = Array(tokens[slots.count...])
+            for (offset, token) in newSlice.enumerated() {
+                if offset > 0 {
+                    try? await Task.sleep(for: .milliseconds(130))
+                }
+                guard !Task.isCancelled, showWordEntrySheet else { return }
+                let createdId = await flyInRecognizedWord(token, source: .voice)
+                slots.append(createdId)
+            }
+        }
+
+        windowCardSlots[windowId] = slots
+    }
+
+    @discardableResult
+    private func flyInRecognizedWord(_ token: String, source: ChineseStudyStagedWordSource) async -> UUID? {
+        if let existing = stagedEntryWords.first(where: { !$0.isPending && $0.text == token }) {
+            flashHighlightedStagedWord(existing.id)
+            voiceWordHint = "「\(token)」已经在右侧词卡里啦"
+            return existing.id
+        }
+
+        // 1. Trigger left-to-right flying badge visual cue
+        let fly = ChineseFlyingWordEvent(text: token)
+        flyingWordEvent = fly
+
+        // 2. Land the real editable card into the right board right as the badge crosses the divider
+        try? await Task.sleep(for: .milliseconds(90))
+        guard showWordEntrySheet else { return nil }
+        if let existing = stagedEntryWords.first(where: { !$0.isPending && $0.text == token }) {
+            return existing.id
+        }
+        let item = ChineseStudyStagedWordItem(
+            text: token,
+            pinyin: Self.lookupPinyin(for: token),
+            source: source,
+            isPending: false
+        )
+        stagedEntryWords.append(item)
+        flashHighlightedStagedWord(item.id)
+        voiceWordHint = isVoiceWordLoopActive
+            ? "已收进「\(token)」，继续说下一个词～"
+            : "已收进「\(token)」"
+
+        // 3. Clear flying badge after its flight finishes
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(340))
+            if self?.flyingWordEvent?.id == fly.id {
+                self?.flyingWordEvent = nil
+            }
+        }
+        return item.id
+    }
+
+    /// Anti-aliased box-averaged downsampling to 16kHz + gentle peak gain normalization + clean
+    /// leading/trailing silence padding so Qwen-ASR receives studio-clear speech even from quiet Mac mics.
+    private nonisolated static func encodeHighFidelitySpeechWAV(samples: [Float], sourceSampleRate: Double) -> Data {
+        guard !samples.isEmpty, sourceSampleRate > 0 else { return Data() }
+        let targetRate = 16_000
+        let ratio = sourceSampleRate / Double(targetRate)
+        let outCount = max(1, Int(Double(samples.count) / ratio))
+        var downsampled = [Float](repeating: 0, count: outCount)
+
+        if ratio > 1.05 {
+            // Anti-aliasing box-filter decimation eliminates high-frequency sibilant aliasing (s/sh/x/f/h)
+            for i in 0..<outCount {
+                let start = min(samples.count - 1, Int(Double(i) * ratio))
+                let end = min(samples.count, max(start + 1, Int(Double(i + 1) * ratio)))
+                var sum: Float = 0
+                for j in start..<end {
+                    sum += samples[j]
+                }
+                downsampled[i] = sum / Float(end - start)
+            }
+        } else {
+            for i in 0..<outCount {
+                let idx = min(samples.count - 1, Int(Double(i) * ratio))
+                downsampled[i] = samples[idx]
+            }
+        }
+
+        // Gentle peak normalization toward 0.78 (max 5.5x gain) so normal desktop speaking distance stays crystal clear
+        var peak: Float = 0
+        for s in downsampled {
+            let a = abs(s)
+            if a > peak { peak = a }
+        }
+        if peak > 0.015 && peak < 0.72 {
+            let gain = min(Float(5.5), Float(0.78) / peak)
+            for i in 0..<downsampled.count {
+                downsampled[i] = max(-0.98, min(0.98, downsampled[i] * gain))
+            }
+        }
+
+        // Pad 180ms leading + 220ms trailing digital silence so Qwen-ASR never clips opening/closing phonemes
+        let leadPad = [Float](repeating: 0, count: Int(Double(targetRate) * 0.18))
+        let tailPad = [Float](repeating: 0, count: Int(Double(targetRate) * 0.22))
+        var padded = [Float]()
+        padded.reserveCapacity(leadPad.count + downsampled.count + tailPad.count)
+        padded.append(contentsOf: leadPad)
+        padded.append(contentsOf: downsampled)
+        padded.append(contentsOf: tailPad)
+
+        return XiaoyaAIWAVEncoder.encodeMono16BitWAV(
+            samples: padded,
+            sourceSampleRate: Double(targetRate),
+            targetSampleRate: targetRate
+        )
+    }
+
+    private func releaseVoiceWordLoopLock() {
+        teardownLiveWordAudioEngineOnly()
+        voiceWordLoopId = nil
+        isVoiceWordLoopActive = false
+        isVoiceWordSpeakingNow = false
+        voiceAudioLevel = 0
+        XiaoyaAudioCaptureCoordinator.shared.release(token: audioLockToken)
+        audioLockToken = nil
+    }
+
+    private func flashHighlightedStagedWord(_ id: UUID) {
+        highlightedStagedWordId = id
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            if self?.highlightedStagedWordId == id {
+                self?.highlightedStagedWordId = nil
+            }
+        }
+    }
+
+    private func appendPhotoExtractedWordsToStage(_ candidates: [ChineseStudyExtractedWordCandidate]) {
+        let existing = Set(stagedEntryWords.filter { !$0.isPending }.map(\.text))
+        for cand in candidates {
+            let cleaned = BulkWordParser.parse(cand.text).first ?? cand.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, !existing.contains(cleaned),
+                  !stagedEntryWords.contains(where: { !$0.isPending && $0.text == cleaned }) else { continue }
+            let py = cand.pinyin.isEmpty ? Self.lookupPinyin(for: cleaned) : cand.pinyin
+            stagedEntryWords.append(
+                ChineseStudyStagedWordItem(text: cleaned, pinyin: py, source: .photo, isPending: false)
+            )
+        }
+    }
+
+    func stageManualWordInput() {
+        let tokens = BulkWordParser.parse(manualWordsInput)
+        manualWordsInput = ""
+        guard !tokens.isEmpty else { return }
+        var lastAddedId: UUID? = nil
+        for token in tokens {
+            if let existing = stagedEntryWords.first(where: { !$0.isPending && $0.text == token }) {
+                flashHighlightedStagedWord(existing.id)
+                continue
+            }
+            let item = ChineseStudyStagedWordItem(
+                text: token,
+                pinyin: Self.lookupPinyin(for: token),
+                source: .manual,
+                isPending: false
+            )
+            stagedEntryWords.append(item)
+            lastAddedId = item.id
+        }
+        if let lastAddedId {
+            flashHighlightedStagedWord(lastAddedId)
+        }
+    }
+
+    func updateStagedWord(id: UUID, newText: String) {
+        let cleaned = BulkWordParser.parse(newText).first ?? newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let idx = stagedEntryWords.firstIndex(where: { $0.id == id }) else { return }
+        userLockedStagedWordIds.insert(id)
+        if cleaned.isEmpty {
+            stagedEntryWords.remove(at: idx)
+            return
+        }
+        if stagedEntryWords.contains(where: { $0.id != id && !$0.isPending && $0.text == cleaned }) {
+            stagedEntryWords.remove(at: idx)
+            voiceWordHint = "「\(cleaned)」已存在，已自动去重"
+            return
+        }
+        stagedEntryWords[idx].text = cleaned
+        stagedEntryWords[idx].pinyin = Self.lookupPinyin(for: cleaned)
+    }
+
+    func removeStagedWord(id: UUID) {
+        userLockedStagedWordIds.insert(id)
+        stagedEntryWords.removeAll { $0.id == id }
+    }
+
+    func clearStagedWords() {
+        for item in stagedEntryWords {
+            userLockedStagedWordIds.insert(item.id)
+        }
+        stagedEntryWords.removeAll { !$0.isPending }
+    }
+
+    var readyStagedWordCount: Int {
+        stagedEntryWords.filter { !$0.isPending && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    func commitStagedWords() async {
+        stopVoiceWordLoop(cancelPendingFinal: true)
+        if !manualWordsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            stageManualWordInput()
+        }
+        let words = stagedEntryWords
+            .filter { !$0.isPending }
+            .map(\.text)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !words.isEmpty else { return }
+        let sources = Set(stagedEntryWords.filter { !$0.isPending }.map(\.source))
+        let note: String
+        if sources == [.photo] {
+            note = "拍照识词加入"
+        } else if sources == [.voice] {
+            note = "语音录入加入"
+        } else {
+            note = "孩子端录入"
+        }
+        stagedEntryWords = []
+        showWordEntrySheet = false
+        _ = await addWordsFromKid(words, note: note)
+    }
+
     private func handleVoiceCaptureFinished(_ result: Result<Data, HanziAudioCapture.Failure>, sessionId: UUID) {
         guard voiceSessionId == sessionId else { return }
         isRecordingVoiceNote = false
@@ -889,6 +1563,7 @@ final class ChineseStudyController: ObservableObject {
     func cleanupOnClose() {
         cancelActiveAITask()
         stopDictationPlayback()
+        stopVoiceWordLoop(cancelPendingFinal: true)
         voiceSessionId = nil
         if let capture = voiceCapture {
             voiceCapture = nil
@@ -942,7 +1617,19 @@ final class ChineseStudyController: ObservableObject {
     }
 
     static func lookupPinyin(for word: String) -> String {
-        let parts = word.map { ch -> String in
+        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let mutable = NSMutableString(string: trimmed)
+        if CFStringTransform(mutable, nil, kCFStringTransformToLatin, false) {
+            let transformed = (mutable as String)
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            if !transformed.isEmpty && transformed != trimmed {
+                return transformed
+            }
+        }
+        let parts = trimmed.map { ch -> String in
             let s = String(ch)
             return HanziStrokeDatabase.shared.getPinyins(s).first ?? ""
         }.filter { !$0.isEmpty }
@@ -1019,5 +1706,196 @@ final class ChineseStudyController: ObservableObject {
             lessons: lessons,
             yesterdayFix: ChineseStudyYesterdayFixState(recordId: "seed-prev-fix", fixChar: starterFix, practicedToday: false)
         )
+    }
+}
+
+// MARK: - Lock-Protected Cumulative Context Voice Streamer (Full-Context Qwen-ASR + Fast Word Fly-In)
+
+private struct LiveVoiceWordSnapshot: Sendable {
+    let windowId: Int
+    let samples: [Float]
+    let sampleRate: Double
+}
+
+private struct LiveVoiceWordTickUpdate: Sendable {
+    let level: Double
+    let isSpeaking: Bool
+    let emittedSnapshot: LiveVoiceWordSnapshot?
+    let didIdleTimeout: Bool
+}
+
+/// Thread-safe cumulative audio streamer: keeps the FULL intact utterance window (up to ~8.5s before
+/// clean pause rollover) and emits non-destructive cumulative snapshots at every ~0.38s breath pause
+/// so Qwen-ASR always receives complete acoustic context (zero mid-word chopping!) while words fly out live.
+private final class LiveVoiceWordSegmenter: @unchecked Sendable {
+    private struct State {
+        let sampleRate: Double
+        let preRollLimit: Int
+        var windowId: Int
+        var preRoll: [Float] = []
+        var windowSamples: [Float] = []
+        var ambientFloor: Double = 0.04
+        var isSpeaking: Bool = false
+        var activeOnsetFrames: Int = 0
+        var hasUnemittedSpeech: Bool = false
+        var newSpeechSecondsSinceEmit: Double = 0
+        var silentSeconds: Double = 0
+        var idleSeconds: Double = 0
+        var hasEverSpoken: Bool = false
+    }
+
+    private let lock: OSAllocatedUnfairLock<State>
+
+    init(sampleRate: Double, initialWindowId: Int = 1) {
+        let clampedRate = max(8_000, sampleRate)
+        let preRollCount = Int(clampedRate * 0.25)
+        self.lock = OSAllocatedUnfairLock(
+            initialState: State(sampleRate: clampedRate, preRollLimit: preRollCount, windowId: initialWindowId)
+        )
+    }
+
+    func ingest(pointer: UnsafePointer<Float>, count: Int) -> LiveVoiceWordTickUpdate {
+        guard count > 0 else {
+            return LiveVoiceWordTickUpdate(level: 0, isSpeaking: false, emittedSnapshot: nil, didIdleTimeout: false)
+        }
+        var sumSq: Float = 0
+        for i in 0..<count {
+            let s = pointer[i]
+            sumSq += s * s
+        }
+        let rms = sqrt(sumSq / Float(count))
+        let level = min(1.0, max(0.0, Double(rms) * 8.0))
+        let samples = Array(UnsafeBufferPointer(start: pointer, count: count))
+
+        return lock.withLock { state in
+            let frameDuration = Double(count) / state.sampleRate
+
+            // Adapt noise floor smoothly only on genuine quiet frames
+            if !state.isSpeaking && level < 0.20 {
+                state.ambientFloor = min(0.16, max(0.012, state.ambientFloor * 0.90 + level * 0.10))
+            }
+
+            let onsetThreshold = max(0.09, state.ambientFloor + 0.065)
+            let quietThreshold = max(0.055, state.ambientFloor + 0.032)
+
+            var emitted: LiveVoiceWordSnapshot? = nil
+            var idleTimeout = false
+
+            if state.windowSamples.isEmpty {
+                // Waiting for first speech in this window: keep rolling 250ms pre-roll
+                state.preRoll.append(contentsOf: samples)
+                if state.preRoll.count > state.preRollLimit {
+                    state.preRoll.removeFirst(state.preRoll.count - state.preRollLimit)
+                }
+
+                if level >= onsetThreshold {
+                    state.activeOnsetFrames += 1
+                    if state.activeOnsetFrames >= 2 {
+                        state.isSpeaking = true
+                        state.hasEverSpoken = true
+                        state.hasUnemittedSpeech = true
+                        state.idleSeconds = 0
+                        state.silentSeconds = 0
+                        state.newSpeechSecondsSinceEmit = frameDuration * Double(state.activeOnsetFrames)
+                        state.windowSamples = state.preRoll
+                        state.preRoll.removeAll(keepingCapacity: true)
+                    }
+                } else {
+                    state.activeOnsetFrames = 0
+                    state.idleSeconds += frameDuration
+                    let maxIdle: Double = state.hasEverSpoken ? 12.0 : 14.0
+                    if state.idleSeconds >= maxIdle {
+                        idleTimeout = true
+                        state.idleSeconds = 0
+                    }
+                }
+            } else {
+                // Inside an active cumulative window: keep EVERY sample intact (never chop mid-word!)
+                state.windowSamples.append(contentsOf: samples)
+                let windowDuration = Double(state.windowSamples.count) / state.sampleRate
+
+                if level >= onsetThreshold {
+                    state.isSpeaking = true
+                    state.hasUnemittedSpeech = true
+                    state.silentSeconds = 0
+                    state.idleSeconds = 0
+                    state.newSpeechSecondsSinceEmit += frameDuration
+                } else if level < quietThreshold {
+                    state.silentSeconds += frameDuration
+                    if state.silentSeconds >= 0.22 {
+                        state.isSpeaking = false
+                    }
+                    if !state.hasUnemittedSpeech {
+                        state.idleSeconds += frameDuration
+                        if state.idleSeconds >= 12.0 {
+                            idleTimeout = true
+                            state.idleSeconds = 0
+                        }
+                    }
+                } else {
+                    // Mid-level trailing vowel/consonant: still counts as speech energy
+                    if state.isSpeaking {
+                        state.newSpeechSecondsSinceEmit += frameDuration
+                    }
+                }
+
+                // Trigger 1: Natural breath pause (~0.38s) after new speech -> emit FULL cumulative window!
+                let naturalBreathReady = state.hasUnemittedSpeech
+                    && state.newSpeechSecondsSinceEmit >= 0.24
+                    && state.silentSeconds >= 0.38
+
+                // Trigger 2: Rapid continuous speaking without pause -> emit cumulative preview every ~1.7s
+                let continuousPreviewReady = state.hasUnemittedSpeech
+                    && state.newSpeechSecondsSinceEmit >= 1.70
+
+                if naturalBreathReady || continuousPreviewReady {
+                    emitted = LiveVoiceWordSnapshot(
+                        windowId: state.windowId,
+                        samples: state.windowSamples,
+                        sampleRate: state.sampleRate
+                    )
+                    state.hasUnemittedSpeech = false
+                    state.newSpeechSecondsSinceEmit = 0
+                }
+
+                // Clean window rollover after >= 8.5s at a clean silence gap (keeps requests small & fast!)
+                if windowDuration >= 8.5 && !state.hasUnemittedSpeech && state.silentSeconds >= 0.45 {
+                    let tailKeep = min(state.windowSamples.count, state.preRollLimit)
+                    state.preRoll = tailKeep > 0 ? Array(state.windowSamples.suffix(tailKeep)) : []
+                    state.windowSamples.removeAll(keepingCapacity: true)
+                    state.windowId += 1
+                    state.isSpeaking = false
+                    state.activeOnsetFrames = 0
+                    state.silentSeconds = 0
+                }
+            }
+
+            return LiveVoiceWordTickUpdate(
+                level: level,
+                isSpeaking: state.isSpeaking,
+                emittedSnapshot: emitted,
+                didIdleTimeout: idleTimeout
+            )
+        }
+    }
+
+    func flushFinalIfNeeded() -> LiveVoiceWordSnapshot? {
+        lock.withLock { state in
+            defer {
+                state.windowSamples.removeAll(keepingCapacity: false)
+                state.preRoll.removeAll(keepingCapacity: false)
+                state.isSpeaking = false
+                state.hasUnemittedSpeech = false
+                state.newSpeechSecondsSinceEmit = 0
+            }
+            guard state.hasUnemittedSpeech, state.newSpeechSecondsSinceEmit >= 0.16, !state.windowSamples.isEmpty else {
+                return nil
+            }
+            return LiveVoiceWordSnapshot(
+                windowId: state.windowId,
+                samples: state.windowSamples,
+                sampleRate: state.sampleRate
+            )
+        }
     }
 }

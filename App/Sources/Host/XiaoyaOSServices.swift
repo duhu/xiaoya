@@ -139,6 +139,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     func playAudioData(
         _ data: Data,
         bypassFocusMute: Bool = false,
+        volume: Float = 1.0,
         onLevel: @escaping (Double) -> Void = { _ in },
         onFinish: @escaping () -> Void = {}
     ) -> Bool {
@@ -151,6 +152,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         do {
             let player = try AVAudioPlayer(data: data)
             player.delegate = self
+            player.volume = max(0.0, min(1.0, volume))
             player.isMeteringEnabled = true
             guard player.prepareToPlay(), player.play() else {
                 NSLog("[XiaoyaVoicePlayer] AVAudioPlayer failed prepareToPlay/play (bytes=%d)", data.count)
@@ -197,6 +199,9 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     func speakSystemFallback(
         _ text: String,
         bypassFocusMute: Bool = false,
+        rateFactor: Float = 1.02,
+        pitchMultiplier: Float = 1.22,
+        volume: Float = 1.0,
         onLevel: @escaping (Double) -> Void = { _ in },
         onFinish: @escaping () -> Void = {}
     ) -> Bool {
@@ -209,9 +214,9 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         stop()
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = Self.preferredChineseVoice()
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
-        utterance.pitchMultiplier = 1.22
-        utterance.volume = 1.0
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * rateFactor
+        utterance.pitchMultiplier = pitchMultiplier
+        utterance.volume = max(0.0, min(1.0, volume))
         let utteranceId = ObjectIdentifier(utterance)
         activeUtteranceId = utteranceId
         onLevelCallback = onLevel
