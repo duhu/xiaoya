@@ -80,15 +80,16 @@ struct NativeCastReceiverView: View {
                         Color.black
                     } else {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(.regularMaterial)
+                            .fill(.ultraThinMaterial)
+                            .overlay(XiaoyaPalette.luminousStageGradient)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(immersive ? 0 : 0.55), lineWidth: immersive ? 0 : 1.1)
+                        .strokeBorder(XiaoyaPalette.specularRim, lineWidth: immersive ? 0 : 0.9)
                 )
-                .shadow(color: .black.opacity(immersive ? 0 : 0.24), radius: immersive ? 0 : 26, y: immersive ? 0 : 12)
+                .shadow(color: .black.opacity(immersive ? 0 : 0.18), radius: immersive ? 0 : 28, y: immersive ? 0 : 12)
                 .overlay(alignment: .bottom) {
                     if let toast = manager.statusToast {
                         Text(toast)
@@ -124,20 +125,74 @@ struct NativeCastReceiverView: View {
         }
     }
 
-    // MARK: - Child-Friendly Title Bar
+    // MARK: - Unified 3-Segment Header Bar
+
+    private var castSourceSegments: [XiaoyaSegmentItem] {
+        CastSourceKind.allCases.map { source in
+            XiaoyaSegmentItem(id: source.id, title: source.title, symbol: source.systemImage)
+        }
+    }
 
     private var windowTitleBar: some View {
-        HStack(spacing: 10) {
-            // Cute candy window controls (Close + Maximize)
-            HStack(spacing: 6) {
-                castCandyButton(color: Color(red: 0.98, green: 0.42, blue: 0.40), symbol: "xmark", help: "关闭投屏窗口") {
-                    onClose()
+        let statusColor: Color = {
+            switch manager.sessionState {
+            case .streaming: return accent
+            case .listening, .connecting, .recovering: return XiaoyaPalette.statusAmber
+            case .error: return XiaoyaPalette.statusCoral
+            case .idle: return XiaoyaPalette.tertiaryInk
+            }
+        }()
+
+        return HStack(spacing: 12) {
+            // Left: Unified 28x28 subtle emblem + title + quiet status dot
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .fill(accent.opacity(0.10))
+                        .frame(width: 28, height: 28)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(accent.opacity(0.18), lineWidth: 0.8)
+                        )
+                    Image(systemName: "airplayvideo")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(accent)
                 }
-                castCandyButton(
-                    color: Color(red: 0.17, green: 0.77, blue: 0.48),
-                    symbol: (!isShowingLiveStage && isMaximized) ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                    help: isShowingLiveStage ? "沉浸全屏（隐藏窗口外壳）" : (isMaximized ? "还原窗口" : "放大窗口")
-                ) {
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("小芽无线投屏")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(manager.sessionState.statusLabel)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // Center: Unified Liquid Glass Segmented Source Switcher
+            XiaoyaSegmentedControl(
+                items: castSourceSegments,
+                selectedId: manager.selectedSource.id,
+                accent: accent
+            ) { nextId in
+                if let source = CastSourceKind.allCases.first(where: { $0.id == nextId }) {
+                    manager.selectSource(source)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // Right: Unified 30pt Fullscreen + Close Buttons
+            HStack(spacing: 7) {
+                Button {
                     if isShowingLiveStage {
                         withAnimation(XiaoyaMotion.panel) {
                             isImmersiveFullscreen = true
@@ -145,86 +200,24 @@ struct NativeCastReceiverView: View {
                     } else {
                         isMaximized.toggle()
                     }
+                } label: {
+                    Image(systemName: (!isShowingLiveStage && isMaximized) ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-            }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: XiaoyaPalette.secondaryInk, circular: true))
+                .help(isShowingLiveStage ? "沉浸全屏（隐藏窗口外壳）" : (isMaximized ? "还原窗口" : "放大窗口"))
 
-            HStack(spacing: 7) {
-                Image(systemName: "airplayvideo")
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(accent)
-                Text("小芽无线投屏")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-            }
-
-            // Live status pill
-            let statusColor: Color = {
-                switch manager.sessionState {
-                case .streaming: return .green
-                case .listening, .connecting, .recovering: return .orange
-                case .error: return .red
-                case .idle: return .gray
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-            }()
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 7, height: 7)
-                Text(manager.sessionState.statusLabel)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.05), in: Capsule())
-
-            Spacer()
-
-            // Source switcher segmented chips
-            HStack(spacing: 4) {
-                ForEach(CastSourceKind.allCases) { source in
-                    Button {
-                        manager.selectSource(source)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: source.systemImage)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(source.title)
-                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                    }
-                    .buttonStyle(
-                        XiaoyaChipButtonStyle(
-                            accent: accent,
-                            isSelected: manager.selectedSource == source,
-                            shape: Capsule(),
-                            hoverScale: 1.03
-                        )
-                    )
-                }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: XiaoyaPalette.secondaryInk, circular: true))
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("关闭投屏窗口")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    private func castCandyButton(color: Color, symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(LinearGradient(colors: [color.opacity(0.92), color], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 21, height: 21)
-                    .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1))
-                Image(systemName: symbol)
-                    .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 26, height: 26)
-        }
-        .buttonStyle(XiaoyaChipButtonStyle(accent: color, shape: Circle(), showBackground: false, hoverScale: 1.12))
-        .help(help)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
     }
 
     // MARK: - Standby Guide Stage (Android LAN QR + iPad AirPlay + Scrcpy)
@@ -311,25 +304,25 @@ struct NativeCastReceiverView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(24)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 22)
     }
 
     private var airPlayGuideCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
+            HStack(spacing: 11) {
                 Image(systemName: "airplayvideo")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(accent)
-                    .frame(width: 48, height: 48)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(width: 30, height: 30)
+                    .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("iPad / iPhone 隔空屏幕镜像（AirPlay）")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(XiaoyaPalette.ink)
                     Text(manager.airPlayAvailability.summary)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
             }

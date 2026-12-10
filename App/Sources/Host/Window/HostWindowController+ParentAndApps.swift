@@ -213,10 +213,10 @@ extension HostWindowController {
             """
             if !inspection.addedCapabilities.isEmpty {
                 let added = inspection.addedCapabilities.map(\.rawValue).sorted().joined(separator: "、")
-                detail += "\n⚠ 新增权限：\(added)"
+                detail += "\n[注意] 新增权限：\(added)"
             }
             if !inspection.addedConnectOrigins.isEmpty {
-                detail += "\n⚠ 新增外联域名：\(inspection.addedConnectOrigins.joined(separator: "、"))"
+                detail += "\n[注意] 新增外联域名：\(inspection.addedConnectOrigins.joined(separator: "、"))"
             }
 
             let response = self.presentAlert(

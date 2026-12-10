@@ -323,18 +323,18 @@ final class CastLANReceiverServer: @unchecked Sendable {
         </head>
         <body>
           <div class="card">
-            <h1>🌱 小芽学习屏</h1>
+            <h1>小芽学习屏</h1>
             <p class="sub">无需安装 App，直接把手机拍的作业、相册截屏或实时镜头投到小芽大屏上。</p>
             <div class="btn-grid">
               <label class="file-btn primary">
-                <span>📸 拍作业上大屏</span>
+                <span>拍作业上大屏</span>
                 <input id="camInput" type="file" accept="image/*" capture="environment" />
               </label>
               <label class="file-btn">
-                <span>🖼️ 选相册 / 截屏</span>
+                <span>选相册 / 截屏</span>
                 <input id="imgInput" type="file" accept="image/*" />
               </label>
-              <button id="liveBtn" style="grid-column: 1 / -1;">🎥 开启实时展台 / 镜头推流</button>
+              <button id="liveBtn" style="grid-column: 1 / -1;">开启实时展台 / 镜头推流</button>
               <button id="stopBtn" class="danger" style="display:none;">停止投屏</button>
             </div>
             <div id="status" class="status">已连接到小芽学习屏，选择上方方式即可投屏</div>
@@ -388,7 +388,7 @@ final class CastLANReceiverServer: @unchecked Sendable {
                   previewEl.style.display = 'block';
                   stopBtn.style.display = 'flex';
                   const ok = await sendBlob(blob);
-                  setStatus(ok ? '✅ 已投送到小芽学习屏！' : '发送失败，请检查 Wi-Fi');
+                  setStatus(ok ? '已投送到小芽学习屏' : '发送失败，请检查 Wi-Fi');
                 }, 'image/jpeg', 0.86);
               };
               img.src = url;
@@ -409,7 +409,7 @@ final class CastLANReceiverServer: @unchecked Sendable {
                 await video.play();
                 liveBtn.textContent = '⏹ 停止实时推流';
                 stopBtn.style.display = 'flex';
-                setStatus('🔴 实时画面推流中…');
+                setStatus('实时画面推流中…');
                 liveTimer = setInterval(() => {
                   if (sending || video.videoWidth === 0) return;
                   sending = true;
@@ -431,7 +431,7 @@ final class CastLANReceiverServer: @unchecked Sendable {
             async function stopLive(notifyServer) {
               if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
               if (liveStream) { liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
-              liveBtn.textContent = '🎥 开启实时展台 / 镜头推流';
+              liveBtn.textContent = '开启实时展台 / 镜头推流';
               if (notifyServer) {
                 previewEl.style.display = 'none';
                 stopBtn.style.display = 'none';

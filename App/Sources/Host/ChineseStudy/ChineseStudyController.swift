@@ -600,7 +600,7 @@ final class ChineseStudyController: ObservableObject {
                 let payload = ChineseStudyYesterdayFixPayload(recordId: fix.recordId, day: snapshot.day)
                 enqueueOutbox(eventId: "fix-\(snapshot.day.rawValue)-\(fix.recordId)", kind: .completeYesterdayFix, encodable: payload)
             }
-            showBanner("真棒！「\(fix.fixChar.char)」练完啦，小芽能量 +1 🌱")
+            showBanner("真棒！「\(fix.fixChar.char)」练完啦，小芽能量 +1")
         }
         persistSnapshot()
     }
@@ -714,7 +714,7 @@ final class ChineseStudyController: ObservableObject {
                     snapshot = Self.rolloverToTodayIfNeeded(remote, today: snapshot.day)
                     persistSnapshot()
                 }
-                showBanner("已加入 \(cleaned.count) 个词到今日默写词库 ✨")
+                showBanner("已加入 \(cleaned.count) 个词到今日默写词库")
             } catch {
                 // Persist offline addWords action to outbox so next online sync uploads them instead of wiping!
                 let outboxPayload = ChineseStudyAddWordsPayload(words: cleaned, day: snapshot.day, note: note)
@@ -726,7 +726,7 @@ final class ChineseStudyController: ObservableObject {
                 showBanner("已先加入本机词库（\(cleaned.count) 词），联网后自动同步")
             }
         } else {
-            showBanner("已加入 \(cleaned.count) 个词到今日默写词库 ✨")
+            showBanner("已加入 \(cleaned.count) 个词到今日默写词库")
         }
         return max(newlyAdded, cleaned.count)
     }
@@ -1592,7 +1592,7 @@ final class ChineseStudyController: ObservableObject {
             }
         }
         persistSnapshot()
-        showBanner("交卷啦！已发给爸爸妈妈的小芽后台 ✨")
+        showBanner("交卷啦！已发给爸爸妈妈的小芽后台")
     }
 
     // MARK: - Reused OS Voice Input (ASR via XiaoyaAudioCaptureCoordinator + HanziAudioCapture + XiaoyaOSKernel)
@@ -2384,7 +2384,7 @@ final class ChineseStudyController: ObservableObject {
                 if allCorrect || recitationMode == .listen {
                     dueRecitationIds.removeAll { $0 == item.id }
                 }
-                let msg = res.reward?.message ?? "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +3 🌱"
+                let msg = res.reward?.message ?? "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +3"
                 lastRecitationSummary = ChineseRecitationResultSummary(
                     title: item.title,
                     mode: recitationMode,
@@ -2445,7 +2445,7 @@ final class ChineseStudyController: ObservableObject {
                 eventId: "chinese-recitation-\(today.rawValue)-\(item.id)"
             )
         }
-        let msg = "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +\(energy) 🌱"
+        let msg = "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +\(energy)"
         lastRecitationSummary = ChineseRecitationResultSummary(
             title: item.title,
             mode: recitationMode,

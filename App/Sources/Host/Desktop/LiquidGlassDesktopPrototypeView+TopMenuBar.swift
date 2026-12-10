@@ -415,7 +415,7 @@ extension LiquidGlassDesktopPrototypeView {
                     ? "Lv.\(tree.stage) \(tree.species.name) · \(ripe) 颗熟果可摘"
                     : "Lv.\(tree.stage) \(tree.species.name) · 共 \(littleForestStore.snapshot.trees.count) 棵树",
                 symbol: "tree.fill",
-                tint: Color(red: 0.043, green: 0.431, blue: 0.310),
+                tint: effectiveAccent,
                 trailingBadge: ripe > 0 ? "\(ripe)果" : nil
             ) {
                 closeTopMenus()
@@ -429,9 +429,9 @@ extension LiquidGlassDesktopPrototypeView {
 
             menuActionRow(
                 title: "成长看板",
-                subtitle: "⚡\(littleForestStore.snapshot.totalEnergy) · 🌿\(littleForestStore.snapshot.fertilizerBalance)袋 · 🎟️\(littleForestStore.snapshot.outfitTickets)券 · 规则与心愿",
+                subtitle: "能量 \(littleForestStore.snapshot.totalEnergy) · 肥料 \(littleForestStore.snapshot.fertilizerBalance) 袋 · 礼券 \(littleForestStore.snapshot.outfitTickets) 张",
                 symbol: "chart.bar.doc.horizontal.fill",
-                tint: Color(red: 0.851, green: 0.467, blue: 0.024),
+                tint: effectiveAccent,
                 trailingBadge: littleForestStore.dashboardBadgeCount > 0 ? "\(littleForestStore.dashboardBadgeCount)" : nil
             ) {
                 closeTopMenus()

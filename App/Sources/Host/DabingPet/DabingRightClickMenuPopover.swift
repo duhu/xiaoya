@@ -282,7 +282,7 @@ struct DabingRightClickMenuPopover: View {
                         get: { s.enableHaptics },
                         set: { v in controller.updateSettings { $0.enableHaptics = v } }
                     ))
-                    toggleRow("大饼语音互动（悬停显示🎤）", isOn: Binding(
+                    toggleRow("大饼语音互动（悬停显示语音钮）", isOn: Binding(
                         get: { s.enableVoiceInteraction },
                         set: { v in controller.updateSettings { $0.enableVoiceInteraction = v } }
                     ))

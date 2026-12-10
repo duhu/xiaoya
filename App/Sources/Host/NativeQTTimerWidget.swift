@@ -764,7 +764,7 @@ struct NativeQTTimerWidget: View {
     private func toggleAlarmSwitch() {
         alarmEnabled.toggle()
         onPersistAlarmEnabled(alarmEnabled)
-        showChickBubble(alarmEnabled ? "闹铃已开启 🔔" : "闹铃已静音 🔕")
+        showChickBubble(alarmEnabled ? "闹铃已开启" : "闹铃已静音")
     }
 
     private func handleRightTopButton() {
@@ -784,7 +784,7 @@ struct NativeQTTimerWidget: View {
         isRinging = false
         chimeTickCounter = 0
         chickBouncePhase = false
-        showChickBubble("真棒！休息一下看看远处吧 ✨")
+        showChickBubble("真棒！休息一下看看远处吧")
     }
 
     private func handleChickTapped() {
@@ -830,7 +830,7 @@ struct NativeQTTimerWidget: View {
                 isRunning = false
                 isRinging = true
                 chimeTickCounter = 0
-                showChickBubble("时间到啦！按右边黄键关闭 🔔")
+                showChickBubble("时间到啦！按右边黄键关闭")
                 playGentleChime()
             }
         }

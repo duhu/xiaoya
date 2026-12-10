@@ -450,18 +450,27 @@ enum ForestTreeRenderer {
         }
         if thirsty && tree.isPrimary {
             let bob = CGFloat(sin(timeSec * 2.4) * 3.0)
-            ctx.draw(Text("💧").font(.system(size: 20)), at: CGPoint(x: 52, y: (potted ? -210 : -150) + bob))
+            let dx: CGFloat = 52
+            let dy: CGFloat = (potted ? -210 : -150) + bob
+            var drop = Path()
+            drop.move(to: CGPoint(x: dx, y: dy - 9))
+            drop.addCurve(to: CGPoint(x: dx - 6.5, y: dy + 2), control1: CGPoint(x: dx - 3.5, y: dy - 4), control2: CGPoint(x: dx - 6.5, y: dy - 1))
+            drop.addArc(center: CGPoint(x: dx, y: dy + 2), radius: 6.5, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+            drop.addCurve(to: CGPoint(x: dx, y: dy - 9), control1: CGPoint(x: dx + 6.5, y: dy - 1), control2: CGPoint(x: dx + 3.5, y: dy - 4))
+            drop.closeSubpath()
+            ctx.fill(drop, with: .color(Color(red: 0.25, green: 0.56, blue: 0.78).opacity(0.22)))
+            ctx.stroke(drop, with: .color(Color(red: 0.20, green: 0.48, blue: 0.70)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
 
         if showLabel {
-            let tagText = "\(sp.emoji) \(String(sp.name.prefix(4))) Lv.\(tree.stage)"
-            let pillW: CGFloat = 112
-            let pillH: CGFloat = 24
+            let tagText = "\(String(sp.name.prefix(4))) · Lv.\(tree.stage)"
+            let pillW: CGFloat = 104
+            let pillH: CGFloat = 22
             let py: CGFloat = potted ? 24 : 16
-            let pill = Path(roundedRect: CGRect(x: -pillW * 0.5, y: py, width: pillW, height: pillH), cornerRadius: 12)
-            ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.992, blue: 0.965).opacity(0.88)))
-            ctx.stroke(pill, with: .color(Color(red: 0.086, green: 0.220, blue: 0.188).opacity(0.16)), lineWidth: 1.4)
-            ctx.draw(Text(tagText).font(.system(size: 13, weight: .bold)).foregroundStyle(Color(red: 0.176, green: 0.318, blue: 0.259)), at: CGPoint(x: 0, y: py + pillH * 0.5))
+            let pill = Path(roundedRect: CGRect(x: -pillW * 0.5, y: py, width: pillW, height: pillH), cornerRadius: 11)
+            ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.996, blue: 0.985).opacity(0.90)))
+            ctx.stroke(pill, with: .color(Color(red: 0.086, green: 0.220, blue: 0.188).opacity(0.14)), lineWidth: 1)
+            ctx.draw(Text(tagText).font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.14, green: 0.28, blue: 0.23)), at: CGPoint(x: 0, y: py + pillH * 0.5))
         }
     }
 
@@ -552,10 +561,10 @@ enum ForestTreeRenderer {
         // Cute eyes on head segment
         oval(ctx, at: CGPoint(x: baseX + 2.5, y: baseY - 2), rx: 1.6, ry: 1.6, color: .black)
         // Badge pill
-        let pill = Path(roundedRect: CGRect(x: baseX - 42, y: baseY - 30 + wiggle * 0.3, width: 78, height: 20), cornerRadius: 10)
-        ctx.fill(pill, with: .color(Color(red: 0.996, green: 0.933, blue: 0.918).opacity(0.95)))
-        ctx.stroke(pill, with: .color(Color(red: 0.85, green: 0.28, blue: 0.22).opacity(0.55)), lineWidth: 1.2)
-        ctx.draw(Text("🐛 错字虫 ×\(count)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Color(red: 0.72, green: 0.16, blue: 0.14)), at: CGPoint(x: baseX - 3, y: baseY - 20 + wiggle * 0.3))
+        let pill = Path(roundedRect: CGRect(x: baseX - 36, y: baseY - 30 + wiggle * 0.3, width: 68, height: 20), cornerRadius: 10)
+        ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.97, blue: 0.96).opacity(0.94)))
+        ctx.stroke(pill, with: .color(Color(red: 0.76, green: 0.26, blue: 0.23).opacity(0.45)), lineWidth: 1)
+        ctx.draw(Text("错字虫 ×\(count)").font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.76, green: 0.26, blue: 0.23)), at: CGPoint(x: baseX - 2, y: baseY - 20 + wiggle * 0.3))
     }
 
     private static func drawSmilingPot(_ ctx: GraphicsContext) {

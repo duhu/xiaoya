@@ -1407,9 +1407,15 @@ struct NativeGlassMyTreeWidget: View {
                             .foregroundStyle(amberDeep)
                             .lineLimit(1)
                     } else if growth.snapshot.starBalance > 0 {
-                        Text("· ✨\(growth.snapshot.starBalance)")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color(red: 0.604, green: 0.345, blue: 0.047))
+                        HStack(spacing: 3) {
+                            Text("·")
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("\(growth.snapshot.starBalance)")
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
                 }
                 .padding(.horizontal, 10)

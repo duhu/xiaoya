@@ -620,14 +620,14 @@ final class NativeDabingPetController: ObservableObject {
                 dropAccum = 0
                 modeUntil = Date().addingTimeInterval(4.4)
                 spawnParticles(.drop, count: 4, x: 54, y: 122)
-                say(nonEmptyMsg ?? "💧 学了一阵啦，和大饼一起喝口温水歇歇吧！", duration: 4.2, interactive: true)
+                say(nonEmptyMsg ?? "学了一阵啦，和大饼一起喝口温水歇歇吧！", duration: 4.2, interactive: true)
             } else {
                 nextReminderIsWater = true
                 mode = .stretch
                 actionElapsed = 0
                 modeUntil = Date().addingTimeInterval(2.2)
                 spawnParticles(.star, count: 5)
-                say(nonEmptyMsg ?? "👀 眼睛休息 20 秒看看远处，顺便伸个大懒腰吧！", duration: 4.2, interactive: true)
+                say(nonEmptyMsg ?? "眼睛休息 20 秒看看远处，顺便伸个大懒腰吧！", duration: 4.2, interactive: true)
             }
 
         case .encourage:
@@ -781,7 +781,7 @@ final class NativeDabingPetController: ObservableObject {
         spawnParticles(.star, count: 8)
         spawnParticles(.heart, count: 6)
         let lvNote = bondInfo.level > prevLevel ? " 升级为 Lv.\(bondInfo.level)「\(bondInfo.title)」！" : ""
-        say("✨ 今日打卡成功！连续 \(profile.streakDays) 天，亲密 +\(reward)！\(lvNote)", duration: 4.2, interactive: true)
+        say("今日打卡成功！连续 \(profile.streakDays) 天，亲密 +\(reward)！\(lvNote)", duration: 4.2, interactive: true)
         persistProfile()
     }
 
@@ -1019,7 +1019,7 @@ final class NativeDabingPetController: ObservableObject {
         spawnParticles(.star, count: 4)
         if bondInfo.level > prevLevel {
             performHaptic(.levelChange)
-            say("🎉 升级啦！亲密达到 Lv.\(bondInfo.level)「\(bondInfo.title)」！", duration: duration + 0.8, interactive: true)
+            say("升级啦！亲密达到 Lv.\(bondInfo.level)「\(bondInfo.title)」！", duration: duration + 0.8, interactive: true)
         } else {
             say(line, duration: duration, interactive: true)
         }

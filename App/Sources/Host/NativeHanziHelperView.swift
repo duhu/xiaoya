@@ -129,26 +129,26 @@ struct HanziDetailCardView: View {
     let isStatusError: Bool
     let onSelectStep: (Int) -> Void
     var onSpeakWord: ((String) -> Void)? = nil
+    var accent: Color = Color(red: 0.14, green: 0.48, blue: 0.35)
 
-    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
-    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
-    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+    private var ink: Color { XiaoyaPalette.ink }
+    private var muted: Color { XiaoyaPalette.secondaryInk }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(charData.map { $0.pinyin.isEmpty ? $0.char : $0.pinyin } ?? "—")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .foregroundStyle(greenDeep)
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(charData?.metadataSummary ?? "部首 · 笔画 · 结构")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(ink.opacity(0.82))
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
                     .lineLimit(1)
             }
 
-            Divider()
+            XiaoyaHairlineDivider()
 
             if let glyph, !glyph.outlines.isEmpty {
                 HanziStepGridView(glyph: glyph, active: step) { idx in
@@ -157,22 +157,22 @@ struct HanziDetailCardView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text("这里会展示语文课本同款「分步笔顺图解」")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(muted)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            Divider()
+            XiaoyaHairlineDivider()
 
             if let item = charData {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("小学常用组词")
-                        .font(.system(size: 12.5, weight: .bold))
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                     if item.words.isEmpty {
                         Text("暂未收录小学常用组词")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(muted)
+                            .font(.system(size: 12))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     } else {
                         HStack(spacing: 8) {
                             ForEach(item.words.prefix(4), id: \.self) { word in
@@ -181,24 +181,32 @@ struct HanziDetailCardView: View {
                                         onSpeakWord(word)
                                     } label: {
                                         Text(word)
-                                            .font(.system(size: 15, weight: .bold))
-                                            .foregroundStyle(greenDeep)
+                                            .font(.custom("STKaiti", size: 16).weight(.bold))
+                                            .foregroundStyle(ink)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
                                             .frame(maxWidth: .infinity)
-                                            .background(Color(red: 0.894, green: 0.953, blue: 0.914), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                            .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
+                                            )
                                     }
                                     .buttonStyle(.plain)
                                     .xiaoyaPointerHover()
                                     .help("点一下听「\(word)」读音")
                                 } else {
                                     Text(word)
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(greenDeep)
+                                        .font(.custom("STKaiti", size: 16).weight(.bold))
+                                        .foregroundStyle(ink)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
                                         .frame(maxWidth: .infinity)
-                                        .background(Color(red: 0.894, green: 0.953, blue: 0.914), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                        .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
+                                        )
                                 }
                             }
                         }
@@ -211,14 +219,12 @@ struct HanziDetailCardView: View {
                     ? charData!.tip
                     : (isStatusError ? fallbackStatusText : "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法")
             )
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(isStatusError ? Color(red: 0.78, green: 0.35, blue: 0.12) : muted)
+            .font(.system(size: 11.5, weight: .regular))
+            .foregroundStyle(isStatusError ? XiaoyaPalette.statusAmber : muted)
             .lineLimit(2)
         }
-        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.9), lineWidth: 1))
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
     }
 }
 
@@ -236,23 +242,33 @@ struct NativeHanziOverlay: View {
     @State private var jumpStep: Int? = nil
     @FocusState private var searchFocused: Bool
 
-    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
-    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
-    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+    private var ink: Color { XiaoyaPalette.ink }
+    private var muted: Color { XiaoyaPalette.secondaryInk }
+    private var brandAccent: Color { accent }
 
     private var activeGlyph: HanziRenderedGlyph? {
         controller.currentChar.map(HanziRenderedGlyph.init)
     }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.24)
-                .ignoresSafeArea()
-                .onTapGesture { onClose() }
-
-            VStack(spacing: 12) {
-                headerBar
-
+        XiaoyaOverlayShell(
+            title: "问生字",
+            subtitle: "动态笔顺与常用组词",
+            symbol: "character.book.closed",
+            accent: brandAccent,
+            maxWidth: 1020,
+            maxHeight: 680,
+            usePaperStage: true,
+            stagePadding: 20,
+            closeHelp: "关闭问生字",
+            onClose: onClose,
+            center: {
+                headerSearchField
+            },
+            trailing: {
+                EmptyView()
+            },
+            content: {
                 HStack(alignment: .top, spacing: 16) {
                     leftMatColumn
                         .frame(maxWidth: .infinity)
@@ -260,21 +276,15 @@ struct NativeHanziOverlay: View {
                         .frame(maxWidth: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(18)
-            .frame(maxWidth: 1020, maxHeight: 680)
-            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .shadow(color: .black.opacity(0.22), radius: 26, y: 10)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 24)
-            .overlay {
+            },
+            overlayLayer: {
                 if controller.isRecording {
                     listeningOverlay
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
             }
-        }
+        )
         .task(id: playbackNonce) {
             await runStrokeAnimation()
         }
@@ -289,53 +299,67 @@ struct NativeHanziOverlay: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.886, green: 0.961, blue: 0.918))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "character.book.closed.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(greenDeep)
+    private var headerSearchField: some View {
+        let canLookup = !controller.isBusy && !controller.queryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(muted)
+            TextField("输入汉字、词语或拼音（如 蝴蝶的蝶 / die）回车查笔顺", text: $controller.queryInput)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(ink)
+                .focused($searchFocused)
+                .onSubmit {
+                    controller.lookupText(controller.queryInput)
                 }
-                Text("问生字 · 学笔顺")
-                    .font(.system(size: 17.5, weight: .bold))
-                    .foregroundStyle(ink)
+            if !controller.queryInput.isEmpty {
+                Button {
+                    controller.queryInput = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
             }
-
-            Spacer(minLength: 10)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(muted)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.60), in: Circle())
+            Button("查字") {
+                controller.lookupText(controller.queryInput)
             }
-            .buttonStyle(.plain)
-            .help("关闭问生字")
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: canLookup, compact: true))
+            .disabled(!canLookup)
         }
+        .padding(.leading, 13)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .frame(maxWidth: 460)
+        .xiaoyaFrostedHUD(in: Capsule())
     }
 
     private var leftMatColumn: some View {
-        VStack(spacing: 12) {
-            let stepTitle: String = {
-                guard let glyph = activeGlyph, !glyph.outlines.isEmpty else {
-                    return "输入汉字/拼音，或按住右下角按钮说话"
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                if let glyph = activeGlyph, !glyph.outlines.isEmpty {
+                    Text("「\(glyph.data.char)」")
+                        .font(.custom("STKaiti", size: 20).weight(.bold))
+                        .foregroundStyle(ink)
+                    Spacer()
+                    Text("第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(brandAccent)
+                } else {
+                    Text("标准米字格")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                    Spacer()
+                    Text("输入或按住右下角说话")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(muted)
                 }
-                return "「\(glyph.data.char)」   第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔"
-            }()
+            }
 
-            Text(stepTitle)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(greenDeep)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(Color(red: 0.890, green: 0.957, blue: 0.910), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(greenDeep.opacity(0.16), lineWidth: 1))
+            XiaoyaHairlineDivider()
 
             GeometryReader { area in
                 let side = min(area.size.width, area.size.height)
@@ -347,17 +371,18 @@ struct NativeHanziOverlay: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .help("轻点米字格重新播放笔顺")
                     } else {
                         HanziWritingMatView()
                         VStack(spacing: 12) {
                             Text("有字不会写？")
-                                .font(.system(size: 28, weight: .bold))
+                                .font(.system(size: 24, weight: .semibold, design: .rounded))
                                 .foregroundStyle(ink)
-                            Text("直接打字、输拼音，或按住右下角按钮问我：")
-                                .font(.system(size: 14.5, weight: .medium))
+                            Text("在顶部输入汉字或拼音，或按住右下角按钮问我")
+                                .font(.system(size: 13))
                                 .foregroundStyle(muted)
-                                .padding(.bottom, 4)
+                                .padding(.bottom, 6)
                             examplePill("蝴蝶的蝶怎么写")
                             examplePill("温暖两个字怎么写")
                         }
@@ -368,6 +393,8 @@ struct NativeHanziOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
     }
 
     private func examplePill(_ text: String) -> some View {
@@ -376,85 +403,39 @@ struct NativeHanziOverlay: View {
             controller.lookupText(text)
         } label: {
             Text("「\(text)？」")
-                .font(.system(size: 15.5, weight: .bold))
-                .foregroundStyle(greenDeep)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .background(Color(red: 0.910, green: 0.969, blue: 0.925), in: Capsule())
-                .overlay(Capsule().stroke(greenDeep.opacity(0.18), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true))
     }
 
     private var rightInfoColumn: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(muted)
-                TextField("输入汉字、词语或拼音（如 蝴蝶的蝶 / die）回车查笔顺", text: $controller.queryInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(ink)
-                    .focused($searchFocused)
-                    .onSubmit {
-                        controller.lookupText(controller.queryInput)
-                    }
-                if !controller.queryInput.isEmpty {
-                    Button {
-                        controller.queryInput = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(muted.opacity(0.7))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button("查字") {
-                    controller.lookupText(controller.queryInput)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(greenDeep, in: Capsule())
-                .disabled(controller.isBusy || controller.queryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 42)
-            .background(Color.white.opacity(0.68), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(Color.white.opacity(0.75), lineWidth: 1))
-
-            HStack(spacing: 8) {
-                if let chars = controller.lastResult?.chars, !chars.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(chars.enumerated()), id: \.offset) { idx, item in
-                                let active = idx == controller.selectedIndex
-                                Button {
-                                    controller.selectedIndex = idx
-                                    replay(from: nil)
-                                } label: {
-                                    Text(item.pinyin.isEmpty ? item.char : "\(item.char) \(item.pinyin)")
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(active ? .white : ink)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 6)
-                                        .background(active ? greenDeep : Color.white.opacity(0.72), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
+        VStack(spacing: 12) {
+            if let chars = controller.lastResult?.chars, !chars.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(Array(chars.enumerated()), id: \.offset) { idx, item in
+                            let active = idx == controller.selectedIndex
+                            Button {
+                                controller.selectedIndex = idx
+                                replay(from: nil)
+                            } label: {
+                                Text(item.pinyin.isEmpty ? item.char : "\(item.char) · \(item.pinyin)")
                             }
+                            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: active, compact: true))
                         }
                     }
-                } else {
+                    .padding(.vertical, 2)
+                }
+                .frame(height: 32)
+            } else if !controller.statusText.isEmpty {
+                HStack {
                     Text(controller.statusText)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(controller.isStatusError ? Color(red: 0.78, green: 0.35, blue: 0.12) : muted)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(controller.isStatusError ? XiaoyaPalette.statusAmber : muted)
                         .lineLimit(1)
                     Spacer()
                 }
+                .padding(.horizontal, 4)
             }
-            .frame(height: 36)
 
             HanziDetailCardView(
                 charData: controller.currentChar,
@@ -462,7 +443,8 @@ struct NativeHanziOverlay: View {
                 step: step,
                 fallbackStatusText: controller.statusText,
                 isStatusError: controller.isStatusError,
-                onSelectStep: { idx in replay(from: idx) }
+                onSelectStep: { idx in replay(from: idx) },
+                accent: brandAccent
             )
 
             holdToTalkButton
@@ -476,26 +458,41 @@ struct NativeHanziOverlay: View {
             return controller.isCancelZone ? "松开取消提问" : "松开立即查笔顺"
         }()
         let tint: Color = {
-            if controller.isBusy { return Color(red: 0.043, green: 0.494, blue: 0.639) }
-            if controller.isCancelZone { return Color(red: 0.788, green: 0.259, blue: 0.114) }
-            return controller.isRecording ? Color(red: 0.043, green: 0.439, blue: 0.314) : greenDeep
+            if controller.isCancelZone { return XiaoyaPalette.statusCoral }
+            return brandAccent
         }()
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(systemName: "mic.fill")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: 14, weight: .semibold))
             Text(title)
-                .font(.system(size: 16.5, weight: .bold))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
-        .frame(height: 54)
+        .frame(height: 46)
         .background(
-            LinearGradient(colors: [tint.opacity(0.90), tint], startPoint: .top, endPoint: .bottom),
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            LinearGradient(
+                colors: [tint.opacity(0.98), tint.opacity(0.90)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.05)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
         )
         .shadow(color: tint.opacity(0.22), radius: 8, y: 3)
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contentShape(Capsule())
+        .xiaoyaPointerHover(enabled: !controller.isBusy)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
@@ -593,9 +590,9 @@ struct NativeGlassHanziWidget: View {
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce: Int = 0
 
-    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
-    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
-    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+    private var ink: Color { XiaoyaPalette.ink }
+    private var muted: Color { XiaoyaPalette.secondaryInk }
+    private var greenDeep: Color { accent }
 
     private var activeGlyph: HanziRenderedGlyph? {
         controller.currentChar.map(HanziRenderedGlyph.init)

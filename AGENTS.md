@@ -233,3 +233,16 @@ package_name="XiaoyaLauncher-${version}-universal"
    - 各业务场景以 `XiaoyaAIPromptProfile` 注入专属人设与评分/教学策略，并按能力槽位（`vision` vs `llm`）及静止帧去重、前缀缓存友好原则精打细算控制 Token 成本。
 5. **Swift 6 并发与系统回调红线**：
    - 涉及 macOS TCC 权限回调（`AVCaptureDevice.requestAccess`、`SFSpeechRecognizer.requestAuthorization`）、CoreAudio 实时音频 Tap（`AVAudioInputNode.installTap`）与语音识别回调时，必须从 `nonisolated` 函数中创建回调闭包，严禁在 `@MainActor` 方法内直接传递捕获主线程隔离的闭包（避免后台线程触发 `dispatch_assert_queue` SIGTRAP 闪退）。
+
+---
+
+## 7. UI 视觉精致与克制红线（强制遵守）
+
+所有 macOS 原生界面修改与新功能开发必须严格遵守 [`docs/小芽视觉设计规范.md`](docs/小芽视觉设计规范.md) 并复用 `App/Sources/Host/XiaoyaDesignSystem.swift` 与 `XiaoyaMotionSystem.swift`：
+
+1. **严格单主色 + 中性纸面**：大面积背景与卡片必须保持晨光暖白/中性玻璃，全屏只使用 1 个动态主色（`accent`）做视觉焦点；**禁止**给不同统计卡片铺满蓝/粉/绿/黄/紫彩虹底色，语义状态色（琥珀/珊瑚红）只用于细圆点、微描边或小号文字。
+2. **全界面 100% 禁用原生 Emoji**：导航 Tab、标题、按钮、资产卡、收藏明细、弹窗提示一律禁止使用原生彩色 Emoji；功能图标统一用 SF Symbols（`12–16pt`），果实与装扮等具象收藏统一用 `XiaoyaFruitGlyph` / `XiaoyaOutfitGlyph` / `XiaoyaGiftGlyph` 轻量单色线稿矢量；后台同步文本必须经 `XiaoyaTextSanitizer.clean(_:)` 过滤 Emoji 后再展示。
+3. **一屏一主 CTA**：同一视野内最多只允许 1 个实心主色按钮（`XiaoyaPrimaryButtonStyle`），其余同级按钮必须降级为中性次按钮（`XiaoyaSecondaryButtonStyle`）或轻毛玻璃胶囊（`XiaoyaGlassPillButtonStyle`）；禁止在同屏并排放置多枚不同颜色的实心渐变大胶囊。
+4. **图标尺寸收敛**：顶栏品牌小标 ≤ `28×28pt` 浅底单色，子卡片图标 ≤ `26–28pt` 轻底或纯 `15–16pt` SF Symbol；**禁止**在卡片内部放置 `40pt+` 带高光渐变与重阴影的「大图标方块（Medallion）」。
+5. **统一弹窗壳体与交互反馈**：浮层原生窗口统一使用 `XiaoyaOverlayShell` 三段式顶栏（左小标+标题、中胶囊分段器、右轻量中性入口+统一 `30pt` 关闭钮）；所有可点击控件必须绑定 `XiaoyaMotion` 动效与 `xiaoyaPointerHover()` 手型光标。
+

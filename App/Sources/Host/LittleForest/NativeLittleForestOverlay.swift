@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Main Floating Native Little Forest Modal Overlay (2.5D 大饼大院子 + 果园 + 围巾工坊)
+// MARK: - Unified Restrained Native Little Forest Overlay (2.5D 大饼大院子 + 果园 + 围巾工坊)
 
 @MainActor
 struct NativeLittleForestOverlay: View {
@@ -12,58 +12,103 @@ struct NativeLittleForestOverlay: View {
     var onOpenChineseStudy: (() -> Void)? = nil
     let onClose: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var yardSim = LittleForestYardSim()
     @State private var isFullscreen: Bool = false
     @State private var showBasketStrip: Bool = true
     @State private var showScarfDrawer: Bool = false
     @State private var showWardrobeSheet: Bool = false
+    @State private var activeZone: ForestYardZone = .yard
     @State private var pendingFruitChoice: ForestFruitInstance? = nil
     @State private var pendingSeedFeed: ForestFruitInstance? = nil
     @State private var inspectedTreeId: Int? = nil
 
-    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
-    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
-    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+    private var brandAccent: Color { accent }
+    private var ink: Color { XiaoyaPalette.ink }
+    private var muted: Color { XiaoyaPalette.secondaryInk }
+
+    private var zoneSegments: [XiaoyaSegmentItem] {
+        ForestYardZone.allCases.map { zone in
+            let symbol: String = {
+                switch zone {
+                case .yard: return "house"
+                case .plaza: return "leaf"
+                case .slope: return "sun.max"
+                }
+            }()
+            return XiaoyaSegmentItem(id: zone.id, title: zone.title, symbol: symbol)
+        }
+    }
 
     var body: some View {
-        let corner: CGFloat = isFullscreen ? 0 : 26
-        return ZStack {
-            if !isFullscreen {
-                Color.black.opacity(0.24)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        onClose()
+        XiaoyaOverlayShell(
+            title: "小米的小森林",
+            subtitle: "与桌面小树、大饼实时同步",
+            symbol: "tree",
+            accent: brandAccent,
+            maxWidth: 1120,
+            maxHeight: 750,
+            isFullscreen: isFullscreen,
+            usePaperStage: false,
+            toastMessage: store.toastMessage,
+            closeHelp: "关闭小森林（大饼将回到桌面）",
+            onClose: onClose,
+            center: {
+                XiaoyaSegmentedControl(
+                    items: zoneSegments,
+                    selectedId: activeZone.id,
+                    accent: brandAccent
+                ) { nextId in
+                    if let zone = ForestYardZone.allCases.first(where: { $0.id == nextId }) {
+                        activeZone = zone
+                        yardSim.jumpToZone(zone)
                     }
-            }
-
-            VStack(spacing: 12) {
-                headerBar
-
-                forestYardTab
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(isFullscreen ? 14 : 18)
-            .frame(maxWidth: isFullscreen ? .infinity : 1120, maxHeight: isFullscreen ? .infinity : 760)
-            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .shadow(color: .black.opacity(isFullscreen ? 0 : 0.22), radius: isFullscreen ? 0 : 26, y: isFullscreen ? 0 : 10)
-            .padding(.horizontal, isFullscreen ? 0 : 24)
-            .padding(.vertical, isFullscreen ? 0 : 24)
-            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isFullscreen)
-            .overlay(alignment: .bottom) {
-                if let toast = store.toastMessage {
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(ink.opacity(0.92), in: Capsule())
-                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
-                        .padding(.bottom, isFullscreen ? 24 : 42)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
                 }
-            }
-            .overlay {
+            },
+            trailing: {
+                Button {
+                    showScarfDrawer = false
+                    showWardrobeSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("奇遇与衣橱")
+                        if store.claimableQuestCount > 0 {
+                            Text("\(store.claimableQuestCount)")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(XiaoyaPalette.statusCoral, in: Capsule())
+                        }
+                    }
+                }
+                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
+
+                if let onOpenFootprints {
+                    Button(action: onOpenFootprints) {
+                        Label("成长看板", systemImage: "chart.bar.doc.horizontal")
+                    }
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
+                }
+
+                Button {
+                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                        isFullscreen.toggle()
+                    }
+                } label: {
+                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: muted, circular: true))
+                .help(isFullscreen ? "退出全屏" : "全屏展开小森林")
+            },
+            content: {
+                forestYardTab
+            },
+            overlayLayer: {
                 if showWardrobeSheet {
                     wardrobeAndQuestsDialog
                 } else if let fruit = pendingFruitChoice {
@@ -75,7 +120,8 @@ struct NativeLittleForestOverlay: View {
                     treeGrowthDialog(tree)
                 }
             }
-        }
+        )
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: isFullscreen)
         .onAppear {
             if !store.snapshot.unlockedScarves.contains(dabingPet.profile.scarfId) {
                 store.snapshot.unlockedScarves.append(dabingPet.profile.scarfId)
@@ -87,103 +133,10 @@ struct NativeLittleForestOverlay: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.886, green: 0.961, blue: 0.918))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "tree.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(greenDeep)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text("小米的小森林")
-                            .font(.system(size: 17.5, weight: .bold))
-                            .foregroundStyle(ink)
-                        Text("大饼已进园")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(greenDeep)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
-                    }
-                    Text("与桌面同一棵小树、同一只大饼实时同步")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(greenDeep.opacity(0.9))
-                }
-            }
-
-            Spacer(minLength: 10)
-
-            Button {
-                showScarfDrawer = false
-                showWardrobeSheet = true
-            } label: {
-                HStack(spacing: 5) {
-                    Text("🎄")
-                    Text("奇遇与衣橱")
-                        .font(.system(size: 12, weight: .bold))
-                    if store.claimableQuestCount > 0 {
-                        Text("\(store.claimableQuestCount)")
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.red, in: Capsule())
-                    }
-                }
-                .foregroundStyle(Color(red: 0.68, green: 0.14, blue: 0.18))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(Color(red: 0.996, green: 0.918, blue: 0.910), in: Capsule())
-            }
-            .buttonStyle(.plain)
-
-            if let onOpenFootprints {
-                Button(action: onOpenFootprints) {
-                    Label("成长看板", systemImage: "chart.bar.doc.horizontal.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color(red: 0.706, green: 0.325, blue: 0.035))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Color(red: 0.996, green: 0.953, blue: 0.839), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                    isFullscreen.toggle()
-                }
-            } label: {
-                Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(ink)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.60), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help(isFullscreen ? "退出全屏" : "全屏展开小森林")
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(muted)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.60), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("关闭小森林（大饼将回到桌面）")
-        }
-    }
+    // MARK: - Main Courtyard Stage + Restrained Frosted HUD
 
     private var forestYardTab: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 2.5D Interactive Courtyard Canvas with Xiaomi Growth In-Scene HUD
             ZStack {
                 LittleForestYardCanvasView(
                     store: store,
@@ -205,156 +158,172 @@ struct NativeLittleForestOverlay: View {
                         if let onOpenChineseStudy {
                             onOpenChineseStudy()
                         } else {
-                            store.showToast("去小芽语文把错字默写对，就能捉走毛毛虫拿双倍奖励！")
+                            store.showToast("去小芽语文把错字默写对，就能捉走毛毛虫拿双倍奖励。")
                         }
                     },
                     onDismissDrawers: {
                         showScarfDrawer = false
                     }
                 )
-                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 18 : 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 16 : 20, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: isFullscreen ? 18 : 22, style: .continuous)
-                        .stroke(Color.white.opacity(0.55), lineWidth: 1.2)
+                    RoundedRectangle(cornerRadius: isFullscreen ? 16 : 20, style: .continuous)
+                        .strokeBorder(XiaoyaPalette.whiteHighlight, lineWidth: 1)
                 )
 
-                // Top-left & Top-right HUD Overlays
+                // Restrained Neutral Frosted HUD Overlays
                 VStack {
-                    HStack(alignment: .top) {
-                        // Left: Zone jumps + Whisper
+                    HStack(alignment: .top, spacing: 8) {
+                        // Top-left: Single frosted glass whisper + optional alert
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 5) {
-                                ForEach(ForestYardZone.allCases) { zone in
-                                    Button(zone.title) {
-                                        yardSim.jumpToZone(zone)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 11, weight: .bold))
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(brandAccent)
+                                    .frame(width: 5.5, height: 5.5)
+                                Text(yardWhisperText)
+                                    .font(.system(size: 11, weight: .medium, design: .rounded))
                                     .foregroundStyle(ink)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.white.opacity(0.86), in: Capsule())
-                                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-                                }
+                                    .lineLimit(1)
                             }
-
-                            Text(yardWhisperText)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(ink.opacity(0.88))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.white.opacity(0.80), in: Capsule())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .xiaoyaFrostedHUD(in: Capsule())
 
                             if !store.snapshot.activePests.isEmpty {
                                 Button {
                                     onOpenChineseStudy?()
                                 } label: {
                                     let names = store.snapshot.activePests.prefix(3).map(\.label).joined(separator: "、")
-                                    Text("🐛 发现 \(store.snapshot.activePests.count) 只顽固错字虫（\(names)），生长减速 50% · 点此去捉虫 →")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(Color(red: 0.72, green: 0.14, blue: 0.14))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color(red: 1.0, green: 0.93, blue: 0.91).opacity(0.95), in: Capsule())
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "ant")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                                        Text("发现 \(store.snapshot.activePests.count) 只错字虫（\(names)）· 减速 50% · 去捉虫")
+                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .xiaoyaFrostedHUD(in: Capsule(), borderTint: XiaoyaPalette.statusCoral.opacity(0.36))
                                 }
                                 .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
                             } else if store.snapshot.isThirsty {
                                 Button {
                                     onOpenChineseStudy?()
                                 } label: {
-                                    Text("💧 小森林有点渴（已 \(store.snapshot.daysInactive) 天未学习）· 完成一次默写或写字立刻回水 →")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(Color(red: 0.08, green: 0.36, blue: 0.64))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color(red: 0.90, green: 0.96, blue: 1.0).opacity(0.95), in: Capsule())
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "drop")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(XiaoyaPalette.statusAmber)
+                                        Text("小森林有点渴（已 \(store.snapshot.daysInactive) 天未学习）· 去浇水")
+                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(XiaoyaPalette.statusAmber)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .xiaoyaFrostedHUD(in: Capsule(), borderTint: XiaoyaPalette.statusAmber.opacity(0.36))
                                 }
                                 .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
                             }
                         }
 
                         Spacer(minLength: 8)
 
-                        // Right: Follow / Zoom + Orchard Chips
+                        // Top-right: Translucent glass camera controls + unified single-row status strip
                         VStack(alignment: .trailing, spacing: 6) {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Button {
                                     yardSim.toggleFollow()
                                 } label: {
-                                    Text("跟随大饼")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(yardSim.followPet ? .white : ink)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(yardSim.followPet ? greenDeep : Color.white.opacity(0.86), in: Capsule())
+                                    Label("跟随大饼", systemImage: yardSim.followPet ? "scope" : "location")
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: yardSim.followPet, compact: true))
 
-                                Button {
-                                    yardSim.zoomBy(0.86)
-                                } label: {
-                                    Text("−")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(ink)
-                                        .frame(width: 26, height: 26)
-                                        .background(Color.white.opacity(0.86), in: Circle())
-                                }
-                                .buttonStyle(.plain)
+                                HStack(spacing: 0) {
+                                    Button {
+                                        yardSim.zoomBy(0.86)
+                                    } label: {
+                                        Image(systemName: "minus")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(ink)
+                                            .frame(width: 26, height: 24)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
 
-                                Button {
-                                    yardSim.zoomBy(1.16)
-                                } label: {
-                                    Text("+")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(ink)
-                                        .frame(width: 26, height: 26)
-                                        .background(Color.white.opacity(0.86), in: Circle())
+                                    XiaoyaHairlineDivider(vertical: true)
+                                        .frame(height: 11)
+
+                                    Button {
+                                        yardSim.zoomBy(1.16)
+                                    } label: {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(ink)
+                                            .frame(width: 26, height: 24)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
                                 }
-                                .buttonStyle(.plain)
+                                .xiaoyaFrostedHUD(in: Capsule())
                             }
 
-                            HStack(spacing: 5) {
-                                let bond = dabingPet.bondInfo
-                                hudChip("种下 \(store.snapshot.trees.count)/\(LittleForestStore.maxTrees) 棵树", bg: Color(red: 0.875, green: 0.953, blue: 0.898), fg: greenDeep)
-                                hudChip("果篮余 \(store.totalAvailableFruits) / 摘 \(store.totalPickedFruits)", bg: Color(red: 0.996, green: 0.953, blue: 0.839), fg: Color(red: 0.604, green: 0.345, blue: 0.047))
-                                hudChip("Lv.\(bond.level) 亲密 \(bond.xp)", bg: Color(red: 0.992, green: 0.906, blue: 0.922), fg: Color(red: 0.745, green: 0.145, blue: 0.314))
-                                hudChip(yardSim.statusText, bg: Color.white.opacity(0.86), fg: ink)
+                            let bond = dabingPet.bondInfo
+                            HStack(spacing: 8) {
+                                statusReadout(label: "果树", value: "\(store.snapshot.trees.count)/\(LittleForestStore.maxTrees)")
+                                XiaoyaHairlineDivider(vertical: true).frame(height: 10)
+                                statusReadout(label: "果篮", value: "\(store.totalAvailableFruits)/\(store.totalPickedFruits)")
+                                XiaoyaHairlineDivider(vertical: true).frame(height: 10)
+                                statusReadout(label: "亲密", value: "Lv.\(bond.level) · \(bond.xp)")
+                                XiaoyaHairlineDivider(vertical: true).frame(height: 10)
+                                Text(yardSim.statusText)
+                                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(muted)
+                                    .lineLimit(1)
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5.5)
+                            .xiaoyaFrostedHUD(in: Capsule())
                         }
                     }
 
                     Spacer(minLength: 0)
 
-                    // Bottom-left Dabing HUD Dock + Bottom-right Star Dock
-                    HStack(alignment: .bottom) {
+                    // Bottom-left Translucent Dabing Dock + Bottom-right Feeding Controls
+                    HStack(alignment: .bottom, spacing: 8) {
                         VStack(alignment: .leading, spacing: 6) {
                             if showScarfDrawer {
                                 scarfWorkshopDrawer
                                     .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
 
-                            HStack(spacing: 5) {
+                            HStack(spacing: 3) {
                                 let activeScarf = dabingPet.scarfStyle
                                 Button {
-                                    withAnimation(.snappy(duration: 0.2)) {
+                                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
                                         showScarfDrawer.toggle()
                                     }
                                 } label: {
                                     HStack(spacing: 5) {
                                         Circle()
                                             .fill(activeScarf.main)
-                                            .frame(width: 9, height: 9)
+                                            .frame(width: 7, height: 7)
                                         Text("围巾工坊")
-                                            .font(.system(size: 11, weight: .bold))
+                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
                                     }
                                     .foregroundStyle(showScarfDrawer ? .white : ink)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(showScarfDrawer ? greenDeep : Color.white.opacity(0.88), in: Capsule())
+                                    .padding(.horizontal, 9.5)
+                                    .padding(.vertical, 5)
+                                    .background(showScarfDrawer ? brandAccent : Color.white.opacity(0.35), in: Capsule())
                                 }
                                 .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
 
-                                Divider().frame(height: 16)
+                                XiaoyaHairlineDivider(vertical: true)
+                                    .frame(height: 13)
+                                    .padding(.horizontal, 3)
 
                                 yardActionPill("自动巡游", active: yardSim.autoRoam) { yardSim.toggleAutoRoam() }
                                 yardActionPill("扔球", active: false) { yardSim.tossBall() }
@@ -364,175 +333,158 @@ struct NativeLittleForestOverlay: View {
                                 yardActionPill("跳跃", active: false) { yardSim.triggerJump() }
                                 yardActionPill(yardSim.isSitting ? "站起" : "坐下", active: yardSim.isSitting) { yardSim.toggleSit() }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.84), in: Capsule())
-                            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4.5)
+                            .xiaoyaFrostedHUD(in: Capsule())
                         }
 
                         Spacer(minLength: 8)
 
-                        // Bottom-right Fertilizer & Star Feed Dock
-                        HStack(spacing: 7) {
+                        HStack(spacing: 6) {
+                            if store.totalSeedCount > 0 {
+                                Button {
+                                    showWardrobeSheet = true
+                                } label: {
+                                    Label("稀有树苗 ×\(store.totalSeedCount)", systemImage: "leaf")
+                                }
+                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, compact: true))
+                            }
+
+                            HStack(spacing: 6) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "star")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(muted)
+                                    Text("小星星 \(store.snapshot.starBalance)")
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(ink)
+                                }
+                                .padding(.leading, 10)
+
+                                Button {
+                                    if store.feedStarToPrimaryTree() {
+                                        yardSim.reactEnergyPulse()
+                                    }
+                                } label: {
+                                    Text("喂 1 颗 (+\(LittleForestStore.energyPerStar))")
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(store.snapshot.starBalance > 0 ? brandAccent : XiaoyaPalette.tertiaryInk)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4.5)
+                                        .background(
+                                            store.snapshot.starBalance > 0 ? brandAccent.opacity(0.11) : XiaoyaPalette.ink.opacity(0.04),
+                                            in: Capsule()
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(store.snapshot.starBalance < 1)
+                                .xiaoyaPointerHover(enabled: store.snapshot.starBalance > 0)
+                                .padding(3)
+                            }
+                            .xiaoyaFrostedHUD(in: Capsule())
+
                             Button {
                                 if store.applyFertilizer() {
                                     yardSim.reactEnergyPulse()
                                     dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 6)
                                 }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Text("🌿")
-                                    Text("撒肥料 \(store.snapshot.fertilizerBalance) 袋 (+\(store.fertilizerEnergy))")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(
-                                    store.snapshot.fertilizerBalance > 0
-                                        ? greenDeep
-                                        : Color.gray.opacity(0.45),
-                                    in: Capsule()
-                                )
+                                Label("撒肥料 \(store.snapshot.fertilizerBalance) 袋 (+\(store.fertilizerEnergy))", systemImage: "leaf.fill")
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                             .disabled(store.snapshot.fertilizerBalance < 1)
-
-                            if store.totalSeedCount > 0 {
-                                Button {
-                                    showWardrobeSheet = true
-                                } label: {
-                                    Text("🌱 稀有树苗 ×\(store.totalSeedCount)")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(Color(red: 0.78, green: 0.16, blue: 0.22), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            HStack(spacing: 4) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                Text("小星星 \(store.snapshot.starBalance)")
-                                    .font(.system(size: 11, weight: .bold))
-                            }
-                            .foregroundStyle(Color(red: 0.604, green: 0.345, blue: 0.047))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color(red: 0.996, green: 0.953, blue: 0.839).opacity(0.95), in: Capsule())
-
-                            Button {
-                                if store.feedStarToPrimaryTree() {
-                                    yardSim.reactEnergyPulse()
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "sparkles")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                    Text("用 1 颗 (+\(LittleForestStore.energyPerStar))")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(
-                                    store.snapshot.starBalance > 0
-                                        ? Color(red: 0.851, green: 0.467, blue: 0.024)
-                                        : Color.gray.opacity(0.45),
-                                    in: Capsule()
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(store.snapshot.starBalance < 1)
                         }
                     }
                 }
                 .padding(12)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .frame(minHeight: 320)
+            .frame(minHeight: 330)
 
-            // Bottom Atlas Row: 我的果篮收藏 (6 Species Cards, collapsible in fullscreen)
+            // Bottom Unified Luminous Fruit Specimen Bar (Single sleek bar with vertical hairlines)
             HStack(spacing: 8) {
-                Text("我的果篮收藏")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(ink)
-                Spacer()
-                Text("点击有库存的果子可直接喂大饼零食")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(muted)
+                XiaoyaSectionHeader(
+                    title: "我的果篮收藏",
+                    symbol: "basket",
+                    trailingText: "点击有库存的果子可直接喂大饼零食"
+                )
                 if isFullscreen {
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) {
+                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
                             showBasketStrip.toggle()
                         }
                     } label: {
-                        Label(showBasketStrip ? "收起果篮" : "展开果篮", systemImage: showBasketStrip ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(greenDeep)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.65), in: Capsule())
+                        Label(showBasketStrip ? "收起" : "展开", systemImage: showBasketStrip ? "chevron.down" : "chevron.up")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, compact: true))
                 }
             }
+            .padding(.horizontal, 4)
 
             if showBasketStrip || !isFullscreen {
-                HStack(spacing: 8) {
-                    ForEach(ForestTreeSpecies.catalog) { sp in
-                        atlasSpeciesCard(sp)
+                HStack(spacing: 0) {
+                    ForEach(Array(ForestTreeSpecies.catalog.enumerated()), id: \.element.id) { idx, sp in
+                        atlasSpeciesSlot(sp)
+                        if idx < ForestTreeSpecies.catalog.count - 1 {
+                            XiaoyaHairlineDivider(vertical: true, inset: 8)
+                                .frame(height: 36)
+                        }
                     }
                 }
+                .xiaoyaPaperCard(cornerRadius: 16, padding: 6)
             }
+        }
+    }
+
+    private func statusReadout(label: String, value: String) -> some View {
+        HStack(spacing: 3.5) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .foregroundStyle(muted)
+            Text(value)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(ink)
         }
     }
 
     private var yardWhisperText: String {
         if store.ripeFruitCount > 0 {
             return store.snapshot.trees.count < LittleForestStore.maxTrees
-                ? "点一下熟果，可以摘进果篮，也可以落地育苗。"
-                : "小森林种满啦，点一下熟果就能摘进果篮。"
+                ? "点一下熟果，可摘进果篮或落地育苗。"
+                : "小森林已种满，点熟果即可摘进果篮。"
         }
         let pt = store.primaryTree
         if pt.stage >= 6 {
-            return "小树正在攒能量结新果，拖动画布带大饼逛逛院子吧！"
+            return "小树正在攒能量结新果，拖动画布带大饼逛逛院子吧。"
         }
-        return "\(pt.species.name)：再浇 \(pt.remainingToNext) 颗学习能量就能\(pt.nextHint)啦！"
-    }
-
-    private func hudChip(_ text: String, bg: Color, fg: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .bold))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(bg, in: Capsule())
+        return "\(pt.species.name)：再浇 \(pt.remainingToNext) 颗学习能量就能\(pt.nextHint)。"
     }
 
     private func yardActionPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(active ? .white : ink)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(active ? .white : ink.opacity(0.86))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(active ? greenDeep : Color.primary.opacity(0.06), in: Capsule())
+            .background(active ? brandAccent : Color.clear, in: Capsule())
+            .xiaoyaPointerHover()
     }
 
     private var scarfWorkshopDrawer: some View {
-        HStack(spacing: 6) {
-            Text("果染围巾工坊")
-                .font(.system(size: 11, weight: .bold))
+        HStack(spacing: 5) {
+            Text("果染围巾")
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(muted)
+                .padding(.leading, 4)
 
             ForEach(ForestScarfOption.all) { scarf in
                 let isEq = dabingPet.profile.scarfId == scarf.id
                 let isUnl = store.snapshot.unlockedScarves.contains(scarf.id)
                 let avail = scarf.speciesId.flatMap { store.snapshot.basket[$0]?.availableCount } ?? 0
-                let badge = isEq ? "已戴" : (isUnl ? "换戴" : (avail > 0 ? "可染1果" : "需1果"))
+                let badge = isEq ? "已戴" : (isUnl ? "换戴" : (avail > 0 ? "可染" : "需1果"))
 
                 Button {
                     let result = store.selectOrDyeScarf(scarf)
@@ -546,25 +498,25 @@ struct NativeLittleForestOverlay: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Circle().fill(scarf.mainColor).frame(width: 8, height: 8)
-                        Text("\(scarf.name)·\(badge)")
-                            .font(.system(size: 10.5, weight: .semibold))
+                        Circle().fill(scarf.mainColor).frame(width: 7, height: 7)
+                        Text("\(scarf.name) · \(badge)")
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
                             .foregroundStyle(isEq ? .white : ink)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(isEq ? greenDeep : Color.white.opacity(0.9), in: Capsule())
+                    .padding(.vertical, 4.5)
+                    .background(isEq ? brandAccent : XiaoyaPalette.subtleSurface, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .xiaoyaPointerHover()
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color.white.opacity(0.92), in: Capsule())
-        .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .xiaoyaFrostedHUD(in: Capsule())
     }
 
-    private func atlasSpeciesCard(_ sp: ForestTreeSpecies) -> some View {
+    private func atlasSpeciesSlot(_ sp: ForestTreeSpecies) -> some View {
         let treeCnt = store.snapshot.trees.filter { $0.speciesId == sp.id }.count
         let item = store.snapshot.basket[sp.id]
         let picked = item?.pickedCount ?? 0
@@ -572,7 +524,7 @@ struct NativeLittleForestOverlay: View {
         let unlocked = treeCnt > 0 || picked > 0
         let feedable = avail > 0
         let title = unlocked ? sp.fruitName : (sp.id == "christmas" ? "稀有圣诞树" : (sp.rare ? "稀有星光果" : "神秘果树"))
-        let pillText = feedable ? "余 \(avail) · 喂大饼" : (picked > 0 ? "累计摘 \(picked)" : (unlocked ? "成长结果中" : (sp.rare ? "彩蛋" : "待相遇")))
+        let statusText = feedable ? "余 \(avail) · 喂大饼" : (picked > 0 ? "累计摘 \(picked)" : (unlocked ? "成长中" : (sp.rare ? "彩蛋" : "待相遇")))
 
         return Button {
             guard feedable else { return }
@@ -583,64 +535,61 @@ struct NativeLittleForestOverlay: View {
         } label: {
             HStack(spacing: 8) {
                 ZStack {
-                    Circle()
-                        .fill(unlocked ? sp.fruitColor.opacity(0.16) : Color.primary.opacity(0.06))
-                        .frame(width: 38, height: 38)
-                    Text(unlocked ? sp.emoji : "🌱")
-                        .font(.system(size: 19))
-                        .opacity(unlocked ? 1 : 0.45)
+                    if feedable {
+                        Circle()
+                            .fill(brandAccent.opacity(0.10))
+                            .frame(width: 28, height: 28)
+                    }
+                    XiaoyaFruitGlyph(
+                        speciesId: sp.id,
+                        unlocked: unlocked,
+                        tint: feedable ? brandAccent : (unlocked ? ink : XiaoyaPalette.tertiaryInk),
+                        size: 18
+                    )
                 }
+                .frame(width: 28, height: 28)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(.system(size: 11, weight: feedable ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(unlocked ? ink : muted)
                         .lineLimit(1)
-
-                    Text(pillText)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(
-                            feedable
-                                ? Color(red: 0.604, green: 0.345, blue: 0.047)
-                                : (unlocked ? greenDeep : muted)
-                        )
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(
-                            feedable
-                                ? Color(red: 0.996, green: 0.953, blue: 0.839)
-                                : (unlocked ? Color(red: 0.886, green: 0.961, blue: 0.918) : Color.primary.opacity(0.06)),
-                            in: Capsule()
-                        )
+                    Text(statusText)
+                        .font(.system(size: 10, weight: feedable ? .medium : .regular, design: .rounded))
+                        .foregroundStyle(feedable ? brandAccent : XiaoyaPalette.tertiaryInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(9)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
-            .background(Color.white.opacity(unlocked ? 0.68 : 0.42), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(feedable ? Color(red: 0.851, green: 0.467, blue: 0.024).opacity(0.45) : Color.white.opacity(0.65), lineWidth: 1.2)
+            .background(
+                feedable ? brandAccent.opacity(0.055) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!feedable)
+        .xiaoyaPointerHover(enabled: feedable)
     }
 
-    // MARK: In-Modal Dialogs (Pick vs Drop / Feed Star to Seed)
+    // MARK: - In-Modal Dialogs (Zero Emoji, Unified Single-Accent Craft)
 
     private func fruitChoiceDialog(_ fruit: ForestFruitInstance) -> some View {
         ZStack {
-            Color.black.opacity(0.24)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            Color.black.opacity(0.22)
+                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { pendingFruitChoice = nil }
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(fruit.species.emoji).font(.system(size: 24))
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(spacing: 9) {
+                    XiaoyaFruitGlyph(speciesId: fruit.speciesId, unlocked: true, tint: brandAccent, size: 20)
+                        .frame(width: 30, height: 30)
+                        .background(brandAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     Text("怎么处理这颗\(fruit.species.fruitName)？")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(ink)
                 }
                 Text("摘进果篮可以喂大饼零食或染围巾；落地育苗后攒满 \(LittleForestStore.sproutEnergyCost) 点能量就能长出新果树。")
@@ -650,12 +599,7 @@ struct NativeLittleForestOverlay: View {
 
                 HStack(spacing: 8) {
                     Button("取消") { pendingFruitChoice = nil }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(muted)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.primary.opacity(0.07), in: Capsule())
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
 
                     Spacer()
 
@@ -665,50 +609,38 @@ struct NativeLittleForestOverlay: View {
                             yardSim.reactEnergyPulse()
                         }
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color(red: 0.996, green: 0.953, blue: 0.839), in: Capsule())
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true, compact: true))
 
                     if store.snapshot.trees.count < LittleForestStore.maxTrees {
                         Button("落地育苗") {
                             pendingFruitChoice = nil
                             _ = store.dropFruitToSprout(id: fruit.id)
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(greenDeep, in: Capsule())
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                     }
                 }
             }
-            .padding(20)
+            .padding(18)
             .frame(width: 390)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1))
-            .shadow(color: .black.opacity(0.2), radius: 18, y: 8)
+            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(XiaoyaPalette.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
         }
     }
 
     private func seedFeedDialog(_ seed: ForestFruitInstance) -> some View {
         let need = max(1, LittleForestStore.sproutEnergyCost - seed.sproutEnergy)
         return ZStack {
-            Color.black.opacity(0.24)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            Color.black.opacity(0.22)
+                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { pendingSeedFeed = nil }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("草地休眠果种")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(Color(red: 0.706, green: 0.325, blue: 0.035))
+                XiaoyaStatusBadge(text: "草地休眠果种", symbol: "leaf", tint: brandAccent)
                 Text("给这颗\(seed.species.fruitName)种喂 1 颗小星星？")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
-                Text("这颗果种还差 \(need) 点能量破土长出新树苗。你手上现有 \(store.snapshot.starBalance) 颗专注小星星，1 颗可直接注入 +\(LittleForestStore.energyPerStar) 点发芽能量。")
+                Text("还差 \(need) 点能量破土长出新树苗。当前持有 \(store.snapshot.starBalance) 颗专注小星星，1 颗可直接注入 +\(LittleForestStore.energyPerStar) 点发芽能量。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -716,37 +648,24 @@ struct NativeLittleForestOverlay: View {
                 HStack(spacing: 8) {
                     Spacer()
                     Button("暂不喂") { pendingSeedFeed = nil }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(muted)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.primary.opacity(0.07), in: Capsule())
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
 
-                    Button("喂 1 颗小星星（+\(LittleForestStore.energyPerStar) 发芽能量）") {
+                    Button("喂 1 颗小星星（+\(LittleForestStore.energyPerStar)）") {
                         pendingSeedFeed = nil
                         let sprouted = store.feedStarToSeed(id: seed.id)
                         if sprouted != nil || store.snapshot.starBalance >= 0 {
                             yardSim.reactEnergyPulse()
                         }
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(
-                        store.snapshot.starBalance > 0 ? Color(red: 0.851, green: 0.467, blue: 0.024) : Color.gray.opacity(0.45),
-                        in: Capsule()
-                    )
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                     .disabled(store.snapshot.starBalance < 1)
                 }
             }
-            .padding(20)
-            .frame(width: 410)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1))
-            .shadow(color: .black.opacity(0.2), radius: 18, y: 8)
+            .padding(18)
+            .frame(width: 400)
+            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(XiaoyaPalette.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
         }
     }
 
@@ -758,43 +677,34 @@ struct NativeLittleForestOverlay: View {
                 .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { inspectedTreeId = nil }
 
-            VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    ZStack {
-                        Circle()
-                            .fill(tree.species.fruitColor.opacity(0.18))
-                            .frame(width: 42, height: 42)
-                        Text(tree.species.emoji).font(.system(size: 22))
-                    }
+                    XiaoyaFruitGlyph(speciesId: tree.speciesId, unlocked: true, tint: brandAccent, size: 20)
+                        .frame(width: 32, height: 32)
+                        .background(brandAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(tree.species.name)
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(ink)
-                            Text("Lv.\(tree.stage) \(tree.stageName)")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(greenDeep)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
+                            XiaoyaStatusBadge(text: "Lv.\(tree.stage) \(tree.stageName)", tint: brandAccent, showDot: false)
                         }
-                        Text(tree.stage >= 6
-                             ? "树上现有 \(ripeCount) 颗熟果 · 再攒 \(tree.remainingToNext) 点能量结新果"
-                             : "累计 \(tree.energy) 能量 · 再浇 \(tree.remainingToNext) 点就能「\(tree.nextHint)」")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(muted)
+                        Text(
+                            tree.stage >= 6
+                                ? "树上现有 \(ripeCount) 颗熟果 · 再攒 \(tree.remainingToNext) 点能量结新果"
+                                : "累计 \(tree.energy) 能量 · 再浇 \(tree.remainingToNext) 点就能「\(tree.nextHint)」"
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(muted)
                     }
                     Spacer()
                     Button {
                         inspectedTreeId = nil
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(muted)
-                            .frame(width: 26, height: 26)
-                            .background(Color.primary.opacity(0.07), in: Circle())
+                            .font(.system(size: 11, weight: .semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: true))
                 }
 
                 HStack(spacing: 4) {
@@ -803,11 +713,11 @@ struct NativeLittleForestOverlay: View {
                         let isCur = lv == tree.stage
                         VStack(spacing: 4) {
                             Capsule()
-                                .fill(reached ? greenDeep : Color.primary.opacity(0.10))
-                                .frame(height: 6)
+                                .fill(reached ? brandAccent : XiaoyaPalette.ink.opacity(0.10))
+                                .frame(height: 5)
                             Text(stageLabels[lv - 1])
-                                .font(.system(size: 9.5, weight: isCur ? .bold : .medium))
-                                .foregroundStyle(isCur ? greenDeep : (reached ? ink.opacity(0.75) : muted.opacity(0.75)))
+                                .font(.system(size: 9.5, weight: isCur ? .bold : .medium, design: .rounded))
+                                .foregroundStyle(isCur ? brandAccent : (reached ? ink.opacity(0.75) : XiaoyaPalette.tertiaryInk))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
@@ -819,16 +729,21 @@ struct NativeLittleForestOverlay: View {
                         store.advanceTreeNextStagePreview(id: tree.id)
                         yardSim.reactEnergyPulse()
                     } label: {
-                        Label(tree.stage >= 6 ? "结一颗新果（体验）" : "下一阶段（体验成长）", systemImage: "wand.and.stars")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(greenDeep)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color(red: 0.886, green: 0.961, blue: 0.918), in: Capsule())
+                        Label(tree.stage >= 6 ? "结一颗新果" : "体验下一阶段", systemImage: "wand.and.stars")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
 
                     Spacer()
+
+                    Button {
+                        if store.feedStarToTree(id: tree.id) {
+                            yardSim.reactEnergyPulse()
+                        }
+                    } label: {
+                        Label("喂星星 (+\(LittleForestStore.energyPerStar))", systemImage: "star")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: store.snapshot.starBalance > 0, compact: true))
+                    .disabled(store.snapshot.starBalance < 1)
 
                     Button {
                         if store.applyFertilizer(toTreeId: tree.id) {
@@ -836,117 +751,106 @@ struct NativeLittleForestOverlay: View {
                         }
                     } label: {
                         Label("撒肥料 (+\(store.fertilizerEnergy))", systemImage: "leaf.fill")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(
-                                store.snapshot.fertilizerBalance > 0 ? greenDeep : Color.gray.opacity(0.45),
-                                in: Capsule()
-                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                     .disabled(store.snapshot.fertilizerBalance < 1)
-
-                    Button {
-                        if store.feedStarToTree(id: tree.id) {
-                            yardSim.reactEnergyPulse()
-                        }
-                    } label: {
-                        Label("喂 1 颗小星星（+\(LittleForestStore.energyPerStar) 能量）", systemImage: "sparkles")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                store.snapshot.starBalance > 0 ? Color(red: 0.851, green: 0.467, blue: 0.024) : Color.gray.opacity(0.45),
-                                in: Capsule()
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.snapshot.starBalance < 1)
                 }
             }
             .padding(18)
-            .frame(width: 440)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1))
-            .shadow(color: .black.opacity(0.2), radius: 18, y: 8)
+            .frame(width: 450)
+            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(XiaoyaPalette.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
         }
     }
 
     private var wardrobeAndQuestsDialog: some View {
         ZStack {
-            Color.black.opacity(0.28)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            Color.black.opacity(0.24)
+                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { showWardrobeSheet = false }
 
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("🎄 奇遇任务 · 大饼衣橱 · 稀有树苗")
-                            .font(.system(size: 16, weight: .bold))
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(brandAccent)
+                        .frame(width: 28, height: 28)
+                        .background(brandAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("奇遇任务与大饼衣橱")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(ink)
-                        Text("认真默写、写字赚取肥料与装扮礼券，给大饼换装、种出圣诞星愿树！")
-                            .font(.system(size: 11.5))
+                        Text("完成学习赚取肥料与礼券，解锁装扮与稀有树苗")
+                            .font(.system(size: 11))
                             .foregroundStyle(muted)
                     }
                     Spacer()
-                    HStack(spacing: 6) {
-                        hudChip("🌿 肥料 \(store.snapshot.fertilizerBalance)", bg: Color(red: 0.88, green: 0.96, blue: 0.91), fg: greenDeep)
-                        hudChip("🎟️ 礼券 \(store.snapshot.outfitTickets)", bg: Color(red: 0.996, green: 0.95, blue: 0.84), fg: Color(red: 0.65, green: 0.34, blue: 0.04))
+
+                    HStack(spacing: 8) {
+                        Label("\(store.snapshot.fertilizerBalance)", systemImage: "leaf")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(ink)
+                            .help("成长肥料 \(store.snapshot.fertilizerBalance) 袋")
+                        Divider().frame(height: 11).opacity(0.35)
+                        Label("\(store.snapshot.outfitTickets)", systemImage: "ticket")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(ink)
+                            .help("装扮礼券 \(store.snapshot.outfitTickets) 张")
                     }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 1))
+
                     Button {
                         showWardrobeSheet = false
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(muted)
-                            .frame(width: 26, height: 26)
-                            .background(Color.primary.opacity(0.08), in: Circle())
+                            .font(.system(size: 11, weight: .semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: true))
                 }
 
-                ScrollView {
+                ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
-                        // 1. Seasonal Campaigns & Quests
                         ForEach(store.snapshot.campaigns.filter(\.isActive)) { camp in
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 9) {
                                 HStack {
-                                    Text(camp.title)
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(Color(red: 0.72, green: 0.14, blue: 0.18))
+                                    Text(XiaoyaTextSanitizer.clean(camp.title))
+                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ink)
                                     Spacer()
                                     Text("\(camp.startDate) ~ \(camp.endDate)")
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(muted)
                                 }
                                 if !camp.subtitle.isEmpty {
-                                    Text(camp.subtitle)
+                                    Text(XiaoyaTextSanitizer.clean(camp.subtitle))
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(muted)
                                 }
                                 ForEach(camp.quests) { q in
                                     HStack(spacing: 10) {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(q.title)
-                                                .font(.system(size: 12.5, weight: .bold))
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(XiaoyaTextSanitizer.clean(q.title))
+                                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ink)
-                                            Text(q.description)
+                                            Text(XiaoyaTextSanitizer.clean(q.description))
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(muted)
-                                            ProgressView(value: Double(min(q.currentValue, q.targetValue)), total: Double(max(1, q.targetValue)))
-                                                .tint(q.completed ? greenDeep : Color(red: 0.85, green: 0.24, blue: 0.22))
+                                            XiaoyaProgressTrack(
+                                                value: Double(min(q.currentValue, q.targetValue)),
+                                                total: Double(max(1, q.targetValue)),
+                                                accent: brandAccent,
+                                                height: 3.5
+                                            )
                                         }
                                         Spacer()
                                         if q.claimed {
-                                            Text("已领取 ✓")
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundStyle(muted)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 5)
-                                                .background(Color.primary.opacity(0.06), in: Capsule())
+                                            XiaoyaStatusBadge(text: "已领取", symbol: "checkmark", tint: muted)
                                         } else if q.claimable {
                                             Button("领取奖励") {
                                                 if let reward = store.claimQuestReward(questId: q.id) {
@@ -960,46 +864,39 @@ struct NativeLittleForestOverlay: View {
                                                     }
                                                 }
                                             }
-                                            .buttonStyle(.plain)
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 6)
-                                            .background(Color(red: 0.84, green: 0.16, blue: 0.20), in: Capsule())
+                                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                                         } else {
                                             Text("\(q.currentValue)/\(q.targetValue)")
-                                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                                                 .foregroundStyle(ink)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 5)
-                                                .background(Color.white.opacity(0.8), in: Capsule())
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 4)
+                                                .background(XiaoyaPalette.cardSurface, in: Capsule())
                                         }
                                     }
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .padding(11)
+                                    .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                             }
-                            .padding(12)
-                            .background(Color(red: 0.996, green: 0.953, blue: 0.945), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .xiaoyaPaperCard(cornerRadius: 14, padding: 13)
                         }
 
-                        // 2. Rare Tree Seed Inventory
                         if !store.snapshot.seedInventory.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("🌱 稀有树苗背包")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundStyle(ink)
+                                XiaoyaSectionHeader(title: "稀有树苗背包", symbol: "leaf")
                                 ForEach(Array(store.snapshot.seedInventory.keys.sorted()), id: \.self) { spId in
                                     let cnt = store.snapshot.seedInventory[spId] ?? 0
                                     if cnt > 0 {
                                         let sp = ForestTreeSpecies.resolve(spId)
-                                        HStack {
-                                            Text(sp.emoji).font(.system(size: 22))
-                                            VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 10) {
+                                            XiaoyaFruitGlyph(speciesId: sp.id, unlocked: true, tint: brandAccent, size: 18)
+                                                .frame(width: 28, height: 28)
+                                                .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            VStack(alignment: .leading, spacing: 1.5) {
                                                 Text("\(sp.name)树苗 ×\(cnt)")
-                                                    .font(.system(size: 12.5, weight: .bold))
+                                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                                                     .foregroundStyle(ink)
-                                                Text("种进小森林立刻开启 6 阶段成长！")
+                                                Text("种进小森林开启 6 阶段成长")
                                                     .font(.system(size: 11))
                                                     .foregroundStyle(muted)
                                             }
@@ -1010,77 +907,78 @@ struct NativeLittleForestOverlay: View {
                                                     showWardrobeSheet = false
                                                 }
                                             }
-                                            .buttonStyle(.plain)
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 6)
-                                            .background(greenDeep, in: Capsule())
+                                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                                         }
                                         .padding(10)
-                                        .background(Color.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     }
                                 }
                             }
+                            .xiaoyaPaperCard(cornerRadius: 14, padding: 13)
                         }
 
-                        // 3. Dabing Wardrobe
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("👗 大饼装扮衣橱")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(ink)
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        VStack(alignment: .leading, spacing: 9) {
+                            XiaoyaSectionHeader(title: "大饼装扮衣橱", symbol: "tshirt")
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                                 ForEach(store.snapshot.outfitCatalog) { outfit in
                                     let isEq = store.snapshot.equippedOutfit == outfit.id
                                     let isUnl = store.snapshot.unlockedOutfits.contains(outfit.id)
-                                    let btnLabel = isEq ? "已穿戴 ✓" : (isUnl ? "换上" : "🎟️ \(outfit.ticketCost) 券兑换")
-                                    HStack(spacing: 8) {
-                                        Text(outfit.emoji).font(.system(size: 24))
+                                    let btnLabel = isEq ? "已穿戴" : (isUnl ? "换上" : "\(outfit.ticketCost) 券兑换")
+                                    HStack(spacing: 9) {
+                                        Image(systemName: XiaoyaCollectionSymbols.outfitSymbol(for: outfit.id))
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(isEq ? brandAccent : muted)
+                                            .frame(width: 28, height: 28)
+                                            .background(
+                                                (isEq ? brandAccent : ink).opacity(0.08),
+                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            )
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(outfit.name)
-                                                .font(.system(size: 12.5, weight: .bold))
+                                            Text(XiaoyaTextSanitizer.clean(outfit.name))
+                                                .font(.system(size: 12, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ink)
-                                            Text(outfit.description)
+                                            Text(XiaoyaTextSanitizer.clean(outfit.description))
                                                 .font(.system(size: 10.5))
                                                 .foregroundStyle(muted)
                                                 .lineLimit(2)
                                         }
                                         Spacer(minLength: 4)
-                                        Button(btnLabel) {
-                                            let res = store.buyOrEquipOutfit(outfit)
-                                            if res.equipped {
-                                                dabingPet.applyLittleForestInteraction(
-                                                    bondDelta: res.unlockedNow ? 3 : 1,
-                                                    moodDelta: 8,
-                                                    outfitId: outfit.id
-                                                )
-                                                yardSim.reactEnergyPulse()
+                                        if isEq {
+                                            XiaoyaStatusBadge(text: "已穿戴", symbol: "checkmark", tint: brandAccent)
+                                        } else {
+                                            Button(btnLabel) {
+                                                let res = store.buyOrEquipOutfit(outfit)
+                                                if res.equipped {
+                                                    dabingPet.applyLittleForestInteraction(
+                                                        bondDelta: res.unlockedNow ? 3 : 1,
+                                                        moodDelta: 8,
+                                                        outfitId: outfit.id
+                                                    )
+                                                    yardSim.reactEnergyPulse()
+                                                }
                                             }
+                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: isUnl, compact: true))
                                         }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(isEq ? .white : (isUnl ? greenDeep : Color(red: 0.65, green: 0.34, blue: 0.04)))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            isEq ? greenDeep : (isUnl ? Color(red: 0.88, green: 0.96, blue: 0.91) : Color(red: 0.996, green: 0.95, blue: 0.84)),
-                                            in: Capsule()
-                                        )
                                     }
                                     .padding(10)
-                                    .background(Color.white.opacity(0.80), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(isEq ? brandAccent.opacity(0.28) : XiaoyaPalette.hairline, lineWidth: 1)
+                                    )
                                 }
                             }
                         }
+                        .xiaoyaPaperCard(cornerRadius: 14, padding: 13)
                     }
                 }
                 .frame(maxHeight: 460)
             }
             .padding(18)
             .frame(width: 660)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.75), lineWidth: 1.2))
-            .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
+            .background(XiaoyaPalette.stagePaper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(XiaoyaPalette.whiteHighlight, lineWidth: 1))
+            .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
         }
     }
 }

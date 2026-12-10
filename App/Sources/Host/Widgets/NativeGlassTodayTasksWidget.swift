@@ -168,6 +168,7 @@ struct NativeGlassTodayTasksWidget: View {
                         .background((isAddingLocalTask ? Color.primary : accent).opacity(0.13), in: Circle())
                 }
                 .buttonStyle(.plain)
+                .xiaoyaPointerHover()
                 .help(isAddingLocalTask ? "收起添加栏" : "快速记一条今日任务")
             }
 
@@ -251,6 +252,7 @@ struct NativeGlassTodayTasksWidget: View {
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                 }
                 .frame(maxWidth: .infinity)
                 Spacer(minLength: 4)
@@ -260,15 +262,15 @@ struct NativeGlassTodayTasksWidget: View {
                         if isAllClear {
                             HStack(spacing: 7) {
                                 Image(systemName: "checkmark.seal.fill")
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(accent)
                                 Text("今日学习任务全部通关！")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(accent)
                                 Spacer()
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
 
                         ForEach(filteredTasks) { task in
@@ -281,6 +283,11 @@ struct NativeGlassTodayTasksWidget: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 0.85)
+                .allowsHitTesting(false)
+        )
     }
 
     private func filterPill(_ title: String) -> some View {
