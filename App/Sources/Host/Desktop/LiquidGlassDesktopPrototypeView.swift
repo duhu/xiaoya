@@ -126,6 +126,8 @@ struct LiquidGlassDesktopPrototypeView: View {
         !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
             && !showHanziHelper && !showChineseStudy && !showLittleForest && !showFootprints && !showCastReceiver
             && !isImmersiveFocusVisible
+            && !focusService.isRestPromptPresented
+            && !focusService.isRestAlarmActive
     }
 
     var canShowHomeworkMotionPreview: Bool { allowsHomeworkMotionPreview && canShowHomeworkOnDesktop }
@@ -205,6 +207,8 @@ struct LiquidGlassDesktopPrototypeView: View {
             .blur(radius: isImmersiveFocusVisible ? 16 : 0)
             .allowsHitTesting(!isImmersiveFocusVisible)
             .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
+        .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
+        .animation(.easeInOut(duration: 0.22), value: focusService.isRestAlarmActive)
 
             let isAppOverlayOpen = showHanziHelper || showChineseStudy || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
             NativeDabingPetOverlay(
@@ -390,6 +394,24 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(65)
             }
 
+            if focusService.isRestPromptPresented && !isImmersiveFocusVisible && !focusService.isRestAlarmActive {
+                NativeFocusRestPromptOverlay(
+                    focusService: focusService,
+                    accent: effectiveAccent
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(68.5)
+            }
+
+            if focusService.isRestAlarmActive {
+                NativeFocusRestAlarmOverlay(
+                    focusService: focusService,
+                    accent: effectiveAccent
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(69.5)
+            }
+
             if let notice = viewModel.statusNotice {
                 VStack {
                     Spacer()
@@ -411,8 +433,12 @@ struct LiquidGlassDesktopPrototypeView: View {
             wallpaperLayer
                 .blur(radius: isImmersiveFocusVisible ? 16 : 0)
                 .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
+        .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
+        .animation(.easeInOut(duration: 0.22), value: focusService.isRestAlarmActive)
         )
         .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
+        .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
+        .animation(.easeInOut(duration: 0.22), value: focusService.isRestAlarmActive)
         .clipped()
         .coordinateSpace(name: "desktopRoot")
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
@@ -446,6 +472,19 @@ struct LiquidGlassDesktopPrototypeView: View {
             showFootprints = false
             showCastReceiver = false
         }
+        .onChange(of: focusService.isRestImmersivePresented) { _, presented in
+            guard presented else { return }
+            closeTopMenus()
+            if showLittleForest { closeLittleForest() }
+            showHanziHelper = false
+            showChineseStudy = false
+            showFootprints = false
+            showCastReceiver = false
+        }
+        .onChange(of: focusService.isRestAlarmActive) { _, active in
+            guard active else { return }
+            closeTopMenus()
+        }
         .onChange(of: focusService.isStandbyClockPresented) { _, presented in
             guard presented else { return }
             closeTopMenus()
@@ -458,6 +497,7 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: viewModel.isForegroundAppWindowVisible) { _, visible in
             if visible {
                 focusService.minimizeImmersive()
+                focusService.minimizeRestImmersive()
                 focusService.dismissStandbyClock()
             }
         }
@@ -493,6 +533,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     closeLittleForest()
                 } else {
                     focusService.minimizeImmersive()
+                    focusService.minimizeRestImmersive()
                     focusService.dismissStandbyClock()
                     closeTopMenus()
                     showHanziHelper = false
@@ -504,6 +545,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             case .openLittleForest:
                 if !showLittleForest {
                     focusService.minimizeImmersive()
+                    focusService.minimizeRestImmersive()
                     focusService.dismissStandbyClock()
                     closeTopMenus()
                     showHanziHelper = false
@@ -518,6 +560,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 }
             case .dismissAllOverlays:
                 focusService.minimizeImmersive()
+                focusService.minimizeRestImmersive()
+                focusService.dismissRestPrompt()
                 focusService.dismissStandbyClock()
                 closeTopMenus()
                 if showLittleForest { closeLittleForest() }
@@ -594,6 +638,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     private func checkAutoStandbyClockIfNeeded() {
         guard focusService.standbyAutoEnabled,
               focusService.screen != .active,
+              focusService.screen != .resting,
+              focusService.screen != .restComplete,
+              !focusService.isRestPromptPresented,
               !focusService.isStandbyClockPresented,
               NSApp.isActive,
               !viewModel.isEditing,

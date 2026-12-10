@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import XiaoyaCore
 
 @MainActor
 struct NativeGlassTimerWidget: View {
@@ -86,6 +87,10 @@ struct NativeGlassTimerWidget: View {
                 activeScreen
             case .review:
                 reviewScreen
+            case .resting:
+                restingScreen
+            case .restComplete:
+                restCompleteScreen
             }
         }
         .frame(width: width, height: height)
@@ -140,13 +145,6 @@ struct NativeGlassTimerWidget: View {
 
     // MARK: - 1. Setup Screen (全新极简通透 Liquid Glass 设计：倒计时 / 正计时 + 纤细大数字 + 一键暗场起手)
 
-    private var displayedGoalTags: [String] {
-        if goalPresets.contains(focusTag) {
-            return goalPresets
-        }
-        return [focusTag] + goalPresets
-    }
-
     private func goalSymbol(for tag: String) -> String {
         switch tag {
         case "专注学习": return "sparkles"
@@ -161,122 +159,76 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
+    private var hasExplicitCustomGoal: Bool {
+        let trimmed = focusTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != "专注学习"
+    }
+
     private var setupScreen: some View {
         let isWide = width >= 390 && height >= 205
         let isCompact = !isWide && (height < 190 || width < 230)
 
-        return Group {
-            if isWide {
-                wideSetupLayout
-            } else {
-                verticalSetupLayout(compact: isCompact)
+        return unifiedSetupLayout(compact: isCompact, wide: isWide)
+            .onChange(of: isCustomMinutesFocused) { _, focused in
+                if !focused && isEditingCustomMinutes {
+                    commitInlineCustomMinutes()
+                }
             }
-        }
-        .onChange(of: isCustomMinutesFocused) { _, focused in
-            if !focused && isEditingCustomMinutes {
-                commitInlineCustomMinutes()
-            }
-        }
     }
 
-    private func verticalSetupLayout(compact: Bool) -> some View {
+    private func unifiedSetupLayout(compact: Bool, wide: Bool) -> some View {
         VStack(spacing: compact ? 6 : 10) {
-            // Top Whisper Row: Goal picker pill + Countdown/CountUp segmented capsule
-            HStack(spacing: 6) {
-                goalSelectorButton(compact: compact)
+            // Top Whisper Row: clean mode toggle + optional implicit goal badge or today rounds
+            HStack(spacing: 8) {
+                if hasExplicitCustomGoal {
+                    implicitGoalBadge(compact: compact)
+                } else if todayStats.rounds > 0 && (wide || width >= 250) {
+                    todayWhisperBadge
+                }
                 Spacer(minLength: 4)
                 modeSegmentedPill(compact: compact)
             }
 
             Spacer(minLength: 0)
 
-            // Center Hero Stage (no nested white box — breathes directly on Liquid Glass)
-            heroSetupStage(compact: compact, wide: false)
+            // Center Hero Stage (breathes directly on Liquid Glass)
+            heroSetupStage(compact: compact, wide: wide)
 
             Spacer(minLength: 0)
 
             // Bottom Action Row
-            setupBottomBar(compact: compact, wide: false)
+            setupBottomBar(compact: compact, wide: wide)
         }
-        .padding(.horizontal, compact ? 12 : 16)
+        .padding(.horizontal, compact ? 12 : (wide ? 22 : 16))
         .padding(.vertical, compact ? 11 : 14)
     }
 
-    private var wideSetupLayout: some View {
-        HStack(spacing: 16) {
-            // Left: Mode toggle + Hero digits + Presets + Start CTA
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    modeSegmentedPill(compact: false)
-                    Spacer(minLength: 4)
-                    if todayStats.rounds > 0 {
-                        todayWhisperBadge
-                    }
+    private func implicitGoalBadge(compact: Bool) -> some View {
+        HStack(spacing: 4.5) {
+            Image(systemName: goalSymbol(for: focusTag))
+                .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
+                .foregroundStyle(FocusClockState.focus.textColor.opacity(0.88))
+            Text(focusTag)
+                .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
+                .foregroundStyle(FocusClockPalette.ink)
+                .lineLimit(1)
+            Button {
+                withAnimation(.snappy(duration: 0.18)) {
+                    focusService.focusTag = "专注学习"
                 }
-
-                Spacer(minLength: 0)
-
-                heroSetupStage(compact: false, wide: true)
-
-                Spacer(minLength: 0)
-
-                startFocusCTAButton(compact: false, wide: true)
-            }
-            .frame(maxWidth: .infinity)
-
-            Rectangle()
-                .fill(FocusClockPalette.ink.opacity(0.08))
-                .frame(width: 1)
-                .padding(.vertical, 6)
-
-            // Right: Quiet borderless 2-column 1-tap goal picker
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 5) {
-                    Image(systemName: goalSymbol(for: focusTag))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(FocusClockPalette.muted)
-                    Text("专注目标")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(FocusClockPalette.muted)
-                    Spacer(minLength: 0)
-                }
-
-                wideGoalGrid
-                Spacer(minLength: 0)
-            }
-            .frame(width: max(144, min(width * 0.39, 198)))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-    }
-
-    private func goalSelectorButton(compact: Bool) -> some View {
-        Button {
-            customTagDraft = ""
-            showGoalPopover.toggle()
-        } label: {
-            HStack(spacing: 4.5) {
-                Image(systemName: goalSymbol(for: focusTag))
-                    .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
-                    .foregroundStyle(FocusClockState.focus.textColor.opacity(0.88))
-                Text(focusTag)
-                    .font(.system(size: compact ? 11 : 11.5, weight: .semibold))
-                    .foregroundStyle(FocusClockPalette.ink)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                persistPrefs()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(FocusClockPalette.muted.opacity(0.75))
             }
-            .padding(.horizontal, compact ? 8 : 9.5)
-            .padding(.vertical, compact ? 4 : 5)
-            .background(Color.white.opacity(0.36), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.8))
+            .buttonStyle(.plain)
+            .help("清除当前事项标签")
         }
-        .buttonStyle(.plain)
-        .help("切换专注目标")
-        .popover(isPresented: $showGoalPopover, arrowEdge: .bottom) {
-            goalPickerPopover
-        }
+        .padding(.horizontal, compact ? 8 : 9.5)
+        .padding(.vertical, compact ? 4 : 5)
+        .background(Color.white.opacity(0.36), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.8))
     }
 
     private func modeSegmentedPill(compact: Bool) -> some View {
@@ -503,12 +455,10 @@ struct NativeGlassTimerWidget: View {
 
     private func setupBottomBar(compact: Bool, wide: Bool) -> some View {
         HStack(spacing: 8) {
-            if !compact && !wide && todayStats.rounds > 0 && width >= 275 {
-                todayWhisperBadge
-            }
-
             startFocusCTAButton(compact: compact, wide: wide)
+                .frame(maxWidth: wide ? 290 : .infinity)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func startFocusCTAButton(compact: Bool, wide: Bool) -> some View {
@@ -552,70 +502,6 @@ struct NativeGlassTimerWidget: View {
         }
         .disabled(isEditingCustomMinutes && isCustomMinutesInvalid)
         .opacity((isEditingCustomMinutes && isCustomMinutesInvalid) ? 0.48 : 1)
-    }
-
-    private var wideGoalGrid: some View {
-        let gridTags = Array(displayedGoalTags.prefix(7))
-        let columns = [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)]
-
-        return LazyVGrid(columns: columns, spacing: 5) {
-            ForEach(gridTags, id: \.self) { tag in
-                let selected = (focusTag == tag)
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        focusService.focusTag = tag
-                    }
-                    persistPrefs()
-                } label: {
-                    Text(tag)
-                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? FocusClockPalette.ink : FocusClockPalette.inkSoft.opacity(0.82))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
-                        .background(
-                            selected ? Color.white.opacity(0.70) : Color.white.opacity(0.24),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(
-                                    selected ? FocusClockPalette.ink.opacity(0.16) : Color.white.opacity(0.32),
-                                    lineWidth: 0.8
-                                )
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
-                customTagDraft = ""
-                showGoalPopover.toggle()
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("自定义")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(FocusClockPalette.muted)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(FocusClockPalette.muted.opacity(0.28), style: StrokeStyle(lineWidth: 0.85, dash: [3, 2.5]))
-                )
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showGoalPopover, arrowEdge: .leading) {
-                goalPickerPopover
-            }
-        }
     }
 
     private func selectDuration(_ mins: Int) {
@@ -1077,21 +963,40 @@ struct NativeGlassTimerWidget: View {
                         }
                         .buttonStyle(.plain)
 
-                        if let onOpenLittleForest {
+                        Button {
+                            focusService.openRestPromptManually()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "cup.and.saucer.fill")
+                                    .font(.system(size: isCompact ? 9.5 : 10.5, weight: .semibold))
+                                Text(isTiny ? "休息" : "休息一下")
+                                    .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(FocusClockPalette.restText)
+                            .padding(.horizontal, isTiny ? 7 : (isCompact ? 9 : 11))
+                            .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
+                            .background(FocusClockPalette.restPillBg.opacity(0.92), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("设定休息闹钟，时间到自动叫你回来学习")
+
+                        if let onOpenLittleForest, width >= 320 {
                             Button {
                                 onOpenLittleForest()
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "tree.fill")
                                         .font(.system(size: isCompact ? 10 : 11, weight: .semibold))
-                                    Text(isTiny ? "小森林" : "去小森林")
+                                    Text("小森林")
                                         .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold))
                                         .lineLimit(1)
                                 }
                                 .fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(FocusClockState.focus.textColor)
-                                .padding(.horizontal, isTiny ? 7 : (isCompact ? 9 : 11))
-                                .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
+                                .padding(.horizontal, isCompact ? 9 : 11)
+                                .padding(.vertical, isCompact ? 6 : 8)
                                 .background(FocusClockState.focus.pillBackground.opacity(0.88), in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -1159,6 +1064,206 @@ struct NativeGlassTimerWidget: View {
         .padding(.vertical, compact ? 5 : 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.32), in: RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous))
+    }
+
+    // MARK: - 4. Resting Alarm Screen (收起回桌面时的休息闹钟走时卡)
+
+    private var restingScreen: some View {
+        let isCompact = height < 200 || width < 245
+
+        return TimelineView(.animation(minimumInterval: focusService.isRestImmersivePresented ? 1.0 : 0.25)) { timeline in
+            let remainingMs = focusService.currentRestRemainingMs(now: timeline.date)
+            let progress = focusService.currentRestProgress(now: timeline.date)
+            let clockText = FocusClockEngine.formatCountdown(remainingMs: remainingMs)
+            let digitFontSize: CGFloat = isCompact
+                ? 30
+                : max(36, min(width * 0.16, height * 0.22, 56))
+
+            VStack(spacing: isCompact ? 7 : 10) {
+                restHeaderRow
+
+                Spacer(minLength: 0)
+
+                VStack(spacing: isCompact ? 5 : 8) {
+                    Text(clockText)
+                        .font(.system(size: digitFontSize, weight: .light, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(FocusClockPalette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+
+                    Text("看看远处 · 时间到会自动响铃提醒")
+                        .font(.system(size: isCompact ? 10 : 11, weight: .medium))
+                        .foregroundStyle(FocusClockPalette.restText.opacity(0.86))
+                        .lineLimit(1)
+
+                    if height >= 165 {
+                        minimalRestProgressBar(progress: progress)
+                            .frame(maxWidth: min(240, max(120, width - 56)))
+                            .padding(.top, isCompact ? 2 : 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                Spacer(minLength: 0)
+
+                restControlDock(compact: isCompact)
+            }
+            .padding(.horizontal, isCompact ? 12 : 16)
+            .padding(.vertical, isCompact ? 11 : 14)
+        }
+    }
+
+    private var restHeaderRow: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(FocusClockPalette.restAccent)
+                    .frame(width: 6, height: 6)
+                Text("休息闹钟")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(FocusClockPalette.restText)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(FocusClockPalette.restPillBg.opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(FocusClockPalette.restPillBorder, lineWidth: 0.8))
+
+            Spacer(minLength: 4)
+
+            Button {
+                focusService.presentRestImmersive()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(width >= 265 ? "大屏休息" : "大屏")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white.opacity(0.94))
+                .padding(.horizontal, 9.5)
+                .padding(.vertical, 4.5)
+                .background(FocusClockPalette.restAccent.opacity(0.92), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("展开全屏暗场大字休息倒计时")
+        }
+    }
+
+    private func minimalRestProgressBar(progress: Double) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(FocusClockPalette.ink.opacity(0.08))
+                Capsule()
+                    .fill(FocusClockPalette.restAccent.opacity(0.84))
+                    .frame(width: max(4, geo.size.width * CGFloat(progress)))
+            }
+        }
+        .frame(height: 3.0)
+    }
+
+    private func restControlDock(compact: Bool) -> some View {
+        let spacing: CGFloat = compact ? 5 : 7
+        let fontSize: CGFloat = compact ? 10.5 : 11.5
+        let padV: CGFloat = compact ? 5 : 6.5
+        let cancelSize: CGFloat = compact ? 25 : 27
+        let snoozeMins = FocusRestAlarmRules.snoozeMinutes
+
+        return HStack(spacing: spacing) {
+            Button {
+                focusService.extendRest(byMinutes: snoozeMins)
+            } label: {
+                Text("+\(snoozeMins) 分")
+                    .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(FocusClockPalette.inkSoft)
+                    .padding(.horizontal, compact ? 9 : 11)
+                    .padding(.vertical, padV)
+                    .background(Color.white.opacity(0.46), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+            .help("多休息 \(snoozeMins) 分钟")
+
+            Button {
+                focusService.returnToFocusFromRest()
+            } label: {
+                Text(width < 260 ? "继续学" : "提前回来学习")
+                    .font(.system(size: fontSize, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.95))
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, compact ? 8 : 11)
+                    .padding(.vertical, padV)
+                    .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.88), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                focusService.cancelRest()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(FocusClockPalette.muted)
+                    .frame(width: cancelSize, height: cancelSize)
+                    .background(Color.white.opacity(0.36), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("结束休息并返回设置")
+        }
+    }
+
+    // MARK: - 5. Rest Complete Card (休息到点时的组件占位态)
+
+    private var restCompleteScreen: some View {
+        let isCompact = height < 200 || width < 245
+
+        return VStack(spacing: isCompact ? 8 : 12) {
+            Spacer(minLength: 0)
+
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: isCompact ? 20 : 24, weight: .semibold))
+                .foregroundStyle(FocusClockPalette.restAccent)
+
+            Text("休息时间到啦")
+                .font(.system(size: isCompact ? 14 : 16, weight: .bold, design: .rounded))
+                .foregroundStyle(FocusClockPalette.ink)
+
+            Text("准备好就回来继续学习吧")
+                .font(.system(size: isCompact ? 10.5 : 11.5, weight: .medium))
+                .foregroundStyle(FocusClockPalette.muted)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 7) {
+                Button {
+                    focusService.returnToFocusFromRest()
+                } label: {
+                    Text("开始下一轮")
+                        .font(.system(size: isCompact ? 11 : 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, isCompact ? 6 : 7.5)
+                        .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.90), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    focusService.extendRest(byMinutes: FocusRestAlarmRules.snoozeMinutes)
+                } label: {
+                    Text("再歇 \(FocusRestAlarmRules.snoozeMinutes) 分")
+                        .font(.system(size: isCompact ? 10.5 : 11.5, weight: .medium))
+                        .foregroundStyle(FocusClockPalette.inkSoft)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, isCompact ? 6 : 7.5)
+                        .background(Color.white.opacity(0.46), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, isCompact ? 12 : 16)
+        .padding(.vertical, isCompact ? 11 : 14)
     }
 
     // MARK: - Goal Picker Popover
@@ -1261,6 +1366,6 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func persistPrefs() {
-        onPersistPreferences(focusService.timerMode.rawValue, focusService.focusMinutes, initialShortBreakMinutes, initialLongBreakMinutes, focusService.focusTag)
+        onPersistPreferences(focusService.timerMode.rawValue, focusService.focusMinutes, focusService.restMinutes, initialLongBreakMinutes, focusService.focusTag)
     }
 }

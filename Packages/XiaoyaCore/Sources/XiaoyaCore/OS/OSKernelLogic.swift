@@ -147,6 +147,58 @@ public enum FocusSessionCalculator {
     }
 }
 
+public enum FocusRestAlarmRules {
+    public static let presetMinutes: [Int] = [5, 10, 15, 20]
+    public static let defaultMinutes: Int = 5
+    public static let snoozeMinutes: Int = 3
+    public static let minMinutes: Int = 1
+    public static let maxMinutes: Int = 60
+    public static let minFocusDurationForPromptMs: Double = 10_000.0
+    public static let maxReminderRounds: Int = 3
+    public static let reminderIntervalSeconds: Double = 15.0
+
+    public static func clampedMinutes(_ raw: Int) -> Int {
+        max(minMinutes, min(maxMinutes, raw))
+    }
+
+    public static func parseCustomMinutes(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let value = Int(trimmed) else { return nil }
+        guard (minMinutes...maxMinutes).contains(value) else { return nil }
+        return value
+    }
+
+    public static func shouldPromptRest(focusTotalMs: Double) -> Bool {
+        focusTotalMs >= minFocusDurationForPromptMs
+    }
+
+    public static func remainingMs(endDate: Date, now: Date) -> Double {
+        max(0, endDate.timeIntervalSince(now) * 1000.0)
+    }
+
+    public static func progressFraction(totalDurationMs: Double, remainingMs: Double) -> Double {
+        guard totalDurationMs > 0 else { return 1.0 }
+        let elapsed = max(0, totalDurationMs - max(0, remainingMs))
+        return min(1.0, max(0.0, elapsed / totalDurationMs))
+    }
+
+    public static func extendedRestWindow(
+        currentEndDate: Date,
+        currentTotalMs: Double,
+        now: Date,
+        addMinutes: Int
+    ) -> (endDate: Date, totalDurationMs: Double) {
+        let safeAdd = max(1, min(30, addMinutes))
+        let addSeconds = Double(safeAdd) * 60.0
+        let baseDate = max(currentEndDate, now)
+        let maxEndDate = now.addingTimeInterval(Double(maxMinutes) * 60.0)
+        let nextEnd = min(maxEndDate, baseDate.addingTimeInterval(addSeconds))
+        let actualAddedMs = max(0, nextEnd.timeIntervalSince(baseDate) * 1000.0)
+        let nextTotal = max(currentTotalMs + actualAddedMs, nextEnd.timeIntervalSince(now) * 1000.0)
+        return (nextEnd, nextTotal)
+    }
+}
+
 public enum GrowthStageRules {
     public static let fruitCycleThreshold = 15
 

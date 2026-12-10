@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 
 // MARK: - Local Keyboard Shortcut Monitor for Dark Stage (Focus + StandBy Clock)
 
@@ -76,6 +77,7 @@ struct NativeImmersiveFocusOverlay: View {
     }
 
     private var isFocusRunning: Bool { focusService.isImmersiveActive }
+    private var isRestRunning: Bool { focusService.isRestImmersiveActive }
     private var isCountUp: Bool { focusService.timerMode == .countUp }
     private var currentState: FocusClockState { focusService.currentState }
     private var targetMs: Double { focusService.targetMs }
@@ -92,7 +94,12 @@ struct NativeImmersiveFocusOverlay: View {
                 let elapsedMs = isFocusRunning ? focusService.currentElapsedMs() : 0
                 let isOvertime = isFocusRunning && !isCountUp && elapsedMs >= targetMs
                 let liveSegments = isFocusRunning ? focusService.buildLiveSegments(elapsedMs: elapsedMs) : []
+                let restRemainingMs = isRestRunning ? focusService.currentRestRemainingMs(now: timeline.date) : 0
+                let restProgress = isRestRunning ? focusService.currentRestProgress(now: timeline.date) : 0
                 let digits: FocusClockDigits = {
+                    if isRestRunning {
+                        return FocusClockEngine.splitCountdown(remainingMs: restRemainingMs)
+                    }
                     if !isFocusRunning {
                         let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: timeline.date)
                         return FocusClockDigits(
@@ -115,12 +122,12 @@ struct NativeImmersiveFocusOverlay: View {
                     darkBackdropLayer(size: geo.size, isOvertime: isOvertime, nowSec: nowSec)
 
                     // 2. Optional ultra-dim Dabing corner silhouette
-                    //    StandBy: curled asleep; Focus: curled/head-up/standing-up
+                    //    StandBy / Rest: curled asleep; Focus: curled/head-up/standing-up
                     if shouldShowDimDabingSilhouette {
                         dimDabingCornerSilhouette
                     }
 
-                    // 3. Center hero stage (Focus Clock OR Idle StandBy Clock)
+                    // 3. Center hero stage (Focus Clock OR Rest Countdown OR Idle StandBy Clock)
                     if isFocusRunning {
                         centerFocusClockStage(
                             size: geo.size,
@@ -128,6 +135,13 @@ struct NativeImmersiveFocusOverlay: View {
                             segments: liveSegments,
                             elapsedMs: elapsedMs,
                             isOvertime: isOvertime,
+                            nowSec: nowSec
+                        )
+                    } else if isRestRunning {
+                        centerRestClockStage(
+                            size: geo.size,
+                            digits: digits,
+                            progress: restProgress,
                             nowSec: nowSec
                         )
                     } else {
@@ -145,6 +159,10 @@ struct NativeImmersiveFocusOverlay: View {
                             topFocusWhisperBar(wallClockDate: timeline.date)
                                 .padding(.top, 22)
                                 .padding(.horizontal, 28)
+                        } else if isRestRunning {
+                            topRestWhisperBar(wallClockDate: timeline.date)
+                                .padding(.top, 22)
+                                .padding(.horizontal, 28)
                         } else {
                             topStandbyWhisperBar
                                 .padding(.top, 22)
@@ -155,6 +173,10 @@ struct NativeImmersiveFocusOverlay: View {
 
                         if isFocusRunning {
                             bottomFocusWhisperDock(isOvertime: isOvertime)
+                                .padding(.bottom, 26)
+                                .padding(.horizontal, 24)
+                        } else if isRestRunning {
+                            bottomRestWhisperDock
                                 .padding(.bottom, 26)
                                 .padding(.horizontal, 24)
                         } else {
@@ -227,6 +249,9 @@ struct NativeImmersiveFocusOverlay: View {
 
     private func darkBackdropLayer(size: CGSize, isOvertime: Bool, nowSec: Double) -> some View {
         let baseGlow: Color = {
+            if isRestRunning {
+                return FocusClockPalette.immersiveRestGlow
+            }
             if !isFocusRunning {
                 return Color(red: 0.16, green: 0.34, blue: 0.40).opacity(0.32)
             }
@@ -303,6 +328,7 @@ struct NativeImmersiveFocusOverlay: View {
             .animation(.easeInOut(duration: reduceMotion ? 0.2 : 1.2), value: currentState)
             .animation(.easeInOut(duration: reduceMotion ? 0.2 : 1.2), value: isOvertime)
             .animation(.easeInOut(duration: reduceMotion ? 0.2 : 1.2), value: isFocusRunning)
+            .animation(.easeInOut(duration: reduceMotion ? 0.2 : 1.2), value: isRestRunning)
             .animation(.easeInOut(duration: reduceMotion ? 0.2 : 1.1), value: overtimeGlowBoost)
         }
         .ignoresSafeArea()
@@ -525,6 +551,87 @@ struct NativeImmersiveFocusOverlay: View {
             .padding(.top, 18)
         }
         .offset(y: -8)
+    }
+
+    // MARK: - 3A-Rest. Center Hero Stage — Rest Alarm Countdown
+
+    private func centerRestClockStage(
+        size: CGSize,
+        digits: FocusClockDigits,
+        progress: Double,
+        nowSec: Double
+    ) -> some View {
+        let clockFontSize = min(max(78, min(size.width * 0.165, size.height * 0.28)), 184)
+        let digitColor = FocusClockPalette.immersiveRestDigit
+        let dotColor = FocusClockPalette.immersiveRestDot
+        let colonOpacity: Double = reduceMotion
+            ? 0.72
+            : (0.58 + 0.24 * (0.5 + 0.5 * sin(nowSec * .pi)))
+        let dotBreath: Double = reduceMotion
+            ? 0.65
+            : (0.48 + 0.32 * (0.5 + 0.5 * sin(nowSec * (2.0 * .pi / 5.4))))
+        let threadWidth = min(264, max(168, size.width * 0.23))
+
+        return VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(digits.minutes)
+                Text(":")
+                    .opacity(colonOpacity)
+                    .padding(.horizontal, clockFontSize * 0.015)
+                    .offset(y: -clockFontSize * 0.045)
+                Text(digits.seconds)
+            }
+            .font(.system(size: clockFontSize, weight: .light, design: .rounded))
+            .monospacedDigit()
+            .tracking(-clockFontSize * 0.018)
+            .foregroundStyle(digitColor)
+            .shadow(color: dotColor.opacity(0.10), radius: 16)
+            .accessibilityLabel("休息倒计时 \(digits.minutes)分\(digits.seconds)秒")
+
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(dotColor.opacity(dotBreath))
+                    .frame(width: 5.5, height: 5.5)
+                    .shadow(color: dotColor.opacity(dotBreath * 0.8), radius: 5)
+                Text("休息中 · 看看远处活动一下")
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(digitColor.opacity(0.68))
+            }
+            .frame(height: 20)
+            .padding(.top, 14)
+
+            // 2pt calm rest progress thread
+            Canvas { ctx, canvasSize in
+                let trackH: CGFloat = 2.0
+                let y = (canvasSize.height - trackH) * 0.5
+                let trackRect = CGRect(x: 0, y: y, width: canvasSize.width, height: trackH)
+                let trackPath = Path(roundedRect: trackRect, cornerRadius: 1)
+                ctx.fill(trackPath, with: .color(Color.white.opacity(0.07)))
+
+                let filledW = canvasSize.width * CGFloat(min(1.0, max(0.0, progress)))
+                if filledW > 0.5 {
+                    let fillRect = CGRect(x: 0, y: y, width: filledW, height: trackH)
+                    ctx.fill(Path(roundedRect: fillRect, cornerRadius: 1), with: .color(FocusClockPalette.immersiveRestProgress))
+
+                    let hy = canvasSize.height * 0.5
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: filledW - 3.2, y: hy - 3.2, width: 6.4, height: 6.4)),
+                        with: .color(dotColor.opacity(0.32))
+                    )
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: filledW - 1.5, y: hy - 1.5, width: 3.0, height: 3.0)),
+                        with: .color(dotColor.opacity(0.75))
+                    )
+                }
+            }
+            .frame(width: threadWidth, height: 12)
+            .padding(.top, 18)
+        }
+        .offset(y: -8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            revealHudAndScheduleHide(delaySeconds: 3.0)
+        }
     }
 
     // MARK: - 3B. Center Hero Stage — Idle StandBy Clock
@@ -846,6 +953,126 @@ struct NativeImmersiveFocusOverlay: View {
         }
     }
 
+    // MARK: - 4A-Rest. Auto-Hiding Whisper HUD — Rest Alarm Mode
+
+    private func topRestWhisperBar(wallClockDate: Date) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "cup.and.saucer.fill")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(FocusClockPalette.immersiveRestDot.opacity(0.72))
+
+                Text("休息闹钟")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.46))
+
+                Text("·")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.22))
+
+                Text(wallClockDate.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.36))
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                focusService.minimizeRestImmersive()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("收起回桌面")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(Color.white.opacity(0.58))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+            .help("收起暗场返回桌面（休息闹钟继续走时，快捷键 Esc）")
+        }
+        .onHover { hovering in
+            handleControlHover(hovering)
+        }
+    }
+
+    private var bottomRestWhisperDock: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Button {
+                    focusService.extendRest(byMinutes: FocusRestAlarmRules.snoozeMinutes)
+                } label: {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("延长 \(FocusRestAlarmRules.snoozeMinutes) 分")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+                .help("给当前休息闹钟多加 \(FocusRestAlarmRules.snoozeMinutes) 分钟")
+
+                Button {
+                    focusService.returnToFocusFromRest()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "moon.stars.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("提前回来学习")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(FocusClockPalette.immersiveRestDot.opacity(0.24), in: Capsule())
+                    .overlay(
+                        Capsule().stroke(FocusClockPalette.immersiveRestDot.opacity(0.38), lineWidth: 0.9)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("结束休息并立即开始下一轮专注")
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 3)
+
+                Button {
+                    focusService.cancelRest()
+                } label: {
+                    Text("结束休息")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.50))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                }
+                .buttonStyle(.plain)
+                .help("关闭休息闹钟并返回桌面")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.055), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.85))
+            .onHover { hovering in
+                handleControlHover(hovering)
+            }
+
+            Text("时间到会自动响铃提醒回来学习 · 按 Esc 收起回桌面")
+                .font(.system(size: 10, weight: .regular))
+                .foregroundStyle(Color.white.opacity(0.26))
+                .allowsHitTesting(false)
+        }
+    }
+
     // MARK: - 4B. Auto-Hiding Whisper HUD — Idle StandBy Clock
 
     private var topStandbyWhisperBar: some View {
@@ -1060,6 +1287,13 @@ struct NativeImmersiveFocusOverlay: View {
     private func startKeyboardShortcuts() {
         keyMonitor.onKey = { [weak focusService] keyCode in
             guard let focusService, focusService.isDarkStagePresented else { return false }
+            if focusService.isRestImmersiveActive {
+                if keyCode == 53 { // Esc minimizes rest countdown to desktop
+                    focusService.minimizeRestImmersive()
+                    return true
+                }
+                return false
+            }
             if !focusService.isImmersiveActive {
                 if keyCode == 53 { // Esc exits StandBy clock
                     focusService.dismissStandbyClock()

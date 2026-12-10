@@ -55,6 +55,34 @@ extension LiquidGlassDesktopPrototypeView {
                 .xiaoyaLiquidGlass(in: Capsule())
             }
 
+            if focusService.screen == .resting && !focusService.isRestImmersivePresented {
+                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    let remainingText = FocusClockEngine.formatCountdown(
+                        remainingMs: focusService.currentRestRemainingMs(now: timeline.date)
+                    )
+                    Button {
+                        focusService.presentRestImmersive()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "cup.and.saucer.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(FocusClockPalette.restAccent)
+                            Text("休息中 \(remainingText)")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(FocusClockPalette.restText)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(FocusClockPalette.restPillBg.opacity(0.92), in: Capsule())
+                        .overlay(Capsule().stroke(FocusClockPalette.restPillBorder, lineWidth: 0.9))
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .help("点击展开全屏大字休息倒计时")
+                }
+            }
+
             Spacer()
 
             if viewModel.isEditing {
@@ -290,6 +318,7 @@ extension LiquidGlassDesktopPrototypeView {
             }
 
             let focusRunning = focusService.screen == .active
+            let restRunning = focusService.screen == .resting
             menuActionRow(
                 title: focusRunning ? "回到沉浸专注" : "快速开始专注",
                 subtitle: focusRunning
@@ -309,7 +338,18 @@ extension LiquidGlassDesktopPrototypeView {
                 }
             }
 
-            if !focusRunning {
+            if restRunning {
+                menuActionRow(
+                    title: "回到大屏休息闹钟",
+                    subtitle: "休息倒计时进行中 · 点击展开全屏大字时钟",
+                    symbol: "cup.and.saucer.fill",
+                    tint: FocusClockPalette.restAccent,
+                    trailingBadge: "休息中"
+                ) {
+                    closeTopMenus()
+                    focusService.presentRestImmersive()
+                }
+            } else if !focusRunning {
                 menuActionRow(
                     title: "暗场待机时钟",
                     subtitle: "屏幕整体暗下，只留居中大时钟安静报时",

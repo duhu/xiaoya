@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import XiaoyaAI
@@ -441,5 +442,34 @@ struct XiaoyaAITests {
         await #expect(throws: XiaoyaAIChatError.httpStatus(302, "")) {
             _ = try await client.synthesize(XiaoyaAISpeechTTSRequest(text: "test"))
         }
+    }
+
+    @Test("Gentle rest chime synthesizes valid 24kHz mono WAV decodable by AVAudioPlayer without clipping")
+    func gentleRestChimeSynthesizesValidDecodableWAV() throws {
+        let wav = XiaoyaAIWAVEncoder.makeGentleRestChimeWAV()
+        // 24,000 Hz * 1.25s = 30,000 samples * 2 bytes = 60,000 bytes + 44 byte header
+        #expect(wav.count == 60_044)
+        #expect(String(data: wav.prefix(4), encoding: .ascii) == "RIFF")
+        #expect(String(data: wav.subdata(in: 8..<12), encoding: .ascii) == "WAVE")
+
+        // Verify audible peak within non-clipping envelope and smooth fade-out tail
+        var peak: Int16 = 0
+        var lastSample: Int16 = 0
+        for offset in stride(from: 44, to: wav.count, by: 2) {
+            let lo = UInt16(wav[offset])
+            let hi = UInt16(wav[offset + 1]) << 8
+            let sample = Int16(bitPattern: lo | hi)
+            let mag = sample == Int16.min ? Int16.max : abs(sample)
+            if mag > peak { peak = mag }
+            lastSample = sample
+        }
+        #expect(peak > 8_000)
+        #expect(peak <= Int16(Float(Int16.max) * 0.93))
+        #expect(abs(Int(lastSample)) < 64)
+
+        // Verify AVAudioPlayer decodes the payload cleanly with expected duration
+        let player = try AVAudioPlayer(data: wav)
+        #expect(player.numberOfChannels == 1)
+        #expect(abs(player.duration - 1.25) < 0.02)
     }
 }

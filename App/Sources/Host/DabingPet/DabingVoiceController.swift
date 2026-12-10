@@ -85,6 +85,65 @@ final class DabingVoiceController: ObservableObject {
         memory.clear()
     }
 
+    /// Speaks a short proactive prompt (e.g. post-focus rest inquiry or rest alarm wake-up)
+    /// reusing the unified platform TTS cache + natural system speech fallback without interrupting active PTT.
+    func speakProactive(
+        _ text: String,
+        emotion: DabingVoiceEmotion = .happy,
+        cacheable: Bool = true,
+        showBubble: Bool = true,
+        bubbleDuration: TimeInterval = 5.0
+    ) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, voicePlayer.enabled, focus.screen != .active else { return }
+        guard holdToken == nil, capture == nil else { return }
+        guard state == .idle || state == .speaking else { return }
+
+        if state == .speaking || turnTask != nil {
+            activeTurnToken = nil
+            turnTask?.cancel()
+            turnTask = nil
+            voicePlayer.stop()
+            resetVisualState()
+        }
+
+        if showBubble && dabing.profile.visible {
+            dabing.say(clean, duration: bubbleDuration, interactive: true, forceDisplay: true)
+        }
+
+        let token = UUID()
+        activeTurnToken = token
+        turnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.speakReply(
+                clean,
+                emotion: emotion,
+                cacheable: cacheable,
+                bypassFocusMute: true,
+                turnToken: token
+            )
+            if self.activeTurnToken == token {
+                self.activeTurnToken = nil
+                self.turnTask = nil
+                if self.state == .speaking {
+                    self.state = .idle
+                    self.resetVisualState()
+                }
+            }
+        }
+    }
+
+    func stopProactiveIfSpeaking() {
+        guard holdToken == nil, capture == nil else { return }
+        guard state == .speaking || turnTask != nil else { return }
+        activeTurnToken = nil
+        turnTask?.cancel()
+        turnTask = nil
+        voicePlayer.stop()
+        state = .idle
+        resetVisualState()
+    }
+
     func beginHoldToTalk(source: DabingVoiceTriggerSource) {
         guard dabing.profile.settings.enableVoiceInteraction else { return }
         guard holdToken == nil, capture == nil else { return }

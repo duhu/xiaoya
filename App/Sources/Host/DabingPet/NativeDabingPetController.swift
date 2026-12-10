@@ -496,6 +496,44 @@ final class NativeDabingPetController: ObservableObject {
         triggerHappy(line, xpGain: xpGain, moodGain: moodGain, duration: 4.8)
     }
 
+    func celebrateFocusFinishAndAskRest(record: FocusSessionRecord) {
+        focusActive = false
+        performHaptic(.levelChange)
+        let effectiveMins = max(1, Int(round(record.totals.focusMs / 60_000.0)))
+        let hasFullReward = record.totals.focusMs >= 30_000
+        let line = hasFullReward
+            ? "完成 \(effectiveMins) 分钟专注，收获 +\(record.energyCells) 能量！要不要休息几分钟再回来呀？"
+            : "这一轮专注完成啦！要不要休息几分钟再回来继续学习呀？"
+        let xpGain = hasFullReward ? 10 : 4
+        let moodGain: Double = hasFullReward ? 15 : 8
+
+        if focusPerchPhase == .perched || focusPerchPhase == .movingToPerch {
+            focusPerchPhase = .celebratingOnPerch
+            focusPerchFlipX = nil
+        }
+        triggerHappy(line, xpGain: xpGain, moodGain: moodGain, duration: 5.8)
+    }
+
+    func reactToRestStarted(minutes: Int) {
+        focusActive = false
+        guard profile.visible else { return }
+        mode = .stretch
+        actionElapsed = 0
+        modeUntil = Date().addingTimeInterval(2.4)
+        say("去喝口水、看看远处吧～\(minutes) 分钟后大饼准时叫你回来！", duration: 3.6, interactive: true)
+    }
+
+    func reactToRestAlarmRing() {
+        focusActive = false
+        performHaptic(.levelChange)
+        guard profile.visible else { return }
+        mode = .happy
+        actionElapsed = 0
+        modeUntil = Date().addingTimeInterval(3.2)
+        spawnParticles(.star, count: 5, x: Double(Self.baseCanvasWidth) * 0.5, y: 70)
+        say("休息时间到啦！喝口水，回来继续学习吧～", duration: 5.0, interactive: true, forceDisplay: true)
+    }
+
     func endFocusPerchWithoutCelebration() {
         focusActive = false
         modeUntil = nil

@@ -153,6 +153,16 @@ enum FocusClockPalette {
     static let immersiveOvertimeDot = Color(red: 0.92, green: 0.58, blue: 0.38)
     static let immersiveOvertimeGlow = Color(red: 0.56, green: 0.27, blue: 0.14).opacity(0.38)
     static let immersiveOvertimeProgress = Color(red: 0.92, green: 0.58, blue: 0.38).opacity(0.42)
+
+    // Rest mode tokens (calm mist-sky teal, clearly distinct from focus green and overtime amber)
+    static let restAccent = Color(red: 0.145, green: 0.525, blue: 0.655)       // #2586A7
+    static let restText = Color(red: 0.075, green: 0.365, blue: 0.475)         // #135D79
+    static let restPillBg = Color(red: 0.894, green: 0.957, blue: 0.976)       // #E4F4F9
+    static let restPillBorder = Color(red: 0.145, green: 0.525, blue: 0.655, opacity: 0.28)
+    static let immersiveRestDigit = Color(red: 0.85, green: 0.92, blue: 0.95).opacity(0.86)
+    static let immersiveRestDot = Color(red: 0.54, green: 0.80, blue: 0.88)
+    static let immersiveRestGlow = Color(red: 0.12, green: 0.36, blue: 0.48).opacity(0.36)
+    static let immersiveRestProgress = Color(red: 0.54, green: 0.80, blue: 0.88).opacity(0.40)
 }
 
 struct FocusClockDigits: Equatable, Sendable {

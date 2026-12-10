@@ -4,6 +4,7 @@ import Combine
 import CryptoKit
 import Foundation
 import SwiftUI
+import XiaoyaAI
 import XiaoyaCore
 import XiaoyaPlatform
 
@@ -450,12 +451,105 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     }
 }
 
+// MARK: - Gentle Synthesized Rest Alarm Chime (Zero External Asset Dependency)
+
+@MainActor
+final class FocusRestChimePlayer: NSObject, AVAudioPlayerDelegate {
+    static let shared = FocusRestChimePlayer()
+
+    private var activePlayer: AVAudioPlayer?
+    private var activeFallbackSound: NSSound?
+    private var finishCallback: (() -> Void)?
+    private var watchdogTask: Task<Void, Never>?
+    private lazy var cachedChimeWAV: Data = XiaoyaAIWAVEncoder.makeGentleRestChimeWAV()
+
+    private override init() {
+        super.init()
+    }
+
+    func stop() {
+        finishCallback = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        activePlayer?.delegate = nil
+        activePlayer?.stop()
+        activePlayer = nil
+        activeFallbackSound?.stop()
+        activeFallbackSound = nil
+    }
+
+    func play(volume: Float = 0.78, onFinish: @escaping () -> Void = {}) {
+        stop()
+        let wav = cachedChimeWAV
+        if !wav.isEmpty, let player = try? AVAudioPlayer(data: wav) {
+            player.delegate = self
+            player.volume = max(0.0, min(1.0, volume))
+            if player.prepareToPlay(), player.play() {
+                activePlayer = player
+                finishCallback = onFinish
+                let playerId = ObjectIdentifier(player)
+                let watchdogSec = max(2.2, player.duration + 0.8)
+                watchdogTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(Int(watchdogSec * 1000)))
+                    guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
+                    self.completeActivePlayer()
+                }
+                return
+            }
+        }
+        if let sound = NSSound(named: NSSound.Name("Glass")) ?? NSSound(named: NSSound.Name("Ping")) {
+            activeFallbackSound = sound
+            finishCallback = onFinish
+            sound.play()
+            watchdogTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(900))
+                guard let self, !Task.isCancelled else { return }
+                let cb = self.finishCallback
+                self.finishCallback = nil
+                self.activeFallbackSound = nil
+                cb?()
+            }
+        } else {
+            NSSound.beep()
+            onFinish()
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let playerId = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
+            self.completeActivePlayer()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        let playerId = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
+            self.completeActivePlayer()
+        }
+    }
+
+    private func completeActivePlayer() {
+        let cb = finishCallback
+        finishCallback = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        activePlayer?.delegate = nil
+        activePlayer = nil
+        cb?()
+    }
+}
+
 // MARK: - OS-Level Focus Session Service (Shared by Focus Widget & Phone Remote Control)
 
 enum FocusSessionScreen: Equatable, Sendable {
     case setup
     case active
     case review
+    case resting
+    case restComplete
 }
 
 struct FocusSessionSegment: Identifiable, Equatable, Sendable {
@@ -539,10 +633,33 @@ final class FocusSessionService: ObservableObject {
                 companion.stop()
                 isImmersivePresented = false
             }
+            if oldValue == .resting, screen != .resting {
+                isRestImmersivePresented = false
+            }
+            if oldValue == .restComplete, screen != .restComplete {
+                isRestAlarmOverlayPresented = false
+            }
         }
     }
     @Published var isImmersivePresented: Bool = false
+    @Published var isRestImmersivePresented: Bool = false
     @Published var isStandbyClockPresented: Bool = false
+    @Published var isRestPromptPresented: Bool = false
+    @Published var isRestAlarmOverlayPresented: Bool = false
+    @Published var restMinutes: Int = FocusRestAlarmRules.defaultMinutes {
+        didSet {
+            let clamped = FocusRestAlarmRules.clampedMinutes(restMinutes)
+            if restMinutes != clamped {
+                restMinutes = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Self.restMinutesKey)
+        }
+    }
+    @Published var restAlarmMuted: Bool = false
+    @Published private(set) var restAlarmRound: Int = 0
+    @Published private(set) var restEndDate: Date? = nil
+    @Published private(set) var restTotalMs: Double = 0
     @Published var overtimePulseNonce: Int = 0
     @Published var timerMode: FocusTimerMode = .countdown
     @Published var focusMinutes: Int = 25
@@ -576,16 +693,24 @@ final class FocusSessionService: ObservableObject {
     private var segmentStartMs: Double = 0
     private var overtimeNotified: Bool = false
     private var overtimeMonitorTask: Task<Void, Never>?
+    private var restMonitorTask: Task<Void, Never>?
+    private var restAlarmReminderTask: Task<Void, Never>?
 
     var onSessionCompleted: ((FocusSessionRecord) -> Void)?
     var onSessionFinished: ((FocusSessionRecord) -> Void)?
     var onStateChanged: ((FocusClockState, String, Bool) -> Void)?
+    var onRestPromptPresented: ((FocusSessionRecord) -> Void)?
+    var onRestPromptDismissed: (() -> Void)?
+    var onRestStarted: ((Int) -> Void)?
+    var onRestAlarmTriggered: ((Int) -> Void)?
+    var onRestEnded: (() -> Void)?
 
     private static let dateKey = "xiaoya.focusService.todayDate"
     private static let roundsKey = "xiaoya.focusService.todayRounds"
     private static let energyKey = "xiaoya.focusService.todayEnergy"
     private static let standbyAutoKey = "xiaoya.focusService.standbyAutoEnabled"
     private static let standbyIdleMinutesKey = "xiaoya.focusService.standbyIdleMinutes"
+    private static let restMinutesKey = "xiaoya.focusService.restMinutes"
 
     init() {
         if UserDefaults.standard.object(forKey: Self.standbyAutoKey) != nil {
@@ -594,6 +719,10 @@ final class FocusSessionService: ObservableObject {
         let savedIdle = UserDefaults.standard.integer(forKey: Self.standbyIdleMinutesKey)
         if (1...60).contains(savedIdle) {
             self.standbyIdleMinutes = savedIdle
+        }
+        let savedRest = UserDefaults.standard.integer(forKey: Self.restMinutesKey)
+        if (FocusRestAlarmRules.minMinutes...FocusRestAlarmRules.maxMinutes).contains(savedRest) {
+            self.restMinutes = savedRest
         }
         loadTodayStats()
     }
@@ -606,8 +735,20 @@ final class FocusSessionService: ObservableObject {
         screen == .active && isImmersivePresented
     }
 
+    var isRestImmersiveActive: Bool {
+        screen == .resting && isRestImmersivePresented
+    }
+
+    var isResting: Bool {
+        screen == .resting
+    }
+
+    var isRestAlarmActive: Bool {
+        screen == .restComplete && isRestAlarmOverlayPresented
+    }
+
     var isDarkStagePresented: Bool {
-        isImmersiveActive || isStandbyClockPresented
+        isImmersiveActive || isRestImmersiveActive || isStandbyClockPresented
     }
 
     func presentImmersive() {
@@ -624,11 +765,30 @@ final class FocusSessionService: ObservableObject {
         }
     }
 
+    func presentRestImmersive() {
+        guard screen == .resting else { return }
+        isStandbyClockPresented = false
+        if !isRestImmersivePresented {
+            isRestImmersivePresented = true
+        }
+    }
+
+    func minimizeRestImmersive() {
+        if isRestImmersivePresented {
+            isRestImmersivePresented = false
+        }
+    }
+
     func presentStandbyClock() {
-        guard screen != .active else {
+        if screen == .active {
             presentImmersive()
             return
         }
+        if screen == .resting {
+            presentRestImmersive()
+            return
+        }
+        guard screen != .restComplete, !isRestPromptPresented else { return }
         if !isStandbyClockPresented {
             isStandbyClockPresented = true
         }
@@ -646,6 +806,19 @@ final class FocusSessionService: ObservableObject {
         return max(0, (ProcessInfo.processInfo.systemUptime - sessionStartUptime) * 1000.0)
     }
 
+    func currentRestRemainingMs(now: Date = Date()) -> Double {
+        guard screen == .resting, let endDate = restEndDate else { return 0 }
+        return FocusRestAlarmRules.remainingMs(endDate: endDate, now: now)
+    }
+
+    func currentRestProgress(now: Date = Date()) -> Double {
+        guard screen == .resting else { return 0 }
+        return FocusRestAlarmRules.progressFraction(
+            totalDurationMs: restTotalMs,
+            remainingMs: currentRestRemainingMs(now: now)
+        )
+    }
+
     func buildLiveSegments(elapsedMs: Double) -> [FocusSessionSegment] {
         var result = closedSegments
         if elapsedMs > segmentStartMs {
@@ -655,6 +828,7 @@ final class FocusSessionService: ObservableObject {
     }
 
     func start(goal: String? = nil, minutes: Int? = nil, mode: FocusTimerMode? = nil) {
+        clearRestRuntimeState(notifyEnded: screen == .resting || screen == .restComplete)
         companion.stop()
         if let mode {
             timerMode = mode
@@ -674,6 +848,7 @@ final class FocusSessionService: ObservableObject {
         closedSegments = []
         overtimeNotified = false
         isStandbyClockPresented = false
+        isRestPromptPresented = false
         screen = .active
         isImmersivePresented = true
         XiaoyaVoicePlayer.shared.stop()
@@ -714,6 +889,7 @@ final class FocusSessionService: ObservableObject {
     @discardableResult
     func finishAndReview() -> FocusSessionRecord {
         overtimeMonitorTask?.cancel()
+        clearRestRuntimeState(notifyEnded: false)
         let endMs = currentElapsedMs()
         let finalSegments = buildLiveSegments(elapsedMs: endMs)
         let totals = Self.summarize(segments: finalSegments)
@@ -747,15 +923,107 @@ final class FocusSessionService: ObservableObject {
         if totals.focusMs >= 30_000 {
             onSessionCompleted?(record)
         }
+        if FocusRestAlarmRules.shouldPromptRest(focusTotalMs: totals.totalMs) {
+            isRestPromptPresented = true
+            onRestPromptPresented?(record)
+        }
         return record
+    }
+
+    func openRestPromptManually() {
+        guard screen == .review || screen == .setup else { return }
+        isStandbyClockPresented = false
+        isRestPromptPresented = true
+    }
+
+    func dismissRestPrompt() {
+        let wasPresented = isRestPromptPresented
+        isRestPromptPresented = false
+        standbyDismissedAt = Date()
+        if wasPresented {
+            onRestPromptDismissed?()
+        }
+    }
+
+    func startRest(minutes: Int? = nil, persistPreference: Bool = true) {
+        let chosen = FocusRestAlarmRules.clampedMinutes(minutes ?? restMinutes)
+        if persistPreference {
+            restMinutes = chosen
+        }
+        overtimeMonitorTask?.cancel()
+        overtimeMonitorTask = nil
+        clearRestRuntimeState(notifyEnded: false)
+        companion.stop()
+        XiaoyaVoicePlayer.shared.stop()
+        XiaoyaVoicePlayer.shared.isMutedForFocus = false
+
+        let durationMs = Double(chosen) * 60_000.0
+        restTotalMs = durationMs
+        restEndDate = Date().addingTimeInterval(Double(chosen) * 60.0)
+        restAlarmMuted = false
+        restAlarmRound = 0
+        isRestPromptPresented = false
+        isRestAlarmOverlayPresented = false
+        isImmersivePresented = false
+        isStandbyClockPresented = false
+        screen = .resting
+        isRestImmersivePresented = true
+
+        startRestMonitor()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+        onRestStarted?(chosen)
+    }
+
+    func extendRest(byMinutes addMinutes: Int = FocusRestAlarmRules.snoozeMinutes) {
+        if screen == .resting, let endDate = restEndDate {
+            let now = Date()
+            let updated = FocusRestAlarmRules.extendedRestWindow(
+                currentEndDate: endDate,
+                currentTotalMs: restTotalMs,
+                now: now,
+                addMinutes: addMinutes
+            )
+            restEndDate = updated.endDate
+            restTotalMs = updated.totalDurationMs
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            return
+        }
+        if screen == .restComplete {
+            startRest(minutes: addMinutes, persistPreference: false)
+        }
+    }
+
+    func cancelRest() {
+        let wasActiveRest = (screen == .resting || screen == .restComplete)
+        isRestPromptPresented = false
+        isStandbyClockPresented = false
+        standbyDismissedAt = Date()
+        screen = .setup
+        clearRestRuntimeState(notifyEnded: wasActiveRest)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+    }
+
+    func returnToFocusFromRest() {
+        start()
+    }
+
+    func muteRestAlarm() {
+        guard screen == .restComplete else { return }
+        restAlarmMuted = true
+        restAlarmReminderTask?.cancel()
+        restAlarmReminderTask = nil
+        FocusRestChimePlayer.shared.stop()
+        XiaoyaVoicePlayer.shared.stop()
     }
 
     func abort() {
         overtimeMonitorTask?.cancel()
+        clearRestRuntimeState(notifyEnded: screen == .resting || screen == .restComplete)
         XiaoyaVoicePlayer.shared.stop()
         XiaoyaVoicePlayer.shared.isMutedForFocus = false
         isImmersivePresented = false
         isStandbyClockPresented = false
+        isRestPromptPresented = false
         standbyDismissedAt = Date()
         screen = .setup
         closedSegments = []
@@ -763,6 +1031,65 @@ final class FocusSessionService: ObservableObject {
         currentState = .focus
         overtimeNotified = false
         onStateChanged?(.focus, focusTag, false)
+    }
+
+    private func startRestMonitor() {
+        restMonitorTask?.cancel()
+        restMonitorTask = Task { @MainActor [weak self] in
+            while let self, self.screen == .resting, !Task.isCancelled {
+                if let endDate = self.restEndDate, Date() >= endDate {
+                    self.triggerRestCompleteAndRing()
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    private func triggerRestCompleteAndRing() {
+        restMonitorTask?.cancel()
+        restMonitorTask = nil
+        restEndDate = nil
+        restAlarmMuted = false
+        restAlarmRound = 0
+        isRestImmersivePresented = false
+        isStandbyClockPresented = false
+        standbyDismissedAt = Date()
+        screen = .restComplete
+        isRestAlarmOverlayPresented = true
+        NSApp.activate(ignoringOtherApps: true)
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
+
+        restAlarmReminderTask?.cancel()
+        restAlarmReminderTask = Task { @MainActor [weak self] in
+            for round in 1...FocusRestAlarmRules.maxReminderRounds {
+                guard let self, !Task.isCancelled, self.screen == .restComplete, !self.restAlarmMuted else {
+                    return
+                }
+                self.restAlarmRound = round
+                self.onRestAlarmTriggered?(round)
+                if round < FocusRestAlarmRules.maxReminderRounds {
+                    try? await Task.sleep(for: .milliseconds(Int(FocusRestAlarmRules.reminderIntervalSeconds * 1000)))
+                }
+            }
+        }
+    }
+
+    private func clearRestRuntimeState(notifyEnded: Bool) {
+        restMonitorTask?.cancel()
+        restMonitorTask = nil
+        restAlarmReminderTask?.cancel()
+        restAlarmReminderTask = nil
+        restEndDate = nil
+        restTotalMs = 0
+        restAlarmMuted = false
+        restAlarmRound = 0
+        isRestImmersivePresented = false
+        isRestAlarmOverlayPresented = false
+        FocusRestChimePlayer.shared.stop()
+        if notifyEnded {
+            onRestEnded?()
+        }
     }
 
     func applyRemoteCommand(_ cmd: FocusRemoteCommand) {
@@ -931,6 +1258,9 @@ final class XiaoyaOSKernel: ObservableObject {
             if active != wasActive {
                 self.dabingVoice.clearShortTermMemory()
             }
+            if active {
+                self.dabingVoice.stopProactiveIfSpeaking()
+            }
             Task { await self.reportFocusStateToPlatform() }
             if active {
                 self.startFocusStateHeartbeat()
@@ -958,8 +1288,57 @@ final class XiaoyaOSKernel: ObservableObject {
             self.environment.focusMood = .focus
             self.focusStateReportTask?.cancel()
             self.focusStateReportTask = nil
-            self.dabing.celebrateFocusFinishAndEyeRest(record: record)
+            if FocusRestAlarmRules.shouldPromptRest(focusTotalMs: record.totals.totalMs) {
+                self.dabing.celebrateFocusFinishAndAskRest(record: record)
+            } else {
+                self.dabing.celebrateFocusFinishAndEyeRest(record: record)
+            }
             Task { await self.reportFocusStateToPlatform() }
+        }
+
+        focus.onRestPromptPresented = { [weak self] _ in
+            guard let self else { return }
+            self.dabingVoice.speakProactive(
+                "刚专注完超棒！要不要休息几分钟再回来呀？",
+                emotion: .happy,
+                cacheable: true,
+                showBubble: false
+            )
+        }
+
+        focus.onRestPromptDismissed = { [weak self] in
+            guard let self else { return }
+            self.dabingVoice.stopProactiveIfSpeaking()
+        }
+
+        focus.onRestStarted = { [weak self] minutes in
+            guard let self else { return }
+            self.dabingVoice.stopProactiveIfSpeaking()
+            self.dabing.reactToRestStarted(minutes: minutes)
+        }
+
+        focus.onRestAlarmTriggered = { [weak self] round in
+            guard let self else { return }
+            self.dabing.reactToRestAlarmRing()
+            let line = round == 1
+                ? "休息时间到啦，喝口水，回来继续学习吧！"
+                : "休息时间已经到啦，准备好就回来继续学习吧～"
+            let emotion: DabingVoiceEmotion = round == 1 ? .happy : .encourage
+            FocusRestChimePlayer.shared.play { [weak self] in
+                guard let self, self.focus.screen == .restComplete, !self.focus.restAlarmMuted else { return }
+                self.dabingVoice.speakProactive(
+                    line,
+                    emotion: emotion,
+                    cacheable: true,
+                    showBubble: false
+                )
+            }
+        }
+
+        focus.onRestEnded = { [weak self] in
+            guard let self else { return }
+            FocusRestChimePlayer.shared.stop()
+            self.dabingVoice.stopProactiveIfSpeaking()
         }
 
         focus.onSessionCompleted = { [weak self] record in

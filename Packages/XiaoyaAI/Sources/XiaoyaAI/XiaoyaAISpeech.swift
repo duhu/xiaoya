@@ -262,6 +262,46 @@ public enum XiaoyaAIWAVEncoder {
         var le = value.littleEndian
         withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
     }
+
+    /// Synthesizes a warm, kid-friendly 3-note ascending wind-chime / marimba triad (C5 -> E5 -> G5)
+    /// encoded as a 24 kHz 16-bit mono RIFF/WAVE payload with zero external asset dependency.
+    public static func makeGentleRestChimeWAV() -> Data {
+        let sampleRate = 24_000
+        let totalSeconds = 1.25
+        let totalSamples = Int(Double(sampleRate) * totalSeconds)
+        var samples = [Float](repeating: 0, count: totalSamples)
+
+        let notes: [(start: Double, freq: Double, gain: Double, decay: Double)] = [
+            (0.00, 523.25, 0.34, 4.4), // C5
+            (0.18, 659.25, 0.36, 4.0), // E5
+            (0.36, 783.99, 0.42, 3.1), // G5 (lingers warmly)
+        ]
+
+        let twoPi = 2.0 * Double.pi
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            var sum = 0.0
+            for note in notes {
+                let dt = t - note.start
+                guard dt >= 0 else { continue }
+                let attack = min(1.0, dt / 0.012)
+                let env = attack * exp(-note.decay * dt)
+                let fundamental = sin(twoPi * note.freq * dt)
+                let overtone2 = 0.26 * sin(twoPi * (note.freq * 2.0) * dt) * exp(-2.5 * dt)
+                let overtone3 = 0.08 * sin(twoPi * (note.freq * 3.0) * dt) * exp(-4.8 * dt)
+                sum += note.gain * env * (fundamental + overtone2 + overtone3)
+            }
+            let tailStart = totalSeconds - 0.08
+            let tailScale = t > tailStart ? max(0.0, (totalSeconds - t) / 0.08) : 1.0
+            samples[i] = Float(max(-0.92, min(0.92, sum * tailScale)))
+        }
+
+        return encodeMono16BitWAV(
+            samples: samples,
+            sourceSampleRate: Double(sampleRate),
+            targetSampleRate: sampleRate
+        )
+    }
 }
 
 // MARK: - OS-Level Hardware Push-to-Talk Notifications (Sandbox-Safe, Nil UserInfo)

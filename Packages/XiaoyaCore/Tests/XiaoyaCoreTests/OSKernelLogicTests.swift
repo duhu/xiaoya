@@ -92,4 +92,58 @@ struct OSKernelLogicTests {
         #expect(GrowthStageRules.remainingToNext(energy: 300, fruitCycleEnergy: 6) == 9)
         #expect(GrowthStageRules.stageFraction(energy: 15, fruitCycleEnergy: 0) == 0.5)
     }
+
+    @Test("FocusRestAlarmRules clamps durations, parses custom input, and evaluates prompt threshold")
+    func restAlarmValidationAndThresholds() {
+        #expect(FocusRestAlarmRules.presetMinutes == [5, 10, 15, 20])
+        #expect(FocusRestAlarmRules.clampedMinutes(0) == 1)
+        #expect(FocusRestAlarmRules.clampedMinutes(15) == 15)
+        #expect(FocusRestAlarmRules.clampedMinutes(99) == 60)
+
+        #expect(FocusRestAlarmRules.parseCustomMinutes(" 8 ") == 8)
+        #expect(FocusRestAlarmRules.parseCustomMinutes("0") == nil)
+        #expect(FocusRestAlarmRules.parseCustomMinutes("61") == nil)
+        #expect(FocusRestAlarmRules.parseCustomMinutes("abc") == nil)
+
+        #expect(!FocusRestAlarmRules.shouldPromptRest(focusTotalMs: 9_999))
+        #expect(FocusRestAlarmRules.shouldPromptRest(focusTotalMs: 10_000))
+        #expect(FocusRestAlarmRules.shouldPromptRest(focusTotalMs: 25 * 60_000))
+    }
+
+    @Test("FocusRestAlarmRules computes remaining ms, progress fraction, and snooze extension safely")
+    func restAlarmCountdownAndExtension() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let end = start.addingTimeInterval(300) // 5 minutes
+        let mid = start.addingTimeInterval(120) // 2 minutes elapsed, 3 minutes remaining
+
+        let remaining = FocusRestAlarmRules.remainingMs(endDate: end, now: mid)
+        #expect(remaining == 180_000)
+        #expect(abs(FocusRestAlarmRules.progressFraction(totalDurationMs: 300_000, remainingMs: remaining) - 0.4) < 0.0001)
+
+        // Past end date clamps cleanly to 0ms and 1.0 progress
+        let pastEnd = end.addingTimeInterval(15)
+        let expiredRemaining = FocusRestAlarmRules.remainingMs(endDate: end, now: pastEnd)
+        #expect(expiredRemaining == 0)
+        #expect(FocusRestAlarmRules.progressFraction(totalDurationMs: 300_000, remainingMs: expiredRemaining) == 1.0)
+
+        // Extending active rest by 3 minutes advances endDate and total duration
+        let extended = FocusRestAlarmRules.extendedRestWindow(
+            currentEndDate: end,
+            currentTotalMs: 300_000,
+            now: mid,
+            addMinutes: 3
+        )
+        #expect(extended.endDate == end.addingTimeInterval(180))
+        #expect(extended.totalDurationMs == 480_000)
+
+        // Extending never exceeds maxMinutes (60 min) from now
+        let nearMaxEnd = mid.addingTimeInterval(59 * 60)
+        let capped = FocusRestAlarmRules.extendedRestWindow(
+            currentEndDate: nearMaxEnd,
+            currentTotalMs: 59 * 60_000,
+            now: mid,
+            addMinutes: 10
+        )
+        #expect(capped.endDate == mid.addingTimeInterval(60 * 60))
+    }
 }
