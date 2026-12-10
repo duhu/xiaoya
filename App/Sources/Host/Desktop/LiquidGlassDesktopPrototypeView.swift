@@ -70,6 +70,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var activeTopMenu: TopBarMenuKind? = nil
     @State var controlCenterPage: ControlCenterPage = .main
     @State var hoveredDockAppId: String?
+    @State var hoveredDockQuickMenuId: String?
+    @State var dockQuickMenuCloseTask: Task<Void, Never>?
     @State var activeDrag: ActiveWidgetDrag?
     @State var gridCols: Int = 64
     @State var gridRows: Int = 40
@@ -140,11 +142,24 @@ struct LiquidGlassDesktopPrototypeView: View {
     func openChineseStudy() {
         guard canUseNativeChineseStudy else { return }
         closeTopMenus()
+        dockQuickMenuCloseTask?.cancel()
+        hoveredDockQuickMenuId = nil
+        hoveredDockAppId = nil
         if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
         if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
         if showCastReceiver { withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false } }
         if showLittleForest { closeLittleForest() }
         withAnimation(.easeOut(duration: 0.24)) { showChineseStudy = true }
+    }
+
+    func openChineseStudyQuickDictation() {
+        openChineseStudy()
+        chineseStudy.openQuickTodayDictation()
+    }
+
+    func openChineseStudyQuickWordEntry() {
+        openChineseStudy()
+        chineseStudy.openQuickWordEntry()
     }
 
     private var isShowingPreviewHomeworkTower: Bool {
@@ -184,6 +199,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .zIndex(30)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlayPreferenceValue(DockTooltipTargets.self) { targets in
+                dockFloatingOverlay(targets: targets)
+            }
             .blur(radius: isImmersiveFocusVisible ? 16 : 0)
             .allowsHitTesting(!isImmersiveFocusVisible)
             .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)

@@ -207,12 +207,14 @@ final class ChineseStudyController: ObservableObject {
     // Shared UI sheets & voice input
     @Published var inspectingStrokeWord: String? = nil
     @Published var showWorksheetPrintSheet: Bool = false
+    @Published var showTodayDictationReport: Bool = false
     @Published var isRecordingVoiceNote: Bool = false
     @Published var activeVoiceTarget: String? = nil
     @Published var statusBanner: String? = nil
 
     private let pairing: PlatformPairingClient
     private weak var homework: NativeHomeworkController?
+    private var hasCompletedInitialLoad: Bool = false
     private var peekTask: Task<Void, Never>?
     private var autoPlayTimerTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
@@ -300,6 +302,7 @@ final class ChineseStudyController: ObservableObject {
                 .map(\.id)
             selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
+        hasCompletedInitialLoad = true
     }
 
     private static func emptySnapshot(day: StudyDay) -> ChineseStudyLocalSnapshot {
@@ -347,16 +350,144 @@ final class ChineseStudyController: ObservableObject {
         snapshot.yesterdayFix
     }
 
+    var todaySubmittedDictationItems: [DictationSessionItem] {
+        snapshot.todaySession.items
+    }
+
+    var todayDictationWrongTexts: [String] {
+        todaySubmittedDictationItems
+            .filter { $0.kidWrong || $0.parentOverrideWrong }
+            .map(\.text)
+    }
+
+    var todayDictationCorrectCount: Int {
+        todaySubmittedDictationItems
+            .filter { !$0.kidWrong && !$0.parentOverrideWrong }
+            .count
+    }
+
+    var isRecitationHomeDone: Bool {
+        if !completedRecitationTodayIds.isEmpty && recitationPendingDueCount == 0 {
+            return true
+        }
+        return !recitationItems.isEmpty && dueRecitationIds.isEmpty && !completedRecitationTodayIds.isEmpty
+    }
+
     var totalHomeTasks: Int {
-        activeYesterdayFix != nil ? 3 : 2
+        3
     }
 
     var completedHomeTasks: Int {
         var count = 0
-        if let fix = activeYesterdayFix, fix.practicedToday { count += 1 }
         if snapshot.todaySession.submitted { count += 1 }
+        if isRecitationHomeDone { count += 1 }
         if snapshot.todayHandwriting.selfSubmitted { count += 1 }
         return count
+    }
+
+    struct HomeNextStep: Equatable {
+        let title: String
+        let icon: String
+    }
+
+    var recommendedHomeNextStep: HomeNextStep {
+        if !snapshot.todaySession.submitted {
+            if !todayDictationItems.isEmpty {
+                return HomeNextStep(title: "第 1 步：开始听写（\(todayDictationItems.count) 词）", icon: "play.fill")
+            }
+            return HomeNextStep(title: "第 1 步：语音录生词", icon: "mic.fill")
+        }
+        if !isRecitationHomeDone {
+            if let firstDueId = dueRecitationIds.first(where: { !completedRecitationTodayIds.contains($0) }),
+               let item = recitationItems.first(where: { $0.id == firstDueId }) {
+                return HomeNextStep(title: "第 2 步：背《\(item.title)》", icon: "text.book.closed.fill")
+            }
+            if let first = recitationItems.first {
+                return HomeNextStep(title: "第 2 步：读《\(first.title)》", icon: "text.book.closed.fill")
+            }
+            return HomeNextStep(title: "第 2 步：诗文背默", icon: "text.book.closed.fill")
+        }
+        if !snapshot.todayHandwriting.selfSubmitted {
+            return HomeNextStep(title: "第 3 步：写字打分", icon: "pencil.and.outline")
+        }
+        if !todaySubmittedDictationItems.isEmpty {
+            return HomeNextStep(title: "查看今日默写成绩单", icon: "doc.text.magnifyingglass")
+        }
+        return HomeNextStep(title: "逛逛词库与诗文", icon: "books.vertical.fill")
+    }
+
+    func performRecommendedHomeNextStep() {
+        if !snapshot.todaySession.submitted {
+            if !todayDictationItems.isEmpty {
+                startDictation()
+            } else {
+                prepareWordEntryStudio()
+            }
+            return
+        }
+        if !isRecitationHomeDone {
+            openRecitationWorkspace()
+            return
+        }
+        if !snapshot.todayHandwriting.selfSubmitted {
+            startHandwritingCheck()
+            return
+        }
+        if !todaySubmittedDictationItems.isEmpty {
+            showTodayDictationReport = true
+        } else {
+            screen = .wordBank
+        }
+    }
+
+    /// Replays either today's wrong words or the entire today's completed dictation list from the report modal.
+    func startRedictationFromTodayReport(wrongOnly: Bool) {
+        let texts: [String] = wrongOnly
+            ? todayDictationWrongTexts
+            : todaySubmittedDictationItems.map(\.text)
+        guard !texts.isEmpty else { return }
+        showTodayDictationReport = false
+        startComebackDictation(wrongWords: texts)
+    }
+
+    /// Instant Dock quick-action: jump straight into today's dictation (or today's completed report if done, or word entry if empty).
+    func openQuickTodayDictation() {
+        stopDictationPlayback()
+        stopRecitationPlayback()
+        showWordEntrySheet = false
+        showTodayDictationReport = false
+        if hasCompletedInitialLoad {
+            dispatchQuickTodayDictationNow()
+        } else {
+            screen = .home
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.loadAndRefresh()
+                self.dispatchQuickTodayDictationNow()
+            }
+        }
+    }
+
+    private func dispatchQuickTodayDictationNow() {
+        if !todayDictationItems.isEmpty {
+            startDictation()
+        } else if snapshot.todaySession.submitted && !todaySubmittedDictationItems.isEmpty {
+            screen = .home
+            showTodayDictationReport = true
+        } else {
+            screen = .home
+            prepareWordEntryStudio()
+            showBanner("今天还没有词单，先开口说或拍课本加几个词吧")
+        }
+    }
+
+    /// Instant Dock quick-action: jump straight into the live voice/photo word-entry studio.
+    func openQuickWordEntry() {
+        stopDictationPlayback()
+        stopRecitationPlayback()
+        showTodayDictationReport = false
+        screen = .home
+        prepareWordEntryStudio()
     }
 
     var currentDictationItem: ChineseStudyDictationItem? {
@@ -1689,6 +1820,7 @@ final class ChineseStudyController: ObservableObject {
         stopDictationPlayback()
         stopRecitationPlayback()
         stopVoiceWordLoop(cancelPendingFinal: true)
+        showTodayDictationReport = false
         voiceSessionId = nil
         if let capture = voiceCapture {
             voiceCapture = nil

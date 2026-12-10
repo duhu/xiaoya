@@ -133,7 +133,11 @@ struct NativeChineseStudyOverlay: View {
                 } else if controller.showWordEntrySheet {
                     kidWordEntryOverlay
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else if let word = controller.inspectingStrokeWord {
+                } else if controller.showTodayDictationReport {
+                    todayDictationReportOverlay
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
+                if let word = controller.inspectingStrokeWord {
                     ChineseStudyStrokeOverlay(
                         wordText: word,
                         accent: brandGreen,
@@ -150,6 +154,7 @@ struct NativeChineseStudyOverlay: View {
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationMode)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.handwritingStep)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.showWordEntrySheet)
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.showTodayDictationReport)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.inspectingStrokeWord)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: controller.statusBanner)
         .sheet(isPresented: $controller.showWorksheetPrintSheet) {
@@ -359,130 +364,169 @@ struct NativeChineseStudyOverlay: View {
         .xiaoyaPointerHover()
     }
 
-    // MARK: - Screen 1: Kid-First Morning-Paper Home (Zero Clutter, One-Screen Fit)
+    // MARK: - Screen 1: Kid-First Morning-Paper Home (Clear 3-Step Checklist, Zero Clutter)
 
     private var homeCanvasView: some View {
         let done = controller.completedHomeTasks
         let total = controller.totalHomeTasks
         let allDone = done >= total
+        let nextStep = controller.recommendedHomeNextStep
 
-        return VStack(spacing: 18) {
-            // 1. Charming Sprout Hero Banner
-            HStack(spacing: 18) {
+        return VStack(spacing: 16) {
+            // 1. Focused Sprout Hero Banner with One Clear "Next Step" CTA
+            HStack(spacing: 16) {
                 ChineseGrowingSproutArt(done: done, total: total, accent: brandGreen)
-                    .frame(width: 68, height: 68)
+                    .frame(width: 60, height: 60)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(
-                        allDone
-                            ? "太棒啦！今天的小芽开花啦"
-                            : (done == 0 ? "今天做好 \(total) 件小事，小芽就开花" : "真棒！已经完成 \(done) / \(total) 件啦")
-                    )
-                    .font(.system(size: 21, weight: .heavy, design: .rounded))
-                    .foregroundStyle(ink)
-
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
-                        // Clean tactile step dots
-                        HStack(spacing: 6) {
-                            ForEach(0..<total, id: \.self) { idx in
-                                Capsule()
-                                    .fill(idx < done ? brandGreen : ink.opacity(0.12))
-                                    .frame(width: idx < done ? 24 : 10, height: 8)
-                                    .animation(XiaoyaMotion.resolve(XiaoyaMotion.playful, reduceMotion: reduceMotion), value: done)
-                            }
-                        }
-                        Text(allDone ? "今天功课全通关，可以去小森林领奖励啦" : "一件事一件事来，慢慢写最棒")
-                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(muted)
-                    }
-                }
+                        Text(
+                            allDone
+                                ? "太棒啦！今天的 3 件事都完成啦"
+                                : (done == 0 ? "今天做好这 3 件事，小芽就开花" : "已经完成 \(done) / \(total) 件，继续加油")
+                        )
+                        .font(.system(size: 19.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
 
-                Spacer()
-
-                // Compact optional badges (recitation due / parent note / campaign progress) — zero extra banner stack!
-                VStack(alignment: .trailing, spacing: 6) {
-                    if controller.recitationPendingDueCount > 0 {
-                        Button {
-                            controller.openRecitationWorkspace()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "text.book.closed.fill")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(brandGreen)
-                                Text("今日必背 \(controller.recitationPendingDueCount) 篇")
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    .foregroundStyle(ink)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(brandGreen)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(brandGreen.opacity(0.11), in: Capsule())
-                            .overlay(Capsule().stroke(brandGreen.opacity(0.24), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                    }
-
-                    if let activeCamp = growth.snapshot.campaigns.first(where: \.isActive),
-                       let quest = activeCamp.quests.first(where: { !$0.claimed }) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "gift.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(warmAmber)
-                            Text("\(Self.cleanDisplayText(quest.title)) \(quest.currentValue)/\(quest.targetValue)")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(ink)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(warmAmber.opacity(0.11), in: Capsule())
-                        .overlay(Capsule().stroke(warmAmber.opacity(0.24), lineWidth: 1))
-                    }
-
-                    if controller.snapshot.todayHandwriting.parentReviewed,
-                       !controller.snapshot.todayHandwriting.parentNote.isEmpty {
-                        Button {
-                            showParentNotePopover.toggle()
-                        } label: {
-                            Label("爸妈给你留了表扬信", systemImage: "envelope.open.fill")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(skyBlue)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(skyBlue.opacity(0.11), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                        .popover(isPresented: $showParentNotePopover) {
-                            let pScore = controller.snapshot.todayHandwriting.parentTotal ?? controller.snapshot.todayHandwriting.selfScores.total
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label("爸爸妈妈的点评（\(pScore)/25 分）", systemImage: "heart.text.square.fill")
-                                    .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                        if controller.snapshot.todayHandwriting.parentReviewed,
+                           !controller.snapshot.todayHandwriting.parentNote.isEmpty {
+                            Button {
+                                showParentNotePopover.toggle()
+                            } label: {
+                                Label("爸妈表扬信", systemImage: "envelope.open.fill")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
                                     .foregroundStyle(skyBlue)
-                                Text(controller.snapshot.todayHandwriting.parentNote)
-                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                                    .foregroundStyle(ink)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4.5)
+                                    .background(skyBlue.opacity(0.11), in: Capsule())
                             }
-                            .padding(16)
-                            .frame(width: 300)
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .popover(isPresented: $showParentNotePopover) {
+                                let pScore = controller.snapshot.todayHandwriting.parentTotal ?? controller.snapshot.todayHandwriting.selfScores.total
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label("爸爸妈妈的点评（\(pScore)/25 分）", systemImage: "heart.text.square.fill")
+                                        .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(skyBlue)
+                                    Text(controller.snapshot.todayHandwriting.parentNote)
+                                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(ink)
+                                }
+                                .padding(16)
+                                .frame(width: 300)
+                            }
+                        }
+                    }
+
+                    // Crisp 3-step visual progress pills so kids instantly know where they are
+                    HStack(spacing: 8) {
+                        homeStepMiniPill(step: "1", title: "字词听写", done: controller.snapshot.todaySession.submitted)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(muted.opacity(0.45))
+                        homeStepMiniPill(step: "2", title: "诗文背默", done: controller.isRecitationHomeDone)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(muted.opacity(0.45))
+                        homeStepMiniPill(step: "3", title: "写字自检", done: controller.snapshot.todayHandwriting.selfSubmitted)
+
+                        if let activeCamp = growth.snapshot.campaigns.first(where: \.isActive),
+                           let quest = activeCamp.quests.first(where: { !$0.claimed }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "gift.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(warmAmber)
+                                Text("\(quest.currentValue)/\(quest.targetValue)")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundStyle(warmAmber)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(warmAmber.opacity(0.11), in: Capsule())
+                            .help(Self.cleanDisplayText(quest.title))
                         }
                     }
                 }
+
+                Spacer(minLength: 8)
+
+                // Single Unmistakable Recommended Next Action
+                Button {
+                    controller.performRecommendedHomeNextStep()
+                } label: {
+                    Label(nextStep.title, systemImage: nextStep.icon)
+                }
+                .buttonStyle(ChinesePrimaryPillButtonStyle(tint: allDone ? skyBlue : brandGreen))
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
             .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(brandGreen.opacity(0.16), lineWidth: 1.2))
             .shadow(color: ink.opacity(0.06), radius: 14, y: 5)
 
-            // 2. Two Big Sunlit Hero Cards (Side by Side)
-            HStack(alignment: .top, spacing: 18) {
+            // 2. Three Balanced Sunlit Task Cards (① 字词听写 · ② 诗文背默 · ③ 写字小检查)
+            HStack(alignment: .top, spacing: 14) {
                 homeDictationHeroCard
+                homeRecitationHeroCard
                 homeHandwritingHeroCard
             }
             .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func homeStepMiniPill(step: String, title: String, done: Bool) -> some View {
+        HStack(spacing: 4) {
+            if done {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(brandGreen)
+            } else {
+                Text(step)
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .foregroundStyle(muted)
+                    .frame(width: 15, height: 15)
+                    .background(ink.opacity(0.08), in: Circle())
+            }
+            Text(title)
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                .foregroundStyle(done ? brandGreen : ink.opacity(0.75))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3.5)
+        .background(done ? brandGreen.opacity(0.10) : paperBg, in: Capsule())
+    }
+
+    private func homeCardStepHeader(
+        step: String,
+        title: String,
+        subtitle: String,
+        icon: String,
+        colors: [Color],
+        badgeText: String,
+        badgeIcon: String,
+        badgeTint: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ChineseIconMedallion(systemName: icon, colors: colors, size: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text("\(step). \(title)")
+                            .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+                            .foregroundStyle(ink)
+                            .lineLimit(1)
+                    }
+                    statusPill(badgeText, icon: badgeIcon, tint: badgeTint)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(subtitle)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(muted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -490,117 +534,257 @@ struct NativeChineseStudyOverlay: View {
         let items = controller.todayDictationItems
         let dictCount = items.count
         let dictDone = controller.snapshot.todaySession.submitted
+        let submittedItems = controller.todaySubmittedDictationItems
+        let rightCount = controller.todayDictationCorrectCount
+        let wrongCount = controller.todayDictationWrongTexts.count
         let pests = growth.snapshot.activePests
 
-        return VStack(alignment: .leading, spacing: 14) {
-            // Card Header
-            HStack(alignment: .top, spacing: 14) {
-                ChineseIconMedallion(
-                    systemName: dictDone ? "checkmark" : "waveform",
-                    colors: dictDone
-                        ? [brandGreen, Color(red: 0.22, green: 0.72, blue: 0.54)]
-                        : [Color(red: 0.11, green: 0.54, blue: 0.41), Color(red: 0.24, green: 0.74, blue: 0.56)],
-                    size: 54
-                )
+        return VStack(alignment: .leading, spacing: 12) {
+            homeCardStepHeader(
+                step: "1",
+                title: "每日字词听写",
+                subtitle: dictDone
+                    ? (wrongCount == 0 ? "今天全对过关啦，随时可以点开看默写单" : "已完成今日听写，错词已标红可一键复测")
+                    : (dictCount > 0 ? "拿好铅笔和本子，小芽逐词朗读给你听" : "开口说词语或拍课本，10 秒就能开始报听写"),
+                icon: dictDone ? "checkmark" : "waveform",
+                colors: dictDone
+                    ? [brandGreen, Color(red: 0.22, green: 0.72, blue: 0.54)]
+                    : [Color(red: 0.11, green: 0.54, blue: 0.41), Color(red: 0.24, green: 0.74, blue: 0.56)],
+                badgeText: dictDone
+                    ? (submittedItems.isEmpty ? "已完成" : "对 \(rightCount)/\(submittedItems.count) 词")
+                    : (dictCount > 0 ? "待听写 \(dictCount) 词" : "等你加词"),
+                badgeIcon: dictDone ? "checkmark.circle.fill" : (dictCount > 0 ? "pencil.line" : "plus.circle.fill"),
+                badgeTint: dictDone ? (wrongCount == 0 ? brandGreen : warmAmber) : (dictCount > 0 ? warmAmber : skyBlue)
+            )
 
-                VStack(alignment: .leading, spacing: 4) {
+            // Main Body: Completed Report Summary vs Active Word Preview vs Empty Prompt
+            if dictDone && !submittedItems.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Text(dictCount > 0 ? "听写 \(dictCount) 个词" : "每日字词听写")
-                            .font(.system(size: 20, weight: .heavy, design: .rounded))
-                            .foregroundStyle(ink)
-                        statusPill(
-                            dictDone ? "已完成" : (dictCount > 0 ? "待听写" : "等你加词"),
-                            icon: dictDone ? "checkmark.circle.fill" : (dictCount > 0 ? "pencil.line" : "plus.circle.fill"),
-                            tint: dictDone ? brandGreen : (dictCount > 0 ? warmAmber : skyBlue)
-                        )
-                    }
-                    Text(dictCount > 0 ? "拿好铅笔和本子，小芽慢慢读给你听" : "拍一页课本或开口说词语，立刻开始听写")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(muted)
-                }
-            }
-
-            // Preview strip: either Pest Alert, Checkin lesson hint, or Word Preview Chips
-            if !pests.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "ant.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(coralRed)
-                        .frame(width: 32, height: 32)
-                        .background(coralRed.opacity(0.12), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("发现 \(pests.count) 个顽固错字，已排在最前面")
-                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(coralRed)
-                        Text(pests.prefix(4).map(\.label).joined(separator: " · "))
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(ink.opacity(0.75))
-                    }
-                    Spacer()
-                }
-                .padding(12)
-                .background(coralRed.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(coralRed.opacity(0.18), lineWidth: 1))
-            }
-
-            if dictCount > 0 {
-                // Clean preview chips of today's words (masked playfully as count + pinyin preview)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("今日词单预览")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("今日默写战绩")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(muted)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("\(rightCount)/\(submittedItems.count)")
+                                    .font(.system(size: 24, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(wrongCount == 0 ? brandGreen : ink)
+                                Text(wrongCount == 0 ? "全对满分！" : "错 \(wrongCount) 词")
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .foregroundStyle(wrongCount == 0 ? brandGreen : coralRed)
+                            }
+                        }
                         Spacer()
-                        if !controller.todayCheckinLessonTitles.isEmpty {
-                            Text("另含爸妈报词：\(controller.todayCheckinLessonTitles.joined(separator: "、"))")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        Button {
+                            controller.showTodayDictationReport = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("详情")
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(brandGreen)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(brandGreen.opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+
+                    // Clean 2-column chips of today's written words with ✓ / ✗ marks
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(Array(submittedItems.prefix(6).enumerated()), id: \.offset) { _, entry in
+                            let isWrong = entry.kidWrong || entry.parentOverrideWrong
+                            HStack(spacing: 4) {
+                                Image(systemName: isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(isWrong ? coralRed : brandGreen)
+                                Text(entry.text)
+                                    .font(.custom("STKaiti", size: 15).weight(.bold))
+                                    .foregroundStyle(ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                isWrong ? coralRed.opacity(0.08) : Color.white,
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .stroke(isWrong ? coralRed.opacity(0.32) : ink.opacity(0.07), lineWidth: 1)
+                            )
+                        }
+                    }
+
+                    if submittedItems.count > 6 {
+                        Text("共 \(submittedItems.count) 个词，点下方按钮查看全部")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+
+                    if dictCount > 0 {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(warmAmber)
+                            Text("新加了 \(dictCount) 个词，可随时继续听写")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
                                 .foregroundStyle(warmAmber)
                         }
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 7)], spacing: 7) {
-                        ForEach(items.prefix(8)) { item in
+                }
+                .padding(12)
+                .background(brandGreen.opacity(0.05), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(brandGreen.opacity(0.18), lineWidth: 1))
+            } else if dictCount > 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !pests.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "ant.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(coralRed)
+                            Text("含 \(pests.count) 个错字虫，已排在最前面")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(coralRed)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(coralRed.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+
+                    HStack {
+                        Text("今日词单预览")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(muted)
+                        Spacer()
+                        Text("共 \(dictCount) 词")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(brandGreen)
+                    }
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(items.prefix(6)) { item in
                             Text(item.pinyin.isEmpty ? "••" : item.pinyin)
                                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(ink.opacity(0.82))
+                                .foregroundStyle(ink.opacity(0.84))
                                 .lineLimit(1)
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
                                 .frame(maxWidth: .infinity)
-                                .background(warmPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ink.opacity(0.07), lineWidth: 1))
+                                .background(warmPaper, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(ink.opacity(0.07), lineWidth: 1))
+                        }
+                    }
+
+                    if !controller.todayCheckinLessonTitles.isEmpty {
+                        Text("另含爸妈报词：\(controller.todayCheckinLessonTitles.joined(separator: "、"))")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(warmAmber)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(12)
+                .background(paperBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 11) {
+                        ChineseTinyMatPreview(char: "词")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(dictDone ? "今日听写已完成" : "今天词单还是空的")
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            Text("点下面「语音录生词」或「拍课本」就能立刻加词")
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(muted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
                 .padding(13)
-                .background(paperBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            } else {
-                // Warm inviting empty state inside the dictation card
-                HStack(spacing: 14) {
-                    ChineseTinyMatPreview(char: "词")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("今天词单还是空的")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                        Text("拍一页语文书或开口说出来，10 秒就能开始报听写")
-                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(muted)
-                    }
-                    Spacer()
-                }
-                .padding(16)
-                .background(warmPaper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(warmAmber.opacity(0.20), lineWidth: 1))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(warmPaper, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(warmAmber.opacity(0.20), lineWidth: 1))
             }
 
             Spacer(minLength: 4)
 
-            // Crisp Bottom Action Deck
-            if dictCount == 0 {
-                HStack(spacing: 10) {
+            // Bottom Action Deck
+            if dictDone && !submittedItems.isEmpty {
+                HStack(spacing: 8) {
+                    if dictCount > 0 {
+                        Button {
+                            controller.startDictation()
+                        } label: {
+                            Label("听写新词", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
+
+                        Button {
+                            controller.showTodayDictationReport = true
+                        } label: {
+                            Label("默写单", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
+                    } else {
+                        Button {
+                            controller.showTodayDictationReport = true
+                        } label: {
+                            Label("查看今日默写单", systemImage: "doc.text.magnifyingglass")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
+
+                        Button {
+                            openWordEntryModal()
+                        } label: {
+                            Label("录生词", systemImage: "mic.fill")
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
+                    }
+                }
+            } else if dictCount > 0 {
+                HStack(spacing: 8) {
+                    Button {
+                        controller.startDictation()
+                    } label: {
+                        Label("开始听写", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
+
                     Button {
                         openWordEntryModal()
                     } label: {
-                        Label("语音加新词", systemImage: "mic.fill")
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .frame(width: 38, height: 38)
+                    }
+                    .buttonStyle(ChineseIconSquareButtonStyle(tint: skyBlue))
+                    .help("继续语音或拍照录生词")
+
+                    Button {
+                        controller.showWorksheetPrintSheet = true
+                    } label: {
+                        Image(systemName: "printer.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .frame(width: 38, height: 38)
+                    }
+                    .buttonStyle(ChineseIconSquareButtonStyle(tint: ink))
+                    .help("打印 A4 田字格默写纸")
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        openWordEntryModal()
+                    } label: {
+                        Label("语音录生词", systemImage: "mic.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
@@ -612,170 +796,279 @@ struct NativeChineseStudyOverlay: View {
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
                 }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(dictDone ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1.3)
+        )
+        .shadow(color: ink.opacity(0.06), radius: 14, y: 5)
+    }
+
+    private var homeRecitationHeroCard: some View {
+        let items = controller.recitationItems
+        let dueSet = Set(controller.dueRecitationIds)
+        let pendingDue = controller.recitationPendingDueCount
+        let doneToday = controller.isRecitationHomeDone
+
+        // Pick top 2 featured recitations (pending due first, then completed today, then first items)
+        let featured: [ChineseRecitationItem] = {
+            let dueFirst = items.filter { dueSet.contains($0.id) && !controller.completedRecitationTodayIds.contains($0.id) }
+            let doneList = items.filter { controller.completedRecitationTodayIds.contains($0.id) }
+            let rest = items.filter { !dueSet.contains($0.id) && !controller.completedRecitationTodayIds.contains($0.id) }
+            return Array((dueFirst + doneList + rest).prefix(2))
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            homeCardStepHeader(
+                step: "2",
+                title: "诗文背默",
+                subtitle: doneToday
+                    ? "今日必背诗文已经打卡完成，可以随时温习"
+                    : (pendingDue > 0 ? "先听读看译注，再拿纸做挖空或整篇默写" : "古诗、文言文与名言警句，听读默写一站练"),
+                icon: doneToday ? "checkmark" : "text.book.closed.fill",
+                colors: doneToday
+                    ? [brandGreen, Color(red: 0.22, green: 0.72, blue: 0.54)]
+                    : [Color(red: 0.87, green: 0.52, blue: 0.16), Color(red: 0.94, green: 0.67, blue: 0.25)],
+                badgeText: doneToday
+                    ? "今日已背 \(controller.completedRecitationTodayIds.count) 篇"
+                    : (pendingDue > 0 ? "今日必背 \(pendingDue) 篇" : (items.isEmpty ? "待导入" : "共 \(items.count) 篇")),
+                badgeIcon: doneToday ? "checkmark.circle.fill" : "book.fill",
+                badgeTint: doneToday ? brandGreen : (pendingDue > 0 ? warmAmber : skyBlue)
+            )
+
+            if featured.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 11) {
+                        ChineseTinyMatPreview(char: "诗")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("诗文库还是空的")
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            Text("请爸爸妈妈在家庭后台「诗文库」一键导入三上 16 篇必背")
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(warmPaper, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(warmAmber.opacity(0.20), lineWidth: 1))
             } else {
-                HStack(spacing: 10) {
-                    Button {
-                        controller.startDictation()
-                    } label: {
-                        Label(dictDone ? "再听写一遍" : "开始听写", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    ForEach(featured) { rec in
+                        let isDone = controller.completedRecitationTodayIds.contains(rec.id)
+                        let isDue = dueSet.contains(rec.id) && !isDone
+                        Button {
+                            controller.openRecitationWorkspace(selectingId: rec.id)
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(rec.title)
+                                            .font(.custom("STKaiti", size: 17).weight(.bold))
+                                            .foregroundStyle(ink)
+                                            .lineLimit(1)
+                                        Text(rec.category.displayName)
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(muted)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(paperBg, in: Capsule())
+                                    }
+                                    if let firstLine = rec.bodyLines.first {
+                                        Text(firstLine)
+                                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                            .foregroundStyle(muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if isDone {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundStyle(brandGreen)
+                                } else if isDue {
+                                    Text("必背")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(warmAmber)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(warmAmber.opacity(0.13), in: Capsule())
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(muted.opacity(0.55))
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                isDone ? brandGreen.opacity(0.06) : warmPaper.opacity(0.9),
+                                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .stroke((isDone ? brandGreen : warmAmber).opacity(0.22), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                     }
-                    .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
+                }
+            }
 
-                    Button {
-                        controller.dictationQueue = items
-                        controller.activeCaptureMode = .gradeDictation
-                    } label: {
-                        Label("拍纸批改", systemImage: "camera.viewfinder")
-                    }
-                    .buttonStyle(ChineseSoftPillButtonStyle(tint: skyBlue))
+            Spacer(minLength: 4)
 
+            HStack(spacing: 8) {
+                Button {
+                    controller.openRecitationWorkspace()
+                } label: {
+                    Label(doneToday ? "继续温习" : "去听读背默", systemImage: "text.book.closed.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ChinesePrimaryPillButtonStyle(tint: doneToday ? brandGreen : warmAmber))
+
+                if !featured.isEmpty {
                     Button {
-                        controller.showWorksheetPrintSheet = true
+                        controller.openRecitationWorkspace(selectingId: featured.first?.id)
+                        controller.setRecitationMode(.clozeWrite)
                     } label: {
-                        Image(systemName: "printer.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(width: 40, height: 40)
+                        Label("挖空默", systemImage: "square.and.pencil")
                     }
-                    .buttonStyle(ChineseIconSquareButtonStyle(tint: ink))
-                    .help("打印 A4 田字格默写纸")
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
                 }
             }
         }
-        .padding(22)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(dictDone ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1.4)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(doneToday ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1.3)
         )
-        .shadow(color: ink.opacity(0.07), radius: 18, y: 6)
+        .shadow(color: ink.opacity(0.06), radius: 14, y: 5)
     }
 
     private var homeHandwritingHeroCard: some View {
         let hw = controller.snapshot.todayHandwriting
         let done = hw.selfSubmitted
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                ChineseIconMedallion(
-                    systemName: done ? "checkmark" : "pencil.tip",
-                    colors: done
-                        ? [brandGreen, Color(red: 0.22, green: 0.72, blue: 0.54)]
-                        : [Color(red: 0.20, green: 0.45, blue: 0.80), Color(red: 0.34, green: 0.62, blue: 0.92)],
-                    size: 54
-                )
+        return VStack(alignment: .leading, spacing: 12) {
+            homeCardStepHeader(
+                step: "3",
+                title: "写字小检查",
+                subtitle: done
+                    ? "已经发给爸爸妈妈啦，每天把字写端正最棒"
+                    : "拍作业本让 AI 帮打分，或对着本子五维自评",
+                icon: done ? "checkmark" : "pencil.tip",
+                colors: done
+                    ? [brandGreen, Color(red: 0.22, green: 0.72, blue: 0.54)]
+                    : [Color(red: 0.20, green: 0.45, blue: 0.80), Color(red: 0.34, green: 0.62, blue: 0.92)],
+                badgeText: done ? "\(hw.selfScores.total) / 25 分" : "5 分钟自检",
+                badgeIcon: done ? "star.fill" : "clock.fill",
+                badgeTint: done ? brandGreen : skyBlue
+            )
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("写字小检查")
-                            .font(.system(size: 20, weight: .heavy, design: .rounded))
-                            .foregroundStyle(ink)
-                        statusPill(
-                            done ? "\(hw.selfScores.total) / 25 分" : "5 分钟自检",
-                            icon: done ? "star.fill" : "clock.fill",
-                            tint: done ? brandGreen : skyBlue
-                        )
-                    }
-                    Text(done ? "已经发给爸爸妈妈啦，明天继续进步" : "拍一下作业本让 AI 帮打分，或自己对着本子打分")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(muted)
-                }
-            }
-
-            // Yesterday's 1 Fix Char embedded cleanly as a refined Rice-Paper Stamp Card
+            // Optional Yesterday's 1 Fix Char embedded cleanly as a compact warm-up row
             if let fix = controller.activeYesterdayFix {
-                HStack(spacing: 12) {
+                HStack(spacing: 9) {
                     Button {
                         controller.inspectingStrokeWord = fix.fixChar.char
                     } label: {
-                        TianzigeBadge(char: fix.fixChar.char, size: 56)
+                        TianzigeBadge(char: fix.fixChar.char, size: 42)
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
                     .help("点一下看动态笔顺")
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("先练昨日 1 个字")
-                                .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text("热身练 1 字")
+                                .font(.system(size: 12, weight: .heavy, design: .rounded))
                                 .foregroundStyle(ink)
                             Text("写 \(fix.fixChar.practiceCount) 遍")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
                                 .foregroundStyle(fix.practicedToday ? brandGreen : warmAmber)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
                                 .background((fix.practicedToday ? brandGreen : warmAmber).opacity(0.12), in: Capsule())
                         }
                         Text(fix.fixChar.howToFix)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(muted)
-                            .lineLimit(2)
+                            .lineLimit(1)
                     }
 
-                    Spacer()
+                    Spacer(minLength: 2)
 
                     Button {
                         controller.toggleYesterdayFixDone()
                     } label: {
                         Image(systemName: fix.practicedToday ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 24, weight: .semibold))
+                            .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(fix.practicedToday ? brandGreen : warmAmber)
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
-                    .help(fix.practicedToday ? "已练完" : "点一下打卡完成")
                 }
-                .padding(12)
+                .padding(10)
                 .background(
                     fix.practicedToday ? brandGreen.opacity(0.07) : warmPaper,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke((fix.practicedToday ? brandGreen : warmAmber).opacity(0.24), lineWidth: 1.2)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke((fix.practicedToday ? brandGreen : warmAmber).opacity(0.24), lineWidth: 1)
                 )
-            } else {
-                // Five-dimension quick mini preview bars
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("五维好字标准")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(muted)
-                        Spacer()
-                        Text("3 周冲刺 \(String(format: "%.1f", controller.snapshot.goal.targetScore)) 分")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(skyBlue)
-                    }
-                    HStack(spacing: 8) {
-                        ForEach(HandwritingDimension.allCases, id: \.self) { dim in
-                            let s = hw.selfScores.score(for: dim)
-                            VStack(spacing: 4) {
-                                Text(dim.displayName)
-                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(ink)
-                                Text(done ? "\(s)分" : "5分")
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(done ? scoreTint(s) : muted)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(ink.opacity(0.06), lineWidth: 1))
+            }
+
+            // Compact 5-dimension status card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(done ? "今日五维得分" : "五维好字标准")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(muted)
+                    Spacer()
+                    Text("冲刺 \(String(format: "%.1f", controller.snapshot.goal.targetScore)) 分")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(skyBlue)
+                }
+                HStack(spacing: 5) {
+                    ForEach(HandwritingDimension.allCases, id: \.self) { dim in
+                        let s = hw.selfScores.score(for: dim)
+                        VStack(spacing: 3) {
+                            Text(dim.displayName)
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                                .lineLimit(1)
+                            Text(done ? "\(s)分" : "5分")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(done ? scoreTint(s) : muted)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(ink.opacity(0.06), lineWidth: 1))
                     }
                 }
-                .padding(13)
-                .background(paperBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+            .padding(11)
+            .background(paperBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button {
                     controller.activeCaptureMode = .scoreHandwriting
                 } label: {
-                    Label("拍作业本打分", systemImage: "camera.viewfinder")
+                    Label(done ? "重新拍作业本" : "拍作业本打分", systemImage: "camera.viewfinder")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ChinesePrimaryPillButtonStyle(tint: skyBlue))
@@ -783,19 +1076,221 @@ struct NativeChineseStudyOverlay: View {
                 Button {
                     controller.startHandwritingCheck()
                 } label: {
-                    Label(done ? "看我的表" : "自己打分", systemImage: "slider.horizontal.3")
+                    Label(done ? "看评分" : "自己打", systemImage: "slider.horizontal.3")
                 }
                 .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
             }
         }
-        .padding(22)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(done ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1.4)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(done ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1.3)
         )
-        .shadow(color: ink.opacity(0.07), radius: 18, y: 6)
+        .shadow(color: ink.opacity(0.06), radius: 14, y: 5)
+    }
+
+    // MARK: - Today Completed Dictation Report Modal (随时回看今日默写情况)
+
+    private var todayDictationReportOverlay: some View {
+        let items = controller.todaySubmittedDictationItems
+        let rightCount = controller.todayDictationCorrectCount
+        let wrongTexts = controller.todayDictationWrongTexts
+        let wrongCount = wrongTexts.count
+        let wordLookup = Dictionary(controller.snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+
+        return ZStack {
+            Color.black.opacity(0.30)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .onTapGesture { controller.showTodayDictationReport = false }
+
+            VStack(spacing: 16) {
+                // Header
+                HStack(spacing: 12) {
+                    ChineseIconMedallion(
+                        systemName: wrongCount == 0 ? "rosette" : "doc.text.magnifyingglass",
+                        colors: wrongCount == 0
+                            ? [brandGreen, Color(red: 0.25, green: 0.72, blue: 0.56)]
+                            : [warmAmber, coralRed],
+                        size: 46
+                    )
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text("今日默写情况")
+                                .font(.system(size: 19, weight: .heavy, design: .rounded))
+                                .foregroundStyle(ink)
+                            statusPill(
+                                wrongCount == 0 ? "全对 \(rightCount)/\(items.count)" : "对 \(rightCount) · 错 \(wrongCount)",
+                                icon: wrongCount == 0 ? "checkmark.seal.fill" : "exclamationmark.circle.fill",
+                                tint: wrongCount == 0 ? brandGreen : coralRed
+                            )
+                        }
+                        Text("\(controller.snapshot.day.rawValue) · 点击任意词语可听读音或看动态笔顺")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        controller.showTodayDictationReport = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(muted)
+                            .frame(width: 30, height: 30)
+                            .background(paperBg, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
+
+                Divider().opacity(0.45)
+
+                if items.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 32))
+                            .foregroundStyle(muted.opacity(0.4))
+                        Text("今天还没有提交过默写记录")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 220)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 195), spacing: 11)], spacing: 11) {
+                            ForEach(Array(items.enumerated()), id: \.offset) { _, entry in
+                                let isWrong = entry.kidWrong || entry.parentOverrideWrong
+                                let pool = wordLookup[entry.text]
+                                let pinyin = (pool?.pinyin.isEmpty == false)
+                                    ? pool!.pinyin
+                                    : ChineseStudyController.lookupPinyin(for: entry.text)
+
+                                VStack(spacing: 7) {
+                                    HStack {
+                                        Label(
+                                            isWrong ? "写错了" : "写对了",
+                                            systemImage: isWrong ? "xmark.circle.fill" : "checkmark.circle.fill"
+                                        )
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .foregroundStyle(isWrong ? coralRed : brandGreen)
+
+                                        Spacer()
+
+                                        HStack(spacing: 4) {
+                                            Button {
+                                                controller.speakPlainText(entry.text)
+                                            } label: {
+                                                Image(systemName: "speaker.wave.2.fill")
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .foregroundStyle(muted)
+                                                    .frame(width: 24, height: 24)
+                                                    .background(paperBg, in: Circle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .xiaoyaPointerHover()
+                                            .help("听读音")
+
+                                            Button {
+                                                controller.inspectingStrokeWord = entry.text
+                                            } label: {
+                                                Image(systemName: "character.book.closed.fill")
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .foregroundStyle(muted)
+                                                    .frame(width: 24, height: 24)
+                                                    .background(paperBg, in: Circle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .xiaoyaPointerHover()
+                                            .help("看笔顺动画")
+                                        }
+                                    }
+
+                                    VStack(spacing: 2) {
+                                        if !pinyin.isEmpty {
+                                            Text(pinyin)
+                                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                                .foregroundStyle(muted)
+                                                .lineLimit(1)
+                                        }
+                                        Text(entry.text)
+                                            .font(.custom("STKaiti", size: 28).weight(.bold))
+                                            .foregroundStyle(ink)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.72)
+                                    }
+                                    .padding(.vertical, 3)
+
+                                    if let nextDay = entry.nextReviewDay {
+                                        Text(isWrong ? "明日 \(nextDay.rawValue) 复测" : "下次复习 \(nextDay.rawValue)")
+                                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(isWrong ? coralRed.opacity(0.85) : muted.opacity(0.85))
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    isWrong ? coralRed.opacity(0.06) : brandGreen.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                        .stroke(isWrong ? coralRed.opacity(0.45) : brandGreen.opacity(0.32), lineWidth: 1.2)
+                                )
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .frame(maxHeight: 330)
+                }
+
+                // Footer Actions
+                HStack(spacing: 10) {
+                    if wrongCount > 0 {
+                        Button {
+                            controller.startRedictationFromTodayReport(wrongOnly: true)
+                        } label: {
+                            Label("只把错词再默一遍 (\(wrongCount))", systemImage: "arrow.counterclockwise.circle.fill")
+                        }
+                        .buttonStyle(ChinesePrimaryPillButtonStyle(tint: coralRed))
+                    }
+
+                    if !items.isEmpty {
+                        Button {
+                            controller.startRedictationFromTodayReport(wrongOnly: false)
+                        } label: {
+                            Label("整单再默一遍", systemImage: "play.fill")
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: brandGreen))
+                    }
+
+                    Button {
+                        controller.showTodayDictationReport = false
+                        openWordEntryModal()
+                    } label: {
+                        Label("继续录生词", systemImage: "mic.fill")
+                    }
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: skyBlue))
+
+                    Spacer()
+
+                    Button {
+                        controller.showTodayDictationReport = false
+                    } label: {
+                        Text("关闭")
+                    }
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
+                }
+            }
+            .padding(22)
+            .frame(width: 760)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.24), radius: 30, y: 12)
+        }
     }
 
     // MARK: - Screen 2: Rice-Paper Dictation Studio

@@ -4,12 +4,12 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
-private struct DockTooltipTarget {
+struct DockTooltipTarget {
     let title: String
     let anchor: Anchor<CGRect>
 }
 
-private struct DockTooltipTargets: PreferenceKey {
+struct DockTooltipTargets: PreferenceKey {
     static var defaultValue: [String: DockTooltipTarget] { [:] }
 
     static func reduce(value: inout [String: DockTooltipTarget], nextValue: () -> [String: DockTooltipTarget]) {
@@ -87,6 +87,11 @@ extension LiquidGlassDesktopPrototypeView {
                     }
                     .frame(width: 34, height: 34)
                 }
+                .contextMenu {
+                    Button("打开小芽语文") { openChineseStudy() }
+                    Button("今日默写") { openChineseStudyQuickDictation() }
+                    Button("录生词") { openChineseStudyQuickWordEntry() }
+                }
             }
 
             if !hasChineseStudyPlugin && canUseNativeChineseStudy {
@@ -120,6 +125,11 @@ extension LiquidGlassDesktopPrototypeView {
                     }
                     .frame(width: 34, height: 34)
                 }
+                .contextMenu {
+                    Button("打开小芽语文") { openChineseStudy() }
+                    Button("今日默写") { openChineseStudyQuickDictation() }
+                    Button("录生词") { openChineseStudyQuickWordEntry() }
+                }
             }
 
             ForEach(viewModel.dockApps) { app in
@@ -146,6 +156,13 @@ extension LiquidGlassDesktopPrototypeView {
                         Image(nsImage: img).resizable().scaledToFit().frame(width: 34, height: 34)
                     } else {
                         Image(systemName: "app.fill").font(.system(size: 26))
+                    }
+                }
+                .contextMenu {
+                    if app.id == "chinese-dictation" && canUseNativeChineseStudy {
+                        Button("打开小芽语文") { openChineseStudy() }
+                        Button("今日默写") { openChineseStudyQuickDictation() }
+                        Button("录生词") { openChineseStudyQuickWordEntry() }
                     }
                 }
             }
@@ -195,28 +212,103 @@ extension LiquidGlassDesktopPrototypeView {
                     .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
         }
-        .overlayPreferenceValue(DockTooltipTargets.self) { targets in
-            GeometryReader { geometry in
-                ZStack {
-                    if let id = hoveredDockAppId, let target = targets[id] {
-                        let bounds = geometry[target.anchor]
-                        Text(target.title)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color(red: 0.09, green: 0.15, blue: 0.12).opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-                            .fixedSize()
-                            .position(x: bounds.midX, y: bounds.minY - 19)
-                            .id(id)
-                            .transition(.opacity)
-                    }
+    }
+
+    @ViewBuilder
+    func dockFloatingOverlay(targets: [String: DockTooltipTarget]) -> some View {
+        GeometryReader { geometry in
+            let activeQuickId = hoveredDockQuickMenuId
+            ZStack {
+                if let quickId = activeQuickId,
+                   isChineseStudyDockTile(quickId),
+                   let target = targets[quickId] {
+                    let bounds = geometry[target.anchor]
+                    let fanWidth: CGFloat = 176
+                    let fanHeight: CGFloat = 126
+                    // Align the right-side icon column dead-center above the Dock icon (just like macOS Fan Stacks)
+                    let idealCenterX = bounds.midX - 61
+                    let clampedX = min(max(idealCenterX, fanWidth * 0.5 + 12), max(fanWidth * 0.5 + 12, geometry.size.width - fanWidth * 0.5 - 12))
+                    ChineseStudyDockFanStackView(
+                        onTodayDictation: {
+                            dabingPet.showMenuPopover = false
+                            openChineseStudyQuickDictation()
+                        },
+                        onAddWords: {
+                            dabingPet.showMenuPopover = false
+                            openChineseStudyQuickWordEntry()
+                        },
+                        onHoverChange: { inside in
+                            if inside {
+                                dockQuickMenuCloseTask?.cancel()
+                                dockQuickMenuCloseTask = nil
+                                hoveredDockQuickMenuId = quickId
+                                hoveredDockAppId = quickId
+                            } else {
+                                scheduleDockQuickMenuClose(expectedId: quickId)
+                            }
+                        }
+                    )
+                    .frame(width: fanWidth, height: fanHeight)
+                    .position(x: clampedX, y: bounds.minY - fanHeight * 0.5 + 2)
+                    .id("fan-\(quickId)")
+                    .transition(.opacity)
+                } else if let id = hoveredDockAppId,
+                          !isChineseStudyDockTile(id),
+                          let target = targets[id] {
+                    let bounds = geometry[target.anchor]
+                    Text(target.title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(red: 0.09, green: 0.15, blue: 0.12).opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+                        .fixedSize()
+                        .position(x: bounds.midX, y: bounds.minY - 19)
+                        .id(id)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
-                .animation(.easeInOut(duration: 0.16), value: hoveredDockAppId)
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.16), value: hoveredDockAppId)
+            .animation(.easeInOut(duration: 0.16), value: hoveredDockQuickMenuId)
+        }
+        .allowsHitTesting(hoveredDockQuickMenuId != nil)
+    }
+
+    private func isChineseStudyDockTile(_ id: String) -> Bool {
+        canUseNativeChineseStudy && (id == "native-chinese-study-core" || id == "chinese-dictation")
+    }
+
+    private func handleDockTileHover(id: String, inside: Bool) {
+        if inside {
+            dockQuickMenuCloseTask?.cancel()
+            dockQuickMenuCloseTask = nil
+            hoveredDockAppId = id
+            if isChineseStudyDockTile(id) {
+                hoveredDockQuickMenuId = id
+            } else {
+                hoveredDockQuickMenuId = nil
+            }
+        } else if isChineseStudyDockTile(id) {
+            scheduleDockQuickMenuClose(expectedId: id)
+        } else if hoveredDockAppId == id {
+            hoveredDockAppId = nil
+        }
+    }
+
+    private func scheduleDockQuickMenuClose(expectedId: String) {
+        dockQuickMenuCloseTask?.cancel()
+        dockQuickMenuCloseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(190))
+            guard !Task.isCancelled else { return }
+            if hoveredDockQuickMenuId == expectedId {
+                hoveredDockQuickMenuId = nil
+            }
+            if hoveredDockAppId == expectedId {
+                hoveredDockAppId = nil
+            }
         }
     }
 
@@ -239,13 +331,14 @@ extension LiquidGlassDesktopPrototypeView {
             .offset(y: isHovered ? -4 : 0)
             .animation(XiaoyaMotion.playful, value: isHovered)
             .xiaoyaPointerHover { inside in
-                hoveredDockAppId = inside ? id : (hoveredDockAppId == id ? nil : hoveredDockAppId)
+                handleDockTileHover(id: id, inside: inside)
             }
             .anchorPreference(key: DockTooltipTargets.self, value: .bounds) { anchor in
                 [id: DockTooltipTarget(title: title, anchor: anchor)]
             }
             .onDisappear {
                 if hoveredDockAppId == id { hoveredDockAppId = nil }
+                if hoveredDockQuickMenuId == id { hoveredDockQuickMenuId = nil }
             }
 
             Circle().fill(dotColor).frame(width: isRunning ? 5.5 : 4.5, height: isRunning ? 5.5 : 4.5)
@@ -521,5 +614,159 @@ extension LiquidGlassDesktopPrototypeView {
         lastSyncedVisible = visible
         lastSyncedSlots = slots
         onSyncEmbeddedWidgets(visible, slots)
+    }
+}
+
+/// Authentic macOS Dock Fan Stack quick-action popup rising directly out of the 「小芽语文」 Dock icon.
+private struct ChineseStudyDockFanStackView: View {
+    let onTodayDictation: () -> Void
+    let onAddWords: () -> Void
+    let onHoverChange: (Bool) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+    @State private var hoveredIdx: Int? = nil
+
+    private struct FanAction: Identifiable {
+        let id: Int
+        let title: String
+        let systemImage: String
+        let colors: [Color]
+        let angle: Double
+        let arcOffsetX: CGFloat
+        let pitchY: CGFloat
+        let action: () -> Void
+    }
+
+    private var fanActions: [FanAction] {
+        [
+            FanAction(
+                id: 0,
+                title: "今日默写",
+                systemImage: "play.fill",
+                colors: [Color(red: 0.13, green: 0.67, blue: 0.50), Color(red: 0.08, green: 0.50, blue: 0.39)],
+                angle: -1.8,
+                arcOffsetX: 0,
+                pitchY: 0,
+                action: onTodayDictation
+            ),
+            FanAction(
+                id: 1,
+                title: "录生词",
+                systemImage: "mic.fill",
+                colors: [Color(red: 0.96, green: 0.57, blue: 0.21), Color(red: 0.84, green: 0.40, blue: 0.15)],
+                angle: -5.4,
+                arcOffsetX: -6,
+                pitchY: -50,
+                action: onAddWords
+            )
+        ]
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            // Invisible vertical hover bridge connecting the Dock icon smoothly to both fanned rows
+            Color.clear
+                .frame(width: 148, height: 122)
+                .contentShape(Rectangle())
+
+            ForEach(fanActions) { item in
+                let isRowHovered = hoveredIdx == item.id
+                Button(action: item.action) {
+                    HStack(spacing: 10) {
+                        // Left: Iconic macOS frosted white Liquid Glass label pill
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.14))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
+                            .background(
+                                Capsule()
+                                    .fill(.ultraThinMaterial)
+                                    .overlay(
+                                        Capsule()
+                                            .fill(Color.white.opacity(isRowHovered ? 0.82 : 0.68))
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.white.opacity(isRowHovered ? 0.98 : 0.85), lineWidth: 1)
+                            )
+                            .shadow(
+                                color: .black.opacity(isRowHovered ? 0.20 : 0.14),
+                                radius: isRowHovered ? 12 : 8,
+                                y: isRowHovered ? 5 : 3
+                            )
+
+                        // Right: Tactile glossy rounded-square icon badge (aligned above Dock icon)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: item.colors,
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.32), Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .center
+                                    )
+                                )
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(Color.white.opacity(isRowHovered ? 0.72 : 0.36), lineWidth: 1)
+                            Image(systemName: item.systemImage)
+                                .font(.system(size: 16.5, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .frame(width: 38, height: 38)
+                        .shadow(
+                            color: (item.colors.first ?? .black).opacity(isRowHovered ? 0.42 : 0.28),
+                            radius: isRowHovered ? 11 : 7,
+                            y: isRowHovered ? 5 : 3
+                        )
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover { inside in
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.76)) {
+                        hoveredIdx = inside ? item.id : (hoveredIdx == item.id ? nil : hoveredIdx)
+                    }
+                }
+                .rotationEffect(
+                    .degrees(isExpanded ? (isRowHovered ? item.angle * 0.4 : item.angle) : 0),
+                    anchor: .trailing
+                )
+                .scaleEffect(
+                    isExpanded ? (isRowHovered ? 1.07 : 1.0) : 0.42,
+                    anchor: .bottomTrailing
+                )
+                .offset(
+                    x: isExpanded ? (item.arcOffsetX + (isRowHovered ? -3 : 0)) : 0,
+                    y: isExpanded ? (item.pitchY - 16) : 26
+                )
+                .opacity(isExpanded ? 1 : 0)
+                .animation(
+                    reduceMotion
+                        ? .easeOut(duration: 0.14)
+                        : .spring(response: 0.34, dampingFraction: 0.72).delay(Double(item.id) * 0.045),
+                    value: isExpanded
+                )
+                .padding(.trailing, 8)
+            }
+        }
+        .onHover { inside in
+            onHoverChange(inside)
+        }
+        .onAppear {
+            isExpanded = true
+        }
     }
 }
