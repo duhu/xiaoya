@@ -138,6 +138,10 @@ def read_info_plist_version() -> tuple[str, int, str]:
     version = str(plist.get("CFBundleShortVersionString", "")).strip()
     build_raw = str(plist.get("CFBundleVersion", "")).strip()
     pubkey = str(plist.get("XiaoyaUpdatePublicKey", "")).strip()
+    if pubkey.startswith("$("):
+        project_yml = (REPO_ROOT / "project.yml").read_text(encoding="utf-8")
+        match = re.search(r'XIAOYA_UPDATE_PUBLIC_KEY:\s*"([^"]+)"', project_yml)
+        pubkey = match.group(1).strip() if match else ""
     if not SEMVER_RE.fullmatch(version) or not build_raw.isdigit():
         raise FlowError(f"Info.plist 版本号格式异常：version={version!r}, build={build_raw!r}")
     return version, int(build_raw), pubkey
