@@ -53,23 +53,35 @@ xcodebuild -project XiaoyaLauncher.xcodeproj -scheme XiaoyaLauncher -configurati
 # 1. 查看本地归档包、NAS 产物库与预发/生产环境实时状态（含环境标识、schema 版本与当前 OTA）
 ./Ops/release-flow.sh status
 
-# 2. 在唯一签名构建机（bam.work）一次构建并验收客户端 + 后端不可变联合发布包
+# 2. 推荐先递增 project.yml 版本并提交（保持归档包 dirtyWorkingTree=false、commit 严格可追溯），再一次构建联合发布包：
 #    产出：build/releases/v<ver>-b<build>/（含 .dmg / .zip / launcher-release.json / xiaoya-platform-<sha>.tar.gz / release-bundle.json / SHA256SUMS.txt）
 ./Ops/release-flow.sh build \
-  --version 1.0.13 --build 14 \
   --release-notes "简明中文更新说明（会展示在家长中心更新卡片中）"
+# （也可在 build 中直接追加 --version 1.0.14 --build 15 自动改写 project.yml 并运行 xcodegen generate）
 
-# 3. 晋升到办公预发（先在线备份 SQLite → 切换后端并同步「预发 · 办公」标识 → /healthz 校验 → 登记 OTA）
-./Ops/release-flow.sh promote staging v1.0.13-b14
+# 3. 晋升到办公预发（先在线备份 SQLite → 切换后端并同步「预发 · 办公」标识 → /healthz 严检 → 登记 OTA）
+./Ops/release-flow.sh promote staging v1.0.14-b15
 
-# 4. 办公实机验收通过后，将同一份已验签发布包晋升到家庭生产（内置先预发再生产防呆门禁）
-./Ops/release-flow.sh promote prod v1.0.13-b14
+# 4. 办公实机验收并获用户明确确认后，将同一份已验签发布包晋升到家庭生产（内置先预发再生产防呆门禁）
+./Ops/release-flow.sh promote prod v1.0.14-b15
 
 # 5. 如需回滚到历史归档包或手动同步 NAS 产物库
-./Ops/release-flow.sh rollback staging v1.0.12-b13
-./Ops/release-flow.sh sync-artifacts v1.0.13-b14          # 推送至 NAS（若已启用）
-./Ops/release-flow.sh sync-artifacts v1.0.13-b14 --pull   # 从 NAS 拉取并验签
+./Ops/release-flow.sh rollback staging v1.0.13-b14
+./Ops/release-flow.sh sync-artifacts v1.0.14-b15          # 推送至 NAS（若已启用）
+./Ops/release-flow.sh sync-artifacts v1.0.14-b15 --pull   # 从 NAS 拉取并验签
 ```
+
+#### Agent 接手执行发版标准检查表（必看）
+
+任何 Agent 接手发布任务时，严格按以下 6 步执行，不得跳步：
+1. **先查状态**：运行 `./Ops/release-flow.sh status` 核对 `staging`（`bam.server`）与 `prod`（`bam.home`）当前 `schemaVersion`、`current` 和 `OTA`；确认 `dev-xiaoya` 与相邻 `../dev-xiaoya-platform` 工作区干净且已推送 `origin/main`。
+2. **跨 Python 版本与迁移演练（若后端有新迁移）**：`bam.server` 运行 Python 3.13，而 **`bam.home` 运行 Python 3.12**；若本次包含新 SQLite 迁移，先在 `bam.home` 用 `platform.sqlite3` 的临时副本演练 `migrate()` + `PRAGMA integrity_check` + `PRAGMA foreign_key_check`，确认零风险再发版。
+3. **版本递增与干净提交**：递增 `project.yml` 的 `CFBundleShortVersionString` 与 `CFBundleVersion` → `xcodegen generate` → 提交推送，再运行 `./Ops/release-flow.sh build --release-notes "..."`（自动跑全量门禁、Universal + 零 GStreamer AirPlay 构建、Ed25519 签名、SHA-256、`codesign --verify --deep --strict`、只读 DMG 挂载校验并清理 `build/DerivedData-Release`）。
+4. **先预发验证**：执行 `./Ops/release-flow.sh promote staging vX.Y.Z-bN`，核对 `status` 输出为 `env=预发 · 办公` 且新版本已登记。
+5. **经用户确认再晋升生产**：**严禁未经用户确认或跳过 `staging` 直接执行 `promote prod`**（除非用户明确指示应急跳过）。获得确认后执行 `./Ops/release-flow.sh promote prod vX.Y.Z-bN`。
+6. **生产后置核对**：核对 `status` 输出 `bam.home` 为 `env=生产 · 家庭`、目标 `schemaVersion` 与目标 `OTA`；并确认 `bam.home` 上独立运行的 4 个本地 MLX 守护进程（`mlx-asr` / `mlx-vlm` / `mlx-watchdog` / `sqlite-backup`，绑定在独立目录 `releases/mlx-split.*`）保持正常运行、未受干扰。
+
+> **网络排查提示**：若 `bam.home` 访问变慢或超 300ms（退化到 Tailscale `DERP` 中继），用 `tailscale status` 与 `tailscale ping bam-home` 排查。macOS 上切勿把 `100.64.0.0/10` 写入 Shadowrocket 的 `bypass-tun`（会抢走 Tailscale 的 `utun` 路由导致 SSH 超时），只需保留在 `skip-proxy` 与 `[Rule]`；同时 `bam.home` 侧保持不开启接管全局 UDP 的 TUN 代理即可稳定维持国内公网 P2P 直连（约 30ms）。详参 [运维与恢复手册 §3.2](docs/运维与恢复手册.md#32-tailscale-跨网直连与代理分流避坑指南)。
 
 > 若需要手工分步打包或排查底层步骤，以下 Step 1～Step 5 为底层规范细则（`Ops/release-flow.sh` 已完整自动化这些校验）。
 
@@ -153,10 +165,10 @@ package_name="XiaoyaLauncher-${version}-universal"
 
 收到发布指令后，确认环境和目标家庭再登记。同一版本和 Build 可用原 ZIP 与原签名清单重试。内容变更后构建更高版本。
 
-| 目标环境 | 后台环境标识 | 构建与签名 | 发布目标 |
+| 目标环境 | 后台环境标识 | SSH 别名与运行布局 | 端口 / LaunchAgent / Python |
 | --- | --- | --- | --- |
-| 预发 · 办公（`staging`） | `XIAOYA_ENV_NAME=staging`（顶栏琥珀色徽章） | 唯一签名构建机 `bam.work` | SSH `bam.server`（`bam@bamserver.local`），后台 [桌面更新](http://BamServer.local:8087/admin/launcher-updates) |
-| 生产 · 家庭（`prod`） | `XIAOYA_ENV_NAME=prod`（顶栏绿色徽章） | **复用 `bam.work` 已验签的同一发布包** | 通过家庭 VPN / WireGuard / Tailscale SSH 别名 `bam.home` 晋升（配置在 `~/.xiaoya/deploy-targets.json`） |
+| 预发 · 办公（`staging`） | `XIAOYA_ENV_NAME=staging`（顶栏琥珀色 `预发 · 办公`） | `bam.server`，目录 `/Users/bam/.local/share/xiaoya-platform` | `:8087` / `cn.pang.xiaoya.platform` / `python3.13` |
+| 生产 · 家庭（`prod`） | `XIAOYA_ENV_NAME=prod`（顶栏绿色 `生产 · 家庭`） | `bam.home`（Tailscale P2P 直连），目录 `/Users/pang/Services/xiaoya-platform`（**复用 `bam.work` 同一已验签发布包**；另含独立目录的 MLX 守护进程） | `:18087` / `cn.pang.xiaoya-platform` / `python3.12` |
 
 手工发布时，在目标后台的「桌面更新」页选同一次构建的 ZIP 和清单。Agent 从 `bam.work` 发布办公版时，将这两个文件上传到 `bam.server` 的私有临时目录，再用 `/opt/homebrew/bin/python3.13` 从 `/Users/bam/.local/share/xiaoya-platform/current` 运行 `publish-launcher-release`。数据目录为 `/Users/bam/Library/Application Support/XiaoyaPlatform`。完整命令和两套环境的核对步骤见 [运维与恢复手册](docs/运维与恢复手册.md#31-两套环境的桌面更新发布)。
 

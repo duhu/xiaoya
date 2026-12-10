@@ -31,12 +31,12 @@
       "label": "生产 · 家庭",
       "envName": "prod",
       "sshHost": "bam.home",
-      "platformRoot": "/Users/bam/.local/share/xiaoya-platform",
-      "dataDir": "/Users/bam/Library/Application Support/XiaoyaPlatform",
-      "python": "/opt/homebrew/bin/python3.13",
-      "launchAgentLabel": "cn.pang.xiaoya.platform",
-      "launchAgentPlist": "/Users/bam/Library/LaunchAgents/cn.pang.xiaoya.platform.plist",
-      "healthUrl": "http://127.0.0.1:8087/healthz",
+      "platformRoot": "/Users/pang/Services/xiaoya-platform",
+      "dataDir": "/Users/pang/Library/Application Support/XiaoyaPlatform",
+      "python": "/opt/homebrew/bin/python3.12",
+      "launchAgentLabel": "cn.pang.xiaoya-platform",
+      "launchAgentPlist": "/Users/pang/Library/LaunchAgents/cn.pang.xiaoya-platform.plist",
+      "healthUrl": "http://127.0.0.1:18087/healthz",
       "familyId": "",
       "requireStagingFirst": true
     }
