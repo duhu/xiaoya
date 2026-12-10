@@ -609,6 +609,21 @@ public actor PlatformDesktopSync {
         return try await load(PlatformGrowthSyncResponse.self, request: request, status: 200, binding: binding)
     }
 
+    public func redeemGrowthGift(
+        giftId: String,
+        idempotencyKey: String,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformGrowthGiftRedeemResponse? {
+        guard let binding = activeBinding, binding.growthScope == scope else { return nil }
+        let encodedId = giftId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? giftId
+        var request = binding.request(path: "growth/gifts/\(encodedId)/redeem")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        request.httpBody = Data("{}".utf8)
+        return try await load(PlatformGrowthGiftRedeemResponse.self, request: request, status: 201, binding: binding)
+    }
+
     private func setPlatformConnected(_ connected: Bool) async {
         guard platformConnected != connected else { return }
         platformConnected = connected

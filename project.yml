@@ -42,8 +42,8 @@ targets:
       path: App/Resources/Info.plist
       properties:
         CFBundleIconFile: AppIcon.icns
-        CFBundleShortVersionString: "1.0.11"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "1.0.12"
+        CFBundleVersion: "13"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。"

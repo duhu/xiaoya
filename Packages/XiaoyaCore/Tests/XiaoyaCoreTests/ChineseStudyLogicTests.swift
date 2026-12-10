@@ -308,5 +308,19 @@ struct ChineseStudyLogicTests {
             rules: rules
         )
         #expect(capped.count == 20)
+
+        // Priority 4 auto-fill skips words already advanced today
+        var withAdvanced = words
+        for i in 2..<withAdvanced.count {
+            withAdvanced[i].lastAdvancedDay = today
+        }
+        let noRepractice = EbbinghausScheduler.buildTodayDictationQueue(
+            lessons: [],
+            words: withAdvanced,
+            today: today,
+            rules: rules,
+            activePestKeys: []
+        )
+        #expect(noRepractice.count == 2)
     }
 }

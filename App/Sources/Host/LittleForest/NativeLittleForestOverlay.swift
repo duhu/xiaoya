@@ -382,7 +382,7 @@ struct NativeLittleForestOverlay: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Text("🌿")
-                                    Text("撒肥料 \(store.snapshot.fertilizerBalance) 袋 (+\(LittleForestStore.fertilizerEnergy))")
+                                    Text("撒肥料 \(store.snapshot.fertilizerBalance) 袋 (+\(store.fertilizerEnergy))")
                                         .font(.system(size: 11, weight: .bold))
                                 }
                                 .foregroundStyle(.white)
@@ -571,7 +571,7 @@ struct NativeLittleForestOverlay: View {
         let avail = item?.availableCount ?? 0
         let unlocked = treeCnt > 0 || picked > 0
         let feedable = avail > 0
-        let title = unlocked ? sp.fruitName : (sp.rare ? "稀有星光果" : "神秘果树")
+        let title = unlocked ? sp.fruitName : (sp.id == "christmas" ? "稀有圣诞树" : (sp.rare ? "稀有星光果" : "神秘果树"))
         let pillText = feedable ? "余 \(avail) · 喂大饼" : (picked > 0 ? "累计摘 \(picked)" : (unlocked ? "成长结果中" : (sp.rare ? "彩蛋" : "待相遇")))
 
         return Button {
@@ -835,7 +835,7 @@ struct NativeLittleForestOverlay: View {
                             yardSim.reactEnergyPulse()
                         }
                     } label: {
-                        Label("撒肥料 (+\(LittleForestStore.fertilizerEnergy))", systemImage: "leaf.fill")
+                        Label("撒肥料 (+\(store.fertilizerEnergy))", systemImage: "leaf.fill")
                             .font(.system(size: 11.5, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
@@ -951,8 +951,11 @@ struct NativeLittleForestOverlay: View {
                                             Button("领取奖励") {
                                                 if let reward = store.claimQuestReward(questId: q.id) {
                                                     yardSim.reactEnergyPulse()
-                                                    if let oid = reward.outfitId {
-                                                        _ = store.buyOrEquipOutfit(store.snapshot.outfitCatalog.first(where: { $0.id == oid }) ?? ForestOutfitOption.defaultCatalog[1])
+                                                    if let oid = reward.outfitId,
+                                                       !oid.isEmpty,
+                                                       store.snapshot.unlockedOutfits.contains(oid),
+                                                       let outfit = store.snapshot.outfitCatalog.first(where: { $0.id == oid }) {
+                                                        _ = store.buyOrEquipOutfit(outfit)
                                                         dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: oid)
                                                     }
                                                 }

@@ -10,6 +10,7 @@ import XiaoyaPlatform
 @MainActor
 struct NativeChineseStudyOverlay: View {
     @ObservedObject var controller: ChineseStudyController
+    @ObservedObject private var growth = XiaoyaOSKernel.shared.growth
     let accent: Color
     let onClose: () -> Void
 
@@ -77,6 +78,11 @@ struct NativeChineseStudyOverlay: View {
                             Text(controller.aiStatusText.isEmpty ? "小芽 AI 正在思考…" : controller.aiStatusText)
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(ink)
+                            Button("取消识别") {
+                                controller.cancelActiveAITask()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
                         .padding(28)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -389,13 +395,23 @@ struct NativeChineseStudyOverlay: View {
                 .padding(.horizontal, 8)
                 .xiaoyaPointerHover()
 
-                Button(dictDone ? "再听一遍" : "开始听写") {
-                    controller.startDictation()
+                if dictCount == 0 {
+                    Button("先添加默写词") {
+                        controller.showWordEntrySheet = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(warmAmber)
+                    .controlSize(.large)
+                    .xiaoyaPointerHover()
+                } else {
+                    Button(dictDone ? "再听一遍" : "开始听写") {
+                        controller.startDictation()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(forestGreen)
+                    .controlSize(.large)
+                    .xiaoyaPointerHover()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(forestGreen)
-                .controlSize(.large)
-                .xiaoyaPointerHover()
             }
             .padding(18)
             .background(dictDone ? Color(red: 0.94, green: 0.985, blue: 0.96) : Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -1250,7 +1266,7 @@ struct NativeChineseStudyOverlay: View {
 
     @ViewBuilder
     private var growthCampaignAndPestStrip: some View {
-        let g = XiaoyaOSKernel.shared.growth.snapshot
+        let g = growth.snapshot
         let activeCamp = g.campaigns.first(where: \.isActive)
         let nextQuest = activeCamp?.quests.first(where: { !$0.claimed })
 
@@ -1292,7 +1308,8 @@ struct NativeChineseStudyOverlay: View {
                     }
                 } else {
                     Text("🌿").font(.system(size: 16))
-                    Text("认真默写 ≥60%、写字 ≥12 分即可收获成长肥料与大饼装扮礼券")
+                    let minPct = Int(round(g.growthRules.dictationMinAccuracy * 100))
+                    Text("认真默写 ≥\(minPct)%、写字 ≥\(g.growthRules.handwritingMinScore) 分即可收获成长肥料与大饼装扮礼券")
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(ink)
                 }

@@ -29,6 +29,8 @@ struct NativeFootprintsOverlay: View {
     let onClose: () -> Void
 
     @State private var selectedTab: GrowthDashboardTab = .overview
+    @State private var pendingConfirmGift: ForestGiftItem? = nil
+    @State private var redeemingGiftId: String? = nil
 
     private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
     private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
@@ -83,6 +85,33 @@ struct NativeFootprintsOverlay: View {
                         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                         .padding(.bottom, 38)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .alert(
+                "向爸妈申请兑换心愿？",
+                isPresented: Binding(
+                    get: { pendingConfirmGift != nil },
+                    set: { if !$0 { pendingConfirmGift = nil } }
+                ),
+                presenting: pendingConfirmGift
+            ) { gift in
+                Button("取消", role: .cancel) {
+                    pendingConfirmGift = nil
+                }
+                Button("确认申请") {
+                    let chosen = gift
+                    pendingConfirmGift = nil
+                    redeemingGiftId = chosen.id
+                    Task { @MainActor in
+                        await XiaoyaOSKernel.shared.redeemWishGift(chosen)
+                        redeemingGiftId = nil
+                    }
+                }
+            } message: { gift in
+                if gift.costType == "energy" {
+                    Text("即将申请「\(gift.emoji) \(gift.title)」（\(gift.costDisplayText)），不会扣除小树能量，提交后请等爸妈在后台确认兑现。")
+                } else {
+                    Text("即将申请「\(gift.emoji) \(gift.title)」，会先锁定扣除 \(gift.costDisplayText)；如果爸妈退回，资产会自动原路退还哦！")
                 }
             }
         }
@@ -152,8 +181,8 @@ struct NativeFootprintsOverlay: View {
                     HStack(spacing: 5) {
                         Text(tab.title)
                             .font(.system(size: 12.5, weight: .bold))
-                        if tab == .overview && store.claimableQuestCount > 0 {
-                            badgeDot("\(store.claimableQuestCount)", color: coralRed)
+                        if tab == .overview && store.dashboardBadgeCount > 0 {
+                            badgeDot("\(store.dashboardBadgeCount)", color: coralRed)
                         } else if tab == .gifts && store.pendingGiftCount > 0 {
                             badgeDot("\(store.pendingGiftCount)", color: warmAmber)
                         }
@@ -314,7 +343,14 @@ struct NativeFootprintsOverlay: View {
                                             .background(Color.primary.opacity(0.06), in: Capsule())
                                     } else if q.claimable {
                                         Button("🎁 领取奖励") {
-                                            _ = store.claimQuestReward(questId: q.id)
+                                            if let reward = store.claimQuestReward(questId: q.id),
+                                               let oid = reward.outfitId,
+                                               !oid.isEmpty,
+                                               store.snapshot.unlockedOutfits.contains(oid),
+                                               let outfit = store.snapshot.outfitCatalog.first(where: { $0.id == oid }) {
+                                                _ = store.buyOrEquipOutfit(outfit)
+                                                XiaoyaOSKernel.shared.dabing.applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: oid)
+                                            }
                                         }
                                         .buttonStyle(.plain)
                                         .font(.system(size: 11.5, weight: .bold))
@@ -531,14 +567,16 @@ struct NativeFootprintsOverlay: View {
                         Text("👗 大饼装扮（\(s.unlockedOutfits.count)/\(s.outfitCatalog.count)）")
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(ink)
-                        HStack(spacing: 6) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], alignment: .leading, spacing: 6) {
                             ForEach(s.outfitCatalog) { o in
                                 let unlocked = s.unlockedOutfits.contains(o.id)
                                 Text("\(o.emoji) \(o.name)")
                                     .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
                                     .foregroundStyle(unlocked ? greenDeep : muted)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(unlocked ? Color(red: 0.89, green: 0.97, blue: 0.92) : Color.primary.opacity(0.05), in: Capsule())
                             }
                         }
@@ -556,11 +594,12 @@ struct NativeFootprintsOverlay: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(muted)
                         } else {
-                            HStack(spacing: 6) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], alignment: .leading, spacing: 6) {
                                 ForEach(Array(s.seedInventory.keys.sorted()), id: \.self) { spId in
                                     let sp = ForestTreeSpecies.resolve(spId)
                                     Text("\(sp.emoji) \(sp.name) ×\(s.seedInventory[spId] ?? 0)")
                                         .font(.system(size: 11.5, weight: .bold))
+                                        .lineLimit(1)
                                         .foregroundStyle(coralRed)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 4)
@@ -623,8 +662,9 @@ struct NativeFootprintsOverlay: View {
                             .padding(.vertical, 5)
                             .background(Color.primary.opacity(0.06), in: Capsule())
                     } else {
-                        Button(canRedeem ? "🎁 向爸妈申请兑换" : "还差 \(max(1, gift.costAmount - cur))") {
-                            _ = store.requestGiftRedemption(gift)
+                        let isBusy = redeemingGiftId == gift.id
+                        Button(isBusy ? "申请中…" : (canRedeem ? "🎁 向爸妈申请兑换" : "还差 \(max(1, gift.costAmount - cur))")) {
+                            pendingConfirmGift = gift
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .bold))
@@ -632,7 +672,7 @@ struct NativeFootprintsOverlay: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(canRedeem ? greenDeep : Color.primary.opacity(0.08), in: Capsule())
-                        .disabled(!canRedeem)
+                        .disabled(!canRedeem || isBusy)
                     }
                 }
             }
@@ -674,6 +714,10 @@ struct NativeFootprintsOverlay: View {
                 .foregroundStyle(muted)
 
             // Rule Card 1: How to earn rewards
+            let goodScore = min(r.handwritingExcellentScore, max(r.handwritingMinScore, 18))
+            let hwBullet: String = goodScore < r.handwritingExcellentScore
+                ? "✍️ 写字 25 分打卡：≥ \(r.handwritingMinScore) 分（且涂改 ≥ 2 分）拿 1 袋肥料；≥ \(goodScore) 分或比上次进步额外 +1 张礼券；≥ \(r.handwritingExcellentScore) 分直接拿 2 袋肥料 + 2 张礼券！"
+                : "✍️ 写字 25 分打卡：≥ \(r.handwritingMinScore) 分（且涂改 ≥ 2 分）拿 1 袋肥料；比上次进步额外 +1 张礼券；≥ \(r.handwritingExcellentScore) 分直接拿 2 袋肥料 + 2 张礼券！"
             rulePlaybookCard(
                 emoji: "🌟",
                 title: "一、怎么赚能量、肥料与礼券？",
@@ -681,7 +725,7 @@ struct NativeFootprintsOverlay: View {
                 bgColor: Color(red: 0.91, green: 0.98, blue: 0.94),
                 bullets: [
                     "📝 字词默写：正确率 ≥ \(minPct)% 达标，拿基础能量 + 1 袋🌿肥料 + 节日任务进度 +1 天；达到 \(excPct)% 拿 2 袋肥料 + 1 张🎟️礼券；全对满分直接拿 2 袋肥料 + 2 张礼券！",
-                    "✍️ 写字 25 分打卡：≥ \(r.handwritingMinScore) 分（且涂改 ≥ 2 分）拿 1 袋肥料；≥ 18 分或比上次进步额外 +1 张礼券；≥ \(r.handwritingExcellentScore) 分直接拿 2 袋肥料 + 2 张礼券！",
+                    hwBullet,
                     "⏱️ 专注时钟：每次专注攒⚡能量和⭐小星星，喂给小树长大，满级 Lv.6 后就会结出🍎熟果。",
                     "🌿 成长肥料：在小森林点「撒肥料」，每袋直接给小树 +\(r.fertilizerEnergy) 能量（而且不怕毛毛虫减速）！"
                 ]
@@ -702,20 +746,27 @@ struct NativeFootprintsOverlay: View {
             )
 
             // Rule Card 3: Pests & Thirsty Orchard
+            let card3Bullets: [String] = {
+                var items: [String] = []
+                if r.enablePests {
+                    items.append("🐛 顽固错字毛毛虫：同一个词累计写错满 \(r.pestWrongThreshold) 次，主树上就会爬出一条错字毛毛虫，新获得的小树能量会减速 50% 并暂停结新果（绝不会删掉你已经长大的树！）。")
+                    items.append("🦸 捉虫英雄奖：错字虫会自动排在今日听写最前面！只要把它默写对，毛毛虫立刻消失，果园恢复全速，还额外奖你 +2 袋肥料 + 2 张礼券 + 5 能量！")
+                } else {
+                    items.append("🐛 错字毛毛虫保护：爸爸妈妈当前暂时关闭了错字毛毛虫减速功能。")
+                }
+                items.append(
+                    r.enableThirsty
+                        ? "💧 果园缺水提醒：如果连续 \(r.thirstyDaysThreshold) 天没有完成任意 1 次达标学习，小森林树叶会变干渴、大饼会打盹；只要认真完成 1 次达标学习，立刻回水恢复生机！"
+                        : "💧 果园缺水提醒：爸爸妈妈当前暂时关闭了缺水提醒。"
+                )
+                return items
+            }()
             rulePlaybookCard(
                 emoji: "🐛",
                 title: "三、错字毛毛虫与果园浇水规则",
                 accentColor: coralRed,
                 bgColor: Color(red: 1.0, green: 0.93, blue: 0.92),
-                bullets: [
-                    r.enablePests
-                        ? "🐛 顽固错字毛毛虫：同一个词累计写错满 \(r.pestWrongThreshold) 次，主树上就会爬出一条错字毛毛虫，新获得的小树能量会减速 50% 并暂停结新果（绝不会删掉你已经长大的树！）。"
-                        : "🐛 错字毛毛虫保护：爸爸妈妈当前暂时关闭了错字毛毛虫减速功能。",
-                    "🦸 捉虫英雄奖：错字虫会自动排在今日听写最前面！只要把它默写对，毛毛虫立刻消失，果园恢复全速，还额外奖你 +2 袋肥料 + 2 张礼券 + 5 能量！",
-                    r.enableThirsty
-                        ? "💧 果园缺水提醒：如果连续 \(r.thirstyDaysThreshold) 天没有完成任意 1 次达标学习，小森林树叶会变干渴、大饼会打盹；只要认真完成 1 次达标学习，立刻回水恢复生机！"
-                        : "💧 果园缺水提醒：爸爸妈妈当前暂时关闭了缺水提醒。"
-                ]
+                bullets: card3Bullets
             )
         }
     }

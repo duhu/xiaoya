@@ -79,7 +79,19 @@ public final class ExamCastLANServer: @unchecked Sendable {
     private var debugLastClientError: String = ""
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
-    private(set) var listenPort: UInt16
+    private var _listenPort: UInt16
+
+    var listenPort: UInt16 {
+        commandLock.lock()
+        defer { commandLock.unlock() }
+        return _listenPort
+    }
+
+    private func setListenPort(_ port: UInt16) {
+        commandLock.lock()
+        _listenPort = port
+        commandLock.unlock()
+    }
 
     var onStateChanged: (@Sendable (Bool, UInt16, String) -> Void)?
     /// `(jpegData, deviceName, mode, resolutionLabel)` where mode is `"photo"`, `"live"`, `"usb-desk"`, or `"usb-capture"`.
@@ -135,7 +147,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
     }
 
     init(port: UInt16 = ExamCastLANServer.defaultPort) {
-        self.listenPort = port
+        self._listenPort = port
     }
 
     func start(address: String) {
@@ -160,7 +172,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
                 guard let self, let listener, self.listener === listener else { return }
                 switch state {
                 case .ready:
-                    self.listenPort = candidatePort
+                    self.setListenPort(candidatePort)
                     self.onStateChanged?(true, candidatePort, "扫码拍卷就绪 (:\(candidatePort))")
                 case let .failed(err):
                     self.stopOnQueue()
@@ -1237,6 +1249,10 @@ public final class ExamCastSession: ObservableObject {
         setupCallbacks()
     }
 
+    deinit {
+        server.stop()
+    }
+
     private func setupCallbacks() {
         server.onStateChanged = { [weak self] running, port, message in
             Task { @MainActor [weak self] in
@@ -1345,6 +1361,11 @@ public final class ExamCastSession: ObservableObject {
         isUSBDeskActive = false
         livePreviewImage = nil
         latestLiveFrameData = nil
+    }
+
+    /// Returns the most recently received JPEG bytes from a phone's live preview stream, if available.
+    public func captureLiveFrameData() -> Data? {
+        latestLiveFrameData
     }
 
     /// Triggers a full-resolution autofocus capture on the connected USB Android `/desk` camera.

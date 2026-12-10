@@ -98,6 +98,7 @@ final class ChineseStudyController: ObservableObject {
     private var peekTask: Task<Void, Never>?
     private var autoPlayTimerTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
+    private var activeAITask: Task<Void, Never>?
     private var voiceCapture: HanziAudioCapture?
     private var audioLockToken: UUID?
     private var voiceTargetCompletion: ((String) -> Void)?
@@ -118,6 +119,7 @@ final class ChineseStudyController: ObservableObject {
 
     func setScope(_ newScope: PlatformGrowthScope?) {
         guard scope != newScope else { return }
+        cancelActiveAITask()
         scope = newScope
         Task { await loadAndRefresh() }
     }
@@ -321,25 +323,50 @@ final class ChineseStudyController: ObservableObject {
                     snapshot = Self.rolloverToTodayIfNeeded(remote, today: snapshot.day)
                     persistSnapshot()
                 }
+                showBanner("已加入 \(cleaned.count) 个词到今日默写词库 ✨")
             } catch {
-                showBanner("已先加入本机词库，联网后自动同步")
+                // Persist offline addWords action to outbox so next online sync uploads them instead of wiping!
+                let outboxPayload = ChineseStudyAddWordsPayload(words: cleaned, day: snapshot.day, note: note)
+                enqueueOutbox(
+                    eventId: "addwords-\(snapshot.day.rawValue)-\(UUID().uuidString.prefix(8).lowercased())",
+                    kind: .addWords,
+                    encodable: outboxPayload
+                )
+                showBanner("已先加入本机词库（\(cleaned.count) 词），联网后自动同步")
             }
+        } else {
+            showBanner("已加入 \(cleaned.count) 个词到今日默写词库 ✨")
         }
-        showBanner("已加入 \(cleaned.count) 个词到今日默写词库 ✨")
         return max(newlyAdded, cleaned.count)
+    }
+
+    func cancelActiveAITask() {
+        activeAITask?.cancel()
+        activeAITask = nil
+        isRunningAI = false
+        aiStatusText = ""
     }
 
     func handleCapturedPhoto(_ photo: XiaoyaDeskCapturedPhoto, mode: ChineseStudyCaptureMode) {
         activeCaptureMode = nil
+        activeAITask?.cancel()
+        let expectedScope = scope
         isRunningAI = true
         switch mode {
         case .extractWords:
             aiStatusText = "小芽正在从照片中识取生字词语…"
-            Task { @MainActor [weak self] in
+            activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.isRunningAI = false; self.aiStatusText = "" }
+                defer {
+                    if self.scope == expectedScope {
+                        self.isRunningAI = false
+                        self.aiStatusText = ""
+                        self.activeAITask = nil
+                    }
+                }
                 do {
                     let candidates = try await self.pairing.extractChineseStudyWords(imageData: photo.jpegData, mimeType: photo.mimeType)
+                    guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.extractedWordCandidates = candidates
                     self.selectedExtractedWords = Set(candidates.map(\.text))
                     self.showWordEntrySheet = true
@@ -348,7 +375,10 @@ final class ChineseStudyController: ObservableObject {
                     } else {
                         self.showBanner("识取到 \(candidates.count) 个候选词语，勾选后一键加入！")
                     }
+                } catch is CancellationError {
+                    return
                 } catch {
+                    guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.showBanner("识词失败：\(error.localizedDescription)")
                 }
             }
@@ -356,15 +386,25 @@ final class ChineseStudyController: ObservableObject {
         case .gradeDictation:
             aiStatusText = "小芽正在逐字批改你的默写纸…"
             let targets = dictationQueue.map(\.text)
-            Task { @MainActor [weak self] in
+            activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.isRunningAI = false; self.aiStatusText = "" }
+                defer {
+                    if self.scope == expectedScope {
+                        self.isRunningAI = false
+                        self.aiStatusText = ""
+                        self.activeAITask = nil
+                    }
+                }
                 do {
                     let graded = try await self.pairing.aiGradeChineseDictation(imageData: photo.jpegData, targetWords: targets)
+                    guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.aiDictationGrade = graded
                     self.wrongSelections = Set(graded.items.filter(\.isWrong).map(\.text))
                     self.showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，可轻点微调后提交！")
+                } catch is CancellationError {
+                    return
                 } catch {
+                    guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.showBanner("AI 批改暂不可用（\(error.localizedDescription)），可直接手动勾选错词")
                 }
             }
@@ -373,14 +413,21 @@ final class ChineseStudyController: ObservableObject {
             aiStatusText = "小芽正在按 25 分五维量表批改作业本…"
             let checkId = snapshot.todayHandwriting.checkId
             let day = snapshot.day
-            Task { @MainActor [weak self] in
+            activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.isRunningAI = false; self.aiStatusText = "" }
+                defer {
+                    if self.scope == expectedScope {
+                        self.isRunningAI = false
+                        self.aiStatusText = ""
+                        self.activeAITask = nil
+                    }
+                }
                 do {
                     // Upload photo first so parents can inspect the exact page in Admin too
                     if let uploadedURL = try? await self.pairing.uploadChineseHandwritingPhoto(
                         checkId: checkId, day: day, imageData: photo.jpegData, mimeType: photo.mimeType
                     ) {
+                        guard !Task.isCancelled, self.scope == expectedScope else { return }
                         if !self.snapshot.todayHandwriting.photoURLs.contains(uploadedURL) {
                             self.snapshot.todayHandwriting.photoURLs.append(uploadedURL)
                         }
@@ -388,6 +435,7 @@ final class ChineseStudyController: ObservableObject {
                     let scored = try await self.pairing.aiScoreChineseHandwriting(
                         checkId: checkId, day: day, imageData: photo.jpegData, mimeType: photo.mimeType
                     )
+                    guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.snapshot.todayHandwriting.aiScores = scored.aiScores
                     self.snapshot.todayHandwriting.aiTotal = scored.aiTotal
                     self.snapshot.todayHandwriting.aiFeedback = ChineseStudyAIFeedback(
@@ -407,7 +455,10 @@ final class ChineseStudyController: ObservableObject {
                     }
                     self.persistSnapshot()
                     self.showBanner("AI 打分完成：\(scored.aiTotal)/25 分！看看点评再确认提交吧 ✨")
+                } catch is CancellationError {
+                    return
                 } catch {
+                    guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.showBanner("AI 写字评分暂不可用（\(error.localizedDescription)），可直接手动自评")
                 }
             }
@@ -635,6 +686,7 @@ final class ChineseStudyController: ObservableObject {
                 do {
                     let receipt = try await self.pairing.submitChineseDictationSessionDirect(payload, idempotencyKey: eventId)
                     self.lastDictationReward = receipt
+                    await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
                     if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
                     }
@@ -683,6 +735,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func submitHandwritingSelfCheck() {
+        lastHandwritingReward = nil
         snapshot.todayHandwriting.selfSubmitted = true
         handwritingStep = 4
 
@@ -729,6 +782,7 @@ final class ChineseStudyController: ObservableObject {
                 do {
                     let receipt = try await self.pairing.submitChineseHandwritingCheckDirect(payload, idempotencyKey: eventId)
                     self.lastHandwritingReward = receipt
+                    await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
                     if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
                     }
@@ -833,6 +887,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func cleanupOnClose() {
+        cancelActiveAITask()
         stopDictationPlayback()
         voiceSessionId = nil
         if let capture = voiceCapture {

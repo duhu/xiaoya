@@ -141,10 +141,10 @@ public enum EbbinghausScheduler {
             ))
         }
 
-        // Priority 4: Gentle daily auto-fill up to dailyTargetMin from remaining active words
+        // Priority 4: Gentle daily auto-fill up to dailyTargetMin from remaining active words (skip already advanced today)
         if result.count < safe.dailyTargetMin {
             let remaining = words
-                .filter { $0.status == .active && !seen.contains($0.text) }
+                .filter { $0.status == .active && $0.lastAdvancedDay != today && !seen.contains($0.text) }
                 .sorted { lhs, rhs in
                     if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
                     if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }

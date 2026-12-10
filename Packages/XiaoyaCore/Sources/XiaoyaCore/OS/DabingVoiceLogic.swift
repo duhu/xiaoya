@@ -757,32 +757,44 @@ public enum DabingVoiceFastPathMatcher {
     public static func extractDictationWords(from raw: String) -> [String]? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let triggers = ["加入默写", "加到默写", "加进默写", "加入听写", "加到听写", "加进听写", "默写词", "听写词"]
-        guard triggers.contains(where: { trimmed.contains($0) }) else { return nil }
-
-        var payload = trimmed
-        if let baRange = payload.range(of: "把"),
-           let endRange = payload.range(of: "加入默写")
-                ?? payload.range(of: "加到默写")
-                ?? payload.range(of: "加进默写")
-                ?? payload.range(of: "加入听写")
-                ?? payload.range(of: "加到听写")
-                ?? payload.range(of: "加进听写"),
-           baRange.upperBound < endRange.lowerBound {
-            payload = String(payload[baRange.upperBound..<endRange.lowerBound])
-        } else if let marker = payload.range(of: "默写词") ?? payload.range(of: "听写词") {
-            payload = String(payload[marker.upperBound...])
-        } else {
+        // Reject interrogative / read-only queries (e.g. "今天有什么默写词", "看看听写词有哪些")
+        let queryMarkers = ["什么", "哪些", "多少", "几个", "看看", "查看", "查一下", "吗", "?", "？"]
+        if queryMarkers.contains(where: { trimmed.contains($0) }) {
             return nil
         }
 
-        let cleaned = payload
-            .replacingOccurrences(of: "和", with: "、")
+        let addVerbs = ["加入默写", "加到默写", "加进默写", "放到默写", "添加默写", "录入默写",
+                        "加入听写", "加到听写", "加进听写", "放到听写", "添加听写", "录入听写"]
+        let prefixTriggers = ["添加默写词", "录入默写词", "增加默写词", "新增默写词", "记一下默写词", "记下默写词", "记个默写词", "默写词加入", "默写词添加",
+                              "添加听写词", "录入听写词", "增加听写词", "新增听写词", "记一下听写词", "记下听写词", "记个听写词", "听写词加入", "听写词添加",
+                              "把默写词", "把听写词"]
+
+        var payload: String? = nil
+        if let baRange = trimmed.range(of: "把"),
+           let endRange = addVerbs.compactMap({ trimmed.range(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }),
+           baRange.upperBound < endRange.lowerBound {
+            payload = String(trimmed[baRange.upperBound..<endRange.lowerBound])
+        } else if let marker = prefixTriggers.compactMap({ trimmed.range(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }) {
+            payload = String(trimmed[marker.upperBound...])
+        } else if let endRange = addVerbs.compactMap({ trimmed.range(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }) {
+            let before = String(trimmed[..<endRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let after = String(trimmed[endRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            payload = !after.isEmpty ? after : before
+        }
+
+        guard let rawPayload = payload, !rawPayload.isEmpty else { return nil }
+
+        // Never unconditionally replace "和" — elementary words like 和平 / 温和 / 暖和 / 风和日丽 contain "和"!
+        let cleaned = rawPayload
+            .replacingOccurrences(of: " 和 ", with: "、")
             .replacingOccurrences(of: "还有", with: "、")
             .replacingOccurrences(of: "以及", with: "、")
             .replacingOccurrences(of: "这几个词", with: "")
             .replacingOccurrences(of: "这个词", with: "")
             .replacingOccurrences(of: "词库", with: "")
+            .replacingOccurrences(of: "帮我", with: "")
+            .replacingOccurrences(of: "请把", with: "")
+            .replacingOccurrences(of: "今天", with: "")
         let tokens = BulkWordParser.parse(cleaned)
             .filter { $0.count >= 1 && $0.count <= 12 }
         return tokens.isEmpty ? nil : tokens

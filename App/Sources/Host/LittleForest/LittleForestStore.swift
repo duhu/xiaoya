@@ -310,7 +310,9 @@ final class LittleForestStore: ObservableObject {
     }
 
     var primaryTree: ForestTreeInstance {
-        snapshot.trees.first(where: \.isPrimary) ?? snapshot.trees[0]
+        snapshot.trees.first(where: \.isPrimary)
+            ?? snapshot.trees.first
+            ?? ForestTreeInstance(id: 1, speciesId: "apple", seed: 104729, energy: 0, slot: 0, isPrimary: true, fruitCycleEnergy: 0)
     }
 
     var totalPickedFruits: Int {
@@ -482,7 +484,7 @@ final class LittleForestStore: ObservableObject {
                 spawnRipeFruit(on: snapshot.trees[idx])
             } else {
                 snapshot.trees[idx].fruitCycleEnergy += delta
-                if snapshot.trees[idx].fruitCycleEnergy >= 15 {
+                while snapshot.trees[idx].fruitCycleEnergy >= 15 {
                     snapshot.trees[idx].fruitCycleEnergy -= 15
                     spawnRipeFruit(on: snapshot.trees[idx])
                 }
@@ -641,10 +643,18 @@ final class LittleForestStore: ObservableObject {
 
     // MARK: - Growth Engine v4 Actions (Fertilizer, Outfits, Themed Seeds, Quests)
 
-    static let fertilizerEnergy = 15
+    static let defaultFertilizerEnergy = 15
+
+    var fertilizerEnergy: Int {
+        max(5, snapshot.growthRules.fertilizerEnergy)
+    }
 
     var claimableQuestCount: Int {
-        snapshot.campaigns.flatMap(\.quests).filter(\.claimable).count
+        snapshot.campaigns
+            .filter(\.isActive)
+            .flatMap(\.quests)
+            .filter(\.claimable)
+            .count
     }
 
     var totalSeedCount: Int {
@@ -679,7 +689,7 @@ final class LittleForestStore: ObservableObject {
     }
 
     @discardableResult
-    func requestGiftRedemption(_ gift: ForestGiftItem) -> Bool {
+    func requestGiftRedemption(_ gift: ForestGiftItem, eventId: String? = nil) -> Bool {
         guard gift.isActive else {
             showToast("这份心愿礼物暂未开放哦")
             return false
@@ -738,7 +748,9 @@ final class LittleForestStore: ObservableObject {
             resolvedAt: nil
         )
         snapshot.giftRedemptions.insert(localRedemption, at: 0)
-        enqueueEvent(kind: "request_gift", sourceAppId: "os.forest", payload: ["giftId": gift.id])
+        guard enqueueEvent(kind: "request_gift", sourceAppId: "os.forest", payload: ["giftId": gift.id], eventId: eventId) else {
+            return false
+        }
         showToast("已向爸妈申请兑换「\(gift.emoji) \(gift.title)」，等爸妈在后台确认兑现哦！")
         return true
     }
@@ -751,20 +763,23 @@ final class LittleForestStore: ObservableObject {
         }
         let targetId = id ?? primaryTree.id
         guard let idx = snapshot.trees.firstIndex(where: { $0.id == targetId }) else { return false }
+        let boost = fertilizerEnergy
         snapshot.fertilizerBalance -= 1
         snapshot.affection += 2
         let prevStage = snapshot.trees[idx].stage
-        grantEnergy(Self.fertilizerEnergy, toTreeAt: idx)
+        grantEnergy(boost, toTreeAt: idx)
         let updated = snapshot.trees[idx]
+        guard enqueueEvent(kind: "apply_fertilizer", sourceAppId: "os.forest", payload: [
+            "treeSlot": String(updated.slot),
+            "speciesId": updated.speciesId,
+        ]) else {
+            return false
+        }
         if updated.stage > prevStage {
             showToast("撒肥料升级啦！「\(updated.species.name)」升到 Lv.\(updated.stage) \(updated.stageName)！")
         } else {
-            showToast("给「\(updated.species.name)」撒了 1 袋肥料，+\(Self.fertilizerEnergy) 能量！")
+            showToast("给「\(updated.species.name)」撒了 1 袋肥料，+\(boost) 能量！")
         }
-        enqueueEvent(kind: "apply_fertilizer", sourceAppId: "os.forest", payload: [
-            "treeSlot": String(updated.slot),
-            "speciesId": updated.speciesId,
-        ])
         return true
     }
 
@@ -772,7 +787,9 @@ final class LittleForestStore: ObservableObject {
     func buyOrEquipOutfit(_ outfit: ForestOutfitOption) -> (equipped: Bool, unlockedNow: Bool) {
         if snapshot.unlockedOutfits.contains(outfit.id) {
             snapshot.equippedOutfit = outfit.id
-            enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id])
+            guard enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id]) else {
+                return (false, false)
+            }
             showToast("大饼换上「\(outfit.name)」啦！")
             return (true, false)
         }
@@ -784,7 +801,9 @@ final class LittleForestStore: ObservableObject {
         snapshot.unlockedOutfits.append(outfit.id)
         snapshot.equippedOutfit = outfit.id
         snapshot.affection += 3
-        enqueueEvent(kind: "buy_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id])
+        guard enqueueEvent(kind: "buy_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id]) else {
+            return (false, false)
+        }
         showToast("兑换成功！大饼穿上「\(outfit.name)」啦！亲密 +3")
         return (true, true)
     }
@@ -819,14 +838,16 @@ final class LittleForestStore: ObservableObject {
         snapshot.nextTreeId += 1
         snapshot.trees.append(newTree)
         snapshot.affection += 4
-        enqueueEvent(kind: "plant_seed", sourceAppId: "os.forest", payload: ["speciesId": speciesId])
+        guard enqueueEvent(kind: "plant_seed", sourceAppId: "os.forest", payload: ["speciesId": speciesId]) else {
+            return nil
+        }
         showToast("种下「\(newTree.species.name)」啦！撒肥料可以让它飞快长大！")
         return newTree.species
     }
 
     @discardableResult
     func claimQuestReward(questId: String) -> ForestQuestReward? {
-        for cIdx in snapshot.campaigns.indices {
+        for cIdx in snapshot.campaigns.indices where snapshot.campaigns[cIdx].isActive {
             if let qIdx = snapshot.campaigns[cIdx].quests.firstIndex(where: { $0.id == questId && $0.claimable }) {
                 let quest = snapshot.campaigns[cIdx].quests[qIdx]
                 snapshot.campaigns[cIdx].quests[qIdx].claimed = true
@@ -840,7 +861,9 @@ final class LittleForestStore: ObservableObject {
                 if let sp = reward.seedSpeciesId, !sp.isEmpty {
                     snapshot.seedInventory[sp, default: 0] += 1
                 }
-                enqueueEvent(kind: "claim_quest_reward", sourceAppId: "os.forest", payload: ["questId": questId])
+                guard enqueueEvent(kind: "claim_quest_reward", sourceAppId: "os.forest", payload: ["questId": questId]) else {
+                    return nil
+                }
                 showToast("领取任务奖励「\(quest.title)」成功！")
                 return reward
             }

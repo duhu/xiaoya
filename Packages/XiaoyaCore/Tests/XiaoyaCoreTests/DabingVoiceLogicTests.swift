@@ -170,4 +170,19 @@ final class DabingVoiceLogicTests: XCTestCase {
         let reencoded = try JSONEncoder().encode(decoded)
         XCTAssertEqual(try JSONDecoder().decode(DabingVoiceAction.self, from: reencoded), decoded)
     }
+
+    func testExtractDictationWordsRejectsQueriesAndPreservesHeCharacters() {
+        // Interrogative queries must NOT trigger addDictationWords
+        XCTAssertNil(DabingVoiceFastPathMatcher.extractDictationWords(from: "今天有什么默写词"))
+        XCTAssertNil(DabingVoiceFastPathMatcher.extractDictationWords(from: "看看听写词有哪些"))
+        XCTAssertNil(DabingVoiceFastPathMatcher.extractDictationWords(from: "今天默写词有几个？"))
+
+        // Words containing "和" must NOT be split/corrupted
+        let words = DabingVoiceFastPathMatcher.extractDictationWords(from: "把和平、温和、暖和还有风和日丽加入默写")
+        XCTAssertEqual(words, ["和平", "温和", "暖和", "风和日丽"])
+
+        // Explicit prefix add trigger works cleanly
+        let added = DabingVoiceFastPathMatcher.extractDictationWords(from: "添加默写词 蝴蝶、窗帘")
+        XCTAssertEqual(added, ["蝴蝶", "窗帘"])
+    }
 }

@@ -332,6 +332,22 @@ public struct XiaoyaDeskCaptureSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                } else if castSession.livePreviewImage != nil {
+                    HStack {
+                        Text("实时展台预览：\(castSession.connectedDeviceName ?? "手机")")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(greenDeep)
+                        Spacer()
+                        Button("📸 定格并采用当前画面") {
+                            if let data = castSession.captureLiveFrameData(),
+                               let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
+                                stageCapturedImage(cg, source: "手机实时展台(\(castSession.connectedDeviceName ?? "手机"))")
+                            } else {
+                                errorHint = "实时画面尚未就绪，请稍候一秒再点定格。"
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 }
             }
         }
@@ -454,6 +470,8 @@ public struct XiaoyaDeskCaptureSheet: View {
     private func wireCastCallbacks() {
         castSession.onPhotoCaptured = { data, name in
             Task { @MainActor in
+                // Do not overwrite an image the user is currently reviewing/cropping
+                guard stagedImage == nil else { return }
                 if let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
                     stageCapturedImage(cg, source: "手机扫码(\(name))")
                 } else {
@@ -482,7 +500,9 @@ public struct XiaoyaDeskCaptureSheet: View {
 
     private func captureFromCamera() {
         errorHint = nil
-        switch cameraEngine.captureSnapshot(force: true) {
+        // Always capture the full uncropped desk frame here because XiaoyaDeskCaptureSheet renders
+        // its own interactive crop stage (never silently applying ExamCrop's persisted UserDefaults ROI).
+        switch cameraEngine.captureSnapshot(force: true, applyROI: false) {
         case .captured(let snap):
             stageCapturedImage(snap.image, source: snap.deviceName)
         case .duplicateWarning(let msg):

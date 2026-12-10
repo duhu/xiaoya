@@ -154,6 +154,26 @@ public struct PlatformGrowthPestDTO: Codable, Equatable, Sendable, Identifiable 
     public let sourceAppId: String
     public let wrongCount: Int
     public let createdAt: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, pestType, refKey, label, sourceAppId, wrongCount, createdAt
+    }
+
+    public init(id: String, pestType: String = "stubborn_word", refKey: String, label: String, sourceAppId: String = "", wrongCount: Int = 3, createdAt: Int = 0) {
+        self.id = id; self.pestType = pestType; self.refKey = refKey; self.label = label
+        self.sourceAppId = sourceAppId; self.wrongCount = wrongCount; self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        pestType = try c.decodeIfPresent(String.self, forKey: .pestType) ?? "stubborn_word"
+        refKey = try c.decodeIfPresent(String.self, forKey: .refKey) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? refKey
+        sourceAppId = try c.decodeIfPresent(String.self, forKey: .sourceAppId) ?? ""
+        wrongCount = try c.decodeIfPresent(Int.self, forKey: .wrongCount) ?? 3
+        createdAt = try c.decodeIfPresent(Int.self, forKey: .createdAt) ?? 0
+    }
 }
 
 public struct PlatformGrowthOutfitDTO: Codable, Equatable, Sendable, Identifiable {
@@ -163,6 +183,20 @@ public struct PlatformGrowthOutfitDTO: Codable, Equatable, Sendable, Identifiabl
     public let ticketCost: Int
     public let theme: String
     public let emoji: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, ticketCost, theme, emoji
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? "none"
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        ticketCost = try c.decodeIfPresent(Int.self, forKey: .ticketCost) ?? 0
+        theme = try c.decodeIfPresent(String.self, forKey: .theme) ?? "classic"
+        emoji = try c.decodeIfPresent(String.self, forKey: .emoji) ?? "🐱"
+    }
 }
 
 public struct PlatformGrowthQuestRewardDTO: Codable, Equatable, Sendable {
@@ -171,6 +205,27 @@ public struct PlatformGrowthQuestRewardDTO: Codable, Equatable, Sendable {
     public let outfitId: String?
     public let seedSpeciesId: String?
     public let badge: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fertilizer, tickets, outfitId, seedSpeciesId, badge
+    }
+
+    public init(fertilizer: Int? = nil, tickets: Int? = nil, outfitId: String? = nil, seedSpeciesId: String? = nil, badge: String? = nil) {
+        self.fertilizer = fertilizer
+        self.tickets = tickets
+        self.outfitId = outfitId
+        self.seedSpeciesId = seedSpeciesId
+        self.badge = badge
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fertilizer = try c.decodeIfPresent(Int.self, forKey: .fertilizer)
+        tickets = try c.decodeIfPresent(Int.self, forKey: .tickets)
+        outfitId = try c.decodeIfPresent(String.self, forKey: .outfitId)
+        seedSpeciesId = try c.decodeIfPresent(String.self, forKey: .seedSpeciesId)
+        badge = try c.decodeIfPresent(String.self, forKey: .badge)
+    }
 }
 
 public struct PlatformGrowthQuestDTO: Codable, Equatable, Sendable, Identifiable {
@@ -184,6 +239,25 @@ public struct PlatformGrowthQuestDTO: Codable, Equatable, Sendable, Identifiable
     public let claimed: Bool
     public let claimable: Bool
     public let reward: PlatformGrowthQuestRewardDTO
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, description, metricType, currentValue, targetValue, completed, claimed, claimable, reward
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        metricType = try c.decodeIfPresent(String.self, forKey: .metricType) ?? "study_days"
+        currentValue = try c.decodeIfPresent(Int.self, forKey: .currentValue) ?? 0
+        targetValue = try c.decodeIfPresent(Int.self, forKey: .targetValue) ?? 1
+        completed = try c.decodeIfPresent(Bool.self, forKey: .completed) ?? (currentValue >= targetValue)
+        claimed = try c.decodeIfPresent(Bool.self, forKey: .claimed) ?? false
+        claimable = try c.decodeIfPresent(Bool.self, forKey: .claimable) ?? (completed && !claimed)
+        reward = try c.decodeIfPresent(PlatformGrowthQuestRewardDTO.self, forKey: .reward)
+            ?? PlatformGrowthQuestRewardDTO(fertilizer: nil, tickets: nil, outfitId: nil, seedSpeciesId: nil, badge: nil)
+    }
 }
 
 public struct PlatformGrowthCampaignDTO: Codable, Equatable, Sendable, Identifiable {
@@ -195,6 +269,22 @@ public struct PlatformGrowthCampaignDTO: Codable, Equatable, Sendable, Identifia
     public let endDate: String
     public let isActive: Bool
     public let quests: [PlatformGrowthQuestDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, themeCode, startDate, endDate, isActive, quests
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        themeCode = try c.decodeIfPresent(String.self, forKey: .themeCode) ?? "christmas"
+        startDate = try c.decodeIfPresent(String.self, forKey: .startDate) ?? ""
+        endDate = try c.decodeIfPresent(String.self, forKey: .endDate) ?? ""
+        isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+        quests = try c.decodeIfPresent([PlatformGrowthQuestDTO].self, forKey: .quests) ?? []
+    }
 }
 
 public struct PlatformGrowthRulesDTO: Codable, Equatable, Sendable {
@@ -273,6 +363,26 @@ public struct PlatformGrowthGiftDTO: Codable, Equatable, Sendable, Identifiable 
     public let pendingCount: Int
     public let fulfilledCount: Int
     public let redeemedCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, description, emoji, costType, costAmount, stockLimit, isActive
+        case pendingCount, fulfilledCount, redeemedCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        emoji = try c.decodeIfPresent(String.self, forKey: .emoji) ?? "🎁"
+        costType = try c.decodeIfPresent(String.self, forKey: .costType) ?? "tickets"
+        costAmount = try c.decodeIfPresent(Int.self, forKey: .costAmount) ?? 1
+        stockLimit = try c.decodeIfPresent(Int.self, forKey: .stockLimit) ?? 0
+        isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+        pendingCount = try c.decodeIfPresent(Int.self, forKey: .pendingCount) ?? 0
+        fulfilledCount = try c.decodeIfPresent(Int.self, forKey: .fulfilledCount) ?? 0
+        redeemedCount = try c.decodeIfPresent(Int.self, forKey: .redeemedCount) ?? (pendingCount + fulfilledCount)
+    }
 }
 
 public struct PlatformGrowthGiftRedemptionDTO: Codable, Equatable, Sendable, Identifiable {
@@ -286,6 +396,29 @@ public struct PlatformGrowthGiftRedemptionDTO: Codable, Equatable, Sendable, Ide
     public let parentNote: String
     public let requestedAt: Int
     public let resolvedAt: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, giftId, giftTitle, giftEmoji, costType, costAmount, status, parentNote, requestedAt, resolvedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        giftId = try c.decodeIfPresent(String.self, forKey: .giftId) ?? ""
+        giftTitle = try c.decodeIfPresent(String.self, forKey: .giftTitle) ?? ""
+        giftEmoji = try c.decodeIfPresent(String.self, forKey: .giftEmoji) ?? "🎁"
+        costType = try c.decodeIfPresent(String.self, forKey: .costType) ?? "tickets"
+        costAmount = try c.decodeIfPresent(Int.self, forKey: .costAmount) ?? 0
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        parentNote = try c.decodeIfPresent(String.self, forKey: .parentNote) ?? ""
+        requestedAt = try c.decodeIfPresent(Int.self, forKey: .requestedAt) ?? 0
+        resolvedAt = try c.decodeIfPresent(Int.self, forKey: .resolvedAt)
+    }
+}
+
+public struct PlatformGrowthGiftRedeemResponse: Codable, Equatable, Sendable {
+    public let redemption: PlatformGrowthGiftRedemptionDTO
+    public let snapshot: PlatformGrowthSnapshot
 }
 
 public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {

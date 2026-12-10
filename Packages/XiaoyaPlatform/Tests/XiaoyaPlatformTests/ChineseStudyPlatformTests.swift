@@ -139,4 +139,37 @@ struct ChineseStudyPlatformTests {
         let afterDrain = try GRDBChineseStudyStore(database: db).pendingOutbox(ownerKey: scope.ownerKey)
         #expect(afterDrain.isEmpty)
     }
+
+    @Test("Offline addWords outbox persists across fetch and defensive DTOs tolerate missing optional fields")
+    func offlineAddWordsOutboxAndDefensiveDTODecoding() throws {
+        // 1. Defensive decoding for sparse / null-heavy Growth v4 & AI grading payloads
+        let sparseGiftJSON = #"{"id":"g1","title":"冰淇淋"}"#.data(using: .utf8)!
+        let gift = try JSONDecoder().decode(PlatformGrowthGiftDTO.self, from: sparseGiftJSON)
+        #expect(gift.id == "g1")
+        #expect(gift.costType == "tickets")
+        #expect(gift.isActive == true)
+
+        let sparseRedemptionJSON = #"{"id":"r1","giftId":"g1","giftTitle":"冰淇淋","parentNote":null}"#.data(using: .utf8)!
+        let redemption = try JSONDecoder().decode(PlatformGrowthGiftRedemptionDTO.self, from: sparseRedemptionJSON)
+        #expect(redemption.status == "pending")
+        #expect(redemption.parentNote == "")
+
+        let sparseAIGradeJSON = #"{"items":[{"text":"蝴蝶","isWrong":false},{"text":"蝴蝶","isWrong":true}]}"#.data(using: .utf8)!
+        let grade = try JSONDecoder().decode(ChineseStudyDictationAIGradeResponse.self, from: sparseAIGradeJSON)
+        #expect(grade.items.count == 2)
+        // Duplicate words from VLM receive distinct Identifiable UUIDs so SwiftUI ForEach never collides
+        #expect(grade.items[0].id != grade.items[1].id)
+        #expect(grade.wrongCount == 1)
+
+        // 2. Offline .addWords outbox item round-trips cleanly through GRDBChineseStudyStore
+        let db = try XiaoyaDatabase.openInMemory()
+        let store = GRDBChineseStudyStore(database: db)
+        let payload = try JSONEncoder().encode(
+            ChineseStudyAddWordsPayload(words: ["和平", "温和"], day: StudyDay(year: 2026, month: 12, day: 10))
+        )
+        try store.enqueue(ChineseStudyOutboxItem(eventId: "add-1", kind: .addWords, payload: payload), ownerKey: "owner-1")
+        let pending = try store.pendingOutbox(ownerKey: "owner-1")
+        #expect(pending.count == 1)
+        #expect(pending[0].kind == .addWords)
+    }
 }

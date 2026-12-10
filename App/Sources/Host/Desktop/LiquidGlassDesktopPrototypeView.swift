@@ -42,9 +42,9 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     @ObservedObject var osKernel = XiaoyaOSKernel.shared
     @ObservedObject var focusService: FocusSessionService = XiaoyaOSKernel.shared.focus
+    @ObservedObject var littleForestStore: GrowthLedgerService = XiaoyaOSKernel.shared.growth
     @ObservedObject var castManager = CastSessionManager.shared
     var dabingPet: DabingCompanionService { osKernel.dabing }
-    var littleForestStore: GrowthLedgerService { osKernel.growth }
 
     var isImmersiveFocusVisible: Bool {
         focusService.isDarkStagePresented

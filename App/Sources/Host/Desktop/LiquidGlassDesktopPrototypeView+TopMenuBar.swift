@@ -88,7 +88,7 @@ extension LiquidGlassDesktopPrototypeView {
                     HStack(spacing: 5) {
                         Label("成长空间", systemImage: "leaf.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                        if littleForestStore.ripeFruitCount > 0 {
+                        if littleForestStore.ripeFruitCount > 0 || littleForestStore.dashboardBadgeCount > 0 {
                             Circle()
                                 .fill(Color(red: 0.92, green: 0.48, blue: 0.12))
                                 .frame(width: 6, height: 6)
@@ -98,7 +98,7 @@ extension LiquidGlassDesktopPrototypeView {
                     .padding(.vertical, 8)
                 }
                 .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showLittleForest || showFootprints || activeTopMenu == .growthSpace))
-                .help("成长空间（小森林 · 成长足迹 · 陪伴大饼）")
+                .help("成长空间（小森林 · 成长看板 · 陪伴大饼）")
 
                 // 3. macOS 风格控制中心（系统状态 · 编辑桌面 · 添加组件 · 主题壁纸 · 家长入口）
                 Button {
@@ -420,6 +420,7 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 closeTopMenus()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+                if showChineseStudy { withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false } }
                 if showLittleForest { closeLittleForest() }
                 withAnimation(.easeOut(duration: 0.24)) {
                     showFootprints = true

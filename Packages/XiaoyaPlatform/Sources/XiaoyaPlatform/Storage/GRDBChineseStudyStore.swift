@@ -64,27 +64,64 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
 }
 
 public struct ChineseStudyExtractedWordCandidate: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { text }
+    public let id: String
     public let text: String
     public let pinyin: String
     public let contextWord: String
     public let confidence: Double
 
+    enum CodingKeys: String, CodingKey {
+        case text, pinyin, contextWord, confidence
+    }
+
     public init(text: String, pinyin: String = "", contextWord: String = "", confidence: Double = 0.9) {
+        self.id = UUID().uuidString
         self.text = text
         self.pinyin = pinyin
         self.contextWord = contextWord
         self.confidence = confidence
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = UUID().uuidString
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        pinyin = try c.decodeIfPresent(String.self, forKey: .pinyin) ?? ""
+        contextWord = try c.decodeIfPresent(String.self, forKey: .contextWord) ?? ""
+        confidence = try c.decodeIfPresent(Double.self, forKey: .confidence) ?? 0.9
+    }
 }
 
 public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { text }
+    public let id: String
     public let text: String
     public let isWrong: Bool
     public let recognizedText: String
     public let errorType: String
     public let reason: String
+
+    enum CodingKeys: String, CodingKey {
+        case text, isWrong, recognizedText, errorType, reason
+    }
+
+    public init(text: String, isWrong: Bool, recognizedText: String = "", errorType: String = "correct", reason: String = "") {
+        self.id = UUID().uuidString
+        self.text = text
+        self.isWrong = isWrong
+        self.recognizedText = recognizedText
+        self.errorType = errorType
+        self.reason = reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = UUID().uuidString
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        isWrong = try c.decodeIfPresent(Bool.self, forKey: .isWrong) ?? false
+        recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
+        errorType = try c.decodeIfPresent(String.self, forKey: .errorType) ?? (isWrong ? "wrong_char" : "correct")
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+    }
 }
 
 public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable {
@@ -93,6 +130,29 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
     public let wrongCount: Int
     public let correctCount: Int
     public let overallComment: String
+
+    enum CodingKeys: String, CodingKey {
+        case items, totalCount, wrongCount, correctCount, overallComment
+    }
+
+    public init(items: [ChineseStudyDictationAIGradeItem], totalCount: Int, wrongCount: Int, correctCount: Int, overallComment: String) {
+        self.items = items
+        self.totalCount = totalCount
+        self.wrongCount = wrongCount
+        self.correctCount = correctCount
+        self.overallComment = overallComment
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedItems = try c.decodeIfPresent([ChineseStudyDictationAIGradeItem].self, forKey: .items) ?? []
+        items = decodedItems
+        totalCount = try c.decodeIfPresent(Int.self, forKey: .totalCount) ?? decodedItems.count
+        let wrong = decodedItems.filter(\.isWrong).count
+        wrongCount = try c.decodeIfPresent(Int.self, forKey: .wrongCount) ?? wrong
+        correctCount = try c.decodeIfPresent(Int.self, forKey: .correctCount) ?? max(0, decodedItems.count - wrong)
+        overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
+    }
 }
 
 public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendable {
@@ -104,6 +164,39 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
     public let suggestedFixChar: HandwritingFixChar?
     public let overallComment: String
     public let anchorCountUsed: Int
+
+    enum CodingKeys: String, CodingKey {
+        case aiScores, aiTotal, fivePointScale, dimensionComments, bestChars, suggestedFixChar, overallComment, anchorCountUsed
+    }
+
+    public init(
+        aiScores: HandwritingScores, aiTotal: Int, fivePointScale: Double,
+        dimensionComments: [String: String] = [:], bestChars: [ChineseStudyBestChar] = [],
+        suggestedFixChar: HandwritingFixChar? = nil, overallComment: String = "", anchorCountUsed: Int = 0
+    ) {
+        self.aiScores = aiScores
+        self.aiTotal = aiTotal
+        self.fivePointScale = fivePointScale
+        self.dimensionComments = dimensionComments
+        self.bestChars = bestChars
+        self.suggestedFixChar = suggestedFixChar
+        self.overallComment = overallComment
+        self.anchorCountUsed = anchorCountUsed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedScores = try c.decodeIfPresent(HandwritingScores.self, forKey: .aiScores)
+            ?? HandwritingScores(grid: 3, spacing: 3, structure: 3, mainStroke: 3, neatness: 3)
+        aiScores = decodedScores
+        aiTotal = try c.decodeIfPresent(Int.self, forKey: .aiTotal) ?? decodedScores.total
+        fivePointScale = try c.decodeIfPresent(Double.self, forKey: .fivePointScale) ?? (Double(decodedScores.total) / 5.0)
+        dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
+        bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
+        suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
+        overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
+        anchorCountUsed = try c.decodeIfPresent(Int.self, forKey: .anchorCountUsed) ?? 0
+    }
 }
 
 public struct ChineseStudyGrowthQuestUpdate: Codable, Equatable, Sendable {
@@ -112,6 +205,19 @@ public struct ChineseStudyGrowthQuestUpdate: Codable, Equatable, Sendable {
     public let currentValue: Int
     public let targetValue: Int
     public let justCompleted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case questId, title, currentValue, targetValue, justCompleted
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        questId = try c.decodeIfPresent(String.self, forKey: .questId) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        currentValue = try c.decodeIfPresent(Int.self, forKey: .currentValue) ?? 0
+        targetValue = try c.decodeIfPresent(Int.self, forKey: .targetValue) ?? 1
+        justCompleted = try c.decodeIfPresent(Bool.self, forKey: .justCompleted) ?? false
+    }
 }
 
 public struct ChineseStudyGrowthRewardReceipt: Codable, Equatable, Sendable {
@@ -292,6 +398,21 @@ public enum ChineseStudyOutboxKind: String, Codable, Equatable, Sendable {
     case completeYesterdayFix = "complete_yesterday_fix"
     case submitDictationSession = "submit_dictation_session"
     case submitHandwritingCheck = "submit_handwriting_check"
+    case addWords = "add_words"
+}
+
+public struct ChineseStudyAddWordsPayload: Codable, Equatable, Sendable {
+    public let words: [String]
+    public let day: String
+    public let note: String
+    public let source: String
+
+    public init(words: [String], day: StudyDay, note: String = "孩子端录入", source: String = "homework_pinyin") {
+        self.words = words
+        self.day = day.rawValue
+        self.note = note
+        self.source = source
+    }
 }
 
 public struct ChineseStudyYesterdayFixPayload: Codable, Equatable, Sendable {

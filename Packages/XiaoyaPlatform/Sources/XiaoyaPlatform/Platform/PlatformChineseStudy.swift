@@ -80,10 +80,35 @@ extension PlatformPairingClient {
             throw error
         }
         let decoded = try JSONDecoder().decode(PlatformChineseStudyTodayResponse.self, from: data)
+        var merged = decoded.snapshot
         if let store = chineseStudyStore {
-            try? store.saveSnapshot(decoded.snapshot, ownerKey: binding.growthScope.ownerKey)
+            let ownerKey = binding.growthScope.ownerKey
+            // Preserve any locally added words still queued in the offline outbox so they are never silently wiped.
+            if let pending = try? store.pendingOutbox(ownerKey: ownerKey, limit: 50) {
+                let pendingAddWordItems = pending.filter { $0.kind == .addWords }
+                if !pendingAddWordItems.isEmpty {
+                    let decoder = JSONDecoder()
+                    var existingTexts = Set(merged.words.map(\.text))
+                    for item in pendingAddWordItems {
+                        if let payload = try? decoder.decode(ChineseStudyAddWordsPayload.self, from: item.payload) {
+                            for token in payload.words where !token.isEmpty && !existingTexts.contains(token) {
+                                existingTexts.insert(token)
+                                merged.words.append(DictationWord(
+                                    id: "dw_pending_\(UUID().uuidString.prefix(8).lowercased())",
+                                    text: token,
+                                    sources: [.homeworkPinyin],
+                                    status: .active,
+                                    srsStage: 0,
+                                    nextReviewDay: day
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+            try? store.saveSnapshot(merged, ownerKey: ownerKey)
         }
-        return decoded.snapshot
+        return merged
     }
 
     /// Drains queued Chinese study actions in FIFO order inside the shared 8-second `platformStudySyncTask`.
@@ -112,6 +137,8 @@ extension PlatformPairingClient {
                         path = "chinese-study/dictation/sessions"
                     case .submitHandwritingCheck:
                         path = "chinese-study/handwriting/checks"
+                    case .addWords:
+                        path = "chinese-study/words"
                     }
 
                     var upload = binding.request(path: path)
@@ -170,7 +197,9 @@ extension PlatformPairingClient {
         req.httpBody = try JSONEncoder().encode(Req(words: words, day: day.rawValue, note: note, source: source))
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return (try? JSONDecoder().decode(PlatformChineseStudyAddWordsResponse.self, from: data).count) ?? words.count
     }
@@ -189,7 +218,9 @@ extension PlatformPairingClient {
         req.httpBody = imageData
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return try JSONDecoder().decode(PlatformChineseStudyWordExtractResponse.self, from: data).candidates
     }
@@ -212,7 +243,9 @@ extension PlatformPairingClient {
         ))
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return try JSONDecoder().decode(ChineseStudyDictationAIGradeResponse.self, from: data)
     }
@@ -239,7 +272,9 @@ extension PlatformPairingClient {
         req.httpBody = imageData
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return try JSONDecoder().decode(PlatformChineseStudyPhotoUploadResponse.self, from: data).url
     }
@@ -267,7 +302,9 @@ extension PlatformPairingClient {
         req.httpBody = imageData
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return try JSONDecoder().decode(ChineseStudyHandwritingAIScoreResponse.self, from: data)
     }
@@ -287,7 +324,9 @@ extension PlatformPairingClient {
         req.httpBody = try JSONEncoder().encode(payload)
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
     }
@@ -299,6 +338,30 @@ extension PlatformPairingClient {
         let (data, response) = try await performRawRequest(req)
         guard response.statusCode == 200 else { return nil }
         return try JSONDecoder().decode(PlatformGrowthSnapshot.self, from: data)
+    }
+
+    /// Directly redeems a parent real-world wish gift with an Idempotency-Key and returns the authoritative snapshot.
+    public func redeemGrowthGift(
+        giftId: String,
+        idempotencyKey: String,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformGrowthGiftRedeemResponse {
+        guard let binding = try deviceBinding(), binding.growthScope == scope else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        let encodedId = giftId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? giftId
+        var req = binding.request(path: "growth/gifts/\(encodedId)/redeem")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        req.httpBody = Data("{}".utf8)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformGrowthGiftRedeemResponse.self, from: data)
     }
 
     /// Submits a handwriting check directly online to get the immediate Growth Engine v4 reward receipt.
@@ -316,7 +379,9 @@ extension PlatformPairingClient {
         req.httpBody = try JSONEncoder().encode(payload)
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
-            throw Self.decodeError(data)
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
         }
         return (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
     }

@@ -548,6 +548,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     public func stop() {
+        usbWatchdogTask?.cancel()
+        usbWatchdogTask = nil
+        latestUSBAndroidRawImage = nil
+        bridge.clearLatestRawImage()
         bridge.stopSession()
         isRunning = false
         statusMessage = "摄像头已暂停"
@@ -766,13 +770,13 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     /// Fallback capture using the latest USB preview frame if the remote shutter timed out.
-    public func captureLatestUSBPreviewFallback(force: Bool = false) -> CaptureOutcome {
+    public func captureLatestUSBPreviewFallback(force: Bool = false, applyROI: Bool = true) -> CaptureOutcome {
         isWaitingForRemoteShutter = false
         guard let raw = latestUSBAndroidRawImage else {
             return .unavailable("当前尚未收到 Android USB 摄像头画面。")
         }
         let devName = usbAndroidDeviceInfo?.name ?? "Android USB 机位"
-        return finalizeCapturedRawImage(raw, deviceName: devName, force: force)
+        return finalizeCapturedRawImage(raw, deviceName: devName, force: force, applyROI: applyROI)
     }
 
     // MARK: - Calibration Controls (Persisted per Device)
@@ -825,22 +829,27 @@ public final class ExamDeskCameraEngine: ObservableObject {
         case unavailable(String)
     }
 
-    public func captureSnapshot(force: Bool = false) -> CaptureOutcome {
+    public func captureSnapshot(force: Bool = false, applyROI: Bool = true) -> CaptureOutcome {
         if isUsingUSBAndroidDesk {
-            return captureLatestUSBPreviewFallback(force: force)
+            return captureLatestUSBPreviewFallback(force: force, applyROI: applyROI)
         }
         guard let rawImage = bridge.latestRawCGImage() else {
             return .unavailable("当前尚未收到摄像头画面，请稍候再试。")
         }
         let deviceName = devices.first(where: { $0.id == selectedDeviceId })?.name ?? "工作台摄像头"
-        return finalizeCapturedRawImage(rawImage, deviceName: deviceName, force: force)
+        return finalizeCapturedRawImage(rawImage, deviceName: deviceName, force: force, applyROI: applyROI)
     }
 
-    private func finalizeCapturedRawImage(_ rawImage: CGImage, deviceName: String, force: Bool) -> CaptureOutcome {
+    private func finalizeCapturedRawImage(
+        _ rawImage: CGImage,
+        deviceName: String,
+        force: Bool,
+        applyROI: Bool = true
+    ) -> CaptureOutcome {
         guard let cropped = ExamDeskCameraAnalysis.transform(
             cgImage: rawImage,
             calibration: calibration,
-            applyROI: true,
+            applyROI: applyROI,
             maxLongEdge: nil
         ) else {
             return .unavailable("画面裁剪失败，请重置工作区框后重试。")
@@ -1067,11 +1076,17 @@ private final class CaptureBridge: NSObject, AVCaptureVideoDataOutputSampleBuffe
         }
     }
 
+    func clearLatestRawImage() {
+        stateLock.lock()
+        latestRawImage = nil
+        stateLock.unlock()
+    }
+
     func stopSession() {
-        sessionQueue.async { [weak self] in
-            guard let self else { return }
-            if self.session.isRunning {
-                self.session.stopRunning()
+        let captureSession = self.session
+        sessionQueue.async {
+            if captureSession.isRunning {
+                captureSession.stopRunning()
             }
         }
     }

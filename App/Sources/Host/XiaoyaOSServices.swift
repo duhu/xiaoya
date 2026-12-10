@@ -1133,16 +1133,53 @@ final class XiaoyaOSKernel: ObservableObject {
                     createdAt: $0.createdAt, payload: $0.payload
                 )
             }
-            guard let response = try? await sync.syncGrowthEvents(wire, scope: scope) else { break }
-            let confirmed = Set(response.appliedEventIds)
-                .union(response.skippedEventIds)
-                .intersection(wire.map(\.eventId))
-            guard !confirmed.isEmpty, growth.markEventsSynced(ids: confirmed, scope: scope) else { break }
-            reconcile = true
+            do {
+                guard let response = try await sync.syncGrowthEvents(wire, scope: scope) else { break }
+                let confirmed = Set(response.appliedEventIds)
+                    .union(response.skippedEventIds)
+                    .intersection(wire.map(\.eventId))
+                guard !confirmed.isEmpty, growth.markEventsSynced(ids: confirmed, scope: scope) else { break }
+                reconcile = true
+            } catch let error as PlatformPairingError {
+                // Evict permanently rejected 4xx poison-pill events (400/409/422) so hydrateFromPlatform never deadlocks.
+                if case let .rejected(code, _) = error,
+                   code == "INVALID_GROWTH_EVENT" || code == "INVALID_GROWTH_EVENTS" || code == "INVALID_REQUEST" {
+                    let dropIds = Set(wire.map(\.eventId))
+                    _ = growth.markEventsSynced(ids: dropIds, scope: scope)
+                    reconcile = true
+                }
+                break
+            } catch {
+                break
+            }
         }
         if reconcile, growth.growthScope == scope {
             await hydrateGrowthFromPlatform()
         }
+    }
+
+    /// Redeems a parent wish gift online via the idempotent direct endpoint (so exact server error messages surface
+    /// immediately), falling back to the local offline event queue only when unpaired or temporarily offline.
+    func redeemWishGift(_ gift: ForestGiftItem) async {
+        let idemKey = "gred-\(UUID().uuidString.lowercased())"
+        if let sync = platformSync, let scope = growth.growthScope, !gift.id.hasSuffix("_local") {
+            await flushPendingGrowthEvents()
+            do {
+                if let resp = try await sync.redeemGrowthGift(giftId: gift.id, idempotencyKey: idemKey, scope: scope) {
+                    _ = growth.hydrateFromPlatform(resp.snapshot, scope: scope)
+                    growth.showToast("已向爸妈申请兑换「\(gift.emoji) \(gift.title)」，等爸妈在后台确认兑现哦！")
+                    return
+                }
+            } catch let error as PlatformPairingError {
+                // Server explicitly rejected (400/404/409): show real backend reason and refresh authoritative snapshot!
+                growth.showToast(error.localizedDescription)
+                await hydrateGrowthFromPlatform()
+                return
+            } catch {
+                // Network/offline error: fall back cleanly to local optimistic lock + offline queue with same idemKey
+            }
+        }
+        _ = growth.requestGiftRedemption(gift, eventId: idemKey)
     }
 }
 
