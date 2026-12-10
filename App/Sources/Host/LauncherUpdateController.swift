@@ -60,6 +60,11 @@ final class LauncherUpdateController: ObservableObject {
     }
 
     func startBackgroundChecks() {
+        guard XiaoyaAppEnvironment.allowsProductionAutoUpdate else {
+            // Debug isolation: never auto-poll production OTA updates or replace Dev build
+            state = .idle
+            return
+        }
         if bindingObserverTask == nil {
             bindingObserverTask = Task { [weak self] in
                 guard let self else { return }
@@ -109,6 +114,12 @@ final class LauncherUpdateController: ObservableObject {
     }
 
     func checkForUpdates(userInitiated: Bool) async {
+        guard XiaoyaAppEnvironment.allowsProductionAutoUpdate else {
+            if userInitiated {
+                state = .failed("当前为隔离开发版（\(XiaoyaAppEnvironment.debugBundleIdentifier)），已禁用正式在线更新。")
+            }
+            return
+        }
         switch state {
         case .downloading, .verifying, .installing:
             return

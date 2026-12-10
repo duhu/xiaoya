@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import XiaoyaPlatform
 
 // MARK: - Binary Locator Utility
 
@@ -303,10 +304,7 @@ final class AirPlayCastProvider: CastProviderProtocol {
     }
 
     private func persistentKeyfilePath() -> String? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = appSupport.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        let dir = XiaoyaAppEnvironment.userDataDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("airplay-ed25519.pem").path
     }

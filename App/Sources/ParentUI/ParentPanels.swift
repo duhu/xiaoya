@@ -480,14 +480,15 @@ private struct ParentCenterView: View {
                                     Spacer()
                                     secondaryCapsuleButton("系统登录项设置", action: vm.onOpenLoginSettings)
                                     Button(action: vm.onRegisterLaunchAgent) {
-                                        Text("注册登录监督")
+                                        Text(XiaoyaAppEnvironment.allowsSupervisorIntegration ? "注册登录监督" : "开发版已禁用")
                                             .font(.system(size: 12, weight: .semibold))
                                             .padding(.horizontal, 13)
                                             .padding(.vertical, 6)
-                                            .background(ParentTheme.accent, in: Capsule())
+                                            .background(XiaoyaAppEnvironment.allowsSupervisorIntegration ? ParentTheme.accent : Color.gray.opacity(0.4), in: Capsule())
                                             .foregroundStyle(.white)
                                     }
                                     .buttonStyle(.plain)
+                                    .disabled(!XiaoyaAppEnvironment.allowsSupervisorIntegration)
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 11)

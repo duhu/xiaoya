@@ -40,10 +40,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     private let cacheDirectory: URL
 
     private override init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-        self.cacheDirectory = appSupport
-            .appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        self.cacheDirectory = XiaoyaAppEnvironment.userDataDirectory
             .appendingPathComponent("DabingVoiceCache", isDirectory: true)
         super.init()
         speechSynthesizer.delegate = self

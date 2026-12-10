@@ -32,6 +32,7 @@ public struct LaunchAgentServiceManager: Sendable {
     }
 
     public func status() -> LaunchAgentRegistrationState {
+        guard XiaoyaAppEnvironment.allowsSupervisorIntegration else { return .notRegistered }
         let service = SMAppService.agent(plistName: plistName)
         switch service.status {
         case .notRegistered: return .notRegistered
@@ -43,11 +44,13 @@ public struct LaunchAgentServiceManager: Sendable {
     }
 
     public func register() throws {
+        guard XiaoyaAppEnvironment.allowsSupervisorIntegration else { return }
         let service = SMAppService.agent(plistName: plistName)
         try service.register()
     }
 
     public func unregister() async throws {
+        guard XiaoyaAppEnvironment.allowsSupervisorIntegration else { return }
         let service = SMAppService.agent(plistName: plistName)
         try await service.unregister()
     }
@@ -75,6 +78,9 @@ public final class SupervisorXPCClient: SupervisorClientProtocol, @unchecked Sen
     }
 
     private func makeUnresumedConnection() -> NSXPCConnection? {
+        guard XiaoyaAppEnvironment.allowsSupervisorIntegration else {
+            return nil
+        }
         guard let req = CodeSignVerifier.xpcRequirementString(
             bundleIdentifier: XiaoyaSupervisorConstants.supervisorBundleId,
             trust: trust

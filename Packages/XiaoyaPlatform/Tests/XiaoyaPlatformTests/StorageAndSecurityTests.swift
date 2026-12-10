@@ -219,4 +219,22 @@ struct StorageAndSecurityTests {
         #expect(pending.map(\.eventId) == [completion.eventId])
         #expect(pending.first?.eventType == .taskCompleted)
     }
+
+    @Test("Debug builds isolate storage, admin policy, OTA updates, and Supervisor from Release")
+    func debugBuildIsolationInvariants() {
+        #expect(XiaoyaAppEnvironment.isDebugBuild == true)
+        #expect(XiaoyaAppEnvironment.appSupportDirectoryName == "XiaoyaLauncher-Debug")
+        #expect(XiaoyaAppEnvironment.userDataDirectory.lastPathComponent == "XiaoyaLauncher-Debug")
+        #expect(XiaoyaAppEnvironment.cachesDirectory.lastPathComponent == "XiaoyaLauncher-Debug")
+        #expect(XiaoyaAppEnvironment.allowsSystemAdminPolicy == false)
+        #expect(XiaoyaAppEnvironment.allowsProductionAutoUpdate == false)
+        #expect(XiaoyaAppEnvironment.allowsSupervisorIntegration == false)
+        #expect(XiaoyaAppEnvironment.environmentBadgeText == "DEV")
+        #expect(InstalledAppManager.defaultStorageRoot.lastPathComponent == "XiaoyaLauncher-Debug")
+
+        // Default AdminPolicyStore() in Debug must never touch system-level /Library/Application Support/XiaoyaLauncher/
+        let defaultAdmin = AdminPolicyStore()
+        #expect(defaultAdmin.adminDirectory.path.contains("XiaoyaLauncher-Debug"))
+        #expect(defaultAdmin.adminDirectory.standardizedFileURL != AdminPolicyStore.defaultAdminDirectory.standardizedFileURL)
+    }
 }

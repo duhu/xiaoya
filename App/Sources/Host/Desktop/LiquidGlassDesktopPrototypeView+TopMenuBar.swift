@@ -26,6 +26,22 @@ extension LiquidGlassDesktopPrototypeView {
                     .accessibilityHidden(true)
             }
 
+            if let devBadge = XiaoyaAppEnvironment.environmentBadgeText {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color(red: 0.92, green: 0.55, blue: 0.12))
+                        .frame(width: 7, height: 7)
+                    Text("\(devBadge) 隔离调试版")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.72, green: 0.36, blue: 0.04))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Color(red: 1.0, green: 0.95, blue: 0.84).opacity(0.92), in: Capsule())
+                .overlay(Capsule().stroke(Color(red: 0.92, green: 0.55, blue: 0.12).opacity(0.35), lineWidth: 1))
+                .help("当前运行的是独立隔离开发版（\(XiaoyaAppEnvironment.debugBundleIdentifier)），数据存放在 ~/Library/Application Support/XiaoyaLauncher-Debug/，与正式版完全隔离。")
+            }
+
             if viewModel.isEditing {
                 HStack(spacing: 6) {
                     Image(systemName: "square.grid.3x3.topleft.filled")

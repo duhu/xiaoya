@@ -10,13 +10,7 @@ public final class XiaoyaDatabase: Sendable {
         if let fileURL {
             targetURL = fileURL
         } else {
-            let appSupport = try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            let dir = appSupport.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+            let dir = XiaoyaAppEnvironment.userDataDirectory
             try FileManager.default.createDirectory(
                 at: dir,
                 withIntermediateDirectories: true,

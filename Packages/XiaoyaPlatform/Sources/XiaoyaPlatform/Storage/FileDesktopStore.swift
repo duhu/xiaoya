@@ -36,13 +36,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
         if let rootDirectory {
             resolvedRoot = rootDirectory
         } else {
-            let appSupport = try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            resolvedRoot = appSupport.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+            resolvedRoot = XiaoyaAppEnvironment.userDataDirectory
         }
 
         let fm = FileManager.default

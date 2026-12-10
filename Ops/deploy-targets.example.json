@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "signingKey": "~/.xiaoya/release-signing.pem",
+  "pinnedPublicKey": "9+mB+0+Ky3rRsDysxftuE3XOQ8bEpTDVFZ3XbRNiEsU=",
+  "platformRepoPath": "../dev-xiaoya-platform",
+  "airplayRuntimePath": "build/airplay-runtime-native",
+  "releasesDir": "build/releases",
+  "artifactStore": {
+    "enabled": false,
+    "type": "rsync-ssh",
+    "sshHost": "nas.home",
+    "remoteDir": "/volume1/xiaoya-releases",
+    "note": "支持 Tailscale / WireGuard / 家庭公网 VPN 下的任意 SSH 别名；不可达时不阻塞办公预发"
+  },
+  "targets": {
+    "staging": {
+      "enabled": true,
+      "label": "预发 · 办公",
+      "envName": "staging",
+      "sshHost": "bam.server",
+      "platformRoot": "/Users/bam/.local/share/xiaoya-platform",
+      "dataDir": "/Users/bam/Library/Application Support/XiaoyaPlatform",
+      "python": "/opt/homebrew/bin/python3.13",
+      "launchAgentLabel": "cn.pang.xiaoya.platform",
+      "launchAgentPlist": "/Users/bam/Library/LaunchAgents/cn.pang.xiaoya.platform.plist",
+      "healthUrl": "http://127.0.0.1:8087/healthz",
+      "familyId": ""
+    },
+    "prod": {
+      "enabled": false,
+      "label": "生产 · 家庭",
+      "envName": "prod",
+      "sshHost": "bam.home",
+      "platformRoot": "/Users/bam/.local/share/xiaoya-platform",
+      "dataDir": "/Users/bam/Library/Application Support/XiaoyaPlatform",
+      "python": "/opt/homebrew/bin/python3.13",
+      "launchAgentLabel": "cn.pang.xiaoya.platform",
+      "launchAgentPlist": "/Users/bam/Library/LaunchAgents/cn.pang.xiaoya.platform.plist",
+      "healthUrl": "http://127.0.0.1:8087/healthz",
+      "familyId": "",
+      "requireStagingFirst": true
+    }
+  }
+}

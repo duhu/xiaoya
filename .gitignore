@@ -23,3 +23,5 @@ Web/**/node_modules/
 Web/**/dist/
 /App/Resources/BundledWeb/Apps/
 *.log
+__pycache__/
+*.pyc

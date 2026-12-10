@@ -41,6 +41,7 @@ targets:
     info:
       path: App/Resources/Info.plist
       properties:
+        CFBundleDisplayName: "$(XIAOYA_DISPLAY_NAME)"
         CFBundleIconFile: AppIcon.icns
         CFBundleShortVersionString: "1.0.12"
         CFBundleVersion: "13"
@@ -59,8 +60,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher
         PRODUCT_NAME: XiaoyaLauncher
+        XIAOYA_DISPLAY_NAME: "小芽学习桌面"
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_ENTITLEMENTS: App/Resources/XiaoyaLauncher.entitlements
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher.debug
+          PRODUCT_NAME: XiaoyaLauncherDev
+          XIAOYA_DISPLAY_NAME: "小芽学习桌面 Dev"
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.launcher
+          PRODUCT_NAME: XiaoyaLauncher
+          XIAOYA_DISPLAY_NAME: "小芽学习桌面"
     postCompileScripts:
       - name: Embed launcher helpers and supervisor LaunchAgent
         inputFiles:

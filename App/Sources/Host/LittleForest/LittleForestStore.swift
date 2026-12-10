@@ -24,10 +24,7 @@ final class LittleForestStore: ObservableObject {
     private var toastTask: Task<Void, Never>?
 
     private static var ledgerFileURL: URL? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = appSupport.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        let dir = XiaoyaAppEnvironment.userDataDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("growth_ledger.json")
     }

@@ -36,16 +36,16 @@ struct ParentUpdateSectionView: View {
                         if case .checking = updateController.state {
                             ProgressView().controlSize(.mini)
                         }
-                        Text("检查更新")
+                        Text(XiaoyaAppEnvironment.allowsProductionAutoUpdate ? "检查更新" : "开发版已关闭更新")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(Color.black.opacity(0.05), in: Capsule())
-                    .foregroundStyle(ink)
+                    .foregroundStyle(XiaoyaAppEnvironment.allowsProductionAutoUpdate ? ink : muted)
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
+                .disabled(isBusy || !XiaoyaAppEnvironment.allowsProductionAutoUpdate)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

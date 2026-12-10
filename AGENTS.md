@@ -43,7 +43,35 @@ xcodebuild -project XiaoyaLauncher.xcodeproj -scheme XiaoyaLauncher -configurati
 
 ## 3. 标准打包构建与在线更新发布流程（SOP）
 
-> 打包与发布按以下顺序执行。只打包时，完成产物校验并交付本地文件。部署后端服务与向家庭设备发布更新包分别执行。沿用标准拖放安装流程。
+> **统一单轨发布原则**：**开发 → 唯一签名机一次构建归档（不可变联合发布包）→ 办公预发（Staging：`bam.server`）验证 → 家庭生产（Prod：`bam.home`）原包晋升**。两套环境严格复用**同一份**经 Ed25519 签名验收的发布包，不再在家庭机器重新构建或重复签名。
+
+### 3.0 推荐入口：统一发布与晋升引擎（`Ops/release-flow.sh`）
+
+配置模板见 [`Ops/deploy-targets.example.json`](Ops/deploy-targets.example.json)，本机实际配置存于 `~/.xiaoya/deploy-targets.json`（权限 `0600`，**绝不入库**）。
+
+```sh
+# 1. 查看本地归档包、NAS 产物库与预发/生产环境实时状态（含环境标识、schema 版本与当前 OTA）
+./Ops/release-flow.sh status
+
+# 2. 在唯一签名构建机（bam.work）一次构建并验收客户端 + 后端不可变联合发布包
+#    产出：build/releases/v<ver>-b<build>/（含 .dmg / .zip / launcher-release.json / xiaoya-platform-<sha>.tar.gz / release-bundle.json / SHA256SUMS.txt）
+./Ops/release-flow.sh build \
+  --version 1.0.13 --build 14 \
+  --release-notes "简明中文更新说明（会展示在家长中心更新卡片中）"
+
+# 3. 晋升到办公预发（先在线备份 SQLite → 切换后端并同步「预发 · 办公」标识 → /healthz 校验 → 登记 OTA）
+./Ops/release-flow.sh promote staging v1.0.13-b14
+
+# 4. 办公实机验收通过后，将同一份已验签发布包晋升到家庭生产（内置先预发再生产防呆门禁）
+./Ops/release-flow.sh promote prod v1.0.13-b14
+
+# 5. 如需回滚到历史归档包或手动同步 NAS 产物库
+./Ops/release-flow.sh rollback staging v1.0.12-b13
+./Ops/release-flow.sh sync-artifacts v1.0.13-b14          # 推送至 NAS（若已启用）
+./Ops/release-flow.sh sync-artifacts v1.0.13-b14 --pull   # 从 NAS 拉取并验签
+```
+
+> 若需要手工分步打包或排查底层步骤，以下 Step 1～Step 5 为底层规范细则（`Ops/release-flow.sh` 已完整自动化这些校验）。
 
 ### Step 1：确认源码和发版版本
 
@@ -125,10 +153,10 @@ package_name="XiaoyaLauncher-${version}-universal"
 
 收到发布指令后，确认环境和目标家庭再登记。同一版本和 Build 可用原 ZIP 与原签名清单重试。内容变更后构建更高版本。
 
-| 目标环境 | 构建与签名 | 发布目标 |
-| --- | --- | --- |
-| 办公 | `bam.work` 的 `/Users/pang/Documents/dev-private/dev-xiaoya` | SSH `bam.server`（`bam@bamserver.local`），后台 [桌面更新](http://BamServer.local:8087/admin/launcher-updates) |
-| 家庭 | 通过已有 SSH 通道在 `bam.air` 上构建 | 通过已有 SSH 通道在 `bam.home` 上登记，连接和服务路径以家庭环境核验结果为准 |
+| 目标环境 | 后台环境标识 | 构建与签名 | 发布目标 |
+| --- | --- | --- | --- |
+| 预发 · 办公（`staging`） | `XIAOYA_ENV_NAME=staging`（顶栏琥珀色徽章） | 唯一签名构建机 `bam.work` | SSH `bam.server`（`bam@bamserver.local`），后台 [桌面更新](http://BamServer.local:8087/admin/launcher-updates) |
+| 生产 · 家庭（`prod`） | `XIAOYA_ENV_NAME=prod`（顶栏绿色徽章） | **复用 `bam.work` 已验签的同一发布包** | 通过家庭 VPN / WireGuard / Tailscale SSH 别名 `bam.home` 晋升（配置在 `~/.xiaoya/deploy-targets.json`） |
 
 手工发布时，在目标后台的「桌面更新」页选同一次构建的 ZIP 和清单。Agent 从 `bam.work` 发布办公版时，将这两个文件上传到 `bam.server` 的私有临时目录，再用 `/opt/homebrew/bin/python3.13` 从 `/Users/bam/.local/share/xiaoya-platform/current` 运行 `publish-launcher-release`。数据目录为 `/Users/bam/Library/Application Support/XiaoyaPlatform`。完整命令和两套环境的核对步骤见 [运维与恢复手册](docs/运维与恢复手册.md#31-两套环境的桌面更新发布)。
 
@@ -140,7 +168,7 @@ package_name="XiaoyaLauncher-${version}-universal"
 
 ## 4. 关键红线（禁止事项）
 
-1. **严禁提交私钥或临时构建产物**：`~/.xiaoya/release-signing.pem`、`build/`、`XiaoyaLauncher.xcodeproj/` 绝不入库。
+1. **严禁提交私钥、目标配置或临时构建产物**：`~/.xiaoya/release-signing.pem`、`~/.xiaoya/deploy-targets.json`、`build/`、`XiaoyaLauncher.xcodeproj/` 绝不入库。
 2. **严禁留下已废弃的 `App/Resources/BundledWeb/`**：桌面已完全使用原生 SwiftUI Liquid Glass，不再内置 Web 兜底首页或应用包，残留该目录会导致 `package-release.sh` 失败。
 3. **严禁在 `build/` 留下多个一次性 DerivedData 目录**：日常构建统一复用 `build/DerivedData`，Release 打包验收完清理 `build/DerivedData-Release`。
 4. **严禁修改 `build/release-baselines/` 下属于相邻仓库 `dev-xiaoya-platform` 的 worktree**，也不要跨仓库修改 `dev-xiaoai`。
@@ -149,13 +177,19 @@ package_name="XiaoyaLauncher-${version}-universal"
 
 ## 5. 本机正式版与 Debug 隔离
 
-正式版使用 Bundle ID `cn.pang.xiaoya.launcher`，标准安装位置为 `/Applications/XiaoyaLauncher.app`。保留既有的用户数据目录 `~/Library/Application Support/XiaoyaLauncher/`、系统级策略目录 `/Library/Application Support/XiaoyaLauncher/`、设备配对和登录监督。两套在线更新环境都只接收流程第 3 节产出的签名 Release 包。
+正式版与 Debug 版已通过 [`XiaoyaAppEnvironment`](Packages/XiaoyaPlatform/Sources/XiaoyaPlatform/Runtime/XiaoyaAppEnvironment.swift) 实现**完整应用级隔离**，支持在同一 macOS 账号下安全共存，互不污染数据、配对或系统监督：
 
-Debug 产物放在 `build/DerivedData/Build/Products/Debug/`。同一 macOS 账号内运行时，Debug 应使用独立 Bundle ID `cn.pang.xiaoya.launcher.debug`、独立 UserDefaults 域和用户数据目录 `~/Library/Application Support/XiaoyaLauncher-Debug/`。SQLite、家长 PIN、设备配对凭据和已安装独立应用的数据均放在 Debug 的独立目录。调试配对只连接开发后台。Debug 默认关闭正式在线更新和登录监督，不读写正式系统级策略，不注册或调用正式版的 Supervisor 服务。
+| 维度 | 正式版（`Release`） | 隔离调试版（`Debug`） |
+| --- | --- | --- |
+| App 名称 / 显示名 | `/Applications/XiaoyaLauncher.app`（`小芽学习桌面`） | `build/DerivedData/.../XiaoyaLauncherDev.app`（`小芽学习桌面 Dev`） |
+| Bundle ID / UserDefaults 域 | `cn.pang.xiaoya.launcher` | `cn.pang.xiaoya.launcher.debug` |
+| 用户数据目录（SQLite / PIN / 配对 / 应用） | `~/Library/Application Support/XiaoyaLauncher/` | `~/Library/Application Support/XiaoyaLauncher-Debug/` |
+| 系统级 `/Library` 策略读取 | 开启（多账户只读保护优先） | **关闭**（重定向至 Debug 用户目录，不干扰正式策略） |
+| 正式在线更新（OTA） | 开启（办公机连 `bam.server`、家用机连 `bam.home`） | **关闭**（不轮询、不自替换，界面显示 Dev 提示） |
+| 登录监督（`SMAppService` / XPC） | 开启 | **关闭**（不注册、不注销、不连接正式版 Supervisor） |
+| 界面识别标识 | 干净正式桌面 | 顶栏常驻琥珀色 `DEV 隔离调试版` 徽章 |
 
-**当前代码尚未实现上述应用级隔离。** 现有 Debug 与 Release 共用 Bundle ID、用户数据与配对路径，Debug 启动时也会检查配对后台的在线更新。本机账号已有正式版数据时，使用独立的 macOS 测试账号试跑 Debug，只配对开发后台或保持未配对，并且不注册正式版登录监督。独立账号仍会读取机器级 `/Library/Application Support/XiaoyaLauncher/` 的策略和管理员 PIN。需要验证独立策略或监督时，使用没有正式版系统级配置的测试 Mac 或虚拟机。
-
-验收隔离时，在同一账号中分别启动两套包，核对 Bundle ID、偏好域、SQLite 路径、配对目标与更新入口。修改 Debug 的设置或配对后，复查正式版设置、配对及监督状态。
+验收隔离时，可在同一 macOS 账号分别启动 `/Applications/XiaoyaLauncher.app` 与 `build/DerivedData/Build/Products/Debug/XiaoyaLauncherDev.app`，核对两者的 Bundle ID、数据目录、顶栏 Dev 徽章以及正式版数据零变化。
 
 ---
 

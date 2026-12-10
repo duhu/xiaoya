@@ -208,9 +208,7 @@ public actor LauncherUpdateClient {
         if let stagingRoot {
             self.stagingRoot = stagingRoot
         } else {
-            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-            self.stagingRoot = caches.appendingPathComponent("XiaoyaLauncher/Updates", isDirectory: true)
+            self.stagingRoot = XiaoyaAppEnvironment.cachesDirectory.appendingPathComponent("Updates", isDirectory: true)
         }
         self.dataLoader = dataLoader ?? Self.defaultDataLoader
         self.fileDownloader = fileDownloader ?? Self.defaultFileDownloader

@@ -1,4 +1,5 @@
 import Foundation
+import XiaoyaPlatform
 
 // MARK: - USB HID Quick Keypad Configuration & Persistence
 
@@ -222,10 +223,7 @@ struct QuickKeypadConfiguration: Codable, Equatable, Sendable {
 
 enum QuickKeypadConfigStore {
     static var fileURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport
-            .appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        XiaoyaAppEnvironment.userDataDirectory
             .appendingPathComponent("keypad-bindings.json")
     }
 

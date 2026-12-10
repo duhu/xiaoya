@@ -90,9 +90,7 @@ public struct InstalledAppManager: Sendable {
     public let hostVersion: String
 
     public static var defaultStorageRoot: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        XiaoyaAppEnvironment.userDataDirectory
     }
 
     public init(storageRoot: URL = InstalledAppManager.defaultStorageRoot, hostVersion: String = XiaoyaCoreInfo.launcherVersion) {

@@ -77,9 +77,7 @@ public struct AdminPolicyStore: Sendable {
     )
 
     public static var defaultUserDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("XiaoyaLauncher", isDirectory: true)
+        XiaoyaAppEnvironment.userDataDirectory
     }
 
     public let adminDirectory: URL
@@ -89,13 +87,21 @@ public struct AdminPolicyStore: Sendable {
         adminDirectory: URL = AdminPolicyStore.defaultAdminDirectory,
         userDirectory: URL? = nil
     ) {
-        self.adminDirectory = adminDirectory
-        if let userDirectory {
-            self.userDirectory = userDirectory
-        } else if adminDirectory.standardizedFileURL == Self.defaultAdminDirectory.standardizedFileURL {
-            self.userDirectory = Self.defaultUserDirectory
+        let isDefaultSystemAdmin = adminDirectory.standardizedFileURL == Self.defaultAdminDirectory.standardizedFileURL
+        if isDefaultSystemAdmin && !XiaoyaAppEnvironment.allowsSystemAdminPolicy {
+            // Debug isolation: never read or touch production /Library/Application Support/XiaoyaLauncher/
+            let isolated = userDirectory ?? Self.defaultUserDirectory
+            self.adminDirectory = isolated
+            self.userDirectory = isolated
         } else {
-            self.userDirectory = nil
+            self.adminDirectory = adminDirectory
+            if let userDirectory {
+                self.userDirectory = userDirectory
+            } else if isDefaultSystemAdmin {
+                self.userDirectory = Self.defaultUserDirectory
+            } else {
+                self.userDirectory = nil
+            }
         }
     }
 
