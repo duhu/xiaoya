@@ -5,6 +5,12 @@
   "platformRepoPath": "../dev-xiaoya-platform",
   "airplayRuntimePath": "build/airplay-runtime-native",
   "releasesDir": "build/releases",
+  "retention": {
+    "keepLocalBundles": 3,
+    "keepRemoteReleases": 3,
+    "keepRemoteBackups": 7,
+    "keepRemoteOtaPackages": 2
+  },
   "artifactStore": {
     "enabled": false,
     "type": "rsync-ssh",

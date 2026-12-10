@@ -178,12 +178,19 @@ package_name="XiaoyaLauncher-${version}-universal"
 
 ---
 
-## 4. 关键红线（禁止事项）
+## 4. 关键红线与日常防堆积规范（严禁留下垃圾）
 
 1. **严禁提交私钥、目标配置或临时构建产物**：`~/.xiaoya/release-signing.pem`、`~/.xiaoya/deploy-targets.json`、`build/`、`XiaoyaLauncher.xcodeproj/` 绝不入库。
 2. **严禁留下已废弃的 `App/Resources/BundledWeb/`**：桌面已完全使用原生 SwiftUI Liquid Glass，不再内置 Web 兜底首页或应用包，残留该目录会导致 `package-release.sh` 失败。
-3. **严禁在 `build/` 留下多个一次性 DerivedData 目录**：日常构建统一复用 `build/DerivedData`，Release 打包验收完清理 `build/DerivedData-Release`。
-4. **严禁修改 `build/release-baselines/` 下属于相邻仓库 `dev-xiaoya-platform` 的 worktree**，也不要跨仓库修改 `dev-xiaoai`。
+3. **严禁堆积散落构建目录与过程产物**：
+   - 日常调试编译统一复用 `build/DerivedData`；禁止私自新建 `build/DerivedData-*`、`build/release-*`、`build/tmp*` 等一次性目录；
+   - Release 打包统一通过 `./Ops/release-flow.sh build` 产出到 `build/releases/vX.Y.Z-bN/`，引擎会在 `build` 后自动清理 `build/DerivedData-Release`、历史散落目录与超出保留数（默认最新 3 份）的旧归档包；
+   - 每次 `promote` 成功后，引擎自动按保留策略滚动清理目标服务器的旧 `releases/`（默认留 3 份，并自动解析所有 LaunchAgent plist 保护活跃服务与 `bam.home` 的 MLX 目录）、旧 `backups/`（默认留 7 份）与旧客户端 OTA `package.zip`（默认留 2 份）；
+   - 如需主动瘦身或定期巡检，随时执行 `./Ops/release-flow.sh prune --dry-run` 预览，再运行 `./Ops/release-flow.sh prune`（追加 `--deep` 可连同 `build/DerivedData` 与 SwiftPM `.build` 一并清空）。
+4. **任务结束前必须清理工作区与过时分支**：
+   - 临时脚本、排查日志、实验数据放会话 scratch 目录，绝不残留在仓库根目录或 `Ops/`；
+   - 特性分支合入 `main` 后立即清理已合并本地分支（`git branch -d`）与 `git fetch --prune`；禁止遗留废弃 worktree；
+   - 严禁修改 `build/release-baselines/` 下属于相邻仓库 `dev-xiaoya-platform` 的 worktree，也不要跨仓库修改 `dev-xiaoai`。
 
 ---
 

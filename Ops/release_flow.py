@@ -604,6 +604,8 @@ def cmd_build(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) ->
     if not args.skip_nas_sync:
         sync_artifact_store(cfg, release_id, pull=False, required=False)
 
+    prune_local(cfg, dry_run=False, deep=False, quiet_if_empty=True)
+
     print(f"\n✅ 发布包 {release_id} 构建并验收完成：{bundle_dir}")
     print(f"   下一步预发：./Ops/release-flow.sh promote staging {release_id}")
 
@@ -902,6 +904,7 @@ def cmd_promote(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) 
             launcher_registered=not args.backend_only,
             notes="forced" if args.force else "",
         )
+        prune_remote_target(target_name, target, retention_policy(cfg), dry_run=False, quiet_if_empty=True)
         print(f"\n✅ 已完成晋升：{args.release_id} -> {target['label']} ({target_name})")
         if target_name == "staging":
             print(f"   在办公 Mac 验收通过后，可执行：./Ops/release-flow.sh promote prod {args.release_id}")
@@ -933,6 +936,352 @@ def cmd_rollback(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace)
             launcher_registered=not args.backend_only,
         )
         print(f"\n↩️  已回滚 {target['label']} ({target_name}) 到归档版本：{args.release_id}")
+
+
+def retention_policy(cfg: dict[str, Any]) -> dict[str, int]:
+    raw = cfg.get("retention") or {}
+    return {
+        "keepLocalBundles": max(1, int(raw.get("keepLocalBundles", 3))),
+        "keepRemoteReleases": max(1, int(raw.get("keepRemoteReleases", 3))),
+        "keepRemoteBackups": max(3, int(raw.get("keepRemoteBackups", 7))),
+        "keepRemoteOtaPackages": max(1, int(raw.get("keepRemoteOtaPackages", 2))),
+    }
+
+
+def dir_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file() or path.is_symlink():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for root, _dirs, files in os.walk(path, followlinks=False):
+        for fname in files:
+            try:
+                total += (Path(root) / fname).lstat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def format_mib(num_bytes: int) -> str:
+    if num_bytes >= 1024 * 1024 * 1024:
+        return f"{num_bytes / (1024 ** 3):.2f} GiB"
+    return f"{num_bytes / (1024 ** 2):.1f} MiB"
+
+
+def release_sort_key(release_id: str) -> tuple[int, int, int, int]:
+    match = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)-b([0-9]+)", release_id)
+    if not match:
+        return (0, 0, 0, 0)
+    return tuple(int(g) for g in match.groups())  # type: ignore[return-value]
+
+
+def protected_release_ids(cfg: dict[str, Any]) -> set[str]:
+    records = load_promotions(cfg).get("records") or []
+    latest: dict[str, str] = {}
+    for rec in records:
+        tgt = rec.get("target")
+        rid = rec.get("releaseId")
+        if tgt in ("staging", "prod") and isinstance(rid, str):
+            latest[tgt] = rid
+    return set(latest.values())
+
+
+def prune_local(
+    cfg: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    deep: bool = False,
+    quiet_if_empty: bool = False,
+) -> int:
+    policy = retention_policy(cfg)
+    build_dir = REPO_ROOT / "build"
+    releases_dir = expand_path(cfg.get("releasesDir", "build/releases"))
+    targets_to_remove: list[tuple[Path, str]] = []
+
+    if build_dir.is_dir():
+        for entry in sorted(build_dir.iterdir()):
+            name = entry.name
+            if name in ("airplay-runtime-native", "release-baselines", "releases"):
+                continue
+            if name == "DerivedData":
+                if deep:
+                    targets_to_remove.append((entry, "日常编译缓存（--deep）"))
+                continue
+            if name.startswith("DerivedData-") or name.startswith("tmp") or name == "release" or name.startswith("release-"):
+                targets_to_remove.append((entry, "历史/临时构建产物"))
+
+    if releases_dir.is_dir():
+        bundles = sorted(
+            (p for p in releases_dir.iterdir() if p.is_dir() and RELEASE_ID_RE.fullmatch(p.name)),
+            key=lambda p: release_sort_key(p.name),
+            reverse=True,
+        )
+        protected = protected_release_ids(cfg)
+        keep_n = policy["keepLocalBundles"]
+        for idx, bundle in enumerate(bundles):
+            if idx < keep_n or bundle.name in protected:
+                continue
+            targets_to_remove.append((bundle, f"超出本地保留数（保留最新 {keep_n} 份）"))
+
+    ops_pycache = REPO_ROOT / "Ops" / "__pycache__"
+    if ops_pycache.is_dir():
+        targets_to_remove.append((ops_pycache, "Python 字节码缓存"))
+
+    if deep:
+        for rel_cache in ("Packages/XiaoyaCore/.build", "Packages/XiaoyaPlatform/.build", "Packages/XiaoyaAI/.build", "Tools/ExamCropPrototype/.build"):
+            p = REPO_ROOT / rel_cache
+            if p.is_dir():
+                targets_to_remove.append((p, "SwiftPM 编译缓存（--deep）"))
+
+    if not targets_to_remove:
+        if not quiet_if_empty:
+            print("==> [本地清理] 无需清理，build/ 已经很整洁。")
+        return 0
+
+    total_bytes = 0
+    prefix = "[dry-run] 将清理" if dry_run else "已清理"
+    print(f"==> [本地清理]{'（预览模式）' if dry_run else ''}")
+    for path, reason in targets_to_remove:
+        size = dir_size_bytes(path)
+        total_bytes += size
+        if not dry_run:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        print(f"    ✓ {prefix} {path.relative_to(REPO_ROOT)}（{format_mib(size)}｜{reason}）")
+    print(f"    合计{'预计释放' if dry_run else '已释放'}：{format_mib(total_bytes)}")
+    return total_bytes
+
+
+def prune_remote_target(
+    target_name: str,
+    target: dict[str, Any],
+    policy: dict[str, int],
+    *,
+    dry_run: bool = False,
+    quiet_if_empty: bool = False,
+) -> None:
+    if not target.get("enabled", True):
+        return
+    ssh_host = target["sshHost"]
+    platform_root = target["platformRoot"]
+    data_dir = target["dataDir"]
+    python_bin = target.get("python", "/opt/homebrew/bin/python3.13")
+    label = target.get("label", target_name)
+
+    remote_header = "\n".join([
+        "set -eu",
+        "export PYTHONUTF8=1",
+        f"PLATFORM_ROOT={shlex.quote(platform_root)}",
+        f"DATA_DIR={shlex.quote(data_dir)}",
+        f"PYTHON_BIN={shlex.quote(python_bin)}",
+        f"KEEP_RELEASES={policy['keepRemoteReleases']}",
+        f"KEEP_BACKUPS={policy['keepRemoteBackups']}",
+        f"KEEP_OTA={policy['keepRemoteOtaPackages']}",
+        f"DRY_RUN={'1' if dry_run else '0'}",
+        "",
+    ])
+    remote_body = r"""
+"$PYTHON_BIN" - "$PLATFORM_ROOT" "$DATA_DIR" "$KEEP_RELEASES" "$KEEP_BACKUPS" "$KEEP_OTA" "$DRY_RUN" <<'PY'
+import json, os, plistlib, shutil, sys
+from pathlib import Path
+
+platform_root = Path(sys.argv[1])
+data_dir = Path(sys.argv[2])
+keep_releases = int(sys.argv[3])
+keep_backups = int(sys.argv[4])
+keep_ota = int(sys.argv[5])
+dry_run = sys.argv[6] == "1"
+
+def size_bytes(p: Path) -> int:
+    if not p.exists():
+        return 0
+    if p.is_file() or p.is_symlink():
+        try:
+            return p.lstat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for root, _dirs, files in os.walk(p, followlinks=False):
+        for fn in files:
+            try:
+                total += (Path(root) / fn).lstat().st_size
+            except OSError:
+                pass
+    return total
+
+def remove_entry(p: Path) -> None:
+    if dry_run:
+        return
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p)
+    else:
+        p.unlink(missing_ok=True)
+
+# 1. Discover ALL protected release dirs (current symlink + every LaunchAgent WorkingDirectory)
+protected_dirs: set[Path] = set()
+current_link = platform_root / "current"
+if current_link.exists():
+    protected_dirs.add(current_link.resolve())
+
+launch_agents = Path.home() / "Library" / "LaunchAgents"
+if launch_agents.is_dir():
+    for plist_file in launch_agents.glob("*.plist"):
+        try:
+            with plist_file.open("rb") as fh:
+                pdata = plistlib.load(fh)
+            wd = pdata.get("WorkingDirectory")
+            if isinstance(wd, str) and wd:
+                wd_path = Path(wd)
+                if wd_path.exists():
+                    protected_dirs.add(wd_path.resolve())
+        except Exception:
+            pass
+
+removed: list[tuple[str, int]] = []
+
+# 2. Prune <platformRoot>/releases/*
+releases_dir = platform_root / "releases"
+if releases_dir.is_dir():
+    entries = sorted(
+        (p for p in releases_dir.iterdir() if p.is_dir() and not p.name.startswith(".")),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    non_protected_kept = 0
+    for entry in entries:
+        resolved = entry.resolve()
+        if resolved in protected_dirs:
+            continue
+        if non_protected_kept < max(0, keep_releases - 1):
+            non_protected_kept += 1
+            continue
+        sz = size_bytes(entry)
+        remove_entry(entry)
+        removed.append((f"releases/{entry.name}", sz))
+
+# 3. Prune <platformRoot>/backups/*.sqlite3 and legacy *.tar.gz
+backups_dir = platform_root / "backups"
+if backups_dir.is_dir():
+    backups = sorted(
+        (p for p in backups_dir.iterdir() if p.is_file() and p.name.endswith((".sqlite3", ".tar.gz"))),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old_b in backups[keep_backups:]:
+        sz = size_bytes(old_b)
+        remove_entry(old_b)
+        removed.append((f"backups/{old_b.name}", sz))
+
+# 4. Prune <dataDir>/launcher-releases/<family>/*
+ota_root = data_dir / "launcher-releases"
+if ota_root.is_dir():
+    for fam_dir in sorted(p for p in ota_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        cur_file = fam_dir / "current"
+        cur_id = cur_file.read_text(encoding="utf-8").strip() if cur_file.is_file() else ""
+        ver_dirs = sorted(
+            (p for p in fam_dir.iterdir() if p.is_dir() and not p.name.startswith(".")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        kept = 0
+        for vd in ver_dirs:
+            if vd.name == cur_id:
+                kept += 1
+                continue
+            if kept < keep_ota:
+                kept += 1
+                continue
+            sz = size_bytes(vd)
+            remove_entry(vd)
+            removed.append((f"launcher-releases/.../{vd.name}", sz))
+
+print(json.dumps({
+    "removedCount": len(removed),
+    "freedBytes": sum(sz for _, sz in removed),
+    "items": [[name, sz] for name, sz in removed],
+    "protectedCount": len(protected_dirs),
+}, ensure_ascii=False))
+PY
+"""
+    res = run_cmd(ssh_base(ssh_host, timeout=10) + ["/bin/sh", "-s"], stdin_text=remote_header + remote_body, capture=True)
+    payload = json.loads(res.stdout.strip().splitlines()[-1])
+    items = payload.get("items") or []
+    freed = int(payload.get("freedBytes") or 0)
+    if not items:
+        if not quiet_if_empty:
+            print(f"==> [远端清理 · {label}] 无需清理（已受保护目录 {payload.get('protectedCount', 0)} 个）。")
+        return
+    action = "[dry-run] 将清理" if dry_run else "已清理"
+    print(f"==> [远端清理 · {label} ({ssh_host})]{'（预览模式）' if dry_run else ''}")
+    for name, sz in items:
+        print(f"    ✓ {action} {name}（{format_mib(int(sz))}）")
+    print(f"    合计{'预计释放' if dry_run else '已释放'}：{format_mib(freed)}（已自动保护活跃服务与 MLX 目录）")
+
+
+def prune_git_hygiene(cfg: dict[str, Any], *, dry_run: bool = False) -> None:
+    platform_repo = expand_path(cfg.get("platformRepoPath", "../dev-xiaoya-platform"))
+    repos = [("dev-xiaoya", REPO_ROOT)]
+    if (platform_repo / ".git").exists():
+        repos.append(("dev-xiaoya-platform", platform_repo))
+
+    print(f"==> [Git 卫生巡检]{'（预览模式）' if dry_run else ''}")
+    for repo_name, repo_path in repos:
+        if not dry_run:
+            run_cmd(["git", "fetch", "--prune"], cwd=repo_path, capture=True, check=False)
+        wt_out = run_cmd(["git", "worktree", "list", "--porcelain"], cwd=repo_path, capture=True).stdout
+        wt_branches: set[str] = set()
+        extra_worktrees: list[str] = []
+        cur_wt = ""
+        for line in wt_out.splitlines():
+            if line.startswith("worktree "):
+                cur_wt = line.split(" ", 1)[1].strip()
+                if Path(cur_wt).resolve() != repo_path.resolve():
+                    extra_worktrees.append(cur_wt)
+            elif line.startswith("branch refs/heads/"):
+                wt_branches.add(line.removeprefix("branch refs/heads/").strip())
+
+        merged_out = run_cmd(["git", "branch", "--merged", "main", "--format=%(refname:short)"], cwd=repo_path, capture=True).stdout
+        all_out = run_cmd(["git", "branch", "--format=%(refname:short)"], cwd=repo_path, capture=True).stdout
+        merged = [b.strip() for b in merged_out.splitlines() if b.strip() and b.strip() != "main"]
+        all_branches = [b.strip() for b in all_out.splitlines() if b.strip() and b.strip() != "main"]
+        unmerged = [b for b in all_branches if b not in merged]
+
+        deleted_any = False
+        for br in merged:
+            if br in wt_branches:
+                continue
+            deleted_any = True
+            if dry_run:
+                print(f"    ✓ [{repo_name}] [dry-run] 将安全删除已合并分支：{br}")
+            else:
+                run_cmd(["git", "branch", "-d", br], cwd=repo_path, capture=True)
+                print(f"    ✓ [{repo_name}] 已删除已合并分支：{br}")
+        if not deleted_any:
+            print(f"    - [{repo_name}] 无待清理的已合并孤立本地分支")
+        if unmerged:
+            print(f"    ℹ [{repo_name}] 存在未合并本地分支（已跳过，需人工确认）：{', '.join(unmerged)}")
+        if extra_worktrees:
+            print(f"    ℹ [{repo_name}] 存在外部 worktree（已跳过，需人工确认）：{len(extra_worktrees)} 个")
+
+
+def cmd_prune(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) -> None:
+    run_all = not (args.local_only or args.remote_only or args.git_only)
+    if run_all or args.local_only:
+        prune_local(cfg, dry_run=args.dry_run, deep=args.deep)
+    if run_all or args.remote_only:
+        policy = retention_policy(cfg)
+        for name in ("staging", "prod"):
+            target = (cfg.get("targets") or {}).get(name)
+            if target and target.get("enabled", True):
+                prune_remote_target(name, target, policy, dry_run=args.dry_run)
+    if run_all or args.git_only:
+        prune_git_hygiene(cfg, dry_run=args.dry_run)
 
 
 def cmd_sync(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) -> None:
@@ -988,6 +1337,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_rollback.add_argument("--client-only", action="store_true", help="仅回滚客户端 OTA 登记")
     p_rollback.add_argument("--dry-run", action="store_true", help="仅模拟打印计划，不执行远端变更")
 
+    p_prune = sub.add_parser("prune", help="按保留策略清理本地过程产物、远端历史版本/备份/旧 OTA 与已合并 Git 分支")
+    p_prune.add_argument("--dry-run", action="store_true", help="仅预览将释放的空间与清单，不执行删除")
+    p_prune.add_argument("--deep", action="store_true", help="连同日常编译缓存 build/DerivedData 与 SwiftPM .build 一并清理")
+    p_prune.add_argument("--local-only", action="store_true", help="仅清理本地 build/ 与旧归档包")
+    p_prune.add_argument("--remote-only", action="store_true", help="仅清理远端 staging/prod 历史版本、备份与旧 OTA")
+    p_prune.add_argument("--git-only", action="store_true", help="仅巡检并安全清理已合并的过时 Git 分支")
+
     return parser
 
 
@@ -1006,6 +1362,8 @@ def main() -> int:
             cmd_promote(cfg, cfg_path, args)
         elif args.command == "rollback":
             cmd_rollback(cfg, cfg_path, args)
+        elif args.command == "prune":
+            cmd_prune(cfg, cfg_path, args)
     except FlowError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1
