@@ -95,6 +95,7 @@ final class DabingVoiceController: ObservableObject {
             turnTask?.cancel()
             turnTask = nil
             voicePlayer.stop()
+            dabing.dismissBubble()
             resetVisualState()
         }
 
@@ -377,15 +378,18 @@ final class DabingVoiceController: ObservableObject {
         // Visual-first: show bubble & emotion particles immediately before TTS audio starts.
         applyEmotionReaction(decision.emotion, isFocusActive: isFocusActive)
         let bubbleDuration = max(3.0, min(6.5, Double(finalReply.count) * 0.14 + 1.8))
-        dabing.say(finalReply, duration: bubbleDuration, interactive: true, forceDisplay: true)
 
         guard decision.speak, !finalReply.isEmpty else {
+            dabing.say(finalReply, duration: bubbleDuration, interactive: true, forceDisplay: true)
             if activeTurnToken == turnToken {
                 state = .idle
                 resetVisualState()
             }
             return
         }
+
+        // Pin bubble throughout TTS synthesis & full playback, then linger gently after audio ends.
+        dabing.sayPinned(finalReply)
 
         let bypassFocusMute: Bool
         switch decision.action {
@@ -402,6 +406,10 @@ final class DabingVoiceController: ObservableObject {
             bypassFocusMute: bypassFocusMute,
             turnToken: turnToken
         )
+
+        if !Task.isCancelled, activeTurnToken == turnToken {
+            dabing.scheduleBubbleDismiss(after: 1.4, matchingText: finalReply)
+        }
     }
 
     private func buildDeviceContext() -> PlatformDabingDeviceContext {

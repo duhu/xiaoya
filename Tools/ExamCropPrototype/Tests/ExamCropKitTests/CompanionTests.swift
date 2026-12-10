@@ -670,3 +670,23 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(!ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.voice.compact.zh-CN.Tingting", name: "Tingting"))
     #expect(!ExamCompanionVoiceEngine.isRoboticSystemVoice(identifier: "com.apple.ttsbundle.siri_Yu-shu_zh-CN_compact", name: "Yu-shu"))
 }
+
+@Test func companionSpeechChunkerFormatsMathAndPreservesProseEllipsisAndFlushesShortOpener() {
+    // Prose ellipsis must NOT turn into division remainder "余"
+    let prose = ExamCompanionSpeechChunker.prepareForSpeech("想一想……对啦！")
+    #expect(!prose.contains("余"))
+    #expect(prose.contains("想一想"))
+
+    // Numeric remainder, arithmetic operators, fractions, percentages, and markdown bullets
+    let math = ExamCompanionSpeechChunker.prepareForSpeech("- 17 ÷ 3 = 5……2，10 - 3 - 2 = 5，3/4 加上 25%")
+    #expect(math.contains("17 除以 3 等于 5余2"))
+    #expect(math.contains("10减3减2 等于 5"))
+    #expect(math.contains("4分之3"))
+    #expect(math.contains("百分之25"))
+    #expect(!math.hasPrefix("-"))
+
+    // Short opener ("太棒啦！") flushes immediately as the very first sentence for lower TTFA
+    var chunker = ExamCompanionSpeechChunker(minimumFlushLength: 6)
+    let first = chunker.appendDelta("太棒啦！我们接着看下一道题")
+    #expect(first == ["太棒啦！"])
+}

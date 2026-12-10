@@ -354,6 +354,35 @@ final class NativeDabingPetController: ObservableObject {
         }
     }
 
+    /// Shows a speech bubble pinned across TTS synthesis + audio playback (with a 30s safety ceiling).
+    func sayPinned(_ text: String, maxDuration: Double = 30.0) {
+        speechDismissTask?.cancel()
+        speechText = text
+        speechDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(maxDuration))
+            guard let self, !Task.isCancelled else { return }
+            self.speechText = nil
+        }
+    }
+
+    /// Schedules a gentle fade-out once speech playback finishes.
+    func scheduleBubbleDismiss(after seconds: Double = 1.4, matchingText expected: String? = nil) {
+        if let expected, speechText != expected { return }
+        speechDismissTask?.cancel()
+        speechDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled else { return }
+            if let expected, self.speechText != expected { return }
+            self.speechText = nil
+        }
+    }
+
+    func dismissBubble() {
+        speechDismissTask?.cancel()
+        speechDismissTask = nil
+        speechText = nil
+    }
+
     func setFocusActive(_ active: Bool) {
         guard active != focusActive else { return }
         focusActive = active

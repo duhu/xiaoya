@@ -9,6 +9,7 @@ import XiaoyaAI
 public struct ExamCompanionSpeechChunker: Sendable {
     private var buffer: String = ""
     private var insideCodeFence: Bool = false
+    private var hasEmittedSentence: Bool = false
     private let minimumFlushLength: Int
 
     public init(minimumFlushLength: Int = 6) {
@@ -18,6 +19,7 @@ public struct ExamCompanionSpeechChunker: Sendable {
     public mutating func reset() {
         buffer = ""
         insideCodeFence = false
+        hasEmittedSentence = false
     }
 
     /// Appends a streamed text delta and returns zero or more speakable completed sentences.
@@ -92,6 +94,7 @@ public struct ExamCompanionSpeechChunker: Sendable {
         }
         text = text.replacingOccurrences(of: "(?m)^\\s*[-*_]{3,}\\s*$", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "(?m)^\\s*>\\s*", with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?m)^\\s*[-•*]\\s+", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "**", with: "")
         text = text.replacingOccurrences(of: "__", with: "")
         text = text.replacingOccurrences(of: "`", with: "")
@@ -101,6 +104,43 @@ public struct ExamCompanionSpeechChunker: Sendable {
         text = text.replacingOccurrences(of: "# ", with: "")
         text = text.replacingOccurrences(of: "▌", with: "")
 
+        // Division remainder ONLY between numbers (e.g. "5……2" -> "5余2"); keep normal prose ellipsis untouched.
+        text = text.replacingOccurrences(
+            of: "(\\d+)\\s*(?:……|\\.{3,})\\s*(\\d+)",
+            with: "$1余$2",
+            options: .regularExpression
+        )
+        // Percentages (e.g. "25%" -> "百分之25")
+        text = text.replacingOccurrences(
+            of: "(\\d+(?:\\.\\d+)?)\\s*%",
+            with: "百分之$1",
+            options: .regularExpression
+        )
+        // Simple arithmetic fractions (e.g. "3/4" -> "4分之3"), avoiding dates like 2026/12/10.
+        text = text.replacingOccurrences(
+            of: "(?<![0-9/])(\\d{1,3})\\s*/\\s*(\\d{1,3})(?![0-9/])",
+            with: "$2分之$1",
+            options: .regularExpression
+        )
+        // Addition, subtraction, and ASCII multiplication between numeric/parenthesized operands (2 passes for chains like 10 - 3 - 2).
+        for _ in 0..<2 {
+            text = text.replacingOccurrences(
+                of: "(\\d+|\\))\\s*\\+\\s*(\\d+|\\()",
+                with: "$1加$2",
+                options: .regularExpression
+            )
+            text = text.replacingOccurrences(
+                of: "(\\d+|\\))\\s*[-−–]\\s*(\\d+|\\()",
+                with: "$1减$2",
+                options: .regularExpression
+            )
+            text = text.replacingOccurrences(
+                of: "(\\d+|\\))\\s*\\*\\s*(\\d+|\\()",
+                with: "$1乘以$2",
+                options: .regularExpression
+            )
+        }
+
         let replacements: [(String, String)] = [
             ("≠", "不等于"),
             ("≤", "小于等于"),
@@ -109,7 +149,6 @@ public struct ExamCompanionSpeechChunker: Sendable {
             ("÷", "除以"),
             ("=", "等于"),
             ("○", "圆圈"),
-            ("……", "，余"),
         ]
         for (symbol, spoken) in replacements {
             text = text.replacingOccurrences(of: symbol, with: spoken)
@@ -147,9 +186,11 @@ public struct ExamCompanionSpeechChunker: Sendable {
             if isStrongBreak || isEnglishPeriodBreak {
                 let slice = String(chars[segmentStart...idx])
                 let cleaned = Self.prepareForSpeech(slice)
-                if cleaned.count >= minimumFlushLength || ch == "\n" {
+                let requiredMin = hasEmittedSentence ? minimumFlushLength : min(minimumFlushLength, 3)
+                if cleaned.count >= requiredMin || ch == "\n" {
                     if !cleaned.isEmpty {
                         emitted.append(cleaned)
+                        hasEmittedSentence = true
                     }
                     segmentStart = idx + 1
                 }
