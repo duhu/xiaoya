@@ -815,7 +815,9 @@ public actor PlatformDesktopSync {
         guard !data.isEmpty else { throw PlatformPairingError.invalidResponse }
         let mimeType = http.mimeType ?? http.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
         let voiceId = http.value(forHTTPHeaderField: "X-Xiaoya-Voice-Id")
-        return PlatformSpeechTTSResult(audioData: data, mimeType: mimeType, voiceId: voiceId)
+        let parsedSpeed = http.value(forHTTPHeaderField: "X-Xiaoya-TTS-Speed").flatMap(Float.init) ?? 1.0
+        let playbackSpeed = min(1.3, max(0.7, parsedSpeed))
+        return PlatformSpeechTTSResult(audioData: data, mimeType: mimeType, voiceId: voiceId, playbackSpeed: playbackSpeed)
     }
 
     public func suggestedHanziWords(character: String, pinyin: String, candidates: [String]) async throws -> [String] {

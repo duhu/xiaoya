@@ -236,8 +236,8 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
     private var pendingSentences: [(text: String, turnId: UUID?)] = []
     private var ttsQueueTask: Task<Void, Never>?
     private var activeSpeechGeneration: Int = 0
-    private var prefetchedItem: (text: String, task: Task<Data?, Never>)?
-    private var memoryAudioCache: [String: Data] = [:]
+    private var prefetchedItem: (text: String, task: Task<(data: Data, speed: Float)?, Never>)?
+    private var memoryAudioCache: [String: (data: Data, speed: Float)] = [:]
     private var memoryAudioCacheOrder: [String] = []
     private var lastTutorVoiceId: String = "tutor"
     private static let maxMemoryCacheEntries = 64
@@ -369,14 +369,14 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             isSpeaking = true
 
             // Consume matching lookahead synthesis if already kicked off, otherwise synthesize now.
-            let audioData: Data?
+            let synthesized: (data: Data, speed: Float)?
             if let prefetched = prefetchedItem, prefetched.text == item.text {
                 prefetchedItem = nil
-                audioData = await prefetched.task.value
+                synthesized = await prefetched.task.value
             } else {
                 prefetchedItem?.task.cancel()
                 prefetchedItem = nil
-                audioData = await synthesizeTutorAudio(for: item.text, generation: generation)
+                synthesized = await synthesizeTutorAudio(for: item.text, generation: generation)
             }
             guard !Task.isCancelled, activeSpeechGeneration == generation, !isListening else { break }
 
@@ -384,8 +384,12 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             kickoffLookaheadPrefetchIfNeeded(generation: generation)
 
             var playedByPlatform = false
-            if let audioData {
-                playedByPlatform = await playAudioDataAndWait(audioData, generation: generation)
+            if let synthesized {
+                playedByPlatform = await playAudioDataAndWait(
+                    synthesized.data,
+                    playbackRate: synthesized.speed,
+                    generation: generation
+                )
             }
 
             if !playedByPlatform && !Task.isCancelled && activeSpeechGeneration == generation && !isListening {
@@ -398,14 +402,14 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         guard activeSpeechGeneration == generation, !isListening else { return }
         guard prefetchedItem == nil, let nextText = pendingSentences.first?.text else { return }
         guard platformSpeechClient != nil, !isPlatformTTSCoolingDown() else { return }
-        let task = Task { @MainActor [weak self] () -> Data? in
+        let task = Task { @MainActor [weak self] () -> (data: Data, speed: Float)? in
             guard let self else { return nil }
             return await self.synthesizeTutorAudio(for: nextText, generation: generation)
         }
         prefetchedItem = (text: nextText, task: task)
     }
 
-    private func synthesizeTutorAudio(for text: String, generation: Int) async -> Data? {
+    private func synthesizeTutorAudio(for text: String, generation: Int) async -> (data: Data, speed: Float)? {
         guard let client = platformSpeechClient, !isPlatformTTSCoolingDown() else { return nil }
         if let cached = memoryAudioCache[cacheKey(voiceId: lastTutorVoiceId, text: text)] {
             return cached
@@ -427,8 +431,9 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
                     lastTutorVoiceId = voiceId
                 }
             }
-            storeMemoryAudio(result.audioData, voiceId: lastTutorVoiceId, text: text)
-            return result.audioData
+            let entry = (data: result.audioData, speed: result.playbackSpeed)
+            storeMemoryAudio(entry, voiceId: lastTutorVoiceId, text: text)
+            return entry
         } catch is CancellationError {
             return nil
         } catch {
@@ -441,13 +446,13 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         "\(voiceId)::\(text)"
     }
 
-    private func storeMemoryAudio(_ data: Data, voiceId: String, text: String) {
-        guard !data.isEmpty else { return }
+    private func storeMemoryAudio(_ entry: (data: Data, speed: Float), voiceId: String, text: String) {
+        guard !entry.data.isEmpty else { return }
         let key = cacheKey(voiceId: voiceId, text: text)
         if memoryAudioCache[key] == nil {
             memoryAudioCacheOrder.append(key)
         }
-        memoryAudioCache[key] = data
+        memoryAudioCache[key] = entry
         while memoryAudioCacheOrder.count > Self.maxMemoryCacheEntries {
             let evicted = memoryAudioCacheOrder.removeFirst()
             memoryAudioCache.removeValue(forKey: evicted)
@@ -463,16 +468,21 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         return true
     }
 
-    private func playAudioDataAndWait(_ data: Data, generation: Int) async -> Bool {
+    private func playAudioDataAndWait(_ data: Data, playbackRate: Float = 1.0, generation: Int) async -> Bool {
         do {
             let player = try AVAudioPlayer(data: data)
+            let clampedRate = min(1.3, max(0.7, playbackRate))
             player.delegate = self
+            if abs(clampedRate - 1.0) > 0.01 {
+                player.enableRate = true
+                player.rate = clampedRate
+            }
             guard player.prepareToPlay(), player.play() else {
                 return false
             }
             activePlayer = player
             let playerId = ObjectIdentifier(player)
-            let watchdogSec = max(6.0, player.duration + 3.0)
+            let watchdogSec = max(6.0, (player.duration / Double(clampedRate)) + 3.0)
             playbackWatchdog?.cancel()
             playbackWatchdog = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(watchdogSec))

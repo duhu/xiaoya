@@ -35,11 +35,13 @@ public struct XiaoyaAISpeechTTSResult: Equatable, Sendable {
     public let audioData: Data
     public let mimeType: String
     public let voiceId: String?
+    public let playbackSpeed: Float
 
-    public init(audioData: Data, mimeType: String, voiceId: String? = nil) {
+    public init(audioData: Data, mimeType: String, voiceId: String? = nil, playbackSpeed: Float = 1.0) {
         self.audioData = audioData
         self.mimeType = mimeType
         self.voiceId = voiceId
+        self.playbackSpeed = playbackSpeed
     }
 }
 
@@ -154,7 +156,9 @@ public struct XiaoyaAIPlatformSpeechClient: XiaoyaAIASRTransport, XiaoyaAITTSTra
         }
         let mimeType = http.mimeType ?? http.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
         let voiceId = http.value(forHTTPHeaderField: "X-Xiaoya-Voice-Id")
-        return XiaoyaAISpeechTTSResult(audioData: data, mimeType: mimeType, voiceId: voiceId)
+        let parsedSpeed = http.value(forHTTPHeaderField: "X-Xiaoya-TTS-Speed").flatMap(Float.init) ?? 1.0
+        let playbackSpeed = min(1.3, max(0.7, parsedSpeed))
+        return XiaoyaAISpeechTTSResult(audioData: data, mimeType: mimeType, voiceId: voiceId, playbackSpeed: playbackSpeed)
     }
 
     private func perform(_ request: URLRequest, timeout: TimeInterval) async throws -> (Data, HTTPURLResponse) {

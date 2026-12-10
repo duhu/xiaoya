@@ -37,7 +37,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     private var onLevelCallback: ((Double) -> Void)?
     private var onFinishCallback: (() -> Void)?
     private var textToClip: [String: String] = [:]
-    private var resolvedVoiceByRole: [String: (revision: Int, voiceId: String)] = [:]
+    private var resolvedVoiceByRole: [String: (revision: Int, voiceId: String, playbackSpeed: Float)] = [:]
     private let cacheDirectory: URL
 
     private override init() {
@@ -115,10 +115,18 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         return "\(role)-r\(modelRevision)"
     }
 
-    func recordResolvedVoiceId(_ voiceId: String?, forRole role: String, modelRevision: Int) -> String {
+    func resolvedPlaybackSpeed(forRole role: String, modelRevision: Int) -> Float {
+        if let entry = resolvedVoiceByRole[role], entry.revision == modelRevision {
+            return entry.playbackSpeed
+        }
+        return 1.0
+    }
+
+    func recordResolvedVoiceId(_ voiceId: String?, playbackSpeed: Float = 1.0, forRole role: String, modelRevision: Int) -> String {
         let clean = (voiceId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let clampedSpeed = min(1.3, max(0.7, playbackSpeed))
         if !clean.isEmpty {
-            resolvedVoiceByRole[role] = (revision: modelRevision, voiceId: clean)
+            resolvedVoiceByRole[role] = (revision: modelRevision, voiceId: clean, playbackSpeed: clampedSpeed)
         }
         return cacheScope(forRole: role, modelRevision: modelRevision)
     }
@@ -156,6 +164,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         _ data: Data,
         bypassFocusMute: Bool = false,
         volume: Float = 1.0,
+        playbackRate: Float = 1.0,
         onLevel: @escaping (Double) -> Void = { _ in },
         onFinish: @escaping () -> Void = {}
     ) -> Bool {
@@ -167,8 +176,13 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         stop()
         do {
             let player = try AVAudioPlayer(data: data)
+            let clampedRate = min(1.3, max(0.7, playbackRate))
             player.delegate = self
             player.volume = max(0.0, min(1.0, volume))
+            if abs(clampedRate - 1.0) > 0.01 {
+                player.enableRate = true
+                player.rate = clampedRate
+            }
             player.isMeteringEnabled = true
             guard player.prepareToPlay(), player.play() else {
                 NSLog("[XiaoyaVoicePlayer] AVAudioPlayer failed prepareToPlay/play (bytes=%d)", data.count)
@@ -181,7 +195,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             onFinishCallback = onFinish
             startMeteringLoop(for: player)
             let playerId = ObjectIdentifier(player)
-            let watchdogSec = max(4.0, player.duration + 3.0)
+            let watchdogSec = max(4.0, (player.duration / Double(clampedRate)) + 3.0)
             startPlaybackWatchdog(after: .seconds(watchdogSec)) { [weak self] in
                 guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
                 self.finishActivePlayer()

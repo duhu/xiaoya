@@ -794,7 +794,11 @@ final class ChineseStudyController: ObservableObject {
             guard let self, self.speechGeneration == gen else { return }
             if let audio = await self.resolveDictationAudio(for: trimmed, generation: gen),
                !Task.isCancelled, self.speechGeneration == gen {
-                XiaoyaVoicePlayer.shared.playAudioData(audio, bypassFocusMute: true)
+                let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(
+                    forRole: "dictation",
+                    modelRevision: XiaoyaOSKernel.shared.modelRegistryRevision
+                )
+                XiaoyaVoicePlayer.shared.playAudioData(audio, bypassFocusMute: true, playbackRate: speed)
                 return
             }
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
@@ -868,7 +872,12 @@ final class ChineseStudyController: ObservableObject {
             let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
             let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
             guard !Task.isCancelled, speechGeneration == gen else { return nil }
-            let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(tts.voiceId, forRole: "dictation", modelRevision: modelRev)
+            let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
+                tts.voiceId,
+                playbackSpeed: tts.playbackSpeed,
+                forRole: "dictation",
+                modelRevision: modelRev
+            )
             XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
             return tts.audioData
         } catch {
@@ -902,7 +911,12 @@ final class ChineseStudyController: ObservableObject {
                     let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
                     let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
                     guard !Task.isCancelled, self.screen == .dictation else { break }
-                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(tts.voiceId, forRole: "dictation", modelRevision: modelRev)
+                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
+                        tts.voiceId,
+                        playbackSpeed: tts.playbackSpeed,
+                        forRole: "dictation",
+                        modelRevision: modelRev
+                    )
                     XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
                 } catch {
                     // Stop background warming on transient failure; active word playback still retries on demand.
@@ -922,10 +936,15 @@ final class ChineseStudyController: ObservableObject {
                 continuation.resume()
             }
             if let audioData {
+                let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(
+                    forRole: "dictation",
+                    modelRevision: XiaoyaOSKernel.shared.modelRegistryRevision
+                )
                 let started = XiaoyaVoicePlayer.shared.playAudioData(
                     audioData,
                     bypassFocusMute: true,
                     volume: 1.0,
+                    playbackRate: speed,
                     onFinish: finishOnce
                 )
                 if !started {

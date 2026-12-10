@@ -588,11 +588,16 @@ final class DabingVoiceController: ObservableObject {
         turnToken: UUID
     ) async {
         guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+        if XiaoyaOSKernel.shared.modelRegistryRevision == 0 {
+            await XiaoyaOSKernel.shared.refreshModelRegistry()
+            guard !Task.isCancelled, activeTurnToken == turnToken else { return }
+        }
         let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
         let cacheScope = voicePlayer.cacheScope(forRole: "dabing", modelRevision: modelRev)
         // 1. Check role+revision-scoped disk audio cache first (zero-latency replay for recurring replies).
         if let cached = voicePlayer.cachedAudioData(text: text, voiceId: cacheScope) {
-            await playAudioWithMouthAnimation(cached, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
+            let speed = voicePlayer.resolvedPlaybackSpeed(forRole: "dabing", modelRevision: modelRev)
+            await playAudioWithMouthAnimation(cached, bypassFocusMute: bypassFocusMute, playbackRate: speed, turnToken: turnToken)
             return
         }
 
@@ -608,7 +613,12 @@ final class DabingVoiceController: ObservableObject {
                 PlatformSpeechTTSRequest(text: text, voiceProfile: "dabing", style: style, format: "wav")
             )
             guard !Task.isCancelled, activeTurnToken == turnToken else { return }
-            let resolvedScope = voicePlayer.recordResolvedVoiceId(result.voiceId, forRole: "dabing", modelRevision: modelRev)
+            let resolvedScope = voicePlayer.recordResolvedVoiceId(
+                result.voiceId,
+                playbackSpeed: result.playbackSpeed,
+                forRole: "dabing",
+                modelRevision: modelRev
+            )
             if cacheable {
                 voicePlayer.storeCachedAudio(
                     result.audioData,
@@ -617,7 +627,12 @@ final class DabingVoiceController: ObservableObject {
                     mimeType: result.mimeType
                 )
             }
-            await playAudioWithMouthAnimation(result.audioData, bypassFocusMute: bypassFocusMute, turnToken: turnToken)
+            await playAudioWithMouthAnimation(
+                result.audioData,
+                bypassFocusMute: bypassFocusMute,
+                playbackRate: result.playbackSpeed,
+                turnToken: turnToken
+            )
         } catch {
             guard !Task.isCancelled, activeTurnToken == turnToken else { return }
             // Platform TTS unavailable: fall back to natural macOS Chinese speech.
@@ -671,7 +686,7 @@ final class DabingVoiceController: ObservableObject {
         }
     }
 
-    private func playAudioWithMouthAnimation(_ audioData: Data, bypassFocusMute: Bool, turnToken: UUID) async {
+    private func playAudioWithMouthAnimation(_ audioData: Data, bypassFocusMute: Bool, playbackRate: Float = 1.0, turnToken: UUID) async {
         guard !Task.isCancelled, activeTurnToken == turnToken else { return }
         state = .speaking
         dabing.setVoiceVisual(state: .speaking, level: 0.2)
@@ -687,6 +702,7 @@ final class DabingVoiceController: ObservableObject {
                 let started = voicePlayer.playAudioData(
                     audioData,
                     bypassFocusMute: bypassFocusMute,
+                    playbackRate: playbackRate,
                     onLevel: { [weak self] level in
                         guard let self, self.activeTurnToken == turnToken else { return }
                         let smoothed = self.outputLevel * 0.35 + CGFloat(level) * 0.65

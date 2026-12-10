@@ -741,11 +741,11 @@ public enum DabingVoiceFastPathMatcher {
             )
         }
         return DabingVoiceDecision(
-            replyText: "大饼听到啦！现在离线模式可以帮你查生字、开专注或陪你玩球哦～",
+            replyText: "嗯嗯，大饼听到啦！想查生字、记作业、开专注，或者和我玩毛线球都可以告诉我哦～",
             emotion: .curious,
             action: .chatOnly,
             speak: true,
-            cacheable: true,
+            cacheable: false,
             route: .localFallback
         )
     }

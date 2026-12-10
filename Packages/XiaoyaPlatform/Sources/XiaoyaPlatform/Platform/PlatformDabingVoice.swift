@@ -199,10 +199,12 @@ public struct PlatformSpeechTTSResult: Equatable, Sendable {
     public let audioData: Data
     public let mimeType: String
     public let voiceId: String?
+    public let playbackSpeed: Float
 
-    public init(audioData: Data, mimeType: String, voiceId: String?) {
+    public init(audioData: Data, mimeType: String, voiceId: String?, playbackSpeed: Float = 1.0) {
         self.audioData = audioData
         self.mimeType = mimeType
         self.voiceId = voiceId
+        self.playbackSpeed = playbackSpeed
     }
 }
