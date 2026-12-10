@@ -322,5 +322,35 @@ struct ChineseStudyLogicTests {
             activePestKeys: []
         )
         #expect(noRepractice.count == 2)
+
+        // Future scheduled lesson words must NEVER leak onto an off-day (e.g. Sunday rest/review day)
+        let sunday = StudyDay(year: 2026, month: 12, day: 13)
+        let monday = StudyDay(year: 2026, month: 12, day: 14)
+        let futureLesson = DictationLesson(
+            id: "ls_g3s1_d02",
+            lessonNo: 2,
+            title: "花的学校",
+            scheduledDay: monday,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "轰响"), LessonWordEntry(text: "阵雨")]
+        )
+        let futureWords = [
+            DictationWord(id: "fw1", text: "轰响", lessonId: "ls_g3s1_d02", sources: [.lessonImport], status: .active, srsStage: 0, nextReviewDay: monday),
+            DictationWord(id: "fw2", text: "阵雨", lessonId: "ls_g3s1_d02", sources: [.lessonImport], status: .active, srsStage: 0, nextReviewDay: monday)
+        ]
+        let sundayQueue = EbbinghausScheduler.buildTodayDictationQueue(
+            lessons: [futureLesson],
+            words: futureWords,
+            today: sunday,
+            rules: rules
+        )
+        #expect(sundayQueue.isEmpty)
+        let mondayQueue = EbbinghausScheduler.buildTodayDictationQueue(
+            lessons: [futureLesson],
+            words: futureWords,
+            today: monday,
+            rules: rules
+        )
+        #expect(mondayQueue.map(\.text) == ["轰响", "阵雨"])
     }
 }

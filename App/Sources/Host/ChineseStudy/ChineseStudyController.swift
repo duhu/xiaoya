@@ -67,6 +67,33 @@ enum ChineseStudyDictationPhase: Equatable {
     case summary
 }
 
+enum ChineseDictationSection: Int, CaseIterable, Equatable {
+    case words = 0
+    case pinyin = 1
+    case polyphone = 2
+
+    var shortTitle: String {
+        switch self {
+        case .words: return "听写词语"
+        case .pinyin: return "重点注音"
+        case .polyphone: return "多音字"
+        }
+    }
+
+    var badgeLabel: String {
+        switch self {
+        case .words: return "第一题 · 听音写汉字"
+        case .pinyin: return "第二题 · 重点字注音"
+        case .polyphone: return "第三题 · 多音字实战"
+        }
+    }
+}
+
+enum ChinesePolyphonePromptStyle: Equatable {
+    case sentence
+    case charAndWords
+}
+
 struct ChineseStudyDictationItem: Identifiable, Equatable {
     var id: String { text }
     let text: String
@@ -137,7 +164,7 @@ final class ChineseStudyController: ObservableObject {
     @Published var snapshot: ChineseStudyLocalSnapshot
     @Published var scope: PlatformGrowthScope?
 
-    // Dictation playback runtime
+    // Dictation 3-part paper-pencil workout runtime (① 听写词语 ② 重点注音 ③ 多音字)
     @Published var dictationPhase: ChineseStudyDictationPhase = .speak {
         didSet {
             if dictationPhase != .speak {
@@ -146,8 +173,14 @@ final class ChineseStudyController: ObservableObject {
             }
         }
     }
+    @Published var dictationSection: ChineseDictationSection = .words
     @Published var dictationQueue: [ChineseStudyDictationItem] = []
     @Published var currentIndex: Int = 0
+    @Published var pinyinQueue: [LessonPinyinItem] = []
+    @Published var pinyinIndex: Int = 0
+    @Published var polyphoneQueue: [LessonPolyphoneItem] = []
+    @Published var polyphoneIndex: Int = 0
+    @Published var polyphonePromptStyle: ChinesePolyphonePromptStyle = .sentence
     @Published var isWordMasked: Bool = true
     @Published var isAutoPlaying: Bool = false
     @Published var isDictationSpeaking: Bool = false
@@ -156,6 +189,8 @@ final class ChineseStudyController: ObservableObject {
     @Published var wrongSelections: Set<String> = []
     /// Per-word verification map: `nil` = unchecked (neutral), `true` = correct, `false` = wrong.
     @Published var gradeMarks: [String: Bool] = [:]
+    @Published var pinyinGradeMarks: [String: Bool] = [:]
+    @Published var polyphoneGradeMarks: [String: Bool] = [:]
     @Published var lastDictationSummary: ChineseStudyDictationSummary?
     @Published var isComebackSession: Bool = false
 
@@ -495,6 +530,52 @@ final class ChineseStudyController: ObservableObject {
         return dictationQueue[currentIndex]
     }
 
+    var todayPinyinItems: [LessonPinyinItem] {
+        var seen = Set<String>()
+        var out: [LessonPinyinItem] = []
+        let todays = snapshot.lessons
+            .filter { $0.scheduledDay == snapshot.day && $0.status != .skipped }
+            .sorted { $0.lessonNo < $1.lessonNo }
+        for ls in todays {
+            for item in ls.pinyinItems where seen.insert(item.char).inserted {
+                out.append(item)
+            }
+        }
+        return out
+    }
+
+    var todayPolyphoneItems: [LessonPolyphoneItem] {
+        var seen = Set<String>()
+        var out: [LessonPolyphoneItem] = []
+        let todays = snapshot.lessons
+            .filter { $0.scheduledDay == snapshot.day && $0.status != .skipped }
+            .sorted { $0.lessonNo < $1.lessonNo }
+        for ls in todays {
+            for item in ls.polyphoneItems where seen.insert(item.char).inserted {
+                out.append(item)
+            }
+        }
+        return out
+    }
+
+    var availableDictationSections: [ChineseDictationSection] {
+        var res: [ChineseDictationSection] = []
+        if !dictationQueue.isEmpty { res.append(.words) }
+        if !pinyinQueue.isEmpty { res.append(.pinyin) }
+        if !polyphoneQueue.isEmpty { res.append(.polyphone) }
+        return res
+    }
+
+    var currentPinyinItem: LessonPinyinItem? {
+        guard pinyinQueue.indices.contains(pinyinIndex) else { return nil }
+        return pinyinQueue[pinyinIndex]
+    }
+
+    var currentPolyphoneItem: LessonPolyphoneItem? {
+        guard polyphoneQueue.indices.contains(polyphoneIndex) else { return nil }
+        return polyphoneQueue[polyphoneIndex]
+    }
+
     // MARK: - Task 1: Yesterday's 1 Fix Char
 
     func toggleYesterdayFixDone() {
@@ -529,20 +610,30 @@ final class ChineseStudyController: ObservableObject {
     func startDictation() {
         stopDictationPlayback()
         dictationQueue = todayDictationItems
+        pinyinQueue = todayPinyinItems
+        polyphoneQueue = todayPolyphoneItems
         currentIndex = 0
+        pinyinIndex = 0
+        polyphoneIndex = 0
+        polyphonePromptStyle = .sentence
         isWordMasked = true
         wrongSelections = []
         gradeMarks = [:]
+        pinyinGradeMarks = [:]
+        polyphoneGradeMarks = [:]
         aiDictationGrade = nil
         lastDictationReward = nil
         isComebackSession = false
+        dictationSection = availableDictationSections.first ?? .words
         dictationPhase = .speak
         screen = .dictation
-        if !dictationQueue.isEmpty {
+        if !availableDictationSections.isEmpty {
             let isAuto = snapshot.rules.dictationAdvanceMode == .auto
             isAutoPlaying = isAuto
-            speakCurrentWord(autoAdvanceAfter: isAuto)
-            startDictationPrefetch(words: dictationQueue.map(\.text))
+            presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
+            if !dictationQueue.isEmpty {
+                startDictationPrefetch(words: dictationQueue.map { spokenDictationPrompt(for: $0) })
+            }
         }
     }
 
@@ -562,10 +653,17 @@ final class ChineseStudyController: ObservableObject {
             )
         }
         guard !dictationQueue.isEmpty else { return }
+        pinyinQueue = []
+        polyphoneQueue = []
         currentIndex = 0
+        pinyinIndex = 0
+        polyphoneIndex = 0
+        dictationSection = .words
         isWordMasked = true
         wrongSelections = []
         gradeMarks = [:]
+        pinyinGradeMarks = [:]
+        polyphoneGradeMarks = [:]
         aiDictationGrade = nil
         lastDictationReward = nil
         isComebackSession = true
@@ -573,8 +671,8 @@ final class ChineseStudyController: ObservableObject {
         screen = .dictation
         let isAuto = snapshot.rules.dictationAdvanceMode == .auto
         isAutoPlaying = isAuto
-        speakCurrentWord(autoAdvanceAfter: isAuto)
-        startDictationPrefetch(words: dictationQueue.map(\.text))
+        presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
+        startDictationPrefetch(words: dictationQueue.map { spokenDictationPrompt(for: $0) })
     }
 
     /// Adds words from kid voice / photo extraction / manual input into local pool + platform backend.
@@ -782,17 +880,51 @@ final class ChineseStudyController: ObservableObject {
         stopDictationPlayback()
         snapshot.rules.dictationAdvanceMode = mode
         persistSnapshot()
+        if screen == .dictation && dictationPhase == .speak && mode == .auto {
+            isAutoPlaying = true
+            presentCurrentWorkoutItem(autoAdvanceAfter: true)
+        }
+    }
+
+    /// Expands single-character entries into natural teacher-style prompts (e.g. "温" -> "温暖的温")
+    /// so TTS sounds natural and kids know which homophone to write; multi-character words stay pure.
+    func spokenDictationPrompt(for item: ChineseStudyDictationItem) -> String {
+        spokenPromptForText(item.text, preferredContext: item.contextWord, preferredPinyin: item.pinyin)
+    }
+
+    private func spokenPromptForText(_ rawText: String, preferredContext: String = "", preferredPinyin: String = "") -> String {
+        let word = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard word.count == 1 else { return word }
+
+        // 1. Prefer an explicit 2~4 char context word containing this character (e.g. "好，好人的好。")
+        let ctx = preferredContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ctx.count >= 2 && ctx.count <= 4 && ctx.contains(word) {
+            return "\(word)，\(ctx)的\(word)。"
+        }
+        // 2. Look up a crisp familiar Mandarin word from HanziStrokeDatabase
+        let py = preferredPinyin.isEmpty ? Self.lookupPinyin(for: word) : preferredPinyin
+        if let related = HanziStrokeDatabase.shared.relatedWords(character: word, pinyin: py, limit: 6)
+            .first(where: { $0.count >= 2 && $0.count <= 4 && $0.contains(word) }) {
+            return "\(word)，\(related)的\(word)。"
+        }
+        // 3. Fallback to any multi-character word in the kid's own word pool containing this character
+        if let poolMatch = snapshot.words.first(where: { $0.text.count >= 2 && $0.text.count <= 4 && $0.text.contains(word) }) {
+            return "\(word)，\(poolMatch.text)的\(word)。"
+        }
+        // 4. Last resort: add natural phrasing + period so TTS closes prosody cleanly
+        return "\(word)，\(word)字的\(word)。"
     }
 
     func speakPlainText(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let spoken = spokenPromptForText(trimmed)
         speechGeneration += 1
         let gen = speechGeneration
         speakTask?.cancel()
         speakTask = Task { @MainActor [weak self] in
             guard let self, self.speechGeneration == gen else { return }
-            if let audio = await self.resolveDictationAudio(for: trimmed, generation: gen),
+            if let audio = await self.resolveDictationAudio(for: spoken, generation: gen),
                !Task.isCancelled, self.speechGeneration == gen {
                 let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(
                     forRole: "dictation",
@@ -802,16 +934,17 @@ final class ChineseStudyController: ObservableObject {
                 return
             }
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            XiaoyaVoicePlayer.shared.speakSystemFallback(trimmed, bypassFocusMute: true)
+            XiaoyaVoicePlayer.shared.speakSystemFallback(spoken, bypassFocusMute: true)
         }
     }
 
-    /// Reads ONLY the current word at full loud clear volume, waits exactly 1.0s, reads a second time,
-    /// and then either waits quietly (manual mode) or triggers the auto-advance countdown.
+    /// Reads ONLY the current word at full loud clear volume (expanding single characters to e.g. "温暖的温"),
+    /// waits exactly 1.0s, reads a second time, and then waits quietly (manual) or triggers countdown (auto).
     func speakCurrentWord(autoAdvanceAfter: Bool) {
         guard let item = currentDictationItem else { return }
         let word = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !word.isEmpty else { return }
+        let spokenText = spokenDictationPrompt(for: item)
 
         speechGeneration += 1
         let gen = speechGeneration
@@ -831,12 +964,12 @@ final class ChineseStudyController: ObservableObject {
             }
 
             // Prepare cached or platform TTS audio once so both passes play instantaneously at full volume
-            let preparedAudio = await self.resolveDictationAudio(for: word, generation: gen)
+            let preparedAudio = await self.resolveDictationAudio(for: spokenText, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             // Pass 1: Read current word loudly & clearly
             self.dictationReadPass = 1
-            await self.playSingleDictationPass(word: word, audioData: preparedAudio, generation: gen)
+            await self.playSingleDictationPass(word: spokenText, audioData: preparedAudio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             // Exact 1.0 second natural pause before repeating
@@ -845,7 +978,7 @@ final class ChineseStudyController: ObservableObject {
 
             // Pass 2: Read current word a second time
             self.dictationReadPass = 2
-            await self.playSingleDictationPass(word: word, audioData: preparedAudio, generation: gen)
+            await self.playSingleDictationPass(word: spokenText, audioData: preparedAudio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             self.isDictationSpeaking = false
@@ -966,37 +1099,208 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
+    func presentCurrentWorkoutItem(autoAdvanceAfter: Bool) {
+        switch dictationSection {
+        case .words:
+            speakCurrentWord(autoAdvanceAfter: autoAdvanceAfter)
+        case .pinyin:
+            // Never pronounce Part 2's character/word aloud so the kid genuinely recalls its pinyin!
+            speakTask?.cancel()
+            autoPlayTimerTask?.cancel()
+            isDictationSpeaking = false
+            dictationReadPass = 0
+            pauseCountdownSeconds = 0
+            if autoAdvanceAfter && isAutoPlaying && snapshot.rules.dictationAdvanceMode == .auto {
+                startWorkoutCountdown(seconds: 10)
+            }
+        case .polyphone:
+            if polyphonePromptStyle == .sentence {
+                speakCurrentPolyphoneSentence(autoAdvanceAfter: autoAdvanceAfter)
+            } else {
+                speakTask?.cancel()
+                autoPlayTimerTask?.cancel()
+                isDictationSpeaking = false
+                dictationReadPass = 0
+                pauseCountdownSeconds = 0
+                if autoAdvanceAfter && isAutoPlaying && snapshot.rules.dictationAdvanceMode == .auto {
+                    startWorkoutCountdown(seconds: 10)
+                }
+            }
+        }
+    }
+
+    func speakCurrentPolyphoneSentence(autoAdvanceAfter: Bool) {
+        guard let item = currentPolyphoneItem else { return }
+        let sentence = item.sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty else { return }
+
+        speechGeneration += 1
+        let gen = speechGeneration
+        speakTask?.cancel()
+        autoPlayTimerTask?.cancel()
+        pauseCountdownSeconds = 0
+        isDictationSpeaking = true
+        dictationReadPass = 1
+
+        speakTask = Task { @MainActor [weak self] in
+            guard let self, self.speechGeneration == gen else { return }
+            defer {
+                if self.speechGeneration == gen {
+                    self.isDictationSpeaking = false
+                    self.dictationReadPass = 0
+                }
+            }
+            let audio = await self.resolveDictationAudio(for: sentence, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            await self.playSingleDictationPass(word: sentence, audioData: audio, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+            self.isDictationSpeaking = false
+            self.dictationReadPass = 0
+
+            if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
+                self.startWorkoutCountdown(seconds: 10)
+            }
+        }
+    }
+
+    func setPolyphonePromptStyle(_ style: ChinesePolyphonePromptStyle) {
+        stopDictationPlayback()
+        polyphonePromptStyle = style
+        isWordMasked = true
+        if dictationSection == .polyphone && dictationPhase == .speak {
+            let isAuto = snapshot.rules.dictationAdvanceMode == .auto
+            isAutoPlaying = isAuto
+            presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
+        }
+    }
+
+    func jumpToDictationSection(_ section: ChineseDictationSection) {
+        guard availableDictationSections.contains(section) else { return }
+        stopDictationPlayback()
+        dictationSection = section
+        isWordMasked = true
+        let isAuto = snapshot.rules.dictationAdvanceMode == .auto
+        isAutoPlaying = isAuto
+        presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
+    }
+
     func togglePlayOrSpeakCurrent() {
         if snapshot.rules.dictationAdvanceMode == .manual {
-            speakCurrentWord(autoAdvanceAfter: false)
+            presentCurrentWorkoutItem(autoAdvanceAfter: false)
         } else if isAutoPlaying {
             stopDictationPlayback()
         } else {
             isAutoPlaying = true
-            speakCurrentWord(autoAdvanceAfter: true)
+            presentCurrentWorkoutItem(autoAdvanceAfter: true)
+        }
+    }
+
+    var isAtVeryFirstWorkoutItem: Bool {
+        guard let firstSection = availableDictationSections.first else { return true }
+        if dictationSection != firstSection { return false }
+        switch dictationSection {
+        case .words: return currentIndex == 0
+        case .pinyin: return pinyinIndex == 0
+        case .polyphone: return polyphoneIndex == 0
+        }
+    }
+
+    var isAtVeryLastWorkoutItem: Bool {
+        guard let lastSection = availableDictationSections.last else { return true }
+        if dictationSection != lastSection { return false }
+        switch dictationSection {
+        case .words: return currentIndex >= max(0, dictationQueue.count - 1)
+        case .pinyin: return pinyinIndex >= max(0, pinyinQueue.count - 1)
+        case .polyphone: return polyphoneIndex >= max(0, polyphoneQueue.count - 1)
         }
     }
 
     func moveToPreviousWord() {
         stopDictationPlayback()
-        guard currentIndex > 0 else { return }
-        currentIndex -= 1
         isWordMasked = true
+        let sections = availableDictationSections
+        switch dictationSection {
+        case .words:
+            guard currentIndex > 0 else { return }
+            currentIndex -= 1
+        case .pinyin:
+            if pinyinIndex > 0 {
+                pinyinIndex -= 1
+            } else if let idx = sections.firstIndex(of: .pinyin), idx > 0 {
+                let prev = sections[idx - 1]
+                dictationSection = prev
+                if prev == .words { currentIndex = max(0, dictationQueue.count - 1) }
+            } else {
+                return
+            }
+        case .polyphone:
+            if polyphoneIndex > 0 {
+                polyphoneIndex -= 1
+            } else if let idx = sections.firstIndex(of: .polyphone), idx > 0 {
+                let prev = sections[idx - 1]
+                dictationSection = prev
+                if prev == .pinyin { pinyinIndex = max(0, pinyinQueue.count - 1) }
+                else if prev == .words { currentIndex = max(0, dictationQueue.count - 1) }
+            } else {
+                return
+            }
+        }
         if snapshot.rules.dictationAdvanceMode == .manual {
-            speakCurrentWord(autoAdvanceAfter: false)
+            presentCurrentWorkoutItem(autoAdvanceAfter: false)
         }
     }
 
     func moveToNextWord() {
+        let wasAuto = isAutoPlaying && snapshot.rules.dictationAdvanceMode == .auto
         stopDictationPlayback()
-        if currentIndex < dictationQueue.count - 1 {
-            currentIndex += 1
-            isWordMasked = true
-            if snapshot.rules.dictationAdvanceMode == .manual {
-                speakCurrentWord(autoAdvanceAfter: false)
+        isWordMasked = true
+        let sections = availableDictationSections
+        switch dictationSection {
+        case .words:
+            if currentIndex < dictationQueue.count - 1 {
+                currentIndex += 1
+            } else if let idx = sections.firstIndex(of: .words), idx + 1 < sections.count {
+                let next = sections[idx + 1]
+                dictationSection = next
+                if next == .pinyin {
+                    pinyinIndex = 0
+                    showBanner("第一题写完啦！进入第二题：给重点字注音")
+                } else if next == .polyphone {
+                    polyphoneIndex = 0
+                    showBanner("第一题写完啦！进入多音字实战")
+                }
+            } else {
+                dictationPhase = .grade
+                return
             }
-        } else {
-            dictationPhase = .grade
+        case .pinyin:
+            if pinyinIndex < pinyinQueue.count - 1 {
+                pinyinIndex += 1
+            } else if let idx = sections.firstIndex(of: .pinyin), idx + 1 < sections.count {
+                let next = sections[idx + 1]
+                dictationSection = next
+                if next == .polyphone {
+                    polyphoneIndex = 0
+                    showBanner("注音写完啦！进入第三题：多音字实战")
+                }
+            } else {
+                dictationPhase = .grade
+                return
+            }
+        case .polyphone:
+            if polyphoneIndex < polyphoneQueue.count - 1 {
+                polyphoneIndex += 1
+            } else {
+                dictationPhase = .grade
+                return
+            }
+        }
+        if wasAuto {
+            isAutoPlaying = true
+            presentCurrentWorkoutItem(autoAdvanceAfter: true)
+        } else if snapshot.rules.dictationAdvanceMode == .manual {
+            presentCurrentWorkoutItem(autoAdvanceAfter: false)
         }
     }
 
@@ -1030,9 +1334,13 @@ final class ChineseStudyController: ObservableObject {
     }
 
     private func startDynamicPauseCountdown(for wordText: String) {
-        autoPlayTimerTask?.cancel()
         let totalSeconds = EbbinghausScheduler.dynamicPauseSeconds(for: wordText, rules: snapshot.rules)
-        pauseCountdownSeconds = totalSeconds
+        startWorkoutCountdown(seconds: totalSeconds)
+    }
+
+    private func startWorkoutCountdown(seconds: Int) {
+        autoPlayTimerTask?.cancel()
+        pauseCountdownSeconds = max(3, seconds)
         autoPlayTimerTask = Task { @MainActor [weak self] in
             guard let self else { return }
             while self.pauseCountdownSeconds > 0 && !Task.isCancelled && self.isAutoPlaying {
@@ -1041,27 +1349,45 @@ final class ChineseStudyController: ObservableObject {
                 self.pauseCountdownSeconds -= 1
             }
             guard !Task.isCancelled, self.isAutoPlaying else { return }
-            if self.currentIndex < self.dictationQueue.count - 1 {
-                self.currentIndex += 1
-                self.isWordMasked = true
-                self.speakCurrentWord(autoAdvanceAfter: true)
+            if !self.isAtVeryLastWorkoutItem {
+                self.moveToNextWord()
             } else {
                 self.stopDictationPlayback()
-                self.showBanner("全部读完啦！点「去对答案」看看写得怎么样")
+                self.showBanner("全部题目做完啦！点「去对答案」逐项核对吧")
             }
         }
     }
 
+    var totalWorkoutCheckItems: Int {
+        dictationQueue.count + pinyinQueue.count + polyphoneQueue.count
+    }
+
     var gradedWordCount: Int {
         dictationQueue.filter { gradeMarks[$0.text] != nil }.count
+            + pinyinQueue.filter { pinyinGradeMarks[$0.id] != nil }.count
+            + polyphoneQueue.filter { polyphoneGradeMarks[$0.char] != nil }.count
     }
 
     var ungradedWordCount: Int {
-        max(0, dictationQueue.count - gradedWordCount)
+        max(0, totalWorkoutCheckItems - gradedWordCount)
     }
 
     var allDictationWordsGraded: Bool {
-        !dictationQueue.isEmpty && ungradedWordCount == 0
+        totalWorkoutCheckItems > 0 && ungradedWordCount == 0
+    }
+
+    var totalWorkoutWrongCount: Int {
+        wrongSelections.count
+            + pinyinQueue.filter { pinyinGradeMarks[$0.id] == false }.count
+            + polyphoneQueue.filter { polyphoneGradeMarks[$0.char] == false }.count
+    }
+
+    func setPinyinGradeMark(for id: String, isCorrect: Bool) {
+        pinyinGradeMarks[id] = isCorrect
+    }
+
+    func setPolyphoneGradeMark(for char: String, isCorrect: Bool) {
+        polyphoneGradeMarks[char] = isCorrect
     }
 
     func setGradeMark(for text: String, isCorrect: Bool) {
@@ -2397,16 +2723,42 @@ final class ChineseStudyController: ObservableObject {
         let lessons: [DictationLesson] = [
             DictationLesson(
                 id: "seed-l11",
-                lessonNo: 11,
-                title: "第11课 一块奶酪",
+                lessonNo: 1,
+                title: "第1课 大青树下的小学",
                 scheduledDay: day,
                 mode: .wordList,
-                sourceBook: "作业帮三上",
+                sourceBook: "教材帮三上",
                 words: [
                     LessonWordEntry(text: "奶酪"),
                     LessonWordEntry(text: "宣布"),
                     LessonWordEntry(text: "诱人"),
                     LessonWordEntry(text: "犹豫", isSupplement: true)
+                ],
+                pinyinItems: [
+                    LessonPinyinItem(char: "绒", word: "绒球花", pinyin: "róng"),
+                    LessonPinyinItem(char: "昂", word: "高昂", pinyin: "áng"),
+                    LessonPinyinItem(char: "墙", word: "墙壁", pinyin: "qiáng"),
+                    LessonPinyinItem(char: "晃", word: "摇晃", pinyin: "huàng")
+                ],
+                polyphoneItems: [
+                    LessonPolyphoneItem(
+                        char: "假",
+                        readings: [
+                            LessonPolyphoneReading(pinyin: "jià", words: ["放假", "假期"]),
+                            LessonPolyphoneReading(pinyin: "jiǎ", words: ["真假", "假装"])
+                        ],
+                        sentence: "放假了，我开心地跳起来，可不是假装的。",
+                        answers: ["jià", "jiǎ"]
+                    ),
+                    LessonPolyphoneItem(
+                        char: "少",
+                        readings: [
+                            LessonPolyphoneReading(pinyin: "shào", words: ["少年", "少女"]),
+                            LessonPolyphoneReading(pinyin: "shǎo", words: ["多少", "很少"])
+                        ],
+                        sentence: "这位少年读过很多书，写的错别字很少。",
+                        answers: ["shào", "shǎo"]
+                    )
                 ]
             ),
             DictationLesson(

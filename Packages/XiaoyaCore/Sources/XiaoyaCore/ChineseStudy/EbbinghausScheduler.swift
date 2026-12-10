@@ -141,10 +141,24 @@ public enum EbbinghausScheduler {
             ))
         }
 
-        // Priority 4: Gentle daily auto-fill up to dailyTargetMin from remaining active words (skip already advanced today)
+        // Priority 4: Gentle daily auto-fill up to dailyTargetMin from remaining active words
+        // Skip words already advanced today AND words bound to future scheduled lessons (一课一天，不混课，周日不泄词)
         if result.count < safe.dailyTargetMin {
+            let futureLessonIds = Set(
+                lessons
+                    .filter { $0.scheduledDay > today && $0.status != .completed && $0.status != .skipped }
+                    .map(\.id)
+            )
             let remaining = words
-                .filter { $0.status == .active && $0.lastAdvancedDay != today && !seen.contains($0.text) }
+                .filter { word in
+                    guard word.status == .active, word.lastAdvancedDay != today, !seen.contains(word.text) else {
+                        return false
+                    }
+                    if let lid = word.lessonId, futureLessonIds.contains(lid) {
+                        return false
+                    }
+                    return true
+                }
                 .sorted { lhs, rhs in
                     if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
                     if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }

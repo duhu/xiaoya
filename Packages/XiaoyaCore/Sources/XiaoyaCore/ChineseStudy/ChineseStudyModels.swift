@@ -338,6 +338,45 @@ public struct LessonWordEntry: Codable, Equatable, Sendable {
     }
 }
 
+public struct LessonPinyinItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(char)|\(word)" }
+    public var char: String
+    public var word: String
+    public var pinyin: String
+
+    public init(char: String, word: String, pinyin: String) {
+        self.char = char
+        self.word = word
+        self.pinyin = pinyin
+    }
+}
+
+public struct LessonPolyphoneReading: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { pinyin }
+    public var pinyin: String
+    public var words: [String]
+
+    public init(pinyin: String, words: [String]) {
+        self.pinyin = pinyin
+        self.words = words
+    }
+}
+
+public struct LessonPolyphoneItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { char }
+    public var char: String
+    public var readings: [LessonPolyphoneReading]
+    public var sentence: String
+    public var answers: [String]
+
+    public init(char: String, readings: [LessonPolyphoneReading], sentence: String, answers: [String]) {
+        self.char = char
+        self.readings = readings
+        self.sentence = sentence
+        self.answers = answers
+    }
+}
+
 public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public var lessonNo: Int
@@ -346,7 +385,13 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     public var mode: DictationLessonMode
     public var sourceBook: String
     public var words: [LessonWordEntry]
+    public var pinyinItems: [LessonPinyinItem]
+    public var polyphoneItems: [LessonPolyphoneItem]
     public var status: DictationLessonStatus
+
+    enum CodingKeys: String, CodingKey {
+        case id, lessonNo, title, scheduledDay, mode, sourceBook, words, pinyinItems, polyphoneItems, status
+    }
 
     public init(
         id: String,
@@ -356,6 +401,8 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
         mode: DictationLessonMode = .wordList,
         sourceBook: String = "",
         words: [LessonWordEntry] = [],
+        pinyinItems: [LessonPinyinItem] = [],
+        polyphoneItems: [LessonPolyphoneItem] = [],
         status: DictationLessonStatus = .pending
     ) {
         self.id = id
@@ -365,7 +412,23 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
         self.mode = mode
         self.sourceBook = sourceBook
         self.words = words
+        self.pinyinItems = pinyinItems
+        self.polyphoneItems = polyphoneItems
         self.status = status
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        lessonNo = try c.decode(Int.self, forKey: .lessonNo)
+        title = try c.decode(String.self, forKey: .title)
+        scheduledDay = try c.decode(StudyDay.self, forKey: .scheduledDay)
+        mode = try c.decodeIfPresent(DictationLessonMode.self, forKey: .mode) ?? .wordList
+        sourceBook = try c.decodeIfPresent(String.self, forKey: .sourceBook) ?? ""
+        words = try c.decodeIfPresent([LessonWordEntry].self, forKey: .words) ?? []
+        pinyinItems = try c.decodeIfPresent([LessonPinyinItem].self, forKey: .pinyinItems) ?? []
+        polyphoneItems = try c.decodeIfPresent([LessonPolyphoneItem].self, forKey: .polyphoneItems) ?? []
+        status = try c.decodeIfPresent(DictationLessonStatus.self, forKey: .status) ?? .pending
     }
 }
 
