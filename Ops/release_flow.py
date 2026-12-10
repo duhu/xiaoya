@@ -70,6 +70,8 @@ def run_cmd(
         cmd,
         cwd=str(cwd) if cwd else None,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         input=stdin_text,
         capture_output=capture,
     )
@@ -646,26 +648,29 @@ def deploy_backend_to_target(
 
     try:
         scp_to(tar_path, ssh_host, f"{remote_stage}/backend.tar.gz")
-        remote_script = f"""
-set -eu
-STAGE={shlex.quote(remote_stage)}
-PLATFORM_ROOT={shlex.quote(platform_root)}
-DATA_DIR={shlex.quote(data_dir)}
-PYTHON_BIN={shlex.quote(python_bin)}
-LAUNCH_LABEL={shlex.quote(launch_label)}
-LAUNCH_PLIST={shlex.quote(launch_plist)}
-HEALTH_URL={shlex.quote(health_url)}
-COMMIT={shlex.quote(commit)}
-RELEASE_ID={shlex.quote(release_id)}
-ENV_NAME={shlex.quote(env_name)}
-ENV_LABEL={shlex.quote(env_label)}
-MIN_SCHEMA={min_schema}
-
+        remote_header = "\n".join([
+            "set -eu",
+            "export PYTHONUTF8=1",
+            f"STAGE={shlex.quote(remote_stage)}",
+            f"PLATFORM_ROOT={shlex.quote(platform_root)}",
+            f"DATA_DIR={shlex.quote(data_dir)}",
+            f"PYTHON_BIN={shlex.quote(python_bin)}",
+            f"LAUNCH_LABEL={shlex.quote(launch_label)}",
+            f"LAUNCH_PLIST={shlex.quote(launch_plist)}",
+            f"HEALTH_URL={shlex.quote(health_url)}",
+            f"COMMIT={shlex.quote(commit)}",
+            f"RELEASE_ID={shlex.quote(release_id)}",
+            f"ENV_NAME={shlex.quote(env_name)}",
+            f"ENV_LABEL={shlex.quote(env_label)}",
+            f"MIN_SCHEMA={min_schema}",
+            "",
+        ])
+        remote_body = r"""
 mkdir -p "$PLATFORM_ROOT/backups" "$PLATFORM_ROOT/releases"
 chmod 700 "$PLATFORM_ROOT/backups" "$PLATFORM_ROOT/releases"
 
 TS="$(date +%Y%m%d-%H%M%S)"
-BACKUP_FILE="$PLATFORM_ROOT/backups/platform-${{TS}}-pre-${{RELEASE_ID}}.sqlite3"
+BACKUP_FILE="$PLATFORM_ROOT/backups/platform-${TS}-pre-${RELEASE_ID}.sqlite3"
 "$PYTHON_BIN" - "$DATA_DIR/platform.sqlite3" "$BACKUP_FILE" <<'PY'
 import os, sqlite3, sys
 src_path, dst_path = sys.argv[1], sys.argv[2]
@@ -678,7 +683,7 @@ PY
 
 TARGET_DIR="$PLATFORM_ROOT/releases/$COMMIT"
 if [ ! -d "$TARGET_DIR" ]; then
-  TMP_EXTRACT="$PLATFORM_ROOT/releases/.extract-${{COMMIT}}-$$"
+  TMP_EXTRACT="$PLATFORM_ROOT/releases/.extract-${COMMIT}-$$"
   rm -rf "$TMP_EXTRACT"
   mkdir -p "$TMP_EXTRACT"
   tar -xzf "$STAGE/backend.tar.gz" -C "$TMP_EXTRACT"
@@ -688,8 +693,7 @@ else
   echo "    ✓ 后端版本目录已存在，直接复用 $TARGET_DIR"
 fi
 
-ln -sfn "releases/$COMMIT" "$PLATFORM_ROOT/current.next"
-mv -f "$PLATFORM_ROOT/current.next" "$PLATFORM_ROOT/current"
+ln -sfn "releases/${COMMIT}" "${PLATFORM_ROOT}/current"
 
 PLIST_CHANGED="$("$PYTHON_BIN" - "$LAUNCH_PLIST" "$ENV_NAME" "$ENV_LABEL" <<'PY'
 import plistlib, sys
@@ -701,7 +705,7 @@ if not plist_path.is_file():
     sys.exit(0)
 with plist_path.open("rb") as fh:
     data = plistlib.load(fh)
-env = dict(data.get("EnvironmentVariables") or {{}})
+env = dict(data.get("EnvironmentVariables") or {})
 changed = (env.get("XIAOYA_ENV_NAME") != env_name) or (env.get("XIAOYA_ENV_LABEL") != env_label)
 if changed:
     env["XIAOYA_ENV_NAME"] = env_name
@@ -716,14 +720,18 @@ PY
 )"
 
 UID_NUM="$(id -u)"
-if [ "$PLIST_CHANGED" = "changed" ]; then
-  launchctl bootout "gui/$UID_NUM" "$LAUNCH_PLIST" >/dev/null 2>&1 || true
+if [ -f "$LAUNCH_PLIST" ]; then
+  launchctl bootout "gui/${UID_NUM}" "$LAUNCH_PLIST" >/dev/null 2>&1 || true
   sleep 1
-  launchctl bootstrap "gui/$UID_NUM" "$LAUNCH_PLIST"
-  echo "    ✓ 已同步 LaunchAgent 环境标识（$ENV_NAME / $ENV_LABEL）并重载服务"
+  launchctl bootstrap "gui/${UID_NUM}" "$LAUNCH_PLIST"
+  if [ "$PLIST_CHANGED" = "changed" ]; then
+    echo "    ✓ 已同步 LaunchAgent 环境标识（${ENV_NAME} / ${ENV_LABEL}）并重载服务"
+  else
+    echo "    ✓ 已重载 LaunchAgent（${LAUNCH_LABEL}）"
+  fi
 else
-  launchctl kickstart -k "gui/$UID_NUM/$LAUNCH_LABEL"
-  echo "    ✓ 已重启 LaunchAgent（$LAUNCH_LABEL）"
+  launchctl kickstart -k "gui/${UID_NUM}/${LAUNCH_LABEL}"
+  echo "    ✓ 已重启 LaunchAgent（${LAUNCH_LABEL}）"
 fi
 
 HEALTH_OUT=""
@@ -747,11 +755,12 @@ if payload.get("status") != "ok":
 schema_v = int(payload.get("schemaVersion") or 0)
 if schema_v < min_schema:
     raise SystemExit(f"数据库 schema 版本过低：v{schema_v} < v{min_schema}")
-env = payload.get("environment") or {{}}
-print(f"HEALTH_SCHEMA={{schema_v}}")
-print(f"    ✓ 健康检查通过：schema=v{{schema_v}} | env={{env.get('label', '?')}} ({{env.get('name', '?')}})")
+env = payload.get("environment") or {}
+print(f"HEALTH_SCHEMA={schema_v}")
+print(f"    ✓ 健康检查通过：schema=v{schema_v} | env={env.get('label', '?')} ({env.get('name', '?')})")
 PY
 """
+        remote_script = remote_header + remote_body
         res = run_cmd(ssh_base(ssh_host, timeout=10) + ["/bin/sh", "-s"], stdin_text=remote_script, capture=True)
         schema_v = min_schema
         for line in res.stdout.splitlines():
