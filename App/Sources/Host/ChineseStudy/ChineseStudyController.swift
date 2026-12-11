@@ -151,15 +151,16 @@ struct ChineseAIGradingDimensionState: Identifiable, Equatable {
     let key: String
     let label: String
     var score: Int?
+    var tag: String
     var comment: String
     var id: String { key }
 
     static let defaultDimensions: [ChineseAIGradingDimensionState] = [
-        .init(key: "grid", label: "占格", score: nil, comment: ""),
-        .init(key: "spacing", label: "字距", score: nil, comment: ""),
-        .init(key: "structure", label: "结构", score: nil, comment: ""),
-        .init(key: "mainStroke", label: "主笔", score: nil, comment: ""),
-        .init(key: "neatness", label: "涂改", score: nil, comment: ""),
+        .init(key: "grid", label: "占格", score: nil, tag: "", comment: ""),
+        .init(key: "spacing", label: "字距", score: nil, tag: "", comment: ""),
+        .init(key: "structure", label: "结构", score: nil, tag: "", comment: ""),
+        .init(key: "mainStroke", label: "主笔", score: nil, tag: "", comment: ""),
+        .init(key: "neatness", label: "涂改", score: nil, tag: "", comment: ""),
     ]
 }
 
@@ -863,9 +864,12 @@ final class ChineseStudyController: ObservableObject {
             } else {
                 state.gradedWords.append(item)
             }
-        case let .handwritingDimension(dimension, score, comment):
+        case let .handwritingDimension(dimension, score, tag, comment):
             if let idx = state.dimensions.firstIndex(where: { $0.key == dimension }) {
                 state.dimensions[idx].score = score
+                if !tag.isEmpty {
+                    state.dimensions[idx].tag = tag
+                }
                 if !comment.isEmpty {
                     state.dimensions[idx].comment = comment
                 }
@@ -1040,6 +1044,7 @@ final class ChineseStudyController: ObservableObject {
                     self.snapshot.todayHandwriting.aiTotal = scored.aiTotal
                     self.snapshot.todayHandwriting.aiFeedback = ChineseStudyAIFeedback(
                         firstImpression: scored.firstImpression,
+                        dimensionTags: scored.dimensionTags,
                         dimensionComments: scored.dimensionComments,
                         bestChars: scored.bestChars,
                         suggestedFixChar: scored.suggestedFixChar,
@@ -1077,6 +1082,9 @@ final class ChineseStudyController: ObservableObject {
                             case "mainStroke": state.dimensions[idx].score = scored.aiScores.mainStroke
                             case "neatness": state.dimensions[idx].score = scored.aiScores.neatness
                             default: break
+                            }
+                            if let tag = scored.dimensionTags[key], !tag.isEmpty {
+                                state.dimensions[idx].tag = tag
                             }
                             if let comment = scored.dimensionComments[key], !comment.isEmpty {
                                 state.dimensions[idx].comment = comment

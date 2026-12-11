@@ -17,12 +17,14 @@ public struct ChineseStudyFirstImpression: Codable, Equatable, Sendable {
 public struct ChineseStudyBestChar: Codable, Equatable, Sendable {
     public var char: String
     public var location: String?
+    public var bbox: [Double]?
     public var tag: String
     public var reason: String
 
-    public init(char: String, location: String? = nil, tag: String = "占格稳", reason: String = "") {
+    public init(char: String, location: String? = nil, bbox: [Double]? = nil, tag: String = "占格稳", reason: String = "") {
         self.char = char
         self.location = location
+        self.bbox = bbox
         self.tag = tag
         self.reason = reason
     }
@@ -42,6 +44,7 @@ public struct ChineseStudyYesterdayFixState: Codable, Equatable, Sendable {
 
 public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
     public var firstImpression: ChineseStudyFirstImpression?
+    public var dimensionTags: [String: String]
     public var dimensionComments: [String: String]
     public var bestChars: [ChineseStudyBestChar]
     public var suggestedFixChar: HandwritingFixChar?
@@ -51,6 +54,7 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
 
     public init(
         firstImpression: ChineseStudyFirstImpression? = nil,
+        dimensionTags: [String: String] = [:],
         dimensionComments: [String: String] = [:],
         bestChars: [ChineseStudyBestChar] = [],
         suggestedFixChar: HandwritingFixChar? = nil,
@@ -59,6 +63,7 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
         anchorCountUsed: Int = 0
     ) {
         self.firstImpression = firstImpression
+        self.dimensionTags = dimensionTags
         self.dimensionComments = dimensionComments
         self.bestChars = bestChars
         self.suggestedFixChar = suggestedFixChar
@@ -68,12 +73,13 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case firstImpression, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
+        case firstImpression, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         firstImpression = try c.decodeIfPresent(ChineseStudyFirstImpression.self, forKey: .firstImpression)
+        dimensionTags = try c.decodeIfPresent([String: String].self, forKey: .dimensionTags) ?? [:]
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
         suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
@@ -119,18 +125,20 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
     public let recognizedText: String
     public let errorType: String
     public let reason: String
+    public let bbox: [Double]?
 
     enum CodingKeys: String, CodingKey {
-        case text, isWrong, recognizedText, errorType, reason
+        case text, isWrong, recognizedText, errorType, reason, bbox
     }
 
-    public init(text: String, isWrong: Bool, recognizedText: String = "", errorType: String = "correct", reason: String = "") {
+    public init(text: String, isWrong: Bool, recognizedText: String = "", errorType: String = "correct", reason: String = "", bbox: [Double]? = nil) {
         self.id = UUID().uuidString
         self.text = text
         self.isWrong = isWrong
         self.recognizedText = recognizedText
         self.errorType = errorType
         self.reason = reason
+        self.bbox = bbox
     }
 
     public init(from decoder: Decoder) throws {
@@ -141,6 +149,7 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
         errorType = try c.decodeIfPresent(String.self, forKey: .errorType) ?? (isWrong ? "wrong_char" : "correct")
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        bbox = try c.decodeIfPresent([Double].self, forKey: .bbox)
     }
 }
 
@@ -180,6 +189,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
     public let aiScores: HandwritingScores
     public let aiTotal: Int
     public let fivePointScale: Double
+    public let dimensionTags: [String: String]
     public let dimensionComments: [String: String]
     public let bestChars: [ChineseStudyBestChar]
     public let suggestedFixChar: HandwritingFixChar?
@@ -188,12 +198,13 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
     public let anchorCountUsed: Int
 
     enum CodingKeys: String, CodingKey {
-        case firstImpression, aiScores, aiTotal, fivePointScale, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
+        case firstImpression, aiScores, aiTotal, fivePointScale, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
     }
 
     public init(
         firstImpression: ChineseStudyFirstImpression? = nil,
         aiScores: HandwritingScores, aiTotal: Int, fivePointScale: Double,
+        dimensionTags: [String: String] = [:],
         dimensionComments: [String: String] = [:], bestChars: [ChineseStudyBestChar] = [],
         suggestedFixChar: HandwritingFixChar? = nil, parentTip: String = "",
         overallComment: String = "", anchorCountUsed: Int = 0
@@ -202,6 +213,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
         self.aiScores = aiScores
         self.aiTotal = aiTotal
         self.fivePointScale = fivePointScale
+        self.dimensionTags = dimensionTags
         self.dimensionComments = dimensionComments
         self.bestChars = bestChars
         self.suggestedFixChar = suggestedFixChar
@@ -218,6 +230,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
         aiScores = decodedScores
         aiTotal = try c.decodeIfPresent(Int.self, forKey: .aiTotal) ?? decodedScores.total
         fivePointScale = try c.decodeIfPresent(Double.self, forKey: .fivePointScale) ?? (Double(decodedScores.total) / 5.0)
+        dimensionTags = try c.decodeIfPresent([String: String].self, forKey: .dimensionTags) ?? [:]
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
         suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)

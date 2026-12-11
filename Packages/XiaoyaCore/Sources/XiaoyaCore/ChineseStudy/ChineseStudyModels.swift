@@ -571,7 +571,9 @@ public struct HandwritingScores: Codable, Equatable, Sendable {
 public struct HandwritingFixChar: Codable, Equatable, Sendable {
     public var char: String
     public var location: String?
+    public var bbox: [Double]?
     public var issueDimension: HandwritingDimension
+    public var guideType: String?
     public var currentProblem: String?
     public var howToFix: String
     public var practiceCount: Int
@@ -580,7 +582,9 @@ public struct HandwritingFixChar: Codable, Equatable, Sendable {
     public init(
         char: String,
         location: String? = nil,
+        bbox: [Double]? = nil,
         issueDimension: HandwritingDimension,
+        guideType: String? = nil,
         currentProblem: String? = nil,
         howToFix: String,
         practiceCount: Int = 3,
@@ -588,7 +592,9 @@ public struct HandwritingFixChar: Codable, Equatable, Sendable {
     ) {
         self.char = char
         self.location = location
+        self.bbox = bbox
         self.issueDimension = issueDimension
+        self.guideType = guideType
         self.currentProblem = currentProblem
         self.howToFix = howToFix
         self.practiceCount = max(1, min(10, practiceCount))
