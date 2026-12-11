@@ -44,6 +44,7 @@ public struct ChineseStudyYesterdayFixState: Codable, Equatable, Sendable {
 
 public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
     public var firstImpression: ChineseStudyFirstImpression?
+    public var dimensionChecks: [String: [Bool]]
     public var dimensionTags: [String: String]
     public var dimensionComments: [String: String]
     public var bestChars: [ChineseStudyBestChar]
@@ -54,6 +55,7 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
 
     public init(
         firstImpression: ChineseStudyFirstImpression? = nil,
+        dimensionChecks: [String: [Bool]] = [:],
         dimensionTags: [String: String] = [:],
         dimensionComments: [String: String] = [:],
         bestChars: [ChineseStudyBestChar] = [],
@@ -63,6 +65,7 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
         anchorCountUsed: Int = 0
     ) {
         self.firstImpression = firstImpression
+        self.dimensionChecks = dimensionChecks
         self.dimensionTags = dimensionTags
         self.dimensionComments = dimensionComments
         self.bestChars = bestChars
@@ -73,12 +76,13 @@ public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case firstImpression, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
+        case firstImpression, dimensionChecks, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         firstImpression = try c.decodeIfPresent(ChineseStudyFirstImpression.self, forKey: .firstImpression)
+        dimensionChecks = try c.decodeIfPresent([String: [Bool]].self, forKey: .dimensionChecks) ?? [:]
         dimensionTags = try c.decodeIfPresent([String: String].self, forKey: .dimensionTags) ?? [:]
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
@@ -189,6 +193,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
     public let aiScores: HandwritingScores
     public let aiTotal: Int
     public let fivePointScale: Double
+    public let dimensionChecks: [String: [Bool]]
     public let dimensionTags: [String: String]
     public let dimensionComments: [String: String]
     public let bestChars: [ChineseStudyBestChar]
@@ -198,12 +203,13 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
     public let anchorCountUsed: Int
 
     enum CodingKeys: String, CodingKey {
-        case firstImpression, aiScores, aiTotal, fivePointScale, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
+        case firstImpression, aiScores, aiTotal, fivePointScale, dimensionChecks, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
     }
 
     public init(
         firstImpression: ChineseStudyFirstImpression? = nil,
         aiScores: HandwritingScores, aiTotal: Int, fivePointScale: Double,
+        dimensionChecks: [String: [Bool]] = [:],
         dimensionTags: [String: String] = [:],
         dimensionComments: [String: String] = [:], bestChars: [ChineseStudyBestChar] = [],
         suggestedFixChar: HandwritingFixChar? = nil, parentTip: String = "",
@@ -213,6 +219,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
         self.aiScores = aiScores
         self.aiTotal = aiTotal
         self.fivePointScale = fivePointScale
+        self.dimensionChecks = dimensionChecks
         self.dimensionTags = dimensionTags
         self.dimensionComments = dimensionComments
         self.bestChars = bestChars
@@ -230,6 +237,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
         aiScores = decodedScores
         aiTotal = try c.decodeIfPresent(Int.self, forKey: .aiTotal) ?? decodedScores.total
         fivePointScale = try c.decodeIfPresent(Double.self, forKey: .fivePointScale) ?? (Double(decodedScores.total) / 5.0)
+        dimensionChecks = try c.decodeIfPresent([String: [Bool]].self, forKey: .dimensionChecks) ?? [:]
         dimensionTags = try c.decodeIfPresent([String: String].self, forKey: .dimensionTags) ?? [:]
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []

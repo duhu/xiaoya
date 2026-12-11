@@ -150,17 +150,45 @@ struct ChineseFlyingWordEvent: Identifiable, Equatable {
 struct ChineseAIGradingDimensionState: Identifiable, Equatable {
     let key: String
     let label: String
+    let checkTitles: [String]
+    let mantra: String
     var score: Int?
     var tag: String
+    var checks: [Bool]?
     var comment: String
     var id: String { key }
 
     static let defaultDimensions: [ChineseAIGradingDimensionState] = [
-        .init(key: "grid", label: "占格", score: nil, tag: "", comment: ""),
-        .init(key: "spacing", label: "字距", score: nil, tag: "", comment: ""),
-        .init(key: "structure", label: "结构", score: nil, tag: "", comment: ""),
-        .init(key: "mainStroke", label: "主笔", score: nil, tag: "", comment: ""),
-        .init(key: "neatness", label: "涂改", score: nil, tag: "", comment: ""),
+        .init(
+            key: "grid", label: "占格",
+            checkTitles: ["上面留空", "下面贴线不出格", "左右不撞线", "字占格 2/3 以上"],
+            mantra: "先扣占格：出格比“难看”更扣分",
+            score: nil, tag: "", checks: nil, comment: ""
+        ),
+        .init(
+            key: "spacing", label: "字距",
+            checkTitles: ["空半个字", "一排底部对齐", "没有粘连", "大小一致"],
+            mantra: "两个字中间，塞得进“半个字”",
+            score: nil, tag: "", checks: nil, comment: ""
+        ),
+        .init(
+            key: "structure", label: "结构",
+            checkTitles: ["左窄右宽 1/3", "上紧下松", "重心压中线", "部件不散"],
+            mantra: "遮右看左该窄，遮下看上该紧",
+            score: nil, tag: "", checks: nil, comment: ""
+        ),
+        .init(
+            key: "mainStroke", label: "主笔",
+            checkTitles: ["长横写足", "撇捺舒展", "竖是直的", "钩/斜钩拉出去"],
+            mantra: "眯起眼睛找字里明显最长的那一笔",
+            score: nil, tag: "", checks: nil, comment: ""
+        ),
+        .init(
+            key: "neatness", label: "涂改",
+            checkTitles: ["没有涂改", "错了只划一线", "无涂黑/圈掉", "无擦破重描"],
+            mantra: "能“一划”解决的，不许涂黑",
+            score: nil, tag: "", checks: nil, comment: ""
+        ),
     ]
 }
 
@@ -864,11 +892,14 @@ final class ChineseStudyController: ObservableObject {
             } else {
                 state.gradedWords.append(item)
             }
-        case let .handwritingDimension(dimension, score, tag, comment):
+        case let .handwritingDimension(dimension, score, tag, checks, comment):
             if let idx = state.dimensions.firstIndex(where: { $0.key == dimension }) {
                 state.dimensions[idx].score = score
                 if !tag.isEmpty {
                     state.dimensions[idx].tag = tag
+                }
+                if let checks, checks.count == 4 {
+                    state.dimensions[idx].checks = checks
                 }
                 if !comment.isEmpty {
                     state.dimensions[idx].comment = comment
@@ -1044,6 +1075,7 @@ final class ChineseStudyController: ObservableObject {
                     self.snapshot.todayHandwriting.aiTotal = scored.aiTotal
                     self.snapshot.todayHandwriting.aiFeedback = ChineseStudyAIFeedback(
                         firstImpression: scored.firstImpression,
+                        dimensionChecks: scored.dimensionChecks,
                         dimensionTags: scored.dimensionTags,
                         dimensionComments: scored.dimensionComments,
                         bestChars: scored.bestChars,
@@ -1052,8 +1084,18 @@ final class ChineseStudyController: ObservableObject {
                         overallComment: scored.overallComment,
                         anchorCountUsed: scored.anchorCountUsed
                     )
-                    // Pre-fill selfScores, bestChars, and kidFixChar from AI so kid reviews & confirms smoothly
+                    // Pre-fill selfScores, 20-checkbox dimChecks, bestChars, and kidFixChar from AI
                     self.snapshot.todayHandwriting.selfScores = scored.aiScores
+                    for (dimKey, flags) in scored.dimensionChecks where flags.count == 4 {
+                        switch dimKey {
+                        case "grid": self.dimChecks[.grid] = flags
+                        case "spacing": self.dimChecks[.spacing] = flags
+                        case "structure": self.dimChecks[.structure] = flags
+                        case "mainStroke", "main_stroke": self.dimChecks[.mainStroke] = flags
+                        case "neatness": self.dimChecks[.neatness] = flags
+                        default: break
+                        }
+                    }
                     if !scored.bestChars.isEmpty {
                         self.snapshot.todayHandwriting.bestChars = scored.bestChars
                     }
@@ -1082,6 +1124,9 @@ final class ChineseStudyController: ObservableObject {
                             case "mainStroke": state.dimensions[idx].score = scored.aiScores.mainStroke
                             case "neatness": state.dimensions[idx].score = scored.aiScores.neatness
                             default: break
+                            }
+                            if let checks = scored.dimensionChecks[key], checks.count == 4 {
+                                state.dimensions[idx].checks = checks
                             }
                             if let tag = scored.dimensionTags[key], !tag.isEmpty {
                                 state.dimensions[idx].tag = tag

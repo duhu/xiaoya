@@ -557,7 +557,7 @@ public enum ChineseStudyAIStreamEvent: Equatable, Sendable {
     case thinkingDelta(String)
     case firstImpression(ChineseStudyFirstImpression)
     case wordItem(ChineseStudyDictationAIGradeItem)
-    case handwritingDimension(dimension: String, score: Int, tag: String, comment: String)
+    case handwritingDimension(dimension: String, score: Int, tag: String, checks: [Bool]?, comment: String)
     case bestChar(ChineseStudyBestChar)
     case fixChar(HandwritingFixChar)
     case parentTip(String)
@@ -580,7 +580,7 @@ private struct ChineseAIStageDTO: Decodable, Sendable { let stage: String; let l
 private struct ChineseAIThinkingDTO: Decodable, Sendable { let delta: String }
 private struct ChineseAIStreamErrorDTO: Decodable, Sendable { let code: String; let message: String }
 private struct ChineseAIItemKindDTO: Decodable, Sendable { let kind: String }
-private struct ChineseAIDimensionDTO: Decodable, Sendable { let dimension: String; let score: Int; let tag: String?; let comment: String }
+private struct ChineseAIDimensionDTO: Decodable, Sendable { let dimension: String; let score: Int; let tag: String?; let checks: [Bool]?; let comment: String }
 private struct ChineseAIParentTipDTO: Decodable, Sendable { let text: String }
 
 extension PlatformPairingClient {
@@ -782,7 +782,7 @@ extension PlatformPairingClient {
                     }
                 case "dimension":
                     if let dim = try? decoder.decode(ChineseAIDimensionDTO.self, from: payloadData) {
-                        await onEvent(.handwritingDimension(dimension: dim.dimension, score: dim.score, tag: dim.tag ?? "", comment: dim.comment))
+                        await onEvent(.handwritingDimension(dimension: dim.dimension, score: dim.score, tag: dim.tag ?? "", checks: dim.checks, comment: dim.comment))
                     }
                 case "bestChar":
                     if let best = try? decoder.decode(ChineseStudyBestChar.self, from: payloadData) {

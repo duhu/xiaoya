@@ -3,6 +3,7 @@ import XiaoyaCore
 import XiaoyaPlatform
 
 /// Reusable right-hand Generative UI report canvas used by the standalone resizable Workbench window.
+/// Adapts smoothly between standard windows (compact single-column) and fullscreen/wide displays (balanced 2-column grid).
 struct ChinesePhotoGradingRightCanvas: View {
     let state: ChineseAIGradingVisualState
     let brandGreen: Color
@@ -13,86 +14,129 @@ struct ChinesePhotoGradingRightCanvas: View {
     let showRawReasoning: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                switch state.mode {
-                case .scoreHandwriting:
-                    HandwritingScoreOverviewWidget(
-                        state: state,
-                        brandGreen: brandGreen,
-                        ink: ink,
-                        muted: muted
-                    )
-                    HandwritingDimensionMatrixWidget(
-                        dimensions: state.dimensions,
-                        isScanning: state.isScanning,
-                        brandGreen: brandGreen,
-                        ink: ink,
-                        muted: muted,
-                        selectedDimKey: $selectedDimKey
-                    )
-                    if let fix = state.fixChar, !fix.char.isEmpty {
-                        HandwritingTianzigeFixWidget(
-                            fix: fix,
+        GeometryReader { geo in
+            let isWide = geo.size.width >= 760
+            ScrollView {
+                VStack(alignment: .leading, spacing: isWide ? 14 : 10) {
+                    switch state.mode {
+                    case .scoreHandwriting:
+                        HandwritingScoreOverviewWidget(
+                            state: state,
                             brandGreen: brandGreen,
                             ink: ink,
                             muted: muted,
-                            onSelectPin: { highlightedPinId = "fix-\(fix.char)" }
+                            compact: !isWide
                         )
-                    }
-                    if !state.bestChars.isEmpty {
-                        HandwritingBestCharsWidget(
-                            bestChars: state.bestChars,
+                        HandwritingDimensionMatrixWidget(
+                            dimensions: state.dimensions,
+                            isScanning: state.isScanning,
+                            brandGreen: brandGreen,
+                            ink: ink,
+                            muted: muted,
+                            isWide: isWide,
+                            selectedDimKey: $selectedDimKey
+                        )
+
+                        if isWide {
+                            // Wide/fullscreen: place Tomorrow's Fix Char side-by-side with Best Chars + Parent Coach
+                            HStack(alignment: .top, spacing: 14) {
+                                if let fix = state.fixChar, !fix.char.isEmpty {
+                                    HandwritingTianzigeFixWidget(
+                                        fix: fix,
+                                        brandGreen: brandGreen,
+                                        ink: ink,
+                                        muted: muted,
+                                        onSelectPin: { highlightedPinId = "fix-\(fix.char)" }
+                                    )
+                                    .frame(maxWidth: .infinity)
+                                }
+                                VStack(alignment: .leading, spacing: 12) {
+                                    if !state.bestChars.isEmpty {
+                                        HandwritingBestCharsWidget(
+                                            bestChars: state.bestChars,
+                                            brandGreen: brandGreen,
+                                            ink: ink,
+                                            muted: muted,
+                                            stacked: true,
+                                            onSelectPin: { id in highlightedPinId = id }
+                                        )
+                                    }
+                                    if !state.parentTip.isEmpty {
+                                        HandwritingParentCoachWidget(
+                                            tip: state.parentTip,
+                                            brandGreen: brandGreen,
+                                            ink: ink
+                                        )
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            if let fix = state.fixChar, !fix.char.isEmpty {
+                                HandwritingTianzigeFixWidget(
+                                    fix: fix,
+                                    brandGreen: brandGreen,
+                                    ink: ink,
+                                    muted: muted,
+                                    onSelectPin: { highlightedPinId = "fix-\(fix.char)" }
+                                )
+                            }
+                            if !state.bestChars.isEmpty {
+                                HandwritingBestCharsWidget(
+                                    bestChars: state.bestChars,
+                                    brandGreen: brandGreen,
+                                    ink: ink,
+                                    muted: muted,
+                                    stacked: false,
+                                    onSelectPin: { id in highlightedPinId = id }
+                                )
+                            }
+                            if !state.parentTip.isEmpty {
+                                HandwritingParentCoachWidget(
+                                    tip: state.parentTip,
+                                    brandGreen: brandGreen,
+                                    ink: ink
+                                )
+                            }
+                        }
+
+                    case .gradeDictation:
+                        DictationGenerativeBoardWidget(
+                            state: state,
                             brandGreen: brandGreen,
                             ink: ink,
                             muted: muted,
                             onSelectPin: { id in highlightedPinId = id }
                         )
-                    }
-                    if !state.parentTip.isEmpty {
-                        HandwritingParentCoachWidget(
-                            tip: state.parentTip,
+
+                    case .extractWords:
+                        ExtractedWordsGenerativeWidget(
+                            state: state,
                             brandGreen: brandGreen,
-                            ink: ink
+                            ink: ink,
+                            muted: muted
                         )
                     }
 
-                case .gradeDictation:
-                    DictationGenerativeBoardWidget(
-                        state: state,
-                        brandGreen: brandGreen,
-                        ink: ink,
-                        muted: muted,
-                        onSelectPin: { id in highlightedPinId = id }
-                    )
-
-                case .extractWords:
-                    ExtractedWordsGenerativeWidget(
-                        state: state,
-                        brandGreen: brandGreen,
-                        ink: ink,
-                        muted: muted
-                    )
-                }
-
-                if showRawReasoning && !state.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("AI 原始分析记录", systemImage: "brain.head.profile")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(muted)
-                        Text(XiaoyaTextSanitizer.clean(state.thinkingText))
-                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(ink.opacity(0.75))
-                            .lineSpacing(3.5)
-                            .textSelection(.enabled)
+                    if showRawReasoning && !state.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("AI 原始分析记录", systemImage: "brain.head.profile")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(muted)
+                            Text(XiaoyaTextSanitizer.clean(state.thinkingText))
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(ink.opacity(0.75))
+                                .lineSpacing(3.5)
+                                .textSelection(.enabled)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
                 }
+                .padding(.trailing, 4)
             }
-            .padding(.trailing, 4)
         }
     }
 }
@@ -371,74 +415,76 @@ private struct HandwritingScoreOverviewWidget: View {
     let brandGreen: Color
     let ink: Color
     let muted: Color
+    var compact: Bool = false
 
     private var totalScore: Int { state.aiTotal ?? 0 }
     private var gaugeRatio: Double { min(1.0, max(0.0, Double(totalScore) / 25.0)) }
 
     var body: some View {
-        HStack(spacing: 14) {
-            // Left: 25-pt circular gauge + 3-second tier badge
-            VStack(spacing: 8) {
+        let gaugeSize: CGFloat = compact ? 76 : 92
+        HStack(spacing: compact ? 12 : 16) {
+            // Left: 25-pt circular gauge + 5-pt badge
+            VStack(spacing: 6) {
                 ZStack {
                     Circle()
-                        .stroke(ink.opacity(0.08), lineWidth: 10)
+                        .stroke(ink.opacity(0.08), lineWidth: compact ? 8.5 : 10)
                     Circle()
                         .trim(from: 0, to: state.aiTotal != nil ? gaugeRatio : (state.isScanning ? 0.12 : 0))
                         .stroke(
                             brandGreen,
-                            style: StrokeStyle(lineWidth: 10, lineCap: .round)
+                            style: StrokeStyle(lineWidth: compact ? 8.5 : 10, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
                         .animation(.spring(response: 0.6, dampingFraction: 0.78), value: totalScore)
 
-                    VStack(spacing: 1) {
+                    VStack(spacing: 0) {
                         if let total = state.aiTotal {
                             Text("\(total)")
-                                .font(.system(size: 28, weight: .heavy, design: .rounded))
+                                .font(.system(size: compact ? 23 : 28, weight: .heavy, design: .rounded))
                                 .foregroundStyle(ink)
                                 .contentTransition(.numericText())
                             Text("/ 25 分")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                 .foregroundStyle(muted)
                         } else {
                             Image(systemName: "viewfinder")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(brandGreen)
                             Text("扫描中")
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
                                 .foregroundStyle(muted)
                         }
                     }
                 }
-                .frame(width: 92, height: 92)
+                .frame(width: gaugeSize, height: gaugeSize)
 
                 if let total = state.aiTotal {
                     let fivePt = String(format: "%.1f", Double(total) / 5.0)
                     Text("5 分制 \(fivePt)")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(brandGreen)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
                         .background(brandGreen.opacity(0.11), in: Capsule())
                 }
             }
-            .frame(width: 116)
+            .frame(width: compact ? 96 : 114)
 
             // Center: 3-second tier & concise visual headline
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Image(systemName: "eye.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(brandGreen)
                     Text("3 秒基准档")
-                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundStyle(muted)
                     if let tier = state.firstImpression?.tier, !tier.isEmpty {
                         Text(XiaoyaTextSanitizer.clean(tier))
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
                             .foregroundStyle(brandGreen)
                             .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 1.5)
                             .background(brandGreen.opacity(0.12), in: Capsule())
                     }
                 }
@@ -447,9 +493,9 @@ private struct HandwritingScoreOverviewWidget: View {
                     ? state.firstImpression!.summary
                     : (state.overallComment.isEmpty ? (state.isScanning ? "正在校准格子边界并识别五维表现…" : "五维评分已生成") : state.overallComment)
                 Text(XiaoyaTextSanitizer.clean(headline))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(ink)
-                    .lineSpacing(3)
+                    .lineSpacing(2.5)
                     .lineLimit(4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -460,12 +506,12 @@ private struct HandwritingScoreOverviewWidget: View {
                 brandGreen: brandGreen,
                 ink: ink
             )
-            .frame(width: 146, height: 132)
+            .frame(width: compact ? 128 : 148, height: compact ? 114 : 132)
         }
-        .padding(14)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(compact ? 11 : 14)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .stroke(brandGreen.opacity(0.18), lineWidth: 1)
         )
     }
@@ -560,7 +606,21 @@ private struct HandwritingDimensionMatrixWidget: View {
     let brandGreen: Color
     let ink: Color
     let muted: Color
+    var isWide: Bool = false
     @Binding var selectedDimKey: String?
+    @State private var showAllComments: Bool = false
+
+    private var displayedDetails: [ChineseAIGradingDimensionState] {
+        let withComments = dimensions.filter { !$0.comment.isEmpty }
+        guard !withComments.isEmpty else { return [] }
+        if showAllComments { return withComments }
+        if let selected = selectedDimKey, let hit = withComments.first(where: { $0.key == selected }) {
+            return [hit]
+        }
+        // Default: show ALL deducted dimensions (< 5) so no deduction is hidden!
+        let deducted = withComments.filter { ($0.score ?? 5) < 5 }
+        return deducted.isEmpty ? Array(withComments.prefix(1)) : deducted
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -569,12 +629,26 @@ private struct HandwritingDimensionMatrixWidget: View {
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Spacer()
-                Text("点击卡片查看定位说明")
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(muted)
+                if dimensions.contains(where: { !$0.comment.isEmpty }) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedDimKey = nil
+                            showAllComments.toggle()
+                        }
+                    } label: {
+                        Text(showAllComments ? "仅看扣分项" : "展开全部 5 项")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(brandGreen)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(brandGreen.opacity(0.09), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 7) {
                 ForEach(dimensions) { dim in
                     let isWeak = (dim.score ?? 5) <= 3
                     let accent: Color = dim.score == nil ? muted : (isWeak ? Color.orange : brandGreen)
@@ -582,13 +656,14 @@ private struct HandwritingDimensionMatrixWidget: View {
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
+                            showAllComments = false
                             selectedDimKey = isSelected ? nil : dim.key
                         }
                     } label: {
-                        VStack(spacing: 5) {
+                        VStack(spacing: 4) {
                             HStack(spacing: 4) {
                                 Image(systemName: iconFor(dim.key))
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(accent)
                                 Text(dim.label)
                                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
@@ -597,20 +672,19 @@ private struct HandwritingDimensionMatrixWidget: View {
 
                             if let score = dim.score {
                                 Text("\(score)/5")
-                                    .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                                    .font(.system(size: 14.5, weight: .heavy, design: .monospaced))
                                     .foregroundStyle(accent)
                             } else {
                                 Text(isScanning ? "…" : "—")
-                                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 13.5, weight: .bold, design: .monospaced))
                                     .foregroundStyle(muted)
                             }
 
-                            // 5 mini progress segments
                             HStack(spacing: 2) {
                                 ForEach(1...5, id: \.self) { step in
                                     Capsule()
                                         .fill(dim.score != nil && step <= (dim.score ?? 0) ? accent : ink.opacity(0.08))
-                                        .frame(height: 3.5)
+                                        .frame(height: 3)
                                 }
                             }
 
@@ -623,12 +697,12 @@ private struct HandwritingDimensionMatrixWidget: View {
                                 .padding(.vertical, 1.5)
                                 .background(accent.opacity(0.1), in: Capsule())
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 7)
                         .frame(maxWidth: .infinity)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .stroke(isSelected ? accent : accent.opacity(dim.score != nil ? 0.22 : 0.08), lineWidth: isSelected ? 1.8 : 1)
                         )
                     }
@@ -637,34 +711,68 @@ private struct HandwritingDimensionMatrixWidget: View {
                 }
             }
 
-            // Show selected dimension's coordinate-located detail (or auto-show weakest dimension once scored)
-            let activeDim = dimensions.first(where: { $0.key == selectedDimKey })
-                ?? dimensions.filter({ !$0.comment.isEmpty }).min(by: { ($0.score ?? 5) < ($1.score ?? 5) })
-            if let focused = activeDim, !focused.comment.isEmpty {
-                let isWeak = (focused.score ?? 5) <= 3
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: iconFor(focused.key))
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(isWeak ? Color.orange : brandGreen)
-                        .padding(.top, 1)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(focused.label)定位诊断（\(focused.score ?? 0) / 5 分）")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(isWeak ? Color.orange : brandGreen)
-                        Text(XiaoyaTextSanitizer.clean(focused.comment))
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(ink.opacity(0.86))
-                            .lineSpacing(2.5)
+            if !displayedDetails.isEmpty {
+                let columns = isWide && displayedDetails.count >= 2
+                    ? [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                    : [GridItem(.flexible())]
+                LazyVGrid(columns: columns, spacing: 7) {
+                    ForEach(displayedDetails) { item in
+                        let isWeak = (item.score ?? 5) <= 3
+                        let accent: Color = isWeak ? Color.orange : brandGreen
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: iconFor(item.key))
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(accent)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text("\(item.label)（\(item.score ?? 0)/5）")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .foregroundStyle(accent)
+                                    if !item.mantra.isEmpty {
+                                        Text(item.mantra)
+                                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                                            .foregroundStyle(muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                if let checks = item.checks, checks.count == item.checkTitles.count {
+                                    HStack(spacing: 5) {
+                                        ForEach(0..<checks.count, id: \.self) { idx in
+                                            let ok = checks[idx]
+                                            HStack(spacing: 2.5) {
+                                                Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                                    .font(.system(size: 9.5, weight: .bold))
+                                                    .foregroundStyle(ok ? brandGreen : Color.orange)
+                                                Text(item.checkTitles[idx])
+                                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                                    .foregroundStyle(ok ? ink.opacity(0.75) : Color.orange)
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background((ok ? brandGreen : Color.orange).opacity(0.08), in: Capsule())
+                                        }
+                                    }
+                                }
+                                Text(XiaoyaTextSanitizer.clean(item.comment))
+                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(ink.opacity(0.86))
+                                    .lineSpacing(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accent.opacity(0.2), lineWidth: 1))
                     }
-                    Spacer()
                 }
-                .padding(10)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke((isWeak ? Color.orange : brandGreen).opacity(0.22), lineWidth: 1))
             }
         }
-        .padding(12)
-        .background(Color.white.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(11)
+        .background(Color.white.opacity(0.62), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
     }
 
     private func iconFor(_ key: String) -> String {
@@ -701,12 +809,12 @@ private struct HandwritingTianzigeFixWidget: View {
 
     private var guideLegend: String {
         switch guideType {
-        case "left_third": return "左偏旁收窄到 1/3 虚线内"
-        case "top_bottom": return "上紧下松 · 比例协调"
+        case "left_third": return "左收窄 1/3 虚线内"
+        case "top_bottom": return "上紧下松 · 居中"
         case "bottom_baseline": return "上留空 · 下贴底线"
-        case "center_axis": return "重心压住正中竖线"
-        case "stretch_stroke": return "主笔拉长舒展撑起全字"
-        default: return "居中占格 2/3 安全区"
+        case "center_axis": return "重心压正中竖线"
+        case "stretch_stroke": return "主笔拉长舒展"
+        default: return "居中占格 2/3"
         }
     }
 
@@ -742,15 +850,41 @@ private struct HandwritingTianzigeFixWidget: View {
             }
 
             HStack(alignment: .top, spacing: 14) {
-                // Visual Tianzige + geometric guide lines
+                // Vector HanziStructureEngine diagram (with fallback to TianzigeGuideCanvas for rare chars)
+                let firstChar = String(fix.char.prefix(1))
+                let vectorGlyph: HanziRenderedGlyph? = HanziStrokeDatabase.shared.getCharData(firstChar).map(HanziRenderedGlyph.init)
+                let vectorAnalysis: HanziStructureAnalysis? = vectorGlyph.map(HanziVisualEngine.analyze)
+
                 VStack(spacing: 5) {
-                    TianzigeGuideCanvas(char: fix.char, guideType: guideType, brandGreen: brandGreen, ink: ink)
-                        .frame(width: 96, height: 96)
-                    Text(guideLegend)
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.orange)
-                        .multilineTextAlignment(.center)
-                        .frame(width: 104)
+                    if let glyph = vectorGlyph, let analysis = vectorAnalysis {
+                        HanziVisualDiagramView(
+                            glyph: glyph,
+                            gridKind: .mi,
+                            mode: .structure(
+                                analysis: analysis,
+                                showRegions: true,
+                                showGuides: true,
+                                highlightMainStroke: fix.issueDimension == .mainStroke || guideType == "stretch_stroke"
+                            )
+                        )
+                        .frame(width: 102, height: 102)
+                        let badgeText = analysis.ratioBadges.first ?? (analysis.structureLabel.isEmpty ? guideLegend : analysis.structureLabel)
+                        Text(XiaoyaTextSanitizer.clean(badgeText))
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.orange)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(width: 108)
+                    } else {
+                        TianzigeGuideCanvas(char: fix.char, guideType: guideType, brandGreen: brandGreen, ink: ink)
+                            .frame(width: 96, height: 96)
+                        Text(guideLegend)
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.orange)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(width: 104)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 7) {
@@ -910,67 +1044,119 @@ private struct HandwritingBestCharsWidget: View {
     let brandGreen: Color
     let ink: Color
     let muted: Color
+    var stacked: Bool = false
     let onSelectPin: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("今日好字榜", systemImage: "star.fill")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(brandGreen)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("今日好字榜", systemImage: "star.fill")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(brandGreen)
+                Spacer()
+                Text("点击单字可在左图高亮")
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
+            }
 
-            HStack(spacing: 8) {
-                ForEach(Array(bestChars.prefix(3).enumerated()), id: \.offset) { idx, best in
-                    Button {
-                        onSelectPin("best-\(idx)-\(best.char)")
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(brandGreen.opacity(0.08))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .stroke(brandGreen.opacity(0.32), lineWidth: 1)
-                                        )
-                                    Text(best.char)
-                                        .font(.system(size: 22, weight: .bold, design: .serif))
-                                        .foregroundStyle(ink)
-                                }
-                                .frame(width: 38, height: 38)
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(XiaoyaTextSanitizer.clean(best.tag))
-                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                        .foregroundStyle(brandGreen)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(brandGreen.opacity(0.11), in: Capsule())
-                                    if let loc = best.location, !loc.isEmpty {
-                                        Text(XiaoyaTextSanitizer.clean(loc))
-                                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                                            .foregroundStyle(muted)
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
-                            Text(XiaoyaTextSanitizer.clean(best.reason))
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
-                                .foregroundStyle(ink.opacity(0.82))
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(brandGreen.opacity(0.18), lineWidth: 1))
+            if stacked {
+                VStack(spacing: 7) {
+                    ForEach(Array(bestChars.prefix(3).enumerated()), id: \.offset) { idx, best in
+                        bestCharCard(idx: idx, best: best, horizontal: true)
                     }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(Array(bestChars.prefix(3).enumerated()), id: \.offset) { idx, best in
+                        bestCharCard(idx: idx, best: best, horizontal: false)
+                    }
                 }
             }
         }
-        .padding(12)
-        .background(Color.white.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(11)
+        .background(Color.white.opacity(0.62), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    private func bestCharCard(idx: Int, best: ChineseStudyBestChar, horizontal: Bool) -> some View {
+        Button {
+            onSelectPin("best-\(idx)-\(best.char)")
+        } label: {
+            Group {
+                if horizontal {
+                    HStack(alignment: .center, spacing: 10) {
+                        charTile(best.char)
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            HStack(spacing: 6) {
+                                Text(XiaoyaTextSanitizer.clean(best.tag))
+                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(brandGreen)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(brandGreen.opacity(0.11), in: Capsule())
+                                if let loc = best.location, !loc.isEmpty {
+                                    Text(XiaoyaTextSanitizer.clean(loc))
+                                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                                        .foregroundStyle(muted)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Text(XiaoyaTextSanitizer.clean(best.reason))
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(ink.opacity(0.84))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 7) {
+                            charTile(best.char)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(XiaoyaTextSanitizer.clean(best.tag))
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(brandGreen)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(brandGreen.opacity(0.11), in: Capsule())
+                                if let loc = best.location, !loc.isEmpty {
+                                    Text(XiaoyaTextSanitizer.clean(loc))
+                                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(muted)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        Text(XiaoyaTextSanitizer.clean(best.reason))
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(ink.opacity(0.82))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(brandGreen.opacity(0.18), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+    }
+
+    private func charTile(_ ch: String) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(brandGreen.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(brandGreen.opacity(0.32), lineWidth: 1)
+                )
+            Text(ch)
+                .font(.system(size: 20, weight: .bold, design: .serif))
+                .foregroundStyle(ink)
+        }
+        .frame(width: 34, height: 34)
     }
 }
 

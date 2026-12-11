@@ -201,7 +201,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
             Spacer()
 
-            // Center source switcher pill bar (when capturing) or anchor/reasoning pills (when grading)
+            // Center source switcher pill bar (when capturing) or live progress / anchor / reasoning pills (when grading)
             if !isShowingGrading && stagedImage == nil {
                 HStack(spacing: 4) {
                     sourcePill(.camera, label: "书桌摄像头", icon: "camera.fill")
@@ -212,6 +212,19 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 .background(ink.opacity(0.06), in: Capsule())
             } else if let visual = controller.aiGradingVisual {
                 HStack(spacing: 8) {
+                    if visual.isScanning {
+                        HStack(spacing: 8) {
+                            ProgressView(value: visual.progress, total: 1.0)
+                                .tint(brandGreen)
+                                .frame(width: 140)
+                            Text("\(Int((visual.progress * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(brandGreen)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(brandGreen.opacity(0.09), in: Capsule())
+                    }
                     if visual.mode == .scoreHandwriting && visual.anchorCountUsed > 0 {
                         XiaoyaStatusBadge(text: "已对齐 \(visual.anchorCountUsed) 条锚点", symbol: "slider.horizontal.3", tint: brandGreen)
                     }
@@ -234,7 +247,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
             Spacer()
 
-            // Trailing quick action (1 primary CTA max)
+            // Trailing single primary CTA (strictly 1 solid CTA across the entire window)
             if let visual = controller.aiGradingVisual {
                 if visual.isScanning {
                     Button("停止分析") {
@@ -242,11 +255,18 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
                 } else {
-                    Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
-                        controller.dismissAIGradingVisualAndContinue()
-                        onCloseWindow()
+                    HStack(spacing: 8) {
+                        Button("重拍 / 换图") {
+                            restartCapture()
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
+
+                        Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
+                            controller.dismissAIGradingVisualAndContinue()
+                            onCloseWindow()
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                     }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                 }
             } else {
                 Button {
@@ -296,9 +316,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     ink: ink,
                     muted: muted,
                     highlightedPinId: $highlightedPinId,
-                    onRetake: {
-                        restartCapture()
-                    }
+                    onRetake: nil
                 )
             } else if let staged = stagedImage {
                 stagedReviewPane(staged)
@@ -594,6 +612,21 @@ struct ChinesePhotoGradingWorkbenchView: View {
     private var rightReportPane: some View {
         VStack(spacing: 0) {
             if let visual = controller.aiGradingVisual {
+                if let err = visual.errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.orange)
+                        Text(err)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.red.opacity(0.85))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Color.red.opacity(0.07))
+                }
+
                 ChinesePhotoGradingRightCanvas(
                     state: visual,
                     brandGreen: brandGreen,
@@ -603,63 +636,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     highlightedPinId: $highlightedPinId,
                     showRawReasoning: showRawReasoning
                 )
-                .padding(16)
-
-                Divider().opacity(0.45)
-
-                // Spacious footer status & CTA bar
-                HStack(spacing: 10) {
-                    if visual.isScanning {
-                        ProgressView(value: visual.progress, total: 1.0)
-                            .tint(brandGreen)
-                            .frame(maxWidth: 240)
-                        Text("\(Int((visual.progress * 100).rounded()))%")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundStyle(muted)
-                    } else if let err = visual.errorMessage {
-                        Text(err)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color.red.opacity(0.85))
-                            .lineLimit(2)
-                    } else if let total = visual.aiTotal, visual.mode == .scoreHandwriting {
-                        let fivePt = String(format: "%.1f", Double(total) / 5.0)
-                        Text("诊断完成：\(total) / 25 分（\(fivePt) 分制）")
-                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                    } else if visual.mode == .gradeDictation && visual.isComplete {
-                        let wrong = visual.gradedWords.filter(\.isWrong).count
-                        Text("已批改 \(visual.gradedWords.count) 词 · 正确 \(max(0, visual.gradedWords.count - wrong)) · 待订正 \(wrong)")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                    } else if visual.mode == .extractWords && visual.isComplete {
-                        Text("共识取 \(visual.extractedCandidates.count) 个词语")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                    }
-
-                    Spacer()
-
-                    if !visual.isScanning {
-                        Button("重拍 / 换图") {
-                            restartCapture()
-                        }
-                        .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
-
-                        Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
-                            controller.dismissAIGradingVisualAndContinue()
-                            onCloseWindow()
-                        }
-                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(Color.white.opacity(0.85))
+                .padding(14)
             } else {
                 readyPlaceholderPane
             }
         }
-        .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(ink.opacity(0.08), lineWidth: 1)
