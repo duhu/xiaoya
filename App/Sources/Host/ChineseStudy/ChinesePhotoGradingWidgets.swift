@@ -2,6 +2,101 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
+/// Reusable right-hand Generative UI report canvas used by the standalone resizable Workbench window.
+struct ChinesePhotoGradingRightCanvas: View {
+    let state: ChineseAIGradingVisualState
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+    @Binding var selectedDimKey: String?
+    @Binding var highlightedPinId: String?
+    let showRawReasoning: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                switch state.mode {
+                case .scoreHandwriting:
+                    HandwritingScoreOverviewWidget(
+                        state: state,
+                        brandGreen: brandGreen,
+                        ink: ink,
+                        muted: muted
+                    )
+                    HandwritingDimensionMatrixWidget(
+                        dimensions: state.dimensions,
+                        isScanning: state.isScanning,
+                        brandGreen: brandGreen,
+                        ink: ink,
+                        muted: muted,
+                        selectedDimKey: $selectedDimKey
+                    )
+                    if let fix = state.fixChar, !fix.char.isEmpty {
+                        HandwritingTianzigeFixWidget(
+                            fix: fix,
+                            brandGreen: brandGreen,
+                            ink: ink,
+                            muted: muted,
+                            onSelectPin: { highlightedPinId = "fix-\(fix.char)" }
+                        )
+                    }
+                    if !state.bestChars.isEmpty {
+                        HandwritingBestCharsWidget(
+                            bestChars: state.bestChars,
+                            brandGreen: brandGreen,
+                            ink: ink,
+                            muted: muted,
+                            onSelectPin: { id in highlightedPinId = id }
+                        )
+                    }
+                    if !state.parentTip.isEmpty {
+                        HandwritingParentCoachWidget(
+                            tip: state.parentTip,
+                            brandGreen: brandGreen,
+                            ink: ink
+                        )
+                    }
+
+                case .gradeDictation:
+                    DictationGenerativeBoardWidget(
+                        state: state,
+                        brandGreen: brandGreen,
+                        ink: ink,
+                        muted: muted,
+                        onSelectPin: { id in highlightedPinId = id }
+                    )
+
+                case .extractWords:
+                    ExtractedWordsGenerativeWidget(
+                        state: state,
+                        brandGreen: brandGreen,
+                        ink: ink,
+                        muted: muted
+                    )
+                }
+
+                if showRawReasoning && !state.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("AI 原始分析记录", systemImage: "brain.head.profile")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(muted)
+                        Text(XiaoyaTextSanitizer.clean(state.thinkingText))
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(ink.opacity(0.75))
+                            .lineSpacing(3.5)
+                            .textSelection(.enabled)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
+                }
+            }
+            .padding(.trailing, 4)
+        }
+    }
+}
+
 /// Full dual-column Generative UI overlay for Chinese photo grading.
 /// Replaces linear text streams with visual gauges, 5-axis radar chart, Tianzige geometric guide,
 /// iconographic dimension cards, and compact parent coaching cards.

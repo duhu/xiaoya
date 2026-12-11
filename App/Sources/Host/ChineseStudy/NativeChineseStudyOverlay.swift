@@ -142,33 +142,27 @@ struct NativeChineseStudyOverlay: View {
                 }
             },
             overlayLayer: {
-                if let visual = controller.aiGradingVisual {
-                    aiGradingVisualOverlay(visual)
-                        .transition(.opacity)
-                } else if controller.isRunningAI {
-                    aiThinkingOverlay
-                        .transition(.opacity)
-                } else if let mode = controller.activeCaptureMode {
-                    ZStack {
-                        Color.black.opacity(0.28)
-                            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        XiaoyaDeskCaptureSheet(
-                            title: captureTitle(for: mode),
-                            subtitle: captureSubtitle(for: mode),
-                            allowROICrop: mode == .extractWords,
-                            confirmButtonTitle: mode == .extractWords ? "识别框选词语" : "交给小芽 AI 批改",
-                            onCaptured: { photo in
-                                controller.handleCapturedPhoto(photo, mode: mode)
-                            },
-                            onCancel: {
-                                controller.activeCaptureMode = nil
-                            }
-                        )
-                    }
-                    .transition(.opacity)
-                }
+                EmptyView()
             }
         )
+        .onChange(of: controller.activeCaptureMode) { _, mode in
+            if let mode {
+                ChinesePhotoGradingWindowController.shared.present(
+                    controller: controller,
+                    initialMode: mode,
+                    brandGreen: brandGreen
+                )
+            }
+        }
+        .onChange(of: controller.aiGradingVisual != nil) { _, hasVisual in
+            if hasVisual, let mode = controller.aiGradingVisual?.mode {
+                ChinesePhotoGradingWindowController.shared.present(
+                    controller: controller,
+                    initialMode: mode,
+                    brandGreen: brandGreen
+                )
+            }
+        }
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.screen)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.dictationPhase)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationPhase)

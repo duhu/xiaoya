@@ -27,15 +27,29 @@ struct ChinesePhotoCalloutPin: Identifiable, Equatable {
     }
 }
 
-/// Left-hand visual stage: scanned photo + animated laser sweep + live visual inspection steps
-/// + interactive bounding-box highlights for good chars, fix char, or flagged dictation words.
+/// Interactive zoomable & pannable photo stage:
+/// - Smooth zoom (0.6x...4.0x) via buttons, trackpad pinch, or double-click
+/// - Drag-to-pan when zoomed in
+/// - Lockstep normalized bounding-box overlays (good chars, fix char, wrong dictation words)
+/// - Animated scanning laser sweep + 4-step visual inspection pills
 struct ChinesePhotoScanStageView: View {
     let state: ChineseAIGradingVisualState
     let brandGreen: Color
     let ink: Color
     let muted: Color
     @Binding var highlightedPinId: String?
+    var onRetake: (() -> Void)? = nil
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var gestureZoom: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var dragStartOffset: CGSize = .zero
+    @State private var isDragging: Bool = false
+
+    private var effectiveZoom: CGFloat {
+        max(0.6, min(4.0, zoomScale * gestureZoom))
+    }
 
     private var calloutPins: [ChinesePhotoCalloutPin] {
         var pins: [ChinesePhotoCalloutPin] = []
@@ -90,50 +104,54 @@ struct ChinesePhotoScanStageView: View {
     var body: some View {
         VStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
 
                 if let data = state.imageData, let nsImage = NSImage(data: data) {
                     GeometryReader { geo in
                         let fitted = aspectFitRect(imageSize: nsImage.size, in: geo.size)
                         ZStack(alignment: .topLeading) {
-                            Image(nsImage: nsImage)
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: geo.size.width, height: geo.size.height)
+                            ZStack(alignment: .topLeading) {
+                                Image(nsImage: nsImage)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(width: geo.size.width, height: geo.size.height)
 
-                            // Normalized bounding-box highlights mapped onto the fitted image rect
-                            ForEach(calloutPins) { pin in
-                                let box = CGRect(
-                                    x: fitted.minX + pin.rect.minX * fitted.width,
-                                    y: fitted.minY + pin.rect.minY * fitted.height,
-                                    width: max(22, pin.rect.width * fitted.width),
-                                    height: max(22, pin.rect.height * fitted.height)
-                                )
-                                let color: Color = pin.kind == .goodChar ? brandGreen : (pin.kind == .fixChar ? Color.orange : Color.red)
-                                let isFocused = highlightedPinId == pin.id
-                                ZStack(alignment: .topLeading) {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(color.opacity(isFocused ? 0.24 : 0.12))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .stroke(color, style: StrokeStyle(lineWidth: isFocused ? 2.4 : 1.6, dash: pin.kind == .fixChar ? [5, 3] : []))
-                                        )
-                                        .frame(width: box.width, height: box.height)
-                                    Text(pin.label)
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1.5)
-                                        .background(color, in: Capsule())
-                                        .offset(y: -16)
+                                // Normalized bounding-box highlights scale & pan in lockstep with the photo
+                                ForEach(calloutPins) { pin in
+                                    let box = CGRect(
+                                        x: fitted.minX + pin.rect.minX * fitted.width,
+                                        y: fitted.minY + pin.rect.minY * fitted.height,
+                                        width: max(22, pin.rect.width * fitted.width),
+                                        height: max(22, pin.rect.height * fitted.height)
+                                    )
+                                    let color: Color = pin.kind == .goodChar ? brandGreen : (pin.kind == .fixChar ? Color.orange : Color.red)
+                                    let isFocused = highlightedPinId == pin.id
+                                    ZStack(alignment: .topLeading) {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(color.opacity(isFocused ? 0.24 : 0.12))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .stroke(color, style: StrokeStyle(lineWidth: (isFocused ? 2.4 : 1.6) / max(1, effectiveZoom * 0.7), dash: pin.kind == .fixChar ? [5, 3] : []))
+                                            )
+                                            .frame(width: box.width, height: box.height)
+                                        Text(pin.label)
+                                            .font(.system(size: max(8.5, 10.5 / max(1, effectiveZoom * 0.6)), weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1.5)
+                                            .background(color, in: Capsule())
+                                            .offset(y: -16)
+                                    }
+                                    .position(x: box.midX, y: box.midY)
+                                    .onTapGesture {
+                                        highlightedPinId = (highlightedPinId == pin.id) ? nil : pin.id
+                                    }
+                                    .transition(.scale.combined(with: .opacity))
                                 }
-                                .position(x: box.midX, y: box.midY)
-                                .onTapGesture {
-                                    highlightedPinId = (highlightedPinId == pin.id) ? nil : pin.id
-                                }
-                                .transition(.scale.combined(with: .opacity))
                             }
+                            .scaleEffect(effectiveZoom, anchor: .center)
+                            .offset(panOffset)
 
                             if state.isScanning && !reduceMotion {
                                 TimelineView(.animation) { context in
@@ -152,7 +170,7 @@ struct ChinesePhotoScanStageView: View {
                                             startPoint: .top,
                                             endPoint: .bottom
                                         )
-                                        .frame(height: 56)
+                                        .frame(height: 58)
                                         .position(x: geo.size.width / 2, y: beamY)
 
                                         Rectangle()
@@ -162,47 +180,159 @@ struct ChinesePhotoScanStageView: View {
                                             .position(x: geo.size.width / 2, y: beamY)
                                     }
                                 }
+                                .allowsHitTesting(false)
                             }
 
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .strokeBorder(
-                                    state.isScanning ? brandGreen.opacity(0.6) : (state.isComplete ? brandGreen.opacity(0.35) : Color.white.opacity(0.18)),
+                                    state.isScanning ? brandGreen.opacity(0.55) : (state.isComplete ? brandGreen.opacity(0.32) : Color.white.opacity(0.14)),
                                     style: StrokeStyle(lineWidth: 1.4, dash: state.isScanning ? [7, 5] : [])
                                 )
                                 .padding(8)
+                                .allowsHitTesting(false)
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 3)
+                                .onChanged { value in
+                                    guard effectiveZoom > 1.01 else { return }
+                                    if !isDragging {
+                                        isDragging = true
+                                        dragStartOffset = panOffset
+                                    }
+                                    let limitX = geo.size.width * (effectiveZoom - 1) * 0.55
+                                    let limitY = geo.size.height * (effectiveZoom - 1) * 0.55
+                                    let nextX = max(-limitX, min(limitX, dragStartOffset.width + value.translation.width))
+                                    let nextY = max(-limitY, min(limitY, dragStartOffset.height + value.translation.height))
+                                    panOffset = CGSize(width: nextX, height: nextY)
+                                }
+                                .onEnded { _ in
+                                    isDragging = false
+                                }
+                        )
+                        .simultaneousGesture(
+                            MagnificationGesture()
+                                .onChanged { value in
+                                    gestureZoom = value
+                                }
+                                .onEnded { value in
+                                    zoomScale = max(0.6, min(4.0, zoomScale * value))
+                                    gestureZoom = 1.0
+                                    if zoomScale <= 1.02 {
+                                        withAnimation(.easeOut(duration: 0.2)) { panOffset = .zero }
+                                    }
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                if zoomScale > 1.15 {
+                                    zoomScale = 1.0
+                                    panOffset = .zero
+                                } else {
+                                    zoomScale = 2.2
+                                }
+                            }
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 } else {
                     VStack(spacing: 8) {
                         Image(systemName: "doc.viewfinder")
-                            .font(.system(size: 32))
+                            .font(.system(size: 36))
                             .foregroundStyle(.white.opacity(0.55))
                         Text("照片预览")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .foregroundStyle(.white.opacity(0.65))
                     }
                 }
 
-                // Bottom scan status pill
+                // Floating Liquid-Glass Zoom & Status HUD (matches ExamStudioStageView style)
                 VStack {
-                    Spacer()
-                    HStack(spacing: 6) {
-                        if state.isScanning {
-                            ProgressView().controlSize(.small).tint(.white)
-                        } else {
-                            Image(systemName: state.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
+                    HStack {
+                        HStack(spacing: 6) {
+                            if state.isScanning {
+                                ProgressView().controlSize(.small).tint(.white)
+                            } else {
+                                Image(systemName: state.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(state.errorMessage == nil ? brandGreen : Color.orange)
+                            }
+                            Text(state.isScanning ? "扫描分析中…" : (calloutPins.isEmpty ? "双击图片可放大看笔画" : "已标注 \(calloutPins.count) 处 · 双击可放大"))
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
                         }
-                        Text(state.isScanning ? "扫描分析中…" : (calloutPins.isEmpty ? "扫描完成" : "已标注 \(calloutPins.count) 处重点"))
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+
+                        Spacer()
+
+                        if let onRetake, !state.isScanning {
+                            Button(action: onRetake) {
+                                Label("重拍 / 换图", systemImage: "arrow.triangle.2.circlepath.camera")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5.5)
+                                    .background(Color.black.opacity(0.62), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
                     }
-                    .padding(.horizontal, 11)
+                    .padding(14)
+
+                    Spacer()
+
+                    // Bottom Zoom Controls HUD
+                    HStack(spacing: 6) {
+                        hudZoomButton(symbol: "minus.magnifyingglass") {
+                            adjustZoom(by: -0.35)
+                        }
+                        Text("\(Int((effectiveZoom * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 42)
+                        hudZoomButton(symbol: "plus.magnifyingglass") {
+                            adjustZoom(by: 0.35)
+                        }
+                        Divider()
+                            .frame(height: 14)
+                            .background(Color.white.opacity(0.28))
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                zoomScale = 1.0
+                                panOffset = .zero
+                            }
+                        } label: {
+                            Text("适应")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                zoomScale = 2.0
+                            }
+                        } label: {
+                            Text("200%")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.64), in: Capsule())
-                    .padding(.bottom, 10)
+                    .background(Color.black.opacity(0.66), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    .padding(.bottom, 12)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -215,18 +345,38 @@ struct ChinesePhotoScanStageView: View {
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(step.done ? brandGreen : muted)
                         Text(step.label)
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(step.done ? ink : muted)
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
                     .frame(maxWidth: .infinity)
-                    .background(step.done ? brandGreen.opacity(0.1) : Color.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(step.done ? brandGreen.opacity(0.1) : Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(step.done ? brandGreen.opacity(0.24) : ink.opacity(0.06), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(step.done ? brandGreen.opacity(0.25) : ink.opacity(0.07), lineWidth: 1)
                     )
                 }
+            }
+        }
+    }
+
+    private func hudZoomButton(symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+    }
+
+    private func adjustZoom(by delta: CGFloat) {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+            zoomScale = max(0.6, min(4.0, zoomScale + delta))
+            if zoomScale <= 1.02 {
+                panOffset = .zero
             }
         }
     }

@@ -10,36 +10,11 @@ struct HanziWritingMatView: View {
     var progress: CGFloat = 1
 
     var body: some View {
-        Canvas { context, size in
-            let side = min(size.width, size.height)
-            let inset = side * 0.03
-            let far = side - inset
-            let center = side * 0.5
-            let outline = Path(roundedRect: CGRect(x: 1, y: 1, width: side - 2, height: side - 2), cornerRadius: side * 0.065)
-            context.fill(outline, with: .color(Color(red: 0.992, green: 0.996, blue: 0.984)))
-            let guides = Path { p in
-                p.move(to: CGPoint(x: inset, y: center)); p.addLine(to: CGPoint(x: far, y: center))
-                p.move(to: CGPoint(x: center, y: inset)); p.addLine(to: CGPoint(x: center, y: far))
-                p.move(to: CGPoint(x: inset, y: inset)); p.addLine(to: CGPoint(x: far, y: far))
-                p.move(to: CGPoint(x: far, y: inset)); p.addLine(to: CGPoint(x: inset, y: far))
-            }
-            context.stroke(
-                guides,
-                with: .color(Color(red: 0.824, green: 0.890, blue: 0.835)),
-                style: StrokeStyle(lineWidth: max(1, side * 0.0045), dash: [side * 0.022, side * 0.018])
-            )
-            context.stroke(
-                outline,
-                with: .color(Color(red: 0.710, green: 0.808, blue: 0.725)),
-                lineWidth: max(1.4, side * 0.006)
-            )
-            glyph?.paint(
-                context,
-                transform: HanziRenderedGlyph.transform(side: side, inset: side * 0.08),
-                active: step,
-                progress: progress
-            )
-        }
+        HanziVisualDiagramView(
+            glyph: glyph,
+            gridKind: .mi,
+            mode: .strokeOrder(step: step, progress: progress)
+        )
     }
 }
 
@@ -232,6 +207,8 @@ struct HanziDetailCardView: View {
 
 @MainActor
 struct NativeHanziOverlay: View {
+    private enum MatDisplayMode: String, CaseIterable { case strokeOrder = "笔顺"; case structure = "结构" }
+
     @ObservedObject var controller: HanziController
     let accent: Color
     let onClose: () -> Void
@@ -240,6 +217,10 @@ struct NativeHanziOverlay: View {
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce: Int = 0
     @State private var jumpStep: Int? = nil
+    @State private var matMode: MatDisplayMode = .strokeOrder
+    @State private var showStructureRegions: Bool = true
+    @State private var showStructureGuides: Bool = true
+    @State private var highlightMainStroke: Bool = false
     @FocusState private var searchFocused: Bool
 
     private var ink: Color { XiaoyaPalette.ink }
@@ -250,10 +231,14 @@ struct NativeHanziOverlay: View {
         controller.currentChar.map(HanziRenderedGlyph.init)
     }
 
+    private var activeStructure: HanziStructureAnalysis? {
+        activeGlyph.map(HanziVisualEngine.analyze)
+    }
+
     var body: some View {
         XiaoyaOverlayShell(
             title: "问生字",
-            subtitle: "动态笔顺与常用组词",
+            subtitle: "动态笔顺 · 结构拆解 · 常用组词",
             symbol: "character.book.closed",
             accent: brandAccent,
             maxWidth: 1020,
@@ -293,6 +278,14 @@ struct NativeHanziOverlay: View {
         }
         .onChange(of: controller.currentChar?.char) { _, _ in
             replay(from: nil)
+        }
+        .onChange(of: matMode) { _, newMode in
+            if newMode == .strokeOrder {
+                replay(from: nil)
+            } else {
+                strokeStart = nil
+                playbackNonce &+= 1
+            }
         }
         .onDisappear {
             controller.endHoldToTalk(forceCancel: true)
@@ -338,16 +331,26 @@ struct NativeHanziOverlay: View {
     }
 
     private var leftMatColumn: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
                 if let glyph = activeGlyph, !glyph.outlines.isEmpty {
                     Text("「\(glyph.data.char)」")
                         .font(.custom("STKaiti", size: 20).weight(.bold))
                         .foregroundStyle(ink)
-                    Spacer()
-                    Text("第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(brandAccent)
+
+                    matModePicker
+
+                    Spacer(minLength: 4)
+
+                    if matMode == .strokeOrder {
+                        Text("第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔")
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(brandAccent)
+                    } else {
+                        Text(activeStructure?.structureLabel ?? glyph.data.structure)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(brandAccent)
+                    }
                 } else {
                     Text("标准米字格")
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
@@ -365,14 +368,27 @@ struct NativeHanziOverlay: View {
                 let side = min(area.size.width, area.size.height)
                 ZStack {
                     if let glyph = activeGlyph {
-                        Button { replay(from: nil) } label: {
-                            TimelineView(.animation(paused: strokeStart == nil)) { tick in
-                                HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
+                        if matMode == .structure, let analysis = activeStructure {
+                            HanziVisualDiagramView(
+                                glyph: glyph,
+                                gridKind: .mi,
+                                mode: .structure(
+                                    analysis: analysis,
+                                    showRegions: showStructureRegions,
+                                    showGuides: showStructureGuides,
+                                    highlightMainStroke: highlightMainStroke
+                                )
+                            )
+                        } else {
+                            Button { replay(from: nil) } label: {
+                                TimelineView(.animation(paused: strokeStart == nil)) { tick in
+                                    HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
+                                }
                             }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .help("轻点米字格重新播放笔顺")
                         }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                        .help("轻点米字格重新播放笔顺")
                     } else {
                         HanziWritingMatView()
                         VStack(spacing: 12) {
@@ -392,9 +408,113 @@ struct NativeHanziOverlay: View {
                 .frame(width: side, height: side)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+
+            if matMode == .structure, let analysis = activeStructure {
+                structureLegendStrip(analysis)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
+    }
+
+    private var matModePicker: some View {
+        HStack(spacing: 2) {
+            ForEach(MatDisplayMode.allCases, id: \.self) { mode in
+                let selected = matMode == mode
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        matMode = mode
+                    }
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(selected ? .white : muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            selected ? brandAccent : Color.clear,
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+            }
+        }
+        .padding(2)
+        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+        .overlay(Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8))
+    }
+
+    private func structureLegendStrip(_ analysis: HanziStructureAnalysis) -> some View {
+        let radicalDot = Color(red: 0.184, green: 0.569, blue: 0.424)
+        let secondaryDot = Color(red: 0.090, green: 0.231, blue: 0.196)
+        return VStack(alignment: .leading, spacing: 7) {
+            XiaoyaHairlineDivider()
+
+            HStack(spacing: 10) {
+                ForEach(analysis.components) { comp in
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(comp.role == .radical ? radicalDot : secondaryDot)
+                            .frame(width: 7, height: 7)
+                        Text(comp.label)
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ink)
+                    }
+                }
+                Spacer(minLength: 4)
+                ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(brandAccent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(brandAccent.opacity(0.10), in: Capsule())
+                }
+            }
+
+            HStack(spacing: 6) {
+                structureToggleChip("分区色块", isOn: $showStructureRegions)
+                structureToggleChip("比例线", isOn: $showStructureGuides)
+                structureToggleChip("高亮主笔", isOn: $highlightMainStroke)
+                Spacer(minLength: 0)
+            }
+
+            Text(analysis.teachingTip)
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(muted)
+                .lineLimit(2)
+        }
+    }
+
+    private func structureToggleChip(_ title: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isOn.wrappedValue.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+            }
+            .foregroundStyle(isOn.wrappedValue ? brandAccent : muted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                isOn.wrappedValue ? brandAccent.opacity(0.10) : XiaoyaPalette.subtleSurface,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isOn.wrappedValue ? brandAccent.opacity(0.35) : XiaoyaPalette.hairline,
+                    lineWidth: 0.8
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func examplePill(_ text: String) -> some View {
@@ -443,7 +563,10 @@ struct NativeHanziOverlay: View {
                 step: step,
                 fallbackStatusText: controller.statusText,
                 isStatusError: controller.isStatusError,
-                onSelectStep: { idx in replay(from: idx) },
+                onSelectStep: { idx in
+                    if matMode != .strokeOrder { matMode = .strokeOrder }
+                    replay(from: idx)
+                },
                 accent: brandAccent
             )
 
@@ -555,7 +678,7 @@ struct NativeHanziOverlay: View {
     }
 
     private func runStrokeAnimation() async {
-        guard let glyph = activeGlyph, !glyph.outlines.isEmpty else { return }
+        guard matMode == .strokeOrder, let glyph = activeGlyph, !glyph.outlines.isEmpty else { return }
         let steps = jumpStep.map { [$0] } ?? Array(glyph.outlines.indices)
         do {
             repeat {
