@@ -192,9 +192,6 @@ struct ParentPinAndModeSectionView: View {
     let onChangeUserPin: (String) throws -> Void
     let onToggleKioskDefault: (Bool) throws -> Void
 
-    @State private var showPinEditor = false
-    @State private var newPin1 = ""
-    @State private var newPin2 = ""
     @State private var feedback = ""
     @State private var feedbackIsError = false
 
@@ -234,57 +231,6 @@ struct ParentPinAndModeSectionView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            Divider().opacity(0.5).padding(.leading, 16)
-
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("家长解锁 PIN")
-                        .font(.system(size: 13))
-                        .foregroundStyle(ink)
-                    Text(pinSourceDescription)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(muted)
-                }
-                Spacer()
-                if pinSource != .admin {
-                    Button {
-                        showPinEditor.toggle()
-                        newPin1 = ""
-                        newPin2 = ""
-                    } label: {
-                        Text(showPinEditor ? "取消" : (pinSource == .user ? "修改 PIN" : "设置 PIN"))
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.black.opacity(0.05), in: Capsule())
-                            .foregroundStyle(ink)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            if showPinEditor && pinSource != .admin {
-                Divider().opacity(0.5).padding(.leading, 16)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        SecureField("输入新 PIN（至少 6 位）", text: $newPin1)
-                            .textFieldStyle(.roundedBorder)
-                        SecureField("再次确认", text: $newPin2)
-                            .textFieldStyle(.roundedBorder)
-                        Button("保存") {
-                            saveNewPin()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .disabled(newPin1.count < 6 || newPin2.count < 6)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-            }
-
             if !feedback.isEmpty {
                 Divider().opacity(0.5).padding(.leading, 16)
                 HStack {
@@ -296,38 +242,6 @@ struct ParentPinAndModeSectionView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
             }
-        }
-    }
-
-    private var pinSourceDescription: String {
-        switch pinSource {
-        case .admin: return "已由管理员脚本写入 /Library（如需修改请使用管理员脚本）"
-        case .user: return "已保存在当前用户配置目录（PBKDF2 加密）"
-        case .none: return "尚未配置家长 PIN"
-        }
-    }
-
-    private func saveNewPin() {
-        guard newPin1.count >= 6 else {
-            feedback = "PIN 至少需要 6 位字符"
-            feedbackIsError = true
-            return
-        }
-        guard newPin1 == newPin2 else {
-            feedback = "两次输入的 PIN 不一致"
-            feedbackIsError = true
-            return
-        }
-        do {
-            try onChangeUserPin(newPin1)
-            showPinEditor = false
-            newPin1 = ""
-            newPin2 = ""
-            feedback = "家长 PIN 已更新"
-            feedbackIsError = false
-        } catch {
-            feedback = "更新 PIN 失败：\(error.localizedDescription)"
-            feedbackIsError = true
         }
     }
 }

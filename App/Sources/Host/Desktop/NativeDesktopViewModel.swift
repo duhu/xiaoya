@@ -22,6 +22,10 @@ struct NativeTaskItem: Identifiable, Equatable, Sendable {
 
 enum DesktopOverlayCommand: Equatable {
     case openHanziHelper
+    case toggleHanziHelper
+    case toggleChineseStudy
+    case toggleCastReceiver
+    case toggleFootprints
     case toggleLittleForest
     case openLittleForest
     case closeLittleForest

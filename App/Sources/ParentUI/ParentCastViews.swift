@@ -66,16 +66,37 @@ struct ParentAirPlaySectionView: View {
         }
     }
 
+    private var statusBadgeText: String {
+        guard castManager.airPlayAvailability.isInstalled else { return "未安装" }
+        switch castManager.airPlayState {
+        case .streaming: return "投屏中"
+        case .listening: return "广播中"
+        case .connecting, .recovering: return "恢复中"
+        case .error: return "异常"
+        case .idle: return "未开启"
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 8, height: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(statusTitle)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(ink)
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 7) {
+                        Text(statusTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ink)
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(statusDotColor)
+                                .frame(width: 6, height: 6)
+                            Text(statusBadgeText)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(statusDotColor)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(statusDotColor.opacity(0.11), in: Capsule())
+                    }
                     Text(statusSubtitle)
                         .font(.system(size: 11.5))
                         .foregroundStyle(muted)
@@ -125,26 +146,32 @@ struct ParentAirPlaySectionView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
 
             Divider().opacity(0.5).padding(.leading, 16)
 
             HStack(spacing: 12) {
-                Toggle(isOn: Binding(
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("后台常驻接收（自动广播）")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(castManager.airPlayAvailability.isInstalled ? ink : muted)
+                    Text("启动小芽即持续广播「\(castManager.airPlayReceiverName)」，休眠唤醒后自动恢复")
+                        .font(.system(size: 11))
+                        .foregroundStyle(muted)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
                     get: { castManager.airPlayAlwaysOn && castManager.airPlayAvailability.isInstalled },
                     set: { castManager.setAirPlayAlwaysOn($0) }
-                )) {
-                    Text("开启 AirPlay 后台常驻接收（小芽启动自动广播）")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(castManager.airPlayAvailability.isInstalled ? ink : muted)
-                }
+                ))
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .labelsHidden()
                 .tint(accent)
                 .disabled(!castManager.airPlayAvailability.isInstalled)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9.5)
         }
         .onAppear {
             castManager.refreshAvailability()

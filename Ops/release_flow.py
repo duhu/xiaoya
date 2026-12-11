@@ -190,6 +190,23 @@ def verify_signing_key(cfg: dict[str, Any]) -> tuple[Path, str]:
     return key_path, derived_pubkey
 
 
+def resolve_code_signing(cfg: dict[str, Any]) -> tuple[str | None, str | None]:
+    identity = str(cfg.get("codeSignIdentity", "")).strip()
+    team_id = str(cfg.get("codeSignTeamId", "")).strip() or None
+    if not identity or identity == "-":
+        return None, None
+    out = run_cmd(
+        ["security", "find-identity", "-v", "-p", "codesigning"],
+        capture=True,
+    ).stdout
+    if identity not in out:
+        raise FlowError(
+            f"钥匙串中未找到配置的代码签名证书：{identity!r}\n"
+            "请运行 `security find-identity -v -p codesigning` 核对 ~/.xiaoya/deploy-targets.json 中的 codeSignIdentity。"
+        )
+    return identity, team_id
+
+
 def detect_platform_schema_version(platform_repo: Path) -> int:
     out = run_cmd(
         ["python3", "-c", "from xiaoya_platform.database import MIGRATIONS; print(len(MIGRATIONS))"],
@@ -486,6 +503,7 @@ def cmd_build(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) ->
         bump_project_yml(args.version, args.build)
 
     key_path, pubkey = verify_signing_key(cfg)
+    code_sign_identity, code_sign_team_id = resolve_code_signing(cfg)
     version, build_num, _ = read_info_plist_version()
     release_id = f"v{version}-b{build_num}"
     releases_dir = expand_path(cfg.get("releasesDir", "build/releases"))
@@ -526,6 +544,11 @@ def cmd_build(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) ->
         "--sign-key", str(key_path),
         "--release-notes", args.release_notes,
     ]
+    if code_sign_identity:
+        package_cmd.extend(["--sign", code_sign_identity])
+        if code_sign_team_id:
+            package_cmd.extend(["--team-id", code_sign_team_id])
+        print(f"==> 使用稳定代码签名证书：{code_sign_identity}" + (f" (Team {code_sign_team_id})" if code_sign_team_id else ""))
     if args.skip_web_build or not args.skip_gates:
         package_cmd.append("--skip-web-build")
 
@@ -574,6 +597,8 @@ def cmd_build(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) ->
             "dirtyWorkingTree": client_dirty,
             "airplayIncluded": airplay_included,
             "packageName": package_name,
+            "codeSignIdentity": code_sign_identity or "adhoc",
+            "codeSignTeamId": code_sign_team_id,
         },
         "backend": {
             "commit": platform_sha,

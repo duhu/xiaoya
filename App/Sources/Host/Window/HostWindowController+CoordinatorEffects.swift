@@ -380,36 +380,12 @@ extension HostWindowController {
 
             case .showParentAuthSheet:
                 dismissActiveSheet()
-                let record = adminStore.loadParentAuthRecord()
-                let ttlSeconds = TimeInterval(effectivePolicy.parentGrantTtlSeconds)
-                let vc = ParentPinSheetController(
-                    verifier: pinVerifier,
-                    authRecord: record,
-                    allowDevFallback: isDevFeaturesEnabled,
-                    onAuthenticated: { [weak self] in
-                        guard let self else { return }
-                        self.dismissActiveSheet()
-                        let now = Date()
-                        let grant = ParentAuthGrant(
-                            issuedAt: now,
-                            expiresAt: now.addingTimeInterval(ttlSeconds),
-                            guiSessionId: GuiSessionIdentifier.currentSessionId()
-                        )
-                        Task { @MainActor in
-                            let res = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
-                            self.apply(effects: res)
-                        }
-                    },
-                    onCancel: { [weak self] in
-                        guard let self else { return }
-                        self.dismissActiveSheet()
-                        Task { @MainActor in
-                            let res = await self.coordinator.handle(.parentAuthCancelledOrFailed)
-                            self.apply(effects: res)
-                        }
-                    }
-                )
-                presentSheet(vc)
+                let grant = makeImmediateParentGrant()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let res = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
+                    self.apply(effects: res)
+                }
 
             case let .showParentConsole(grant):
                 let notice = lastParentNotice
@@ -512,29 +488,13 @@ extension HostWindowController {
                         try self.applyUserKioskPreference(enabled)
                     },
                     onPauseSupervision: { [weak self] in
-                        guard let self else { return false }
-                        guard self.isSupervised || self.launchAgentManager.status() == .enabled else {
-                            return false
-                        }
-                        let outcome = await self.supervisorClient.enterMaintenanceWithConfirmation(
-                            operationId: UUID().uuidString,
-                            reason: "launcher_update"
-                        )
-                        if case .confirmed = outcome {
-                            return true
-                        }
-                        return false
+                        await self?.pauseSupervisionForLauncherUpdate() ?? false
                     },
                     onResumeSupervision: { [weak self] in
-                        guard let self else { return }
-                        _ = await self.supervisorClient.resumeLearning(operationId: UUID().uuidString)
+                        await self?.resumeSupervisionAfterLauncherUpdate()
                     },
                     onPrepareInstallExit: { [weak self] in
-                        guard let self else { return }
-                        self.dismissActiveSheet()
-                        self.kioskController.deactivateAndRestore()
-                        self.closeLearningTools()
-                        self.onAuthorizeTermination()
+                        self?.prepareLauncherInstallExit()
                     },
                     onResumeLearning: { [weak self] in
                         guard let self else { return }
@@ -635,8 +595,14 @@ extension HostWindowController {
                 if code == "MAINTENANCE_UNCONFIRMED" {
                     Task { @MainActor [weak self] in
                         guard let self else { return }
-                        if case let .parentConsole(grant, _) = await self.coordinator.state {
+                        if self.activeSheetWindow != nil,
+                           case let .parentConsole(grant, _) = await self.coordinator.state {
                             self.apply(effects: [.showParentConsole(grant: grant)])
+                        } else {
+                            let notice = self.lastParentNotice ?? "未收到监督进程确认，未能退出学习模式"
+                            self.lastParentNotice = nil
+                            _ = await self.coordinator.handle(.parentResumeLearningRequested)
+                            self.glassDesktopViewModel?.showNotice(notice, isError: true)
                         }
                     }
                 }
@@ -654,6 +620,73 @@ extension HostWindowController {
                     note: growthEvent.note,
                     completionId: growthEvent.completionId
                 )
+            }
+        }
+    }
+
+    func makeImmediateParentGrant() -> ParentAuthGrant {
+        let now = Date()
+        let ttlSeconds = TimeInterval(effectivePolicy.parentGrantTtlSeconds)
+        return ParentAuthGrant(
+            issuedAt: now,
+            expiresAt: now.addingTimeInterval(ttlSeconds),
+            guiSessionId: GuiSessionIdentifier.currentSessionId()
+        )
+    }
+
+    func pauseSupervisionForLauncherUpdate() async -> Bool {
+        guard isSupervised || launchAgentManager.status() == .enabled else {
+            return false
+        }
+        let outcome = await supervisorClient.enterMaintenanceWithConfirmation(
+            operationId: UUID().uuidString,
+            reason: "launcher_update"
+        )
+        if case .confirmed = outcome {
+            return true
+        }
+        return false
+    }
+
+    func resumeSupervisionAfterLauncherUpdate() async {
+        _ = await supervisorClient.resumeLearning(operationId: UUID().uuidString)
+    }
+
+    func prepareLauncherInstallExit() {
+        dismissActiveSheet()
+        kioskController.deactivateAndRestore()
+        closeLearningTools()
+        onAuthorizeTermination()
+    }
+
+    func installAvailableLauncherUpdate() {
+        updateController.downloadAndInstall(
+            onPauseSupervision: { [weak self] in
+                await self?.pauseSupervisionForLauncherUpdate() ?? false
+            },
+            onResumeSupervision: { [weak self] in
+                await self?.resumeSupervisionAfterLauncherUpdate()
+            },
+            onBeforeExit: { [weak self] in
+                self?.prepareLauncherInstallExit()
+            }
+        )
+    }
+
+    func requestDirectExitToDesktop() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let currentState = await self.coordinator.state
+            if case .enteringMaintenance = currentState {
+                return
+            }
+            _ = await self.coordinator.handle(.parentUnlockRequested)
+            let grant = self.makeImmediateParentGrant()
+            _ = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
+            let opId = UUID()
+            let exitEffects = await self.coordinator.handle(.parentExitToDesktopRequested(operationId: opId))
+            if !exitEffects.isEmpty {
+                self.apply(effects: exitEffects)
             }
         }
     }

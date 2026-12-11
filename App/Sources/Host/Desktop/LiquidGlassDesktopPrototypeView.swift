@@ -31,6 +31,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
+    let onInstallLauncherUpdate: () -> Void
+    let onExitLearningMode: () -> Void
     let onOpenExamCrop: () -> Void
     let onSendCastImageToExamCrop: (NSImage) -> Void
     let onNativeDockCommand: (NativeDockCommand) -> Void
@@ -69,6 +71,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State var activeTopMenu: TopBarMenuKind? = nil
     @State var controlCenterPage: ControlCenterPage = .main
+    @State var isConfirmingExit = false
+    @State var exitConfirmResetTask: Task<Void, Never>?
     @State var hoveredDockAppId: String?
     @State var hoveredDockQuickMenuId: String?
     @State var dockQuickMenuCloseTask: Task<Void, Never>?
@@ -539,6 +543,62 @@ struct LiquidGlassDesktopPrototypeView: View {
                 showCastReceiver = false
                 withAnimation(.easeOut(duration: 0.2)) {
                     showHanziHelper = true
+                }
+            case .toggleHanziHelper:
+                if showHanziHelper {
+                    withAnimation(.easeInOut(duration: 0.2)) { showHanziHelper = false }
+                } else {
+                    focusService.minimizeImmersive()
+                    focusService.minimizeRestImmersive()
+                    focusService.dismissStandbyClock()
+                    closeTopMenus()
+                    if showLittleForest { closeLittleForest() }
+                    showChineseStudy = false
+                    showFootprints = false
+                    showCastReceiver = false
+                    withAnimation(.easeOut(duration: 0.24)) { showHanziHelper = true }
+                }
+            case .toggleChineseStudy:
+                if showChineseStudy {
+                    withAnimation(.easeInOut(duration: 0.2)) { showChineseStudy = false }
+                } else {
+                    focusService.minimizeImmersive()
+                    focusService.minimizeRestImmersive()
+                    focusService.dismissStandbyClock()
+                    closeTopMenus()
+                    if showLittleForest { closeLittleForest() }
+                    showHanziHelper = false
+                    showFootprints = false
+                    showCastReceiver = false
+                    withAnimation(.easeOut(duration: 0.24)) { showChineseStudy = true }
+                }
+            case .toggleCastReceiver:
+                if showCastReceiver {
+                    withAnimation(.easeInOut(duration: 0.2)) { showCastReceiver = false }
+                } else {
+                    focusService.minimizeImmersive()
+                    focusService.minimizeRestImmersive()
+                    focusService.dismissStandbyClock()
+                    closeTopMenus()
+                    if showLittleForest { closeLittleForest() }
+                    showHanziHelper = false
+                    showChineseStudy = false
+                    showFootprints = false
+                    withAnimation(.easeOut(duration: 0.24)) { showCastReceiver = true }
+                }
+            case .toggleFootprints:
+                if showFootprints {
+                    withAnimation(.easeInOut(duration: 0.2)) { showFootprints = false }
+                } else {
+                    focusService.minimizeImmersive()
+                    focusService.minimizeRestImmersive()
+                    focusService.dismissStandbyClock()
+                    closeTopMenus()
+                    if showLittleForest { closeLittleForest() }
+                    showHanziHelper = false
+                    showChineseStudy = false
+                    showCastReceiver = false
+                    withAnimation(.easeOut(duration: 0.24)) { showFootprints = true }
                 }
             case .toggleLittleForest:
                 if showLittleForest {

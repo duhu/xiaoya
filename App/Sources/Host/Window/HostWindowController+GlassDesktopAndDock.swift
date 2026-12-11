@@ -84,6 +84,12 @@ extension HostWindowController {
             onOpenParent: { [weak self] in
                 self?.handleParentButton()
             },
+            onInstallLauncherUpdate: { [weak self] in
+                self?.installAvailableLauncherUpdate()
+            },
+            onExitLearningMode: { [weak self] in
+                self?.requestDirectExitToDesktop()
+            },
             onOpenExamCrop: { [weak self, weak viewModel] in
                 guard let self else { return }
                 Task { @MainActor in

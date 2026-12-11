@@ -180,6 +180,7 @@ extension LiquidGlassDesktopPrototypeView {
     }
 
     func toggleTopMenu(_ menu: TopBarMenuKind) {
+        cancelExitConfirmation()
         withAnimation(XiaoyaMotion.panel) {
             if activeTopMenu == menu {
                 activeTopMenu = nil
@@ -191,9 +192,20 @@ extension LiquidGlassDesktopPrototypeView {
     }
 
     func closeTopMenus() {
+        cancelExitConfirmation()
         withAnimation(XiaoyaMotion.micro) {
             activeTopMenu = nil
             controlCenterPage = .main
+        }
+    }
+
+    func cancelExitConfirmation() {
+        exitConfirmResetTask?.cancel()
+        exitConfirmResetTask = nil
+        if isConfirmingExit {
+            withAnimation(XiaoyaMotion.micro) {
+                isConfirmingExit = false
+            }
         }
     }
 
@@ -238,7 +250,7 @@ extension LiquidGlassDesktopPrototypeView {
             }()
             let maxSafeTrailing = max(edgeMargin, proxy.size.width - panelWidth - edgeMargin)
             let clampedTrailing = min(maxSafeTrailing, max(edgeMargin, desiredTrailing))
-            let maxPanelHeight = max(200, min(520, proxy.size.height - 96))
+            let maxPanelHeight = max(200, min(620, proxy.size.height - 96))
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {

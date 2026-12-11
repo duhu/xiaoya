@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "signingKey": "~/.xiaoya/release-signing.pem",
   "pinnedPublicKey": "9+mB+0+Ky3rRsDysxftuE3XOQ8bEpTDVFZ3XbRNiEsU=",
+  "codeSignIdentity": "",
+  "codeSignTeamId": "",
   "platformRepoPath": "../dev-xiaoya-platform",
   "airplayRuntimePath": "build/airplay-runtime-native",
   "releasesDir": "build/releases",

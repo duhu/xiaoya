@@ -33,13 +33,15 @@ struct PlatformPairingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 8, height: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(statusTitle)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(ink)
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 7) {
+                        Text(statusTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ink)
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 6.5, height: 6.5)
+                    }
                     Text(statusSubtitle)
                         .font(.system(size: 11.5))
                         .foregroundStyle(muted)

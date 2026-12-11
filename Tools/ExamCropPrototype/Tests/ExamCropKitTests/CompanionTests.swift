@@ -193,7 +193,12 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         onUsage: { recordedUsage = $0 },
         onStatusMessage: { _ in }
     )
-    try? await Task.sleep(nanoseconds: 120_000_000)
+    for _ in 0..<200 {
+        if controller.turns.count >= 2 && controller.turns[1].isStreaming == false && recordedUsage != nil {
+            break
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
 
     #expect(controller.turns.count == 2)
     #expect(controller.turns[0].visualPacket != nil)
@@ -212,7 +217,12 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         onUsage: { _ in },
         onStatusMessage: { _ in }
     )
-    try? await Task.sleep(nanoseconds: 120_000_000)
+    for _ in 0..<200 {
+        if controller.turns.count >= 4 && controller.turns[3].isStreaming == false {
+            break
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
 
     #expect(controller.turns.count == 4)
     #expect(controller.turns[2].isFreshHandwritingCheck == true)

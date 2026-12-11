@@ -305,12 +305,91 @@ extension HostWindowController {
                 focus.start()
             }
 
+        case .finishFocusSession:
+            let focus = XiaoyaOSKernel.shared.focus
+            if focus.screen == .active {
+                bringXiaoyaFrontForKeypad()
+                if isForegroundAppWindowVisible {
+                    handleMinimizeAppWindow()
+                }
+                _ = focus.finishAndReview()
+            } else {
+                glassDesktopViewModel?.showNotice("当前尚未开始专注计时")
+            }
+
+        case .toggleImmersiveFocus:
+            let focus = XiaoyaOSKernel.shared.focus
+            if focus.screen == .active {
+                bringXiaoyaFrontForKeypad()
+                if focus.isImmersivePresented {
+                    focus.minimizeImmersive()
+                } else {
+                    if isForegroundAppWindowVisible {
+                        handleMinimizeAppWindow()
+                    }
+                    focus.presentImmersive()
+                }
+            } else if focus.screen == .resting {
+                bringXiaoyaFrontForKeypad()
+                if focus.isRestImmersivePresented {
+                    focus.minimizeRestImmersive()
+                } else {
+                    if isForegroundAppWindowVisible {
+                        handleMinimizeAppWindow()
+                    }
+                    focus.presentRestImmersive()
+                }
+            } else {
+                bringXiaoyaFrontForKeypad()
+                focus.start()
+            }
+
+        case .toggleStandbyClock:
+            let focus = XiaoyaOSKernel.shared.focus
+            if focus.isStandbyClockPresented {
+                focus.dismissStandbyClock()
+            } else {
+                bringXiaoyaFrontForKeypad()
+                if isForegroundAppWindowVisible {
+                    handleMinimizeAppWindow()
+                }
+                focus.presentStandbyClock()
+            }
+
+        case .toggleHanziHelper:
+            bringXiaoyaFrontForKeypad()
+            if isForegroundAppWindowVisible {
+                handleMinimizeAppWindow()
+            }
+            glassDesktopViewModel?.sendOverlayCommand(.toggleHanziHelper)
+
+        case .toggleChineseStudy:
+            bringXiaoyaFrontForKeypad()
+            if isForegroundAppWindowVisible {
+                handleMinimizeAppWindow()
+            }
+            glassDesktopViewModel?.sendOverlayCommand(.toggleChineseStudy)
+
+        case .toggleCastReceiver:
+            bringXiaoyaFrontForKeypad()
+            if isForegroundAppWindowVisible {
+                handleMinimizeAppWindow()
+            }
+            glassDesktopViewModel?.sendOverlayCommand(.toggleCastReceiver)
+
         case .toggleLittleForest:
             bringXiaoyaFrontForKeypad()
             if isForegroundAppWindowVisible {
                 handleMinimizeAppWindow()
             }
             glassDesktopViewModel?.sendOverlayCommand(.toggleLittleForest)
+
+        case .toggleFootprints:
+            bringXiaoyaFrontForKeypad()
+            if isForegroundAppWindowVisible {
+                handleMinimizeAppWindow()
+            }
+            glassDesktopViewModel?.sendOverlayCommand(.toggleFootprints)
 
         case .openExamCrop:
             bringXiaoyaFrontForKeypad()
@@ -335,7 +414,7 @@ extension HostWindowController {
             if !dabing.profile.visible {
                 dabing.toggleVisible()
             }
-            dabing.reactToDesktopTreeEvent(message: "收到小键盘召唤！我们一起专注学习吧！", xpGain: 1, moodGain: 4)
+            dabing.reactToDesktopTreeEvent(message: "收到快捷键召唤！我们一起专注学习吧！", xpGain: 1, moodGain: 4)
             dabing.visitDesktopTree(explicitCall: true)
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
 

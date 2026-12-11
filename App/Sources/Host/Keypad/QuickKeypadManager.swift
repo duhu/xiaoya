@@ -3,7 +3,7 @@ import Foundation
 import IOKit
 import IOKit.hid
 
-// MARK: - Exclusive USB HID Quick Keypad Manager (IOHIDManager)
+// MARK: - Universal Keyboard & External Keypad Shortcut Manager (IOHIDManager + Local NSEvent)
 
 enum QuickKeypadPermissionStatus: Equatable {
     case granted
@@ -17,12 +17,14 @@ enum QuickKeypadCaptureMode: Equatable {
     case inactive
     case exclusiveSeized
     case sharedListen
+    case appLocalOnly
 
     var displayLabel: String {
         switch self {
-        case .inactive: return "未激活"
-        case .exclusiveSeized: return "独占捕获模式（不干扰主键盘）"
-        case .sharedListen: return "共享监听模式（兼容驱动回退）"
+        case .inactive: return "未启用"
+        case .exclusiveSeized: return "外设独占模式（不干扰主键盘）"
+        case .sharedListen: return "全键盘共享监听（全局生效）"
+        case .appLocalOnly: return "应用内快捷键（授权输入监控可全局生效）"
         }
     }
 }
@@ -44,8 +46,8 @@ final class QuickKeypadManager: ObservableObject {
     @Published private(set) var lastPressedKey: QuickKeypadKeyCode?
     @Published private(set) var isCapturingKey = false
 
-    /// When true (e.g. Parent PIN prompt or Parent Control Center open), normal desktop actions are suppressed,
-    /// while key capture inside the keypad configuration sheet still works cleanly.
+    /// When true (e.g. Parent Control Center open), normal desktop actions are suppressed,
+    /// while key capture inside the shortcut configuration sheet still works cleanly.
     var isPausedForParentUI = false
 
     var onActionDown: ((QuickKeypadAction) -> Void)?
@@ -53,9 +55,14 @@ final class QuickKeypadManager: ObservableObject {
 
     private var hidManager: IOHIDManager?
     private var openedBoundDevices: [IOHIDDevice] = []
-    private var localSwallowMonitor: Any?
-    private var lastSharedHIDEventTime: TimeInterval = 0
-    private var pressedKeys: Set<QuickKeypadKeyCode> = []
+    private var localKeyboardMonitor: Any?
+    private var localCaptureMonitor: Any?
+    private var lastHIDMatchedActionTime: TimeInterval = 0
+    private var lastHIDKeyEventTime: TimeInterval = 0
+    private var lastHIDCaptureTime: TimeInterval = 0
+    private var pressedHIDUsages: Set<UInt32> = []
+    private var pressedShortcutKeys: Set<QuickKeypadKeyCode> = []
+    private var activeHoldKey: QuickKeypadKeyCode?
     private var activeHoldAction: QuickKeypadAction?
     private var keyCaptureHandler: ((QuickKeypadKeyCode) -> Void)?
     private var started = false
@@ -78,9 +85,10 @@ final class QuickKeypadManager: ObservableObject {
 
     func stop() {
         started = false
+        cancelKeyCapture()
         releaseAllHeldActions()
         closeOpenedBoundDevices()
-        removeLocalSwallowMonitor()
+        removeLocalKeyboardMonitor()
         stopHIDManager()
     }
 
@@ -118,9 +126,7 @@ final class QuickKeypadManager: ObservableObject {
 
     func bindDevice(_ device: QuickKeypadDeviceIdentifier?) {
         config.device = device
-        if device != nil {
-            config.enabled = true
-        }
+        config.enabled = true
         persistAndReconfigure()
     }
 
@@ -169,19 +175,27 @@ final class QuickKeypadManager: ObservableObject {
         QuickKeypadConfigStore.save(config)
     }
 
+    func resetToDefaultUniversalBindings() {
+        config.bindings = QuickKeypadConfiguration.defaultUniversalBindings()
+        QuickKeypadConfigStore.save(config)
+    }
+
     func resetToDefaultK810Bindings() {
         config.bindings = QuickKeypadConfiguration.defaultK810Bindings(includeRoller: config.captureConsumerRoller)
         QuickKeypadConfigStore.save(config)
     }
 
     func beginKeyCapture(onCaptured: @escaping (QuickKeypadKeyCode) -> Void) {
+        cancelKeyCapture()
         keyCaptureHandler = onCaptured
         isCapturingKey = true
+        installLocalCaptureMonitor()
     }
 
     func cancelKeyCapture() {
         keyCaptureHandler = nil
         isCapturingKey = false
+        removeLocalCaptureMonitor()
     }
 
     func reconfigureSeizeManager() {
@@ -193,11 +207,10 @@ final class QuickKeypadManager: ObservableObject {
         reconfigureBoundDevices()
     }
 
-    // MARK: - Single IOHIDManager (Discovery + Per-Device Open/Seize)
+    // MARK: - Single IOHIDManager (Discovery + Per-Device Open/Listen)
 
     private func startHIDManager() {
         stopHIDManager()
-        // Always create IOHIDManager with kIOHIDOptionsTypeNone; open/seize ONLY the single bound device individually.
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let matches: [[String: Any]] = [
             [
@@ -248,7 +261,8 @@ final class QuickKeypadManager: ObservableObject {
         let usage = (IOHIDDeviceGetProperty(device, kIOHIDPrimaryUsageKey as CFString) as? NSNumber)?.intValue ?? 0
         let rawName = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = (rawName?.isEmpty == false) ? rawName! : String(format: "USB 键盘 %04X:%04X", vid, pid)
+        let defaultName = builtIn ? "Mac 内置键盘" : String(format: "外接键盘 %04X:%04X", vid, pid)
+        let name = (rawName?.isEmpty == false) ? rawName! : defaultName
         return (vid, pid, builtIn, usagePage, usage, name)
     }
 
@@ -258,25 +272,27 @@ final class QuickKeypadManager: ObservableObject {
         var list: [QuickKeypadDeviceIdentifier] = []
         for device in devices {
             let props = deviceProperties(device)
-            guard !props.builtIn, props.vid > 0, props.pid > 0 else { continue }
-            // Only list devices that expose a Keyboard interface
             guard props.usagePage == kHIDPage_GenericDesktop && props.usage == kHIDUsage_GD_Keyboard else { continue }
-            let ident = QuickKeypadDeviceIdentifier(vendorID: props.vid, productID: props.pid, productName: props.name)
+            guard props.builtIn || (props.vid > 0 && props.pid > 0) else { continue }
+            let ident = QuickKeypadDeviceIdentifier(
+                vendorID: props.vid,
+                productID: props.pid,
+                productName: props.name,
+                isBuiltIn: props.builtIn
+            )
             if seen.insert(ident.id).inserted {
                 list.append(ident)
             }
         }
         list.sort { lhs, rhs in
-            let lhsUSB = lhs.vendorID == 0x30FA || lhs.productName.localizedCaseInsensitiveContains("USB Keyboard")
-            let rhsUSB = rhs.vendorID == 0x30FA || rhs.productName.localizedCaseInsensitiveContains("USB Keyboard")
-            if lhsUSB != rhsUSB { return lhsUSB }
+            if lhs.isBuiltIn != rhs.isBuiltIn { return !lhs.isBuiltIn }
             return lhs.productName.localizedCaseInsensitiveCompare(rhs.productName) == .orderedAscending
         }
         connectedKeyboards = list
         if let bound = config.device {
             isBoundDeviceConnected = list.contains(where: { $0.matches(vendorID: bound.vendorID, productID: bound.productID) })
         } else {
-            isBoundDeviceConnected = false
+            isBoundDeviceConnected = !list.isEmpty
         }
     }
 
@@ -293,29 +309,33 @@ final class QuickKeypadManager: ObservableObject {
     private func reconfigureBoundDevices() {
         releaseAllHeldActions()
         closeOpenedBoundDevices()
-        removeLocalSwallowMonitor()
+        removeLocalKeyboardMonitor()
         seizeErrorMessage = nil
         refreshPermissionStatus()
         refreshConnectedKeyboards()
 
-        guard started, config.enabled, let bound = config.device else {
+        guard started, config.enabled else {
             return
         }
 
+        let isAllKeyboardsMode = (config.device == nil)
         let candidates = allMatchedDevices().filter { device in
             let props = deviceProperties(device)
-            guard !props.builtIn, bound.matches(vendorID: props.vid, productID: props.pid) else { return false }
-            if props.usagePage == kHIDPage_GenericDesktop && props.usage == kHIDUsage_GD_Keyboard {
-                return true
-            }
-            if config.captureConsumerRoller && props.usagePage == kHIDPage_Consumer && props.usage == kHIDUsage_Csmr_ConsumerControl {
-                return true
-            }
-            return false
-        }
+            let matchesInterface: Bool = {
+                if props.usagePage == kHIDPage_GenericDesktop && props.usage == kHIDUsage_GD_Keyboard {
+                    return true
+                }
+                if config.captureConsumerRoller && props.usagePage == kHIDPage_Consumer && props.usage == kHIDUsage_Csmr_ConsumerControl {
+                    return true
+                }
+                return false
+            }()
+            guard matchesInterface else { return false }
 
-        guard !candidates.isEmpty else {
-            return
+            if let bound = config.device {
+                return bound.matches(vendorID: props.vid, productID: props.pid)
+            }
+            return props.builtIn || (props.vid > 0 && props.pid > 0)
         }
 
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -325,26 +345,30 @@ final class QuickKeypadManager: ObservableObject {
 
         for device in candidates {
             let props = deviceProperties(device)
-            let seizeStatus = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
-            if seizeStatus == kIOReturnSuccess {
-                anySeized = true
-                NSLog("[QuickKeypad] Opened %@ (page=%d usage=%d) in EXCLUSIVE SEIZE mode", props.name, props.usagePage, props.usage)
-            } else {
-                NSLog("[QuickKeypad] Seize failed for %@ (page=%d usage=%d): 0x%08X — falling back to shared listen",
-                      props.name, props.usagePage, props.usage, UInt32(bitPattern: seizeStatus))
-                let sharedStatus = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
-                if sharedStatus == kIOReturnSuccess {
-                    anyShared = true
-                    NSLog("[QuickKeypad] Opened %@ (page=%d usage=%d) in SHARED LISTEN mode", props.name, props.usagePage, props.usage)
-                } else {
-                    lastError = sharedStatus
-                    NSLog("[QuickKeypad] Shared open also failed for %@: 0x%08X", props.name, UInt32(bitPattern: sharedStatus))
+            // Only attempt exclusive seize when explicitly locked to a dedicated external keypad.
+            // In free all-keyboards mode (or built-in keyboard), ALWAYS open in non-seizing shared mode!
+            let shouldAttemptSeize = !isAllKeyboardsMode && !props.builtIn
+            if shouldAttemptSeize {
+                let seizeStatus = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+                if seizeStatus == kIOReturnSuccess {
+                    anySeized = true
+                    NSLog("[QuickKeypad] Opened %@ (page=%d usage=%d) in EXCLUSIVE SEIZE mode", props.name, props.usagePage, props.usage)
+                    IOHIDDeviceRegisterInputValueCallback(device, Self.inputValueCallback, context)
+                    IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+                    openedBoundDevices.append(device)
                     continue
                 }
             }
-            IOHIDDeviceRegisterInputValueCallback(device, Self.inputValueCallback, context)
-            IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
-            openedBoundDevices.append(device)
+
+            let sharedStatus = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+            if sharedStatus == kIOReturnSuccess {
+                anyShared = true
+                IOHIDDeviceRegisterInputValueCallback(device, Self.inputValueCallback, context)
+                IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+                openedBoundDevices.append(device)
+            } else {
+                lastError = sharedStatus
+            }
         }
 
         if !openedBoundDevices.isEmpty {
@@ -352,34 +376,131 @@ final class QuickKeypadManager: ObservableObject {
             seizeErrorMessage = nil
             captureMode = anySeized ? .exclusiveSeized : .sharedListen
             if anyShared {
-                installLocalSwallowMonitor()
+                installLocalKeyboardMonitor(handleDirectShortcuts: false)
+            }
+        } else if isAllKeyboardsMode {
+            // Even before Input Monitoring is granted, allow in-app shortcuts cleanly via local NSEvent monitor!
+            captureMode = .appLocalOnly
+            installLocalKeyboardMonitor(handleDirectShortcuts: true)
+            if lastError == kIOReturnNotPermitted {
+                permissionStatus = .denied
             }
         } else if lastError == kIOReturnNotPermitted {
             permissionStatus = .denied
-            seizeErrorMessage = "系统拒绝访问小键盘（NotPermitted）。请确认「隐私与安全性 → 输入监控」已勾选当前 XiaoyaLauncher（若刚重编译过，请将开关关闭再重新打开一次），然后重启小芽。"
-        } else {
-            seizeErrorMessage = String(format: "无法打开小键盘（IOKit 0x%08X）。", UInt32(bitPattern: lastError))
+            seizeErrorMessage = "系统拒绝访问外接键盘（NotPermitted）。请在「隐私与安全性 → 输入监控」勾选小芽后重试。"
+        } else if !candidates.isEmpty {
+            seizeErrorMessage = String(format: "无法打开外接键盘（IOKit 0x%08X）。", UInt32(bitPattern: lastError))
         }
     }
 
-    private func installLocalSwallowMonitor() {
-        removeLocalSwallowMonitor()
-        localSwallowMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+    // MARK: - Local NSEvent Monitors (In-App Shortcuts & Recording Fallback)
+
+    private func installLocalKeyboardMonitor(handleDirectShortcuts: Bool) {
+        removeLocalKeyboardMonitor()
+        localKeyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
-            // In shared-listen fallback mode, swallow duplicate NSEvents arriving right after a bound HID key press.
-            let delta = ProcessInfo.processInfo.systemUptime - self.lastSharedHIDEventTime
-            if delta >= 0 && delta < 0.06 {
+            let now = ProcessInfo.processInfo.systemUptime
+            // Suppress macOS system beep right after a HID shortcut recording capture.
+            if now - self.lastHIDCaptureTime >= 0 && now - self.lastHIDCaptureTime < 0.08 {
                 return nil
+            }
+            // In shared-listen mode, swallow duplicate NSEvents ONLY right after an actual bound HID shortcut matched.
+            if !handleDirectShortcuts {
+                let delta = now - self.lastHIDMatchedActionTime
+                if delta >= 0 && delta < 0.06 {
+                    return nil
+                }
+                return event
+            }
+            guard !self.isCapturingKey, !self.isPausedForParentUI, self.config.enabled else {
+                return event
+            }
+            guard let key = self.shortcutKey(from: event) else { return event }
+            if event.type == .keyDown {
+                if event.isARepeat { return event }
+                if self.shouldIgnoreForActiveTextInput(key: key) { return event }
+                guard let binding = self.config.bindings.first(where: { $0.key == key }) else { return event }
+                self.lastPressedKey = key
+                self.triggerBindingDown(binding, key: key)
+                return nil
+            } else if event.type == .keyUp {
+                if let activeKey = self.activeHoldKey, activeKey.usagePage == key.usagePage, activeKey.usage == key.usage {
+                    self.releaseHeldActionIfMatching(key: activeKey)
+                    return nil
+                }
+                return event
             }
             return event
         }
     }
 
-    private func removeLocalSwallowMonitor() {
-        if let monitor = localSwallowMonitor {
+    private func removeLocalKeyboardMonitor() {
+        if let monitor = localKeyboardMonitor {
             NSEvent.removeMonitor(monitor)
-            localSwallowMonitor = nil
+            localKeyboardMonitor = nil
         }
+    }
+
+    private func installLocalCaptureMonitor() {
+        removeLocalCaptureMonitor()
+        localCaptureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.isCapturingKey else { return event }
+            // If HID already captured this exact keypress a few ms ago, don't double-deliver.
+            if ProcessInfo.processInfo.systemUptime - self.lastHIDKeyEventTime < 0.08 {
+                return nil
+            }
+            if event.keyCode == 0x35 && event.modifierFlags.intersection([.control, .option, .shift, .command]).isEmpty {
+                self.cancelKeyCapture()
+                return nil
+            }
+            guard let key = self.shortcutKey(from: event) else { return nil }
+            self.lastPressedKey = key
+            if let handler = self.keyCaptureHandler {
+                self.cancelKeyCapture()
+                handler(key)
+            }
+            return nil
+        }
+    }
+
+    private func removeLocalCaptureMonitor() {
+        if let monitor = localCaptureMonitor {
+            NSEvent.removeMonitor(monitor)
+            localCaptureMonitor = nil
+        }
+    }
+
+    private func shortcutKey(from event: NSEvent) -> QuickKeypadKeyCode? {
+        guard let usage = QuickKeypadKeyCode.hidUsage(fromMacVirtualKeyCode: event.keyCode) else {
+            return nil
+        }
+        var mods: QuickKeypadModifierFlags = []
+        let flags = event.modifierFlags
+        if flags.contains(.control) { mods.insert(.control) }
+        if flags.contains(.option)  { mods.insert(.option) }
+        if flags.contains(.shift)   { mods.insert(.shift) }
+        if flags.contains(.command) { mods.insert(.command) }
+        return QuickKeypadKeyCode(usagePage: 7, usage: usage, modifierFlags: mods)
+    }
+
+    private var currentHIDModifierFlags: QuickKeypadModifierFlags {
+        var mods: QuickKeypadModifierFlags = []
+        if pressedHIDUsages.contains(0xE0) || pressedHIDUsages.contains(0xE4) { mods.insert(.control) }
+        if pressedHIDUsages.contains(0xE1) || pressedHIDUsages.contains(0xE5) { mods.insert(.shift) }
+        if pressedHIDUsages.contains(0xE2) || pressedHIDUsages.contains(0xE6) { mods.insert(.option) }
+        if pressedHIDUsages.contains(0xE3) || pressedHIDUsages.contains(0xE7) { mods.insert(.command) }
+        return mods
+    }
+
+    private func isModifierUsage(_ usage: UInt32) -> Bool {
+        usage >= 0xE0 && usage <= 0xE7
+    }
+
+    private func shouldIgnoreForActiveTextInput(key: QuickKeypadKeyCode) -> Bool {
+        guard captureMode != .exclusiveSeized else { return false }
+        guard key.isBareTypingKey else { return false }
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        return responder is NSTextView || responder is NSTextField
     }
 
     // MARK: - HID Event Dispatch
@@ -393,44 +514,76 @@ final class QuickKeypadManager: ObservableObject {
             return
         }
 
-        if captureMode == .sharedListen {
-            lastSharedHIDEventTime = ProcessInfo.processInfo.systemUptime
+        let isPressed = intValue != 0
+
+        // Track live modifier state so combo shortcuts (e.g. ⌥1, ⌘⇧F) work accurately via HID.
+        if usagePage == UInt32(kHIDPage_KeyboardOrKeypad) && isModifierUsage(usage) {
+            if isPressed {
+                pressedHIDUsages.insert(usage)
+            } else {
+                pressedHIDUsages.remove(usage)
+            }
+            return
         }
 
-        let key = QuickKeypadKeyCode(usagePage: usagePage, usage: usage)
-        let isPressed = intValue != 0
-        NSLog("[QuickKeypad] HID event page=%u usage=0x%02X (%@) pressed=%d", usagePage, usage, key.displayLabel, isPressed ? 1 : 0)
+        let mods = usagePage == UInt32(kHIDPage_KeyboardOrKeypad) ? currentHIDModifierFlags : []
+        let key = QuickKeypadKeyCode(usagePage: usagePage, usage: usage, modifierFlags: mods)
+        lastHIDKeyEventTime = ProcessInfo.processInfo.systemUptime
 
         if isPressed {
-            guard pressedKeys.insert(key).inserted else { return }
+            guard pressedShortcutKeys.insert(key).inserted else { return }
             lastPressedKey = key
 
             if let capture = keyCaptureHandler {
-                keyCaptureHandler = nil
-                isCapturingKey = false
+                lastHIDCaptureTime = ProcessInfo.processInfo.systemUptime
+                cancelKeyCapture()
                 capture(key)
                 return
             }
 
             guard !isPausedForParentUI else { return }
+            if shouldIgnoreForActiveTextInput(key: key) { return }
             guard let binding = config.bindings.first(where: { $0.key == key }) else { return }
-            if binding.action.isHoldAction {
-                activeHoldAction = binding.action
+            if captureMode == .sharedListen {
+                lastHIDMatchedActionTime = ProcessInfo.processInfo.systemUptime
             }
-            onActionDown?(binding.action)
+            triggerBindingDown(binding, key: key)
         } else {
-            guard pressedKeys.remove(key) != nil else { return }
+            // Release matching shortcut even if modifier was lifted slightly before the main key.
+            let matchingPressed = pressedShortcutKeys.filter { $0.usagePage == usagePage && $0.usage == usage }
+            guard !matchingPressed.isEmpty else { return }
+            for item in matchingPressed {
+                pressedShortcutKeys.remove(item)
+            }
             guard !isPausedForParentUI else { return }
-            guard let binding = config.bindings.first(where: { $0.key == key }) else { return }
-            if binding.action.isHoldAction, activeHoldAction == binding.action {
-                activeHoldAction = nil
-                onActionUp?(binding.action)
+            if let holdKey = activeHoldKey, holdKey.usagePage == usagePage, holdKey.usage == usage {
+                if captureMode == .sharedListen {
+                    lastHIDMatchedActionTime = ProcessInfo.processInfo.systemUptime
+                }
+                releaseHeldActionIfMatching(key: holdKey)
             }
         }
     }
 
+    private func triggerBindingDown(_ binding: QuickKeypadBinding, key: QuickKeypadKeyCode) {
+        if binding.action.isHoldAction {
+            activeHoldKey = key
+            activeHoldAction = binding.action
+        }
+        onActionDown?(binding.action)
+    }
+
+    private func releaseHeldActionIfMatching(key: QuickKeypadKeyCode) {
+        guard let heldAction = activeHoldAction, activeHoldKey == key else { return }
+        activeHoldKey = nil
+        activeHoldAction = nil
+        onActionUp?(heldAction)
+    }
+
     private func releaseAllHeldActions() {
-        pressedKeys.removeAll()
+        pressedHIDUsages.removeAll()
+        pressedShortcutKeys.removeAll()
+        activeHoldKey = nil
         if let held = activeHoldAction {
             activeHoldAction = nil
             onActionUp?(held)
@@ -444,7 +597,7 @@ final class QuickKeypadManager: ObservableObject {
         let manager = Unmanaged<QuickKeypadManager>.fromOpaque(context).takeUnretainedValue()
         MainActor.assumeIsolated {
             manager.refreshConnectedKeyboards()
-            if manager.started, manager.config.enabled, manager.config.device != nil, manager.openedBoundDevices.isEmpty {
+            if manager.started, manager.config.enabled {
                 manager.reconfigureBoundDevices()
             }
         }

@@ -150,9 +150,9 @@ extension LiquidGlassDesktopPrototypeView {
 
                 controlCenterTile(
                     title: "家长入口",
-                    subtitle: updateController.availableVersionSummary.map { "有新版本 \($0)" } ?? "管控与设置",
-                    symbol: "lock.fill",
-                    active: updateController.hasAvailableUpdate
+                    subtitle: "设备与设置",
+                    symbol: "gearshape.fill",
+                    active: false
                 ) {
                     closeTopMenus()
                     onOpenParent()
@@ -287,6 +287,7 @@ extension LiquidGlassDesktopPrototypeView {
                             .background(effectiveAccent.opacity(0.13), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
 
                     Toggle("", isOn: Binding(
                         get: { focusService.standbyAutoEnabled },
@@ -321,9 +322,298 @@ extension LiquidGlassDesktopPrototypeView {
             }
             .padding(10)
             .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+            // Row 5: Direct System Actions (Online Update & Exit Learning Mode)
+            controlCenterSystemActionsSection
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var controlCenterSystemActionsSection: some View {
+        let updateBusy = isControlCenterUpdateBusy
+        let hasUpdate = updateController.hasAvailableUpdate
+        let canAutoUpdate = XiaoyaAppEnvironment.allowsProductionAutoUpdate
+        let coralAlert = Color(red: 0.82, green: 0.28, blue: 0.24)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                // Left: Online Update Tile
+                Button {
+                    cancelExitConfirmation()
+                    Task { await updateController.checkForUpdates(userInitiated: true) }
+                } label: {
+                    HStack(spacing: 9) {
+                        ZStack {
+                            Circle()
+                                .fill(hasUpdate ? effectiveAccent : effectiveAccent.opacity(0.14))
+                                .frame(width: 30, height: 30)
+                            if updateBusy {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(hasUpdate ? .white : effectiveAccent)
+                            } else {
+                                Image(systemName: hasUpdate ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(hasUpdate ? .white : effectiveAccent)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(controlCenterUpdateTitle)
+                                .font(.system(size: 12, weight: .bold))
+                                .lineLimit(1)
+                            Text(controlCenterUpdateSubtitle)
+                                .font(.system(size: 10))
+                                .foregroundStyle(hasUpdate ? effectiveAccent : .secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(
+                    XiaoyaInteractiveTileButtonStyle(
+                        accent: effectiveAccent,
+                        isActive: hasUpdate,
+                        cornerRadius: 13
+                    )
+                )
+                .disabled(updateBusy)
+                .help(canAutoUpdate ? "检查并安装小芽学习桌面在线更新" : "开发版已隔离关闭正式在线更新")
+
+                // Right: Exit Learning Mode Tile (with 3s inline double-tap guard)
+                Button {
+                    handleControlCenterExitTap()
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: isConfirmingExit ? "checkmark.circle.fill" : "rectangle.portrait.and.arrow.right")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(isConfirmingExit ? coralAlert : XiaoyaPalette.secondaryInk)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                isConfirmingExit ? coralAlert.opacity(0.14) : Color.primary.opacity(0.07),
+                                in: Circle()
+                            )
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(isConfirmingExit ? "确认退出？" : "退出学习")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(isConfirmingExit ? coralAlert : XiaoyaPalette.ink)
+                                .lineLimit(1)
+                            Text(isConfirmingExit ? "再点一次退出" : "返回系统桌面")
+                                .font(.system(size: 10))
+                                .foregroundStyle(isConfirmingExit ? coralAlert.opacity(0.85) : .secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(isConfirmingExit ? coralAlert.opacity(0.45) : Color.clear, lineWidth: 1.1)
+                    )
+                }
+                .buttonStyle(
+                    XiaoyaInteractiveTileButtonStyle(
+                        accent: isConfirmingExit ? coralAlert : effectiveAccent,
+                        isActive: false,
+                        cornerRadius: 13
+                    )
+                )
+                .help("退出学习模式并返回 macOS 桌面（轻点两次确认防误触）")
+            }
+
+            // Inline Expandable Update Detail Card (only shown when update is available / active / user-checked notice)
+            if let manifest = controlCenterActiveUpdateManifest {
+                controlCenterInlineUpdateCard(manifest: manifest)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if let statusMessage = controlCenterInlineUpdateNotice {
+                HStack(spacing: 6) {
+                    Image(systemName: statusMessage.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(statusMessage.isError ? Color.orange : effectiveAccent)
+                    Text(statusMessage.text)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .transition(.opacity)
+            }
+        }
+        .animation(XiaoyaMotion.panel, value: updateController.state)
+        .animation(XiaoyaMotion.micro, value: isConfirmingExit)
+    }
+
+    private func handleControlCenterExitTap() {
+        if isConfirmingExit {
+            cancelExitConfirmation()
+            closeTopMenus()
+            onExitLearningMode()
+        } else {
+            withAnimation(XiaoyaMotion.micro) {
+                isConfirmingExit = true
+            }
+            exitConfirmResetTask?.cancel()
+            exitConfirmResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                withAnimation(XiaoyaMotion.micro) {
+                    isConfirmingExit = false
+                }
+                exitConfirmResetTask = nil
+            }
+        }
+    }
+
+    private var isControlCenterUpdateBusy: Bool {
+        switch updateController.state {
+        case .checking, .downloading, .verifying, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var controlCenterActiveUpdateManifest: LauncherReleaseManifest? {
+        switch updateController.state {
+        case let .available(m, _), let .downloading(m, _), let .verifying(m), let .installing(m):
+            return m
+        default:
+            return updateController.lastManifest
+        }
+    }
+
+    private var controlCenterUpdateTitle: String {
+        switch updateController.state {
+        case .checking:
+            return "检查更新中"
+        case .available:
+            return "发现新版本"
+        case let .downloading(_, progress):
+            return "下载 \(Int((progress * 100).rounded()))%"
+        case .verifying:
+            return "验签校验中"
+        case .installing:
+            return "正在安装…"
+        case .upToDate:
+            return "已是最新"
+        case .idle, .notPaired, .failed:
+            return updateController.hasAvailableUpdate ? "发现新版本" : "在线更新"
+        }
+    }
+
+    private var controlCenterUpdateSubtitle: String {
+        if !XiaoyaAppEnvironment.allowsProductionAutoUpdate {
+            return "开发版已关闭"
+        }
+        if let manifest = controlCenterActiveUpdateManifest {
+            return "v\(manifest.version) (b\(manifest.build))"
+        }
+        switch updateController.state {
+        case .checking:
+            return "连接家庭后台…"
+        case .upToDate:
+            return "v\(updateController.currentVersion) · 最新"
+        case .notPaired:
+            return "需先配对家庭"
+        case .failed:
+            return "点击重试"
+        default:
+            return "当前 v\(updateController.currentVersion)"
+        }
+    }
+
+    private var controlCenterInlineUpdateNotice: (text: String, isError: Bool)? {
+        switch updateController.state {
+        case .notPaired:
+            return ("请先在「家长入口」配对家庭账号后再检查更新。", true)
+        case let .failed(message):
+            return (message, true)
+        default:
+            return nil
+        }
+    }
+
+    private func controlCenterInlineUpdateCard(manifest: LauncherReleaseManifest) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("v\(manifest.version) (b\(manifest.build))")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                if updateController.lastTrustLevel != nil {
+                    Text("已验签")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(effectiveAccent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(effectiveAccent.opacity(0.12), in: Capsule())
+                }
+                Spacer(minLength: 4)
+                Text(ByteCountFormatter.string(fromByteCount: manifest.byteSize, countStyle: .file))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let notes = manifest.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                Text(notes)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            switch updateController.state {
+            case let .downloading(_, progress):
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: progress)
+                        .tint(effectiveAccent)
+                    Text("正在下载更新包… \(Int((progress * 100).rounded()))%")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            case .verifying:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("正在校验 SHA-256 与 Ed25519 签名…")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            case .installing:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("正在安装更新并重启小芽学习桌面…")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(effectiveAccent)
+                }
+            default:
+                Button {
+                    onInstallLauncherUpdate()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("下载并重启更新")
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: effectiveAccent, compact: true))
+            }
+        }
+        .padding(10)
+        .background(effectiveAccent.opacity(0.065), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(effectiveAccent.opacity(0.22), lineWidth: 0.85)
+        )
     }
 
     func controlCenterTile(

@@ -130,6 +130,12 @@ set -- xcodebuild \
   CODE_SIGNING_REQUIRED="$SIGN_REQUIRED" \
   XIAOYA_ALLOW_ADHOC_RELEASE="$ALLOW_ADHOC" \
   XIAOYA_REQUIRED_TEAM_ID="$TEAM_ID"
+if [ "$SIGN_IDENTITY" != "-" ]; then
+  set -- "$@" CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER=""
+  if [ -n "$TEAM_ID" ]; then
+    set -- "$@" DEVELOPMENT_TEAM="$TEAM_ID"
+  fi
+fi
 if [ -n "$UPDATE_PUBLIC_KEY" ]; then
   set -- "$@" XIAOYA_UPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY"
 fi
