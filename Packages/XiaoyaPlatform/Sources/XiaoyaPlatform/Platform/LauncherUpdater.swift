@@ -312,7 +312,7 @@ public actor LauncherUpdateClient {
         var request = binding.request(path: cleanPath)
         request.timeoutInterval = 300
 
-        let (tempFileURL, response) = try await fileDownloader(request, onProgress)
+        let (tempFileURL, response) = try await downloadWithTransientRetry(request: request, onProgress: onProgress)
         defer { try? FileManager.default.removeItem(at: tempFileURL) }
 
         if response.statusCode == 401 {
@@ -532,6 +532,44 @@ public actor LauncherUpdateClient {
         return (data, http)
     }
 
+    private func downloadWithTransientRetry(
+        request: URLRequest,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> (URL, HTTPURLResponse) {
+        let maxAttempts = 3
+        var lastError: Error?
+        for attempt in 1...maxAttempts {
+            do {
+                return try await fileDownloader(request, onProgress)
+            } catch {
+                lastError = error
+                guard attempt < maxAttempts, Self.isTransientDownloadError(error) else {
+                    throw error
+                }
+                onProgress(0)
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+            }
+        }
+        throw lastError ?? LauncherUpdateError.downloadFailed("下载中断")
+    }
+
+    private static func isTransientDownloadError(_ error: Error) -> Bool {
+        if let urlError = error as? URLError {
+            return urlError.code == .networkConnectionLost
+                || urlError.code == .timedOut
+                || urlError.code == .cannotConnectToHost
+                || urlError.code == .notConnectedToInternet
+        }
+        if case let LauncherUpdateError.downloadFailed(msg) = error {
+            let lower = msg.lowercased()
+            return lower.contains("network connection was lost")
+                || lower.contains("timed out")
+                || lower.contains("connection reset")
+                || lower.contains("broken pipe")
+        }
+        return false
+    }
+
     private static func defaultFileDownloader(
         _ request: URLRequest,
         onProgress: @escaping @Sendable (Double) -> Void
@@ -615,6 +653,8 @@ public actor LauncherUpdateClient {
             let config = URLSessionConfiguration.ephemeral
             config.httpShouldSetCookies = false
             config.urlCache = nil
+            config.timeoutIntervalForRequest = 120
+            config.timeoutIntervalForResource = 600
             let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
             let task = session.downloadTask(with: request)
             task.resume()
