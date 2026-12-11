@@ -142,7 +142,10 @@ struct NativeChineseStudyOverlay: View {
                 }
             },
             overlayLayer: {
-                if controller.isRunningAI {
+                if let visual = controller.aiGradingVisual {
+                    aiGradingVisualOverlay(visual)
+                        .transition(.opacity)
+                } else if controller.isRunningAI {
                     aiThinkingOverlay
                         .transition(.opacity)
                 } else if let mode = controller.activeCaptureMode {
@@ -3914,7 +3917,667 @@ struct NativeChineseStudyOverlay: View {
         .shadow(color: ink.opacity(0.06), radius: 14, y: 5)
     }
 
-    // MARK: - AI Thinking Overlay
+    // MARK: - AI Scanning & Live Visual Grading Overlay
+
+    private func aiGradingVisualOverlay(_ state: ChineseAIGradingVisualState) -> some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+
+            VStack(spacing: 0) {
+                // Header
+                HStack(spacing: 10) {
+                    Image(systemName: state.isScanning ? "viewfinder" : (state.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(state.errorMessage != nil ? Color.orange : brandGreen)
+                        .frame(width: 28, height: 28)
+                        .background((state.errorMessage != nil ? Color.orange : brandGreen).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(aiVisualTitle(for: state.mode))
+                            .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                        Text(state.stageLabel)
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    if state.mode == .scoreHandwriting && state.anchorCountUsed > 0 {
+                        statusPill("已对齐家长 \(state.anchorCountUsed) 条锚点", icon: "slider.horizontal.3", tint: brandGreen)
+                    } else if state.isScanning {
+                        statusPill("实时分析中", icon: "sparkles", tint: brandGreen)
+                    } else if state.isComplete {
+                        statusPill("已完成", icon: "checkmark", tint: brandGreen)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+                .background(Color.white.opacity(0.92))
+
+                Divider().opacity(0.5)
+
+                // Dual-column body
+                HStack(alignment: .top, spacing: 18) {
+                    aiScanningPhotoPane(state)
+                        .frame(width: 340)
+
+                    aiVisualDetailsPane(state)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Divider().opacity(0.5)
+
+                // Footer CTA bar
+                HStack(spacing: 10) {
+                    if state.isScanning {
+                        ProgressView(value: state.progress, total: 1.0)
+                            .tint(brandGreen)
+                            .frame(maxWidth: 220)
+                        Text("\(Int((state.progress * 100).rounded()))%")
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(muted)
+                    } else if let err = state.errorMessage {
+                        Text(err)
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color.red.opacity(0.85))
+                            .lineLimit(2)
+                    } else if let total = state.aiTotal, state.mode == .scoreHandwriting {
+                        Text("AI 建议总分：\(total) / 25 分")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                    } else if state.mode == .gradeDictation && state.isComplete {
+                        let wrongCount = state.gradedWords.filter(\.isWrong).count
+                        let correctCount = max(0, state.gradedWords.count - wrongCount)
+                        Text("已核对 \(state.gradedWords.count) 词 · 正确 \(correctCount) · 待订正 \(wrongCount)")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                    } else if state.mode == .extractWords && state.isComplete {
+                        Text("共识取 \(state.extractedCandidates.count) 个词语")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                    }
+
+                    Spacer()
+
+                    if state.isScanning {
+                        Button("取消") {
+                            controller.cancelActiveAITask()
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
+                    } else if state.errorMessage != nil {
+                        Button("关闭") {
+                            controller.cancelActiveAITask()
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
+
+                        Button(aiFallbackButtonTitle(for: state.mode)) {
+                            controller.dismissAIGradingVisualAndContinue()
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                    } else {
+                        Button("取消") {
+                            controller.cancelActiveAITask()
+                        }
+                        .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
+
+                        Button(aiConfirmButtonTitle(for: state.mode)) {
+                            controller.dismissAIGradingVisualAndContinue()
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 13)
+                .background(Color.white.opacity(0.92))
+            }
+            .frame(maxWidth: 920, maxHeight: 590)
+            .background(Color(red: 0.985, green: 0.985, blue: 0.975), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(Color.white.opacity(0.75), lineWidth: 1.2)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: .black.opacity(0.22), radius: 28, y: 12)
+            .padding(24)
+        }
+    }
+
+    private func aiScanningPhotoPane(_ state: ChineseAIGradingVisualState) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(red: 0.09, green: 0.12, blue: 0.11))
+
+            if let data = state.imageData, let nsImage = NSImage(data: data) {
+                GeometryReader { geo in
+                    ZStack {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: geo.size.width, height: geo.size.height)
+
+                        if state.isScanning && !reduceMotion {
+                            TimelineView(.animation) { context in
+                                let phase = (context.date.timeIntervalSinceReferenceDate * 0.55).truncatingRemainder(dividingBy: 2.0)
+                                let normalizedY = phase <= 1.0 ? phase : (2.0 - phase)
+                                let beamY = geo.size.height * normalizedY
+                                ZStack {
+                                    LinearGradient(
+                                        colors: [
+                                            brandGreen.opacity(0.0),
+                                            brandGreen.opacity(0.28),
+                                            brandGreen.opacity(0.85),
+                                            brandGreen.opacity(0.18),
+                                            brandGreen.opacity(0.0),
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .frame(height: 54)
+                                    .position(x: geo.size.width / 2, y: beamY)
+
+                                    Rectangle()
+                                        .fill(brandGreen.opacity(0.95))
+                                        .frame(width: geo.size.width, height: 2)
+                                        .shadow(color: brandGreen.opacity(0.8), radius: 6, y: 0)
+                                        .position(x: geo.size.width / 2, y: beamY)
+                                }
+                            }
+                        }
+
+                        // Viewfinder corner accents
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                state.isScanning ? brandGreen.opacity(0.65) : (state.isComplete ? brandGreen.opacity(0.45) : Color.white.opacity(0.2)),
+                                style: StrokeStyle(lineWidth: 1.5, dash: state.isScanning ? [8, 6] : [])
+                            )
+                            .padding(8)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "doc.viewfinder")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Text("照片预览")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+            }
+
+            // Bottom overlay status badge
+            VStack {
+                Spacer()
+                HStack(spacing: 6) {
+                    if state.isScanning {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    } else {
+                        Image(systemName: state.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    Text(state.isScanning ? "扫描识别中…" : (state.errorMessage == nil ? "扫描分析完成" : "未能完成识别"))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.62), in: Capsule())
+                .padding(.bottom, 12)
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func aiVisualDetailsPane(_ state: ChineseAIGradingVisualState) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                // 1. Mode-specific live structured results
+                switch state.mode {
+                case .scoreHandwriting:
+                    if let imp = state.firstImpression {
+                        aiHandwritingFirstImpressionCard(imp)
+                    }
+                    aiHandwritingDimensionsCard(state)
+                    if !state.bestChars.isEmpty || (state.fixChar?.char.isEmpty == false) {
+                        aiHandwritingHighlightsCard(state)
+                    }
+                case .gradeDictation:
+                    aiDictationItemsCard(state)
+                case .extractWords:
+                    aiExtractedWordsCard(state)
+                }
+
+                // 2. Live AI thinking & reasoning box
+                aiThinkingStreamCard(state)
+
+                // 3. Expanded parent coaching tip (for handwriting)
+                if state.mode == .scoreHandwriting && !state.parentTip.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("给家长的沟通小贴士", systemImage: "person.2.fill")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(brandGreen)
+                        Text(XiaoyaTextSanitizer.clean(state.parentTip))
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(ink)
+                            .lineSpacing(3.5)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(brandGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(brandGreen.opacity(0.22), lineWidth: 1)
+                    )
+                }
+
+                // 4. Final overall comment (skip duplicate if identical to firstImpression summary)
+                if !state.overallComment.isEmpty && state.overallComment != state.firstImpression?.summary {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("老师总评", systemImage: "text.bubble.fill")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(brandGreen)
+                        Text(XiaoyaTextSanitizer.clean(state.overallComment))
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(ink)
+                            .lineSpacing(3)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(ink.opacity(0.09), lineWidth: 1)
+                    )
+                }
+            }
+            .padding(.trailing, 4)
+        }
+    }
+
+    private func aiHandwritingFirstImpressionCard(_ imp: ChineseStudyFirstImpression) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label("整体 3 秒第一印象", systemImage: "eye.fill")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Text(XiaoyaTextSanitizer.clean(imp.tier))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(brandGreen)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(brandGreen.opacity(0.12), in: Capsule())
+                Spacer()
+            }
+            if !imp.summary.isEmpty {
+                Text(XiaoyaTextSanitizer.clean(imp.summary))
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ink.opacity(0.88))
+                    .lineSpacing(3)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(brandGreen.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    private func aiHandwritingDimensionsCard(_ state: ChineseAIGradingVisualState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("五项评分单（满分 25）", systemImage: "checklist")
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Spacer()
+                if let total = state.aiTotal {
+                    let fivePt = String(format: "%.1f", Double(total) / 5.0)
+                    Text("\(total) / 25（\(fivePt) 分制）")
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(brandGreen)
+                }
+            }
+
+            ForEach(state.dimensions) { dim in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(dim.label)
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                            .frame(width: 34, alignment: .leading)
+
+                        HStack(spacing: 3) {
+                            ForEach(1...5, id: \.self) { star in
+                                Capsule()
+                                    .fill(dim.score != nil && star <= (dim.score ?? 0) ? brandGreen : ink.opacity(0.09))
+                                    .frame(width: 18, height: 6)
+                            }
+                        }
+
+                        if let score = dim.score {
+                            Text("\(score) / 5")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundStyle(score <= 3 ? Color.orange : brandGreen)
+                        } else {
+                            Text(state.isScanning ? "定位核查中…" : "待评")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .foregroundStyle(muted)
+                        }
+                        Spacer()
+                    }
+                    if !dim.comment.isEmpty {
+                        Text(XiaoyaTextSanitizer.clean(dim.comment))
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(ink.opacity(0.76))
+                            .lineSpacing(2.5)
+                            .padding(.leading, 42)
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(dim.score != nil ? brandGreen.opacity(0.18) : ink.opacity(0.06), lineWidth: 1)
+                )
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func aiHandwritingHighlightsCard(_ state: ChineseAIGradingVisualState) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !state.bestChars.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("今日好字榜", systemImage: "star.fill")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(brandGreen)
+                    VStack(spacing: 6) {
+                        ForEach(Array(state.bestChars.enumerated()), id: \.offset) { _, best in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(best.char)
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundStyle(ink)
+                                    .frame(width: 30, height: 30)
+                                    .background(brandGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(XiaoyaTextSanitizer.clean(best.tag))
+                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(brandGreen)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(brandGreen.opacity(0.1), in: Capsule())
+                                        if let loc = best.location, !loc.isEmpty {
+                                            Text(XiaoyaTextSanitizer.clean(loc))
+                                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                                .foregroundStyle(muted)
+                                        }
+                                    }
+                                    Text(XiaoyaTextSanitizer.clean(best.reason))
+                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(ink.opacity(0.82))
+                                        .lineSpacing(2)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                }
+            }
+            if let fix = state.fixChar, !fix.char.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Text(fix.char)
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(Color.orange)
+                            .frame(width: 38, height: 38)
+                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("明日攻克单字")
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Color.orange)
+                                if let loc = fix.location, !loc.isEmpty {
+                                    Text(XiaoyaTextSanitizer.clean(loc))
+                                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(muted)
+                                }
+                                Spacer()
+                                Text("练 \(fix.practiceCount) 遍")
+                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(muted)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(ink.opacity(0.06), in: Capsule())
+                            }
+                            if let prob = fix.currentProblem, !prob.isEmpty {
+                                Text("现在的问题：\(XiaoyaTextSanitizer.clean(prob))")
+                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(muted)
+                                    .lineSpacing(2)
+                            }
+                            Text("改成这样就得分：\(XiaoyaTextSanitizer.clean(fix.howToFix))")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(ink)
+                                .lineSpacing(2.5)
+                        }
+                    }
+                    if !fix.tomorrowRule.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "target")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(brandGreen)
+                            Text("明天只改这一条：\(XiaoyaTextSanitizer.clean(fix.tomorrowRule))")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(brandGreen)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(brandGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+                .padding(10)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.orange.opacity(0.26), lineWidth: 1))
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func aiDictationItemsCard(_ state: ChineseAIGradingVisualState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("逐词核对结果", systemImage: "text.badge.checkmark")
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Spacer()
+                Text("已检 \(state.gradedWords.count) 词")
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(muted)
+            }
+
+            if state.gradedWords.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(brandGreen)
+                    Text(state.isScanning ? "正在逐词定位并对比标准词表…" : "暂无词条结果")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                .padding(.vertical, 8)
+            } else {
+                ForEach(state.gradedWords) { item in
+                    let isUnmatched = item.errorType == "unmatched"
+                    let accent: Color = item.isWrong ? Color.red.opacity(0.85) : (isUnmatched ? Color.orange : brandGreen)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.isWrong ? "xmark.circle.fill" : (isUnmatched ? "questionmark.circle.fill" : "checkmark.circle.fill"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(accent)
+                            Text(item.text)
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            if item.isWrong && !item.recognizedText.isEmpty {
+                                Text("识别为「\(item.recognizedText)」")
+                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(Color.red.opacity(0.8))
+                            }
+                            Spacer()
+                            Text(dictationErrorBadge(item.errorType, isWrong: item.isWrong))
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(accent.opacity(0.11), in: Capsule())
+                        }
+                        if !item.reason.isEmpty {
+                            Text(item.reason)
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(muted)
+                                .padding(.leading, 21)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accent.opacity(item.isWrong || isUnmatched ? 0.25 : 0.14), lineWidth: 1))
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func aiExtractedWordsCard(_ state: ChineseAIGradingVisualState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("已识取生字词语", systemImage: "text.magnifyingglass")
+                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .foregroundStyle(ink)
+
+            if state.extractedCandidates.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(brandGreen)
+                    Text(state.isScanning ? "正在从课本画面中提取重点词语…" : "未识别到明显词语")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                .padding(.vertical, 8)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 8)], spacing: 8) {
+                    ForEach(state.extractedCandidates, id: \.text) { cand in
+                        VStack(spacing: 2) {
+                            Text(cand.text)
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            if !cand.pinyin.isEmpty {
+                                Text(cand.pinyin)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(muted)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(brandGreen.opacity(0.2), lineWidth: 1))
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func aiThinkingStreamCard(_ state: ChineseAIGradingVisualState) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "brain.head.profile")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(muted)
+                Text("AI 观察与思考过程")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                if state.isScanning {
+                    Circle()
+                        .fill(brandGreen)
+                        .frame(width: 6, height: 6)
+                }
+                Spacer()
+            }
+
+            if state.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(state.isScanning ? "正在仔细观察纸面字形、结构比例与笔画细节，稍后展示分析过程…" : "当前视觉模型未返回额外思考摘要，已给出逐项结果。")
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
+                    .lineSpacing(3)
+            } else {
+                Text(state.thinkingText)
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ink.opacity(0.82))
+                    .lineSpacing(3.5)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(ink.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func aiVisualTitle(for mode: ChineseStudyCaptureMode) -> String {
+        switch mode {
+        case .extractWords: return "课本拍照识词"
+        case .gradeDictation: return "默写纸 AI 批改"
+        case .scoreHandwriting: return "硬笔写字 25 分五维评估"
+        }
+    }
+
+    private func aiConfirmButtonTitle(for mode: ChineseStudyCaptureMode) -> String {
+        switch mode {
+        case .extractWords: return "确认并加入词库"
+        case .gradeDictation: return "去核对批改结果"
+        case .scoreHandwriting: return "确认分数去自检"
+        }
+    }
+
+    private func aiFallbackButtonTitle(for mode: ChineseStudyCaptureMode) -> String {
+        switch mode {
+        case .extractWords: return "手动输入词语"
+        case .gradeDictation: return "切换手动批改"
+        case .scoreHandwriting: return "切换手动自评"
+        }
+    }
+
+    private func dictationErrorBadge(_ type: String, isWrong: Bool) -> String {
+        switch type {
+        case "missing": return "漏写"
+        case "wrong_char": return "错别字"
+        case "stroke_error": return "笔画误"
+        case "homophone": return "同音字"
+        case "unmatched": return "待核对"
+        default: return isWrong ? "有误" : "正确"
+        }
+    }
+
+    // MARK: - AI Thinking Overlay (fallback)
 
     private var aiThinkingOverlay: some View {
         ZStack {

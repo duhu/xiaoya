@@ -549,3 +549,271 @@ public struct ChineseRecitationSessionResponse: Codable, Equatable, Sendable {
     public let item: ChineseRecitationItem
     public let reward: ChineseStudyGrowthRewardReceipt?
 }
+
+// MARK: - Real-Time SSE Streaming Events for Chinese Photo Grading
+
+public enum ChineseStudyAIStreamEvent: Equatable, Sendable {
+    case stage(stage: String, label: String, progress: Double)
+    case thinkingDelta(String)
+    case firstImpression(ChineseStudyFirstImpression)
+    case wordItem(ChineseStudyDictationAIGradeItem)
+    case handwritingDimension(dimension: String, score: Int, comment: String)
+    case bestChar(ChineseStudyBestChar)
+    case fixChar(HandwritingFixChar)
+    case parentTip(String)
+    case wordCandidate(ChineseStudyExtractedWordCandidate)
+}
+
+private final class ChineseAIStreamNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+private struct ChineseAIStageDTO: Decodable, Sendable { let stage: String; let label: String; let progress: Double }
+private struct ChineseAIThinkingDTO: Decodable, Sendable { let delta: String }
+private struct ChineseAIStreamErrorDTO: Decodable, Sendable { let code: String; let message: String }
+private struct ChineseAIItemKindDTO: Decodable, Sendable { let kind: String }
+private struct ChineseAIDimensionDTO: Decodable, Sendable { let dimension: String; let score: Int; let comment: String }
+private struct ChineseAIParentTipDTO: Decodable, Sendable { let text: String }
+
+extension PlatformPairingClient {
+    private static func makeChineseAIStreamSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 110
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: ChineseAIStreamNoRedirectDelegate(), delegateQueue: nil)
+    }
+
+    public func streamExtractChineseStudyWords(
+        imageData: Data,
+        mimeType: String = "image/jpeg",
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> [ChineseStudyExtractedWordCandidate] {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/words/extract")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [URLQueryItem(name: "stream", value: "1")]
+            req.url = comps.url
+        }
+        req.httpMethod = "POST"
+        req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = 100
+        req.httpBody = imageData
+        let response: PlatformChineseStudyWordExtractResponse = try await performChineseAIStream(
+            request: req, binding: binding, onEvent: onEvent
+        )
+        return response.candidates
+    }
+
+    public func streamAIGradeChineseDictation(
+        imageData: Data,
+        targetWords: [String],
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> ChineseStudyDictationAIGradeResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct Req: Encodable { let imageBase64: String; let targetWords: [String] }
+        var req = binding.request(path: "chinese-study/dictation/ai-grade")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [URLQueryItem(name: "stream", value: "1")]
+            req.url = comps.url
+        }
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = 100
+        req.httpBody = try JSONEncoder().encode(Req(
+            imageBase64: imageData.base64EncodedString(),
+            targetWords: targetWords
+        ))
+        return try await performChineseAIStream(request: req, binding: binding, onEvent: onEvent)
+    }
+
+    public func streamAIScoreChineseHandwriting(
+        checkId: String,
+        day: StudyDay,
+        imageData: Data,
+        mimeType: String = "image/jpeg",
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> ChineseStudyHandwritingAIScoreResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/handwriting/ai-score")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [
+                URLQueryItem(name: "checkId", value: checkId),
+                URLQueryItem(name: "date", value: day.rawValue),
+                URLQueryItem(name: "stream", value: "1"),
+            ]
+            req.url = comps.url
+        }
+        req.httpMethod = "POST"
+        req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = 100
+        req.httpBody = imageData
+        return try await performChineseAIStream(request: req, binding: binding, onEvent: onEvent)
+    }
+
+    private func performChineseAIStream<Result: Decodable & Sendable>(
+        request: URLRequest,
+        binding: PlatformDeviceBinding,
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> Result {
+        let session = Self.makeChineseAIStreamSession()
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw PlatformPairingError.invalidResponse
+        }
+        if !(200...299).contains(http.statusCode) {
+            var body = Data()
+            for try await byte in bytes {
+                guard body.count < 65_536 else { break }
+                body.append(byte)
+            }
+            let err = Self.decodeError(body)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+
+        let decoder = JSONDecoder()
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if contentType.contains("application/json") {
+            var body = Data()
+            for try await byte in bytes {
+                guard body.count < 512 * 1024 else { throw PlatformPairingError.invalidResponse }
+                body.append(byte)
+            }
+            return try decoder.decode(Result.self, from: body)
+        }
+
+        var currentEvent = ""
+        var dataLines: [String] = []
+        var lineBuffer = Data()
+        var finalResult: Result?
+
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if byte != 0x0A {
+                guard lineBuffer.count < 262_144 else { throw PlatformPairingError.invalidResponse }
+                lineBuffer.append(byte)
+                continue
+            }
+            if lineBuffer.last == 0x0D { lineBuffer.removeLast() }
+            let line = String(data: lineBuffer, encoding: .utf8) ?? ""
+            lineBuffer.removeAll(keepingCapacity: true)
+            if line.isEmpty {
+                if let decoded: Result = try await Self.dispatchChineseAIFrame(
+                    event: currentEvent,
+                    dataLines: dataLines,
+                    decoder: decoder,
+                    onEvent: onEvent
+                ) {
+                    finalResult = decoded
+                }
+                currentEvent = ""
+                dataLines.removeAll(keepingCapacity: true)
+                continue
+            }
+            if line.hasPrefix(":") { continue }
+            if line.hasPrefix("event:") {
+                currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("data:") {
+                dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
+            }
+        }
+        if let decoded: Result = try await Self.dispatchChineseAIFrame(
+            event: currentEvent,
+            dataLines: dataLines,
+            decoder: decoder,
+            onEvent: onEvent
+        ) {
+            finalResult = decoded
+        }
+        guard let result = finalResult else {
+            throw PlatformPairingError.invalidResponse
+        }
+        return result
+    }
+
+    private static func dispatchChineseAIFrame<Result: Decodable & Sendable>(
+        event: String,
+        dataLines: [String],
+        decoder: JSONDecoder,
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> Result? {
+        guard !dataLines.isEmpty else { return nil }
+        let joined = dataLines.joined(separator: "\n")
+        guard let payloadData = joined.data(using: .utf8) else { return nil }
+        switch event {
+        case "stage":
+            if let dto = try? decoder.decode(ChineseAIStageDTO.self, from: payloadData) {
+                await onEvent(.stage(stage: dto.stage, label: dto.label, progress: dto.progress))
+            }
+        case "thinking":
+            if let dto = try? decoder.decode(ChineseAIThinkingDTO.self, from: payloadData), !dto.delta.isEmpty {
+                await onEvent(.thinkingDelta(dto.delta))
+            }
+        case "item":
+            if let kindDTO = try? decoder.decode(ChineseAIItemKindDTO.self, from: payloadData) {
+                switch kindDTO.kind {
+                case "firstImpression":
+                    if let imp = try? decoder.decode(ChineseStudyFirstImpression.self, from: payloadData) {
+                        await onEvent(.firstImpression(imp))
+                    }
+                case "word":
+                    if let item = try? decoder.decode(ChineseStudyDictationAIGradeItem.self, from: payloadData) {
+                        await onEvent(.wordItem(item))
+                    }
+                case "dimension":
+                    if let dim = try? decoder.decode(ChineseAIDimensionDTO.self, from: payloadData) {
+                        await onEvent(.handwritingDimension(dimension: dim.dimension, score: dim.score, comment: dim.comment))
+                    }
+                case "bestChar":
+                    if let best = try? decoder.decode(ChineseStudyBestChar.self, from: payloadData) {
+                        await onEvent(.bestChar(best))
+                    }
+                case "fixChar":
+                    if let fix = try? decoder.decode(HandwritingFixChar.self, from: payloadData) {
+                        await onEvent(.fixChar(fix))
+                    }
+                case "parentTip":
+                    if let tip = try? decoder.decode(ChineseAIParentTipDTO.self, from: payloadData), !tip.text.isEmpty {
+                        await onEvent(.parentTip(tip.text))
+                    }
+                case "candidate":
+                    if let cand = try? decoder.decode(ChineseStudyExtractedWordCandidate.self, from: payloadData) {
+                        await onEvent(.wordCandidate(cand))
+                    }
+                default:
+                    break
+                }
+            }
+        case "error":
+            if let err = try? decoder.decode(ChineseAIStreamErrorDTO.self, from: payloadData) {
+                throw PlatformPairingError.rejected(code: err.code, message: err.message)
+            }
+            throw PlatformPairingError.invalidResponse
+        case "result":
+            return try decoder.decode(Result.self, from: payloadData)
+        default:
+            break
+        }
+        return nil
+    }
+}

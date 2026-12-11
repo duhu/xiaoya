@@ -4,13 +4,25 @@ import XiaoyaCore
 
 // MARK: - Shared Wire & Offline Cache Models (Aligned with Migration 017 Contract)
 
+public struct ChineseStudyFirstImpression: Codable, Equatable, Sendable {
+    public var tier: String
+    public var summary: String
+
+    public init(tier: String = "3分档", summary: String = "") {
+        self.tier = tier
+        self.summary = summary
+    }
+}
+
 public struct ChineseStudyBestChar: Codable, Equatable, Sendable {
     public var char: String
+    public var location: String?
     public var tag: String
     public var reason: String
 
-    public init(char: String, tag: String = "占格稳", reason: String = "") {
+    public init(char: String, location: String? = nil, tag: String = "占格稳", reason: String = "") {
         self.char = char
+        self.location = location
         self.tag = tag
         self.reason = reason
     }
@@ -29,35 +41,43 @@ public struct ChineseStudyYesterdayFixState: Codable, Equatable, Sendable {
 }
 
 public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
+    public var firstImpression: ChineseStudyFirstImpression?
     public var dimensionComments: [String: String]
     public var bestChars: [ChineseStudyBestChar]
     public var suggestedFixChar: HandwritingFixChar?
+    public var parentTip: String
     public var overallComment: String
     public var anchorCountUsed: Int
 
     public init(
+        firstImpression: ChineseStudyFirstImpression? = nil,
         dimensionComments: [String: String] = [:],
         bestChars: [ChineseStudyBestChar] = [],
         suggestedFixChar: HandwritingFixChar? = nil,
+        parentTip: String = "",
         overallComment: String = "",
         anchorCountUsed: Int = 0
     ) {
+        self.firstImpression = firstImpression
         self.dimensionComments = dimensionComments
         self.bestChars = bestChars
         self.suggestedFixChar = suggestedFixChar
+        self.parentTip = parentTip
         self.overallComment = overallComment
         self.anchorCountUsed = anchorCountUsed
     }
 
     enum CodingKeys: String, CodingKey {
-        case dimensionComments, bestChars, suggestedFixChar, overallComment, anchorCountUsed
+        case firstImpression, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        firstImpression = try c.decodeIfPresent(ChineseStudyFirstImpression.self, forKey: .firstImpression)
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
         suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
+        parentTip = try c.decodeIfPresent(String.self, forKey: .parentTip) ?? ""
         overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
         anchorCountUsed = try c.decodeIfPresent(Int.self, forKey: .anchorCountUsed) ?? 0
     }
@@ -156,36 +176,43 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
 }
 
 public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendable {
+    public let firstImpression: ChineseStudyFirstImpression?
     public let aiScores: HandwritingScores
     public let aiTotal: Int
     public let fivePointScale: Double
     public let dimensionComments: [String: String]
     public let bestChars: [ChineseStudyBestChar]
     public let suggestedFixChar: HandwritingFixChar?
+    public let parentTip: String
     public let overallComment: String
     public let anchorCountUsed: Int
 
     enum CodingKeys: String, CodingKey {
-        case aiScores, aiTotal, fivePointScale, dimensionComments, bestChars, suggestedFixChar, overallComment, anchorCountUsed
+        case firstImpression, aiScores, aiTotal, fivePointScale, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
     }
 
     public init(
+        firstImpression: ChineseStudyFirstImpression? = nil,
         aiScores: HandwritingScores, aiTotal: Int, fivePointScale: Double,
         dimensionComments: [String: String] = [:], bestChars: [ChineseStudyBestChar] = [],
-        suggestedFixChar: HandwritingFixChar? = nil, overallComment: String = "", anchorCountUsed: Int = 0
+        suggestedFixChar: HandwritingFixChar? = nil, parentTip: String = "",
+        overallComment: String = "", anchorCountUsed: Int = 0
     ) {
+        self.firstImpression = firstImpression
         self.aiScores = aiScores
         self.aiTotal = aiTotal
         self.fivePointScale = fivePointScale
         self.dimensionComments = dimensionComments
         self.bestChars = bestChars
         self.suggestedFixChar = suggestedFixChar
+        self.parentTip = parentTip
         self.overallComment = overallComment
         self.anchorCountUsed = anchorCountUsed
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        firstImpression = try c.decodeIfPresent(ChineseStudyFirstImpression.self, forKey: .firstImpression)
         let decodedScores = try c.decodeIfPresent(HandwritingScores.self, forKey: .aiScores)
             ?? HandwritingScores(grid: 3, spacing: 3, structure: 3, mainStroke: 3, neatness: 3)
         aiScores = decodedScores
@@ -194,6 +221,7 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
         suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
+        parentTip = try c.decodeIfPresent(String.self, forKey: .parentTip) ?? ""
         overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
         anchorCountUsed = try c.decodeIfPresent(Int.self, forKey: .anchorCountUsed) ?? 0
     }

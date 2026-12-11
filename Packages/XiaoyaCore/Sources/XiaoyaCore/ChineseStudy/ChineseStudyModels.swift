@@ -570,20 +570,26 @@ public struct HandwritingScores: Codable, Equatable, Sendable {
 
 public struct HandwritingFixChar: Codable, Equatable, Sendable {
     public var char: String
+    public var location: String?
     public var issueDimension: HandwritingDimension
+    public var currentProblem: String?
     public var howToFix: String
     public var practiceCount: Int
     public var tomorrowRule: String
 
     public init(
         char: String,
+        location: String? = nil,
         issueDimension: HandwritingDimension,
+        currentProblem: String? = nil,
         howToFix: String,
         practiceCount: Int = 3,
         tomorrowRule: String
     ) {
         self.char = char
+        self.location = location
         self.issueDimension = issueDimension
+        self.currentProblem = currentProblem
         self.howToFix = howToFix
         self.practiceCount = max(1, min(10, practiceCount))
         self.tomorrowRule = tomorrowRule

@@ -147,6 +147,72 @@ struct ChineseFlyingWordEvent: Identifiable, Equatable {
     }
 }
 
+struct ChineseAIGradingDimensionState: Identifiable, Equatable {
+    let key: String
+    let label: String
+    var score: Int?
+    var comment: String
+    var id: String { key }
+
+    static let defaultDimensions: [ChineseAIGradingDimensionState] = [
+        .init(key: "grid", label: "占格", score: nil, comment: ""),
+        .init(key: "spacing", label: "字距", score: nil, comment: ""),
+        .init(key: "structure", label: "结构", score: nil, comment: ""),
+        .init(key: "mainStroke", label: "主笔", score: nil, comment: ""),
+        .init(key: "neatness", label: "涂改", score: nil, comment: ""),
+    ]
+}
+
+struct ChineseAIGradingVisualState: Equatable {
+    let mode: ChineseStudyCaptureMode
+    let imageData: Data?
+    var stageLabel: String
+    var progress: Double
+    var isScanning: Bool
+    var isComplete: Bool
+    var errorMessage: String?
+    var thinkingText: String
+    var firstImpression: ChineseStudyFirstImpression?
+    var parentTip: String
+    var overallComment: String
+    var dimensions: [ChineseAIGradingDimensionState]
+    var aiTotal: Int?
+    var bestChars: [ChineseStudyBestChar]
+    var fixChar: HandwritingFixChar?
+    var gradedWords: [ChineseStudyDictationAIGradeItem]
+    var extractedCandidates: [ChineseStudyExtractedWordCandidate]
+    var anchorCountUsed: Int
+
+    static func initial(mode: ChineseStudyCaptureMode, imageData: Data) -> ChineseAIGradingVisualState {
+        let initialLabel: String
+        switch mode {
+        case .extractWords: initialLabel = "正在准备扫描课本页面…"
+        case .gradeDictation: initialLabel = "正在准备扫描默写纸…"
+        case .scoreHandwriting: initialLabel = "正在准备扫描作业本字迹…"
+        }
+        return ChineseAIGradingVisualState(
+            mode: mode,
+            imageData: imageData,
+            stageLabel: initialLabel,
+            progress: 0.08,
+            isScanning: true,
+            isComplete: false,
+            errorMessage: nil,
+            thinkingText: "",
+            firstImpression: nil,
+            parentTip: "",
+            overallComment: "",
+            dimensions: mode == .scoreHandwriting ? ChineseAIGradingDimensionState.defaultDimensions : [],
+            aiTotal: nil,
+            bestChars: [],
+            fixChar: nil,
+            gradedWords: [],
+            extractedCandidates: [],
+            anchorCountUsed: 0
+        )
+    }
+}
+
 /// Pure-kid controller for the native Chinese Study overlay.
 /// Strictly reuses OS foundations: `XiaoyaDatabase` (via `PlatformPairingClient`), `HanziStrokeDatabase`,
 /// `XiaoyaVoicePlayer` / `XiaoyaOSKernel.synthesizeSpeech`, `HanziAudioCapture` / `XiaoyaOSKernel.transcribeSpeech`,
@@ -199,6 +265,7 @@ final class ChineseStudyController: ObservableObject {
     @Published var showWordEntrySheet: Bool = false
     @Published var isRunningAI: Bool = false
     @Published var aiStatusText: String = ""
+    @Published var aiGradingVisual: ChineseAIGradingVisualState? = nil
     @Published var aiDictationGrade: ChineseStudyDictationAIGradeResponse? = nil
     @Published var lastDictationReward: ChineseStudyGrowthRewardReceipt? = nil
     @Published var lastHandwritingReward: ChineseStudyGrowthRewardReceipt? = nil
@@ -736,6 +803,91 @@ final class ChineseStudyController: ObservableObject {
         activeAITask = nil
         isRunningAI = false
         aiStatusText = ""
+        aiGradingVisual = nil
+    }
+
+    func dismissAIGradingVisualAndContinue() {
+        guard let state = aiGradingVisual else { return }
+        let mode = state.mode
+        let succeeded = state.isComplete && state.errorMessage == nil
+        aiGradingVisual = nil
+        isRunningAI = false
+        aiStatusText = ""
+        switch mode {
+        case .extractWords:
+            showWordEntrySheet = true
+            if succeeded {
+                let count = extractedWordCandidates.count
+                if count == 0 {
+                    voiceWordHint = "照片里没有识别到明显词语，可以直接开口说"
+                    showBanner("照片里没有识别到明显词语，可以直接开口说")
+                } else {
+                    voiceWordHint = "已从课本识出 \(count) 个词语，点词卡可以微调"
+                    showBanner("识取到 \(count) 个词语，核对后一键加入！")
+                }
+            }
+        case .gradeDictation:
+            dictationPhase = .grade
+            screen = .dictation
+            if succeeded, let graded = aiDictationGrade {
+                showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，核对无误就可以交卷啦")
+            } else if !succeeded {
+                showBanner("已切换手动批改，可直接轻点标出错词")
+            }
+        case .scoreHandwriting:
+            handwritingStep = 1
+            screen = .handwriting
+            if succeeded, let total = snapshot.todayHandwriting.aiTotal {
+                showBanner("AI 打分完成：\(total)/25 分，确认一下就可以交卷啦")
+            } else if !succeeded {
+                showBanner("已切换手动自评，可直接勾选五维得分")
+            }
+        }
+    }
+
+    private func applyAIStreamEvent(_ event: ChineseStudyAIStreamEvent, expectedScope: PlatformGrowthScope?) {
+        guard scope == expectedScope, var state = aiGradingVisual else { return }
+        switch event {
+        case let .stage(_, label, progress):
+            state.stageLabel = label
+            state.progress = max(state.progress, min(0.99, progress))
+            aiStatusText = label
+        case let .thinkingDelta(delta):
+            let combined = state.thinkingText + delta
+            state.thinkingText = combined.count > 1800 ? String(combined.suffix(1800)) : combined
+        case let .firstImpression(imp):
+            state.firstImpression = imp
+        case let .wordItem(item):
+            if let idx = state.gradedWords.firstIndex(where: { $0.text == item.text }) {
+                state.gradedWords[idx] = item
+            } else {
+                state.gradedWords.append(item)
+            }
+        case let .handwritingDimension(dimension, score, comment):
+            if let idx = state.dimensions.firstIndex(where: { $0.key == dimension }) {
+                state.dimensions[idx].score = score
+                if !comment.isEmpty {
+                    state.dimensions[idx].comment = comment
+                }
+            }
+            let scoredCount = state.dimensions.filter { $0.score != nil }.count
+            if scoredCount > 0 {
+                state.aiTotal = state.dimensions.compactMap(\.score).reduce(0, +)
+            }
+        case let .bestChar(best):
+            if !state.bestChars.contains(where: { $0.char == best.char }) {
+                state.bestChars.append(best)
+            }
+        case let .fixChar(fix):
+            state.fixChar = fix
+        case let .parentTip(tip):
+            state.parentTip = tip
+        case let .wordCandidate(candidate):
+            if !state.extractedCandidates.contains(where: { $0.text == candidate.text }) {
+                state.extractedCandidates.append(candidate)
+            }
+        }
+        aiGradingVisual = state
     }
 
     func handleCapturedPhoto(_ photo: XiaoyaDeskCapturedPhoto, mode: ChineseStudyCaptureMode) {
@@ -743,6 +895,7 @@ final class ChineseStudyController: ObservableObject {
         activeAITask?.cancel()
         let expectedScope = scope
         isRunningAI = true
+        aiGradingVisual = .initial(mode: mode, imageData: photo.jpegData)
         switch mode {
         case .extractWords:
             aiStatusText = "小芽正在从照片中识取生字词语…"
@@ -751,29 +904,45 @@ final class ChineseStudyController: ObservableObject {
                 defer {
                     if self.scope == expectedScope {
                         self.isRunningAI = false
-                        self.aiStatusText = ""
                         self.activeAITask = nil
                     }
                 }
                 do {
-                    let candidates = try await self.pairing.extractChineseStudyWords(imageData: photo.jpegData, mimeType: photo.mimeType)
+                    let candidates = try await self.pairing.streamExtractChineseStudyWords(
+                        imageData: photo.jpegData,
+                        mimeType: photo.mimeType,
+                        onEvent: { [weak self] event in
+                            await MainActor.run {
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope)
+                            }
+                        }
+                    )
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.extractedWordCandidates = candidates
                     self.selectedExtractedWords = Set(candidates.map(\.text))
                     self.appendPhotoExtractedWordsToStage(candidates)
-                    self.showWordEntrySheet = true
-                    if candidates.isEmpty {
-                        self.voiceWordHint = "照片里没有识别到明显词语，可以直接开口说"
-                        self.showBanner("照片里没有识别到明显词语，可以直接开口说")
-                    } else {
-                        self.voiceWordHint = "已从课本识出 \(candidates.count) 个词语，点词卡可以微调"
-                        self.showBanner("识取到 \(candidates.count) 个词语，核对后一键加入！")
+                    if var state = self.aiGradingVisual {
+                        state.isScanning = false
+                        state.isComplete = true
+                        state.progress = 1.0
+                        state.extractedCandidates = candidates
+                        state.stageLabel = candidates.isEmpty ? "未识别到明显词语" : "已识取 \(candidates.count) 个词语"
+                        state.overallComment = candidates.isEmpty
+                            ? "照片里没有识别到明显词语，可以直接开口说或手动输入。"
+                            : "已定位并识取 \(candidates.count) 个词语，确认后即可加入词库。"
+                        self.aiGradingVisual = state
                     }
                 } catch is CancellationError {
                     return
                 } catch {
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
-                    self.showBanner("识词失败：\(error.localizedDescription)")
+                    if var state = self.aiGradingVisual {
+                        state.isScanning = false
+                        state.isComplete = false
+                        state.errorMessage = "识词失败：\(error.localizedDescription)"
+                        state.stageLabel = "识词未能完成"
+                        self.aiGradingVisual = state
+                    }
                 }
             }
 
@@ -788,12 +957,19 @@ final class ChineseStudyController: ObservableObject {
                 defer {
                     if self.scope == expectedScope {
                         self.isRunningAI = false
-                        self.aiStatusText = ""
                         self.activeAITask = nil
                     }
                 }
                 do {
-                    let graded = try await self.pairing.aiGradeChineseDictation(imageData: photo.jpegData, targetWords: targets)
+                    let graded = try await self.pairing.streamAIGradeChineseDictation(
+                        imageData: photo.jpegData,
+                        targetWords: targets,
+                        onEvent: { [weak self] event in
+                            await MainActor.run {
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope)
+                            }
+                        }
+                    )
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.aiDictationGrade = graded
                     let wrongSet = Set(graded.items.filter(\.isWrong).map(\.text))
@@ -803,16 +979,26 @@ final class ChineseStudyController: ObservableObject {
                         aiMarks[item.text] = !wrongSet.contains(item.text)
                     }
                     self.gradeMarks = aiMarks
-                    self.dictationPhase = .grade
-                    self.screen = .dictation
-                    self.showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，核对无误就可以交卷啦")
+                    if var state = self.aiGradingVisual {
+                        state.isScanning = false
+                        state.isComplete = true
+                        state.progress = 1.0
+                        state.gradedWords = graded.items
+                        state.overallComment = graded.overallComment
+                        state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词"
+                        self.aiGradingVisual = state
+                    }
                 } catch is CancellationError {
                     return
                 } catch {
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
-                    self.dictationPhase = .grade
-                    self.screen = .dictation
-                    self.showBanner("AI 批改暂不可用（\(error.localizedDescription)），可直接轻点标出错词")
+                    if var state = self.aiGradingVisual {
+                        state.isScanning = false
+                        state.isComplete = false
+                        state.errorMessage = "AI 批改暂不可用：\(error.localizedDescription)"
+                        state.stageLabel = "AI 批改未能完成"
+                        self.aiGradingVisual = state
+                    }
                 }
             }
 
@@ -825,7 +1011,6 @@ final class ChineseStudyController: ObservableObject {
                 defer {
                     if self.scope == expectedScope {
                         self.isRunningAI = false
-                        self.aiStatusText = ""
                         self.activeAITask = nil
                     }
                 }
@@ -839,16 +1024,26 @@ final class ChineseStudyController: ObservableObject {
                             self.snapshot.todayHandwriting.photoURLs.append(uploadedURL)
                         }
                     }
-                    let scored = try await self.pairing.aiScoreChineseHandwriting(
-                        checkId: checkId, day: day, imageData: photo.jpegData, mimeType: photo.mimeType
+                    let scored = try await self.pairing.streamAIScoreChineseHandwriting(
+                        checkId: checkId,
+                        day: day,
+                        imageData: photo.jpegData,
+                        mimeType: photo.mimeType,
+                        onEvent: { [weak self] event in
+                            await MainActor.run {
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope)
+                            }
+                        }
                     )
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
                     self.snapshot.todayHandwriting.aiScores = scored.aiScores
                     self.snapshot.todayHandwriting.aiTotal = scored.aiTotal
                     self.snapshot.todayHandwriting.aiFeedback = ChineseStudyAIFeedback(
+                        firstImpression: scored.firstImpression,
                         dimensionComments: scored.dimensionComments,
                         bestChars: scored.bestChars,
                         suggestedFixChar: scored.suggestedFixChar,
+                        parentTip: scored.parentTip,
                         overallComment: scored.overallComment,
                         anchorCountUsed: scored.anchorCountUsed
                     )
@@ -860,17 +1055,46 @@ final class ChineseStudyController: ObservableObject {
                     if let fix = scored.suggestedFixChar, !fix.char.isEmpty {
                         self.snapshot.todayHandwriting.kidFixChar = fix
                     }
-                    self.handwritingStep = 1
-                    self.screen = .handwriting
                     self.persistSnapshot()
-                    self.showBanner("AI 打分完成：\(scored.aiTotal)/25 分，确认一下就可以交卷啦")
+                    if var state = self.aiGradingVisual {
+                        state.isScanning = false
+                        state.isComplete = true
+                        state.progress = 1.0
+                        state.firstImpression = scored.firstImpression
+                        state.aiTotal = scored.aiTotal
+                        state.anchorCountUsed = scored.anchorCountUsed
+                        state.parentTip = scored.parentTip
+                        state.overallComment = scored.overallComment
+                        state.bestChars = scored.bestChars
+                        state.fixChar = scored.suggestedFixChar
+                        state.stageLabel = "评分完成：\(scored.aiTotal)/25 分"
+                        for idx in state.dimensions.indices {
+                            let key = state.dimensions[idx].key
+                            switch key {
+                            case "grid": state.dimensions[idx].score = scored.aiScores.grid
+                            case "spacing": state.dimensions[idx].score = scored.aiScores.spacing
+                            case "structure": state.dimensions[idx].score = scored.aiScores.structure
+                            case "mainStroke": state.dimensions[idx].score = scored.aiScores.mainStroke
+                            case "neatness": state.dimensions[idx].score = scored.aiScores.neatness
+                            default: break
+                            }
+                            if let comment = scored.dimensionComments[key], !comment.isEmpty {
+                                state.dimensions[idx].comment = comment
+                            }
+                        }
+                        self.aiGradingVisual = state
+                    }
                 } catch is CancellationError {
                     return
                 } catch {
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
-                    self.handwritingStep = 1
-                    self.screen = .handwriting
-                    self.showBanner("AI 写字评分暂不可用（\(error.localizedDescription)），可直接手动自评")
+                    if var state = self.aiGradingVisual {
+                        state.isScanning = false
+                        state.isComplete = false
+                        state.errorMessage = "AI 写字评分暂不可用：\(error.localizedDescription)"
+                        state.stageLabel = "AI 评分未能完成"
+                        self.aiGradingVisual = state
+                    }
                 }
             }
         }
