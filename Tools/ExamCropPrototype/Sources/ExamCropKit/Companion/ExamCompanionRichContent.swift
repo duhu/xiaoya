@@ -430,6 +430,8 @@ public enum ExamCompanionContentBlock: Equatable, Sendable {
     case formulaCard(lines: [String])
     case diagram(ExamCompanionDiagram)
     case diagramLoading
+    case interactiveStage(ExamInteractiveStageModel)
+    case interactiveLoading
     case codeBlock(language: String?, code: String)
 }
 
@@ -602,9 +604,17 @@ public enum ExamCompanionMarkdownParser {
         }
 
         if inFence {
-            let lang = fenceLanguage ?? ""
+            let lang = (fenceLanguage ?? "").lowercased()
             let rawCode = fenceLines.joined(separator: "\n")
-            if lang == "xiaoya-diagram" || lang == "diagram" || rawCode.contains("\"type\"") {
+            if Self.isInteractiveFence(language: lang, code: rawCode) {
+                if isStreaming {
+                    blocks.append(.interactiveLoading)
+                } else if let stage = ExamInteractiveStageBuilder.parse(rawCode) {
+                    blocks.append(.interactiveStage(stage))
+                } else if !rawCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    blocks.append(.codeBlock(language: fenceLanguage, code: rawCode))
+                }
+            } else if lang == "xiaoya-diagram" || lang == "diagram" || rawCode.contains("\"type\"") {
                 if isStreaming {
                     blocks.append(.diagramLoading)
                 } else if let diagram = ExamCompanionDiagramParser.parse(rawCode) {
@@ -621,12 +631,29 @@ public enum ExamCompanionMarkdownParser {
         return blocks
     }
 
+    private static func isInteractiveFence(language: String, code: String) -> Bool {
+        if language == "xiaoya-interactive" || language == "interactive" || language == "xiaoya-html" {
+            return true
+        }
+        if language == "html" || language == "svg" {
+            let lower = code.lowercased()
+            return lower.contains("<svg") || lower.contains("<canvas") || lower.contains("<script") || lower.contains("<button") || lower.contains("<input")
+        }
+        return false
+    }
+
     private static func appendCompletedFence(
         language: String?,
         code: String,
         into blocks: inout [ExamCompanionContentBlock]
     ) {
         let lang = (language ?? "").lowercased()
+        if Self.isInteractiveFence(language: lang, code: code) {
+            if let stage = ExamInteractiveStageBuilder.parse(code) {
+                blocks.append(.interactiveStage(stage))
+                return
+            }
+        }
         if lang == "xiaoya-diagram" || lang == "diagram" || (lang == "json" && code.contains("\"type\"")) {
             if let diagram = ExamCompanionDiagramParser.parse(code) {
                 blocks.append(.diagram(diagram))
@@ -841,6 +868,25 @@ struct ExamCompanionRichTextView: View {
 
         case .diagram(let diagram):
             ExamCompanionDiagramCardView(diagram: diagram)
+
+        case .interactiveLoading:
+            HStack(spacing: 9) {
+                ProgressView().controlSize(.small)
+                Text("小芽正在搭建动态互动演示…")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(XiaoyaStudioPalette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(XiaoyaStudioPalette.forestAccent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
+            )
+
+        case .interactiveStage(let stage):
+            ExamInteractiveStageCardView(model: stage)
 
         case .codeBlock(_, let code):
             Text(code + (appendCursor ? " ▌" : ""))

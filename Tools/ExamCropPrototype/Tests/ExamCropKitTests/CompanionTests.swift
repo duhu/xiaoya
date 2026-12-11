@@ -700,3 +700,48 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     let first = chunker.appendDelta("太棒啦！我们接着看下一道题")
     #expect(first == ["太棒啦！"])
 }
+
+@Test func companionInteractiveStageParserSanitizesBuildsOfflineCSPAndStreamsLoading() throws {
+    let midStream = """
+    我们来动态看看平行四边形怎么割补成长方形：
+    ```xiaoya-interactive
+    <!-- title: 平行四边形割补演示 -->
+    <svg viewBox="0 0 360 180">
+    """
+    let streamingBlocks = ExamCompanionMarkdownParser.parse(midStream, isStreaming: true)
+    #expect(streamingBlocks.contains(.interactiveLoading))
+
+    let completed = """
+    拖动滑块观察面积不变：
+
+    ```xiaoya-interactive
+    <!-- title: 平行四边形割补演示 -->
+    <script src="https://cdn.example.invalid/lib.js"></script>
+    <link rel="stylesheet" href="https://cdn.example.invalid/style.css">
+    <svg viewBox="0 0 360 180"><rect width="100" height="80" fill="var(--xy-green)"/></svg>
+    <div class="xy-controls"><input type="range" min="0" max="100" value="0"></div>
+    <script>console.log("ok");</script>
+    ```
+    """
+    let blocks = ExamCompanionMarkdownParser.parse(completed, isStreaming: false)
+    let stage = try #require(blocks.compactMap { block -> ExamInteractiveStageModel? in
+        if case .interactiveStage(let model) = block { return model }
+        return nil
+    }.first)
+
+    #expect(stage.title == "平行四边形割补演示")
+    #expect(!stage.htmlBody.contains("cdn.example.invalid"))
+    #expect(stage.htmlBody.contains("<svg"))
+    #expect(stage.htmlBody.contains("console.log"))
+
+    let doc = ExamInteractiveStageBuilder.buildSandboxedDocument(for: stage, isDarkMode: false)
+    #expect(doc.contains("default-src 'none'"))
+    #expect(doc.contains("--xy-green"))
+    #expect(doc.contains("xiaoyaStage"))
+
+    // TTS chunker must never read raw interactive HTML/JS aloud
+    let spoken = ExamCompanionSpeechChunker.prepareForSpeech(completed)
+    #expect(spoken.contains("拖动滑块观察面积不变"))
+    #expect(!spoken.contains("<svg"))
+    #expect(!spoken.contains("xiaoya-interactive"))
+}
