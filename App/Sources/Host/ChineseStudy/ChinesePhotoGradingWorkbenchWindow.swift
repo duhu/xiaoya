@@ -8,9 +8,7 @@ import XiaoyaDeskCapture
 import XiaoyaPlatform
 
 /// Standalone, freely resizable & full-screen-capable macOS Workbench Window for Chinese Photo Grading.
-/// Replicates `ExamStudioView` (`小芽作业台`) spatial proportions (1360x860, Morning-Paper 54pt top bar,
-/// draggable HSplitView, shared `XiaoyaDeskCapture` camera/cast/local stage, zoomable photo canvas,
-/// and spacious Generative UI right panel) while binding directly to `ChineseStudyController` with zero IPC.
+/// Locks `NSHostingController.sizingOptions = []` so SwiftUI content changes NEVER auto-shrink or jump the window.
 @MainActor
 final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
     static let shared = ChinesePhotoGradingWindowController()
@@ -23,6 +21,13 @@ final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
         initialMode: ChineseStudyCaptureMode,
         brandGreen: Color
     ) {
+        if let existing = window, boundController === controller {
+            existing.title = windowTitle(for: initialMode)
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
         boundController = controller
         let rootView = ChinesePhotoGradingWorkbenchView(
             controller: controller,
@@ -33,15 +38,10 @@ final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
             }
         )
 
-        if let existing = window {
-            existing.contentViewController = NSHostingController(rootView: rootView)
-            existing.title = windowTitle(for: initialMode)
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
         let hosting = NSHostingController(rootView: rootView)
+        // CRITICAL: Prevent NSHostingController from auto-resizing the NSWindow when SwiftUI subviews swap!
+        hosting.sizingOptions = []
+
         let win = NSWindow(contentViewController: hosting)
         win.title = windowTitle(for: initialMode)
         win.titleVisibility = .hidden
@@ -49,7 +49,7 @@ final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         win.collectionBehavior = [.fullScreenPrimary]
         win.isReleasedWhenClosed = false
-        win.minSize = NSSize(width: 1020, height: 680)
+        win.contentMinSize = NSSize(width: 1060, height: 700)
         win.setContentSize(NSSize(width: 1360, height: 860))
         win.center()
         win.delegate = self
@@ -78,14 +78,14 @@ final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
 
     private func windowTitle(for mode: ChineseStudyCaptureMode) -> String {
         switch mode {
-        case .extractWords: return "小芽语文 · 课本拍照识词台"
-        case .gradeDictation: return "小芽语文 · 默写纸 AI 批改台"
-        case .scoreHandwriting: return "小芽语文 · 硬笔写字视觉诊断台"
+        case .extractWords: return "课本识词"
+        case .gradeDictation: return "默写打分"
+        case .scoreHandwriting: return "写字打分"
         }
     }
 }
 
-// MARK: - Standalone Workbench Root View (Matches ExamStudioView Proportions & Palette)
+// MARK: - Standalone Workbench Root View
 
 struct ChinesePhotoGradingWorkbenchView: View {
     @ObservedObject var controller: ChineseStudyController
@@ -96,13 +96,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @StateObject private var cameraEngine = ExamDeskCameraEngine()
     @StateObject private var castSession = ExamCastSession()
 
-    @State private var sourceTab: XiaoyaDeskCaptureSourceTab = .camera
     @State private var stagedImage: CGImage? = nil
     @State private var stagedSourceLabel: String = ""
     @State private var usbLiveImage: CGImage? = nil
     @State private var roiNormRect: CGRect? = nil
-    @State private var dragStartNorm: CGPoint? = nil
     @State private var captureErrorHint: String? = nil
+    @State private var qrExpanded: Bool = true
 
     @State private var selectedDimKey: String? = nil
     @State private var highlightedPinId: String? = nil
@@ -130,7 +129,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
                 HSplitView {
                     leftStagePane
-                        .frame(minWidth: 420, idealWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 440, idealWidth: 660, maxWidth: .infinity, maxHeight: .infinity)
 
                     rightReportPane
                         .frame(minWidth: 460, idealWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
@@ -139,32 +138,18 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             wireCastCallbacks()
             if !isShowingGrading {
                 cameraEngine.startIfAuthorized()
+                castSession.start()
             }
         }
         .onDisappear {
             cameraEngine.stop()
             castSession.stop()
             usbLiveImage = nil
-        }
-        .onChange(of: sourceTab) { _, next in
-            captureErrorHint = nil
-            usbLiveImage = nil
-            guard !isShowingGrading && stagedImage == nil else { return }
-            switch next {
-            case .camera:
-                castSession.stop()
-                cameraEngine.startIfAuthorized()
-            case .phoneCast:
-                cameraEngine.stop()
-                castSession.start()
-            case .localFile:
-                cameraEngine.stop()
-                castSession.stop()
-            }
         }
         .onChange(of: isShowingGrading) { _, grading in
             if grading {
@@ -174,26 +159,26 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
     }
 
-    // MARK: - 54pt Morning-Paper Top Bar (1:1 ExamStudioView Style)
+    // MARK: - Minimal Left-Aligned 52pt Top Bar (Zero Redundant Controls)
 
     private var workbenchTopBar: some View {
-        HStack(spacing: 12) {
-            // Reserve space for macOS traffic lights when fullSizeContentView
-            Color.clear.frame(width: 68, height: 1)
-
+        HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: activeMode == .scoreHandwriting ? "pencil.and.outline" : (activeMode == .gradeDictation ? "text.badge.checkmark" : "text.magnifyingglass"))
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(brandGreen)
-                    .frame(width: 28, height: 28)
-                    .background(brandGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 26, height: 26)
+                    .background(brandGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(modeTitle)
-                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(ink)
-                    Text(controller.aiGradingVisual?.stageLabel ?? modeSubtitle)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                Text(modeTitle)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+
+                if let stage = controller.aiGradingVisual?.stageLabel, !stage.isEmpty {
+                    Text("·")
+                        .foregroundStyle(muted.opacity(0.6))
+                    Text(stage)
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                         .lineLimit(1)
                 }
@@ -201,114 +186,46 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
             Spacer()
 
-            // Center source switcher pill bar (when capturing) or live progress / anchor / reasoning pills (when grading)
-            if !isShowingGrading && stagedImage == nil {
-                HStack(spacing: 4) {
-                    sourcePill(.camera, label: "书桌摄像头", icon: "camera.fill")
-                    sourcePill(.phoneCast, label: "手机扫码 / USB", icon: "iphone.radiowaves.left.and.right")
-                    sourcePill(.localFile, label: "选本机图片", icon: "photo.on.rectangle")
-                }
-                .padding(3)
-                .background(ink.opacity(0.06), in: Capsule())
-            } else if let visual = controller.aiGradingVisual {
-                HStack(spacing: 8) {
-                    if visual.isScanning {
-                        HStack(spacing: 8) {
-                            ProgressView(value: visual.progress, total: 1.0)
-                                .tint(brandGreen)
-                                .frame(width: 140)
-                            Text("\(Int((visual.progress * 100).rounded()))%")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(brandGreen)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(brandGreen.opacity(0.09), in: Capsule())
-                    }
-                    if visual.mode == .scoreHandwriting && visual.anchorCountUsed > 0 {
-                        XiaoyaStatusBadge(text: "已对齐 \(visual.anchorCountUsed) 条锚点", symbol: "slider.horizontal.3", tint: brandGreen)
-                    }
-                    if !visual.thinkingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) { showRawReasoning.toggle() }
-                        } label: {
-                            Label(showRawReasoning ? "收起原始分析" : "原始分析", systemImage: "doc.text.magnifyingglass")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(muted)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(ink.opacity(0.06), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                    }
-                }
-            }
-
-            Spacer()
-
-            // Trailing single primary CTA (strictly 1 solid CTA across the entire window)
             if let visual = controller.aiGradingVisual {
                 if visual.isScanning {
+                    HStack(spacing: 8) {
+                        ProgressView(value: visual.progress, total: 1.0)
+                            .tint(brandGreen)
+                            .frame(width: 130)
+                        Text("\(Int((visual.progress * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(brandGreen)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(brandGreen.opacity(0.09), in: Capsule())
+
                     Button("停止分析") {
                         controller.cancelActiveAITask()
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
                 } else {
-                    HStack(spacing: 8) {
-                        Button("重拍 / 换图") {
-                            restartCapture()
-                        }
-                        .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
-
-                        Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
-                            controller.dismissAIGradingVisualAndContinue()
-                            onCloseWindow()
-                        }
-                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                    if visual.mode == .scoreHandwriting && visual.anchorCountUsed > 0 {
+                        XiaoyaStatusBadge(text: "已对齐 \(visual.anchorCountUsed) 条锚点", symbol: "slider.horizontal.3", tint: brandGreen)
                     }
+
+                    Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
+                        controller.dismissAIGradingVisualAndContinue()
+                        onCloseWindow()
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                 }
-            } else {
-                Button {
-                    pasteImageFromClipboard()
-                } label: {
-                    Label("粘贴图片", systemImage: "doc.on.clipboard")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(ink.opacity(0.1), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-                .keyboardShortcut("v", modifiers: .command)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 54)
-        .background(Color.white.opacity(0.9))
+        .padding(.horizontal, 14)
+        .frame(height: 52)
+        .background(Color.white.opacity(0.92))
     }
 
-    private func sourcePill(_ tab: XiaoyaDeskCaptureSourceTab, label: String, icon: String) -> some View {
-        Button {
-            sourceTab = tab
-        } label: {
-            Label(label, systemImage: icon)
-                .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                .foregroundStyle(sourceTab == tab ? .white : ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5.5)
-                .background(sourceTab == tab ? brandGreen : Color.clear, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .xiaoyaPointerHover()
-    }
-
-    // MARK: - Left Pane: Live Capture Stage OR Zoomable High-Res Scan Stage
+    // MARK: - Left Pane: Unified In-Viewfinder Floating HUD Capture OR Clean Zoomable Photo Stage
 
     private var leftStagePane: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             if let visual = controller.aiGradingVisual {
                 ChinesePhotoScanStageView(
                     state: visual,
@@ -316,12 +233,14 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     ink: ink,
                     muted: muted,
                     highlightedPinId: $highlightedPinId,
-                    onRetake: nil
+                    onRetake: {
+                        restartCapture()
+                    }
                 )
             } else if let staged = stagedImage {
                 stagedReviewPane(staged)
             } else {
-                captureSourcePane
+                unifiedViewfinderStage
             }
 
             if let hint = captureErrorHint, !hint.isEmpty {
@@ -342,234 +261,288 @@ struct ChinesePhotoGradingWorkbenchView: View {
         .padding(.trailing, 8)
     }
 
-    @ViewBuilder
-    private var captureSourcePane: some View {
-        switch sourceTab {
-        case .camera:
-            cameraCaptureView
-        case .phoneCast:
-            phoneCastCaptureView
-        case .localFile:
-            localFileCaptureView
-        }
-    }
+    /// Unified single viewfinder: live camera / phone preview fills 100% of frame;
+    /// Top floating overlay holds Phone QR + LAN URL (right) and compact Camera Picker / Rotate / Mirror (left);
+    /// Bottom floating glass dock holds 摄像头拍照 | 选择本机照片 | 粘贴照片.
+    private var unifiedViewfinderStage: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
 
-    private var cameraCaptureView: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                if !cameraEngine.devices.isEmpty {
-                    Picker("摄像头", selection: Binding(
-                        get: { cameraEngine.selectedDeviceId ?? "" },
-                        set: { id in cameraEngine.selectDevice(id: id, restartIfRunning: true) }
-                    )) {
-                        ForEach(cameraEngine.devices) { dev in
-                            Text("\(dev.name)（\(dev.kindLabel)）").tag(dev.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 260)
+            // Primary visual feed (USB/Live Cast takes priority when actively connected, else desk camera)
+            if let usbCG = usbLiveImage {
+                Image(decorative: usbCG, scale: 1.0)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else if let live = castSession.livePreviewImage {
+                Image(nsImage: live)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else if let preview = cameraEngine.previewImage {
+                Image(decorative: preview, scale: 1.0)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 42, weight: .light))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(cameraEngine.errorMessage ?? "请放置作业本于镜头下，或用右上角手机扫码 / 下方选图")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 36)
                 }
-                Button("旋转 90°") { cameraEngine.rotateClockwise() }.buttonStyle(.bordered)
-                Button(cameraEngine.calibration.isMirrored ? "已镜像" : "镜像") { cameraEngine.toggleMirror() }.buttonStyle(.bordered)
-                Spacer()
-                Text(cameraEngine.statusMessage)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(muted)
-                    .lineLimit(1)
             }
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
-
-                if let preview = cameraEngine.previewImage {
-                    Image(decorative: preview, scale: 1.0)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "camera.viewfinder")
-                            .font(.system(size: 40))
-                            .foregroundStyle(.white.opacity(0.55))
-                        Text(cameraEngine.errorMessage ?? cameraEngine.statusMessage)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 28)
-                    }
-                }
-
-                VStack {
-                    Spacer()
-                    HStack(spacing: 12) {
-                        Button {
-                            pickLocalImageFile()
-                        } label: {
-                            Label("选图片", systemImage: "photo.on.rectangle")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            // Floating HUD overlay inside the viewfinder (keeps center writing area completely open!)
+            VStack(spacing: 0) {
+                // TOP ROW inside viewfinder: Camera controls (left) + Phone QR & URL card (right)
+                HStack(alignment: .top, spacing: 10) {
+                    // Top-left floating camera switcher + rotate + mirror capsule
+                    HStack(spacing: 6) {
+                        if !cameraEngine.devices.isEmpty {
+                            Menu {
+                                ForEach(cameraEngine.devices) { dev in
+                                    Button {
+                                        cameraEngine.selectDevice(id: dev.id, restartIfRunning: true)
+                                    } label: {
+                                        HStack {
+                                            Text("\(dev.name)（\(dev.kindLabel)）")
+                                            if cameraEngine.selectedDeviceId == dev.id {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "video.fill")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(currentCameraShortName)
+                                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                }
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .environment(\.colorScheme, .dark)
+                            .tint(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(Color.black.opacity(0.68), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                            .fixedSize()
+                        }
+
+                        viewfinderIconPill(symbol: "rotate.right", help: "旋转 90°") {
+                            cameraEngine.rotateClockwise()
+                        }
+                        viewfinderIconPill(
+                            symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                            active: cameraEngine.calibration.isMirrored,
+                            help: "镜像"
+                        ) {
+                            cameraEngine.toggleMirror()
+                        }
+                    }
+
+                    Spacer()
+
+                    // Top-right floating Phone Scan QR + full LAN URL card (visible by default, collapsible)
+                    if qrExpanded {
+                        HStack(spacing: 10) {
+                            if let qr = castSession.qrCodeImage {
+                                Image(nsImage: qr)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .frame(width: 72, height: 72)
+                                    .padding(4)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            } else {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                                    .frame(width: 72, height: 72)
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Label("手机扫码传图", systemImage: "qrcode.viewfinder")
+                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                    Spacer(minLength: 6)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) { qrExpanded = false }
+                                    } label: {
+                                        Image(systemName: "chevron.up")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.8))
+                                            .frame(width: 18, height: 18)
+                                            .background(Color.white.opacity(0.16), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
+                                }
+                                if !castSession.lanURLString.isEmpty {
+                                    Text(castSession.lanURLString)
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .textSelection(.enabled)
+                                }
+                                Text(castSession.isUSBDeskActive ? "USB 机位已连接" : "微信/浏览器扫码即拍即传")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(Color(red: 0.46, green: 0.90, blue: 0.70))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(9)
+                        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                        )
+                    } else {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { qrExpanded = true }
+                        } label: {
+                            Label("手机扫码", systemImage: "qrcode")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
                                 .background(Color.black.opacity(0.62), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .xiaoyaPointerHover()
+                    }
+                }
+                .padding(14)
 
+                Spacer()
+
+                // BOTTOM FLOATING ACTION DOCK inside viewfinder: 摄像头拍照 | 选择本机照片 | 粘贴照片
+                HStack(spacing: 8) {
+                    if castSession.isUSBDeskActive {
+                        Button {
+                            _ = castSession.requestUSBDeskRemoteCapture()
+                        } label: {
+                            Label("遥控手机拍照", systemImage: "camera.fill")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(brandGreen, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    } else if castSession.livePreviewImage != nil {
+                        Button {
+                            if let data = castSession.captureLiveFrameData(),
+                               let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
+                                handleIncomingImage(cg, source: "手机实时展台")
+                            }
+                        } label: {
+                            Label("定格并打分", systemImage: "camera.fill")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(brandGreen, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    } else {
                         Button {
                             captureFromCamera()
                         } label: {
-                            Label(activeMode == .extractWords ? "拍摄并框选" : "拍摄并立即 AI 诊断", systemImage: "camera.fill")
-                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            Label("摄像头拍照", systemImage: "camera.fill")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 10)
-                                .background(cameraEngine.previewImage != nil ? brandGreen : Color.gray.opacity(0.5), in: Capsule())
-                                .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(cameraEngine.previewImage != nil ? brandGreen : Color.white.opacity(0.18), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(cameraEngine.previewImage == nil)
                         .xiaoyaPointerHover()
                     }
-                    .padding(.bottom, 16)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
 
-    private var phoneCastCaptureView: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
-
-                if let usbCG = usbLiveImage {
-                    Image(decorative: usbCG, scale: 1.0)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                } else if let live = castSession.livePreviewImage {
-                    Image(nsImage: live)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                } else {
-                    VStack(spacing: 14) {
-                        if let qr = castSession.qrCodeImage {
-                            Image(nsImage: qr)
-                                .interpolation(.none)
-                                .resizable()
-                                .frame(width: 210, height: 210)
-                                .padding(12)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        } else {
-                            ProgressView("正在生成二维码…")
-                                .tint(.white)
-                                .foregroundStyle(.white)
-                                .frame(width: 210, height: 210)
-                        }
-                        Text("手机微信或浏览器扫码拍一页，自动传回并开始诊断")
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    Button {
+                        pickLocalImageFile()
+                    } label: {
+                        Label("选择本机照片", systemImage: "photo.on.rectangle")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
-                        if !castSession.lanURLString.isEmpty {
-                            Text(castSession.lanURLString)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .textSelection(.enabled)
-                        }
-                        Text(castSession.statusText)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(brandGreen)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8.5)
+                            .background(Color.white.opacity(0.14), in: Capsule())
                     }
-                }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
 
-                VStack {
-                    Spacer()
-                    if castSession.isUSBDeskActive {
-                        Button("遥控手机拍高清照片") {
-                            _ = castSession.requestUSBDeskRemoteCapture()
-                        }
-                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-                        .padding(.bottom, 16)
-                    } else if castSession.livePreviewImage != nil {
-                        Button("定格并立即开始诊断") {
-                            if let data = castSession.captureLiveFrameData(),
-                               let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
-                                handleIncomingImage(cg, source: "手机实时展台")
-                            }
-                        }
-                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-                        .padding(.bottom, 16)
+                    Button {
+                        pasteImageFromClipboard()
+                    } label: {
+                        Label("粘贴照片", systemImage: "doc.on.clipboard")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8.5)
+                            .background(Color.white.opacity(0.14), in: Capsule())
                     }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("v", modifiers: .command)
+                    .xiaoyaPointerHover()
                 }
+                .padding(6)
+                .background(Color.black.opacity(0.66), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+                .padding(.bottom, 14)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private var localFileCaptureView: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 48, weight: .medium))
-                .foregroundStyle(brandGreen.opacity(0.85))
-            Text("选择或拖入一张清晰的作业本、默写纸或课本照片")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(ink)
-            Text("支持 JPEG / PNG / HEIC，也支持直接按 ⌘V 粘贴截图")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(muted)
-            Button {
-                pickLocalImageFile()
-            } label: {
-                Label("选取本机照片…", systemImage: "folder.fill")
-            }
-            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(brandGreen.opacity(0.28), style: StrokeStyle(lineWidth: 1.5, dash: [8, 6]))
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
             handleDroppedProviders(providers)
         }
     }
 
+    private func viewfinderIconPill(symbol: String, active: Bool = false, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(active ? brandGreen.opacity(0.88) : Color.black.opacity(0.58), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .xiaoyaPointerHover()
+    }
+
+    private var currentCameraShortName: String {
+        guard let id = cameraEngine.selectedDeviceId,
+              let dev = cameraEngine.devices.first(where: { $0.id == id }) else {
+            return cameraEngine.devices.first?.name ?? "摄像头"
+        }
+        return dev.name.count > 16 ? String(dev.name.prefix(15)) + "…" : dev.name
+    }
+
     private func stagedReviewPane(_ cgImage: CGImage) -> some View {
         let allowCrop = activeMode == .extractWords
-        return VStack(spacing: 10) {
-            HStack {
-                Text(allowCrop ? "可在图上拖框圈选词语区域（不框选则识别整页）" : "请确认照片清晰可读")
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(ink)
-                Spacer()
-                if allowCrop && roiNormRect != nil {
-                    Button("清除框选") { roiNormRect = nil }.buttonStyle(.bordered)
-                }
-                Button("重选照片") {
-                    stagedImage = nil
-                    roiNormRect = nil
-                    if sourceTab == .camera { cameraEngine.startIfAuthorized() }
-                    else if sourceTab == .phoneCast { castSession.start() }
-                }
-                .buttonStyle(.bordered)
-                Button("开始 AI 诊断") {
-                    deliverStagedImage(cgImage)
-                }
-                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-            }
+        return ZStack {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
 
             GeometryReader { geo in
                 let imgSize = CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
                 let fitRect = aspectFitRect(imageSize: imgSize, in: geo.size)
                 ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
-
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .frame(width: fitRect.width, height: fitRect.height)
@@ -604,10 +577,44 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 )
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            VStack {
+                if allowCrop {
+                    Text("拖框圈选词语区域（不框选则识别整页）")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+                        .padding(.top, 14)
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    if allowCrop && roiNormRect != nil {
+                        Button("清除框选") { roiNormRect = nil }
+                            .buttonStyle(ChineseSoftPillButtonStyle(tint: .white))
+                    }
+                    Button("重选") {
+                        stagedImage = nil
+                        roiNormRect = nil
+                        cameraEngine.startIfAuthorized()
+                        castSession.start()
+                    }
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: .white))
+                    Button("开始识别") {
+                        deliverStagedImage(cgImage)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                }
+                .padding(6)
+                .background(Color.black.opacity(0.66), in: Capsule())
+                .padding(.bottom, 14)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Right Pane: Spacious Generative UI Dashboard (or Ready Guide)
+    // MARK: - Right Pane: Spacious Generative UI Dashboard (Raw Reasoning Moved to Bottom)
 
     private var rightReportPane: some View {
         VStack(spacing: 0) {
@@ -634,7 +641,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     muted: muted,
                     selectedDimKey: $selectedDimKey,
                     highlightedPinId: $highlightedPinId,
-                    showRawReasoning: showRawReasoning
+                    showRawReasoning: $showRawReasoning
                 )
                 .padding(14)
             } else {
@@ -651,26 +658,26 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private var readyPlaceholderPane: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
                 Label("等待作业照片", systemImage: "sparkles")
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(brandGreen)
-                Text("在左侧拍摄、手机扫码或拖入照片，这里将实时生成可视化诊断报告")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                Text("在左侧手机扫码、摄像头拍照、选图或拖入照片，这里将实时生成可视化诊断报告")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
-                    .lineSpacing(3)
+                    .lineSpacing(4.5)
             }
 
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 if activeMode == .scoreHandwriting {
-                    featureHintRow(icon: "wand.and.stars", title: "自动剥离红笔与纸背透字", detail: "老师红笔批改、透字与干净擦除绝不误扣涂改分")
-                    featureHintRow(icon: "chart.bar.xaxis", title: "25 分仪表盘 + 五维能力雷达图", detail: "占格 / 字距 / 结构 / 主笔 / 涂改 5 分起扣量化诊断")
-                    featureHintRow(icon: "square.grid.2x2", title: "田字格几何辅助线改字图解", detail: "精准挑出 1 个最值得改的字，用辅助线画出怎么写就得分")
-                    featureHintRow(icon: "person.2.fill", title: "今日好字榜 + 家长沟通小贴士", detail: "2~3 个亮点好字与一句明日最高优提分口令")
+                    featureHintRow(icon: "wand.and.stars", title: "自动剥离红笔与纸背透字", detail: "老师红笔批改绝不误扣涂改分，同时严格抓出正面铅笔涂改与出格")
+                    featureHintRow(icon: "chart.bar.xaxis", title: "25 分仪表盘 + 五维能力雷达图", detail: "占格 / 字距 / 结构 / 主笔 / 涂改 5 分起扣，附 4 项可视化核查点")
+                    featureHintRow(icon: "square.grid.2x2", title: "矢量汉字结构解剖图", detail: "精准挑出 1 个最值得改的字，用真实笔画库画出偏旁分区与主笔高亮")
+                    featureHintRow(icon: "person.2.fill", title: "今日好字榜 + 家长沟通小贴士", detail: "语境定位 1 秒找字，给出明天最高优的一条提分口令")
                 } else if activeMode == .gradeDictation {
                     featureHintRow(icon: "text.badge.checkmark", title: "逐词比对今日默写词单", detail: "自动识别错别字、同音字、漏写与笔画失误")
-                    featureHintRow(icon: "mappin.and.ellipse", title: "左侧纸面高亮定位", detail: "错词直接标注在左侧原图，支持双指/按钮放大核对")
+                    featureHintRow(icon: "mappin.and.ellipse", title: "左侧纸面按需高亮定位", detail: "点击错词在左侧原图定位，支持双击放大与拖拽平移核对")
                 } else {
                     featureHintRow(icon: "text.magnifyingglass", title: "课本生字词一键识取", detail: "支持自由框选识别区域，自动过滤题号与页码")
                 }
@@ -678,41 +685,34 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
             Spacer()
 
-            HStack {
-                Text("提示：可拖拽窗口四角放大或全屏，也可拖动中间分割线调节左右宽度")
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(muted)
-                Spacer()
-                Button("选取本机照片") {
-                    sourceTab = .localFile
-                    pickLocalImageFile()
-                }
-                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-            }
+            Text("提示：可拖拽窗口四角放大或全屏，也可拖动中缝调节左右比例；支持直接拖入图片或 ⌘V 粘贴")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(muted)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func featureHintRow(icon: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .top, spacing: 13) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(brandGreen)
-                .frame(width: 30, height: 30)
-                .background(brandGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+                .frame(width: 36, height: 36)
+                .background(brandGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 3.5) {
                 Text(title)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Text(detail)
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
+                    .lineSpacing(3)
             }
             Spacer()
         }
-        .padding(11)
-        .background(canvasBG.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(14)
+        .background(canvasBG.opacity(0.75), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 
     // MARK: - Capture & Delivery Actions
@@ -813,7 +813,6 @@ struct ChinesePhotoGradingWorkbenchView: View {
             stagedSourceLabel = source
             roiNormRect = nil
         } else {
-            // For handwriting scoring & dictation grading: jump straight into live scanning & Generative UI!
             stagedSourceLabel = source
             deliverStagedImage(cg)
         }
@@ -856,11 +855,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
         roiNormRect = nil
         selectedDimKey = nil
         highlightedPinId = nil
-        if sourceTab == .camera {
-            cameraEngine.startIfAuthorized()
-        } else if sourceTab == .phoneCast {
-            castSession.start()
-        }
+        showRawReasoning = false
+        cameraEngine.startIfAuthorized()
+        castSession.start()
     }
 
     private func downscaleIfNeeded(_ image: CGImage, maxLongEdge: CGFloat) -> CGImage {
@@ -903,17 +900,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private var modeTitle: String {
         switch activeMode {
-        case .extractWords: return "课本拍照识词台"
-        case .gradeDictation: return "默写纸 AI 视觉批改台"
-        case .scoreHandwriting: return "硬笔写字视觉诊断台"
-        }
-    }
-
-    private var modeSubtitle: String {
-        switch activeMode {
-        case .extractWords: return "拍照或选图识取课本生字词语，一键加入默写词库"
-        case .gradeDictation: return "拍摄默写纸，逐词定位批改并标出错因"
-        case .scoreHandwriting: return "三年级硬笔 25 分五维量化诊断 · 自动剥离红笔批改"
+        case .extractWords: return "课本识词"
+        case .gradeDictation: return "默写打分"
+        case .scoreHandwriting: return "写字打分"
         }
     }
 
