@@ -410,6 +410,7 @@ public final class ExamCompanionController: ObservableObject {
 
         streamTask = Task { [weak self] in
             var speechChunker = ExamCompanionSpeechChunker()
+            var reasoningFilter = XiaoyaAIReasoningStreamFilter()
             do {
                 let stream = currentTransport.streamReply(
                     turns: historySnapshot,
@@ -419,16 +420,32 @@ public final class ExamCompanionController: ObservableObject {
                 )
                 for try await event in stream {
                     if Task.isCancelled { break }
+                    let filteredChunk: String
                     let completedSentences: [String]
                     let trailingSentence: String?
+                    let isSuppressingReasoning: Bool
+                    let didStripReasoning: Bool
                     switch event {
                     case .delta(let chunk):
-                        completedSentences = speechChunker.appendDelta(chunk)
+                        filteredChunk = reasoningFilter.push(chunk)
+                        isSuppressingReasoning = reasoningFilter.isSuppressingReasoning
+                        didStripReasoning = reasoningFilter.didStripReasoning
+                        completedSentences = filteredChunk.isEmpty ? [] : speechChunker.appendDelta(filteredChunk)
                         trailingSentence = nil
                     case .finished:
-                        completedSentences = []
-                        trailingSentence = speechChunker.flushRemaining()
+                        filteredChunk = reasoningFilter.flush()
+                        isSuppressingReasoning = false
+                        didStripReasoning = reasoningFilter.didStripReasoning
+                        var sents = filteredChunk.isEmpty ? [] : speechChunker.appendDelta(filteredChunk)
+                        if let rem = speechChunker.flushRemaining() {
+                            sents.append(rem)
+                        }
+                        completedSentences = sents
+                        trailingSentence = nil
                     case .routeSelected, .usage:
+                        filteredChunk = ""
+                        isSuppressingReasoning = reasoningFilter.isSuppressingReasoning
+                        didStripReasoning = reasoningFilter.didStripReasoning
                         completedSentences = []
                         trailingSentence = nil
                     }
@@ -446,8 +463,13 @@ public final class ExamCompanionController: ObservableObject {
                             } else if origin == .platformManaged {
                                 self.routeNoticeMessage = nil
                             }
-                        case .delta(let chunk):
-                            self.turns[idx].text += chunk
+                        case .delta:
+                            if isSuppressingReasoning && self.turns[idx].text.isEmpty {
+                                onStatusMessage("小芽老师正在仔细审题构思…")
+                            }
+                            if !filteredChunk.isEmpty {
+                                self.turns[idx].text += filteredChunk
+                            }
                             if self.voice.autoSpeakReplies && !self.voice.isListening {
                                 for sentence in completedSentences {
                                     self.voice.enqueueSentence(sentence, turnId: tutorTurnId)
@@ -456,26 +478,59 @@ public final class ExamCompanionController: ObservableObject {
                         case .usage(let usage):
                             onUsage(usage)
                         case .finished:
-                            self.turns[idx].text = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(self.turns[idx].text)
+                            if !filteredChunk.isEmpty {
+                                self.turns[idx].text += filteredChunk
+                            }
+                            let cleanedText = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(
+                                XiaoyaAIReasoningStreamFilter.sanitize(self.turns[idx].text)
+                            )
+                            if cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && didStripReasoning {
+                                self.turns[idx].text = "这道题细节比较多，小芽刚刚想得太入神啦。再点一下重试，或直接告诉我你想先看哪一步吧！"
+                            } else {
+                                self.turns[idx].text = cleanedText
+                            }
                             self.turns[idx].isStreaming = false
                             self.isStreaming = false
-                            if let tail = trailingSentence, self.voice.autoSpeakReplies && !self.voice.isListening {
-                                self.voice.enqueueSentence(tail, turnId: tutorTurnId)
+                            if self.voice.autoSpeakReplies && !self.voice.isListening {
+                                for sentence in completedSentences {
+                                    self.voice.enqueueSentence(sentence, turnId: tutorTurnId)
+                                }
+                                if let tail = trailingSentence {
+                                    self.voice.enqueueSentence(tail, turnId: tutorTurnId)
+                                }
                             }
                             onStatusMessage("小芽已回复")
                         }
                     }
                 }
                 guard !Task.isCancelled else { return }
-                let finalTail = speechChunker.flushRemaining()
+                let flushedTailText = reasoningFilter.flush()
+                let didStripReasoning = reasoningFilter.didStripReasoning
+                var finalSentences = flushedTailText.isEmpty ? [] : speechChunker.appendDelta(flushedTailText)
+                if let rem = speechChunker.flushRemaining() {
+                    finalSentences.append(rem)
+                }
+                let finalSentencesSnapshot = finalSentences
                 await MainActor.run { [weak self] in
                     guard let self, self.activeTutorTurnId == tutorTurnId else { return }
                     if let idx = self.turns.firstIndex(where: { $0.id == tutorTurnId }), self.turns[idx].isStreaming {
-                        self.turns[idx].text = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(self.turns[idx].text)
+                        if !flushedTailText.isEmpty {
+                            self.turns[idx].text += flushedTailText
+                        }
+                        let cleanedText = ExamCompanionMarkdownParser.prettifyPreservingFencesAndMarkdown(
+                            XiaoyaAIReasoningStreamFilter.sanitize(self.turns[idx].text)
+                        )
+                        if cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && didStripReasoning {
+                            self.turns[idx].text = "这道题细节比较多，小芽刚刚想得太入神啦。再点一下重试，或直接告诉我你想先看哪一步吧！"
+                        } else {
+                            self.turns[idx].text = cleanedText
+                        }
                         self.turns[idx].isStreaming = false
                     }
-                    if let finalTail, self.voice.autoSpeakReplies && !self.voice.isListening {
-                        self.voice.enqueueSentence(finalTail, turnId: tutorTurnId)
+                    if self.voice.autoSpeakReplies && !self.voice.isListening {
+                        for sentence in finalSentencesSnapshot {
+                            self.voice.enqueueSentence(sentence, turnId: tutorTurnId)
+                        }
                     }
                     self.isStreaming = false
                 }

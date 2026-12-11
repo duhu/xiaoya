@@ -82,10 +82,18 @@ public struct ExamCompanionSpeechChunker: Sendable {
         return cleaned.isEmpty ? nil : cleaned
     }
 
-    /// Cleans markdown markers, strips fenced diagram/code blocks, and converts natural math symbols into clear spoken Chinese.
+    /// Cleans markdown markers, strips fenced diagram/code blocks, leaked reasoning, and bare diagram JSON,
+    /// then converts natural math symbols into clear spoken Chinese.
     public static func prepareForSpeech(_ raw: String) -> String {
-        var text = raw.replacingOccurrences(
+        var text = XiaoyaAIReasoningStreamFilter.sanitize(raw)
+        text = text.replacingOccurrences(
             of: "```[\\s\\S]*?```",
+            with: " ",
+            options: .regularExpression
+        )
+        // Strip bare unfenced diagram JSON lines so TTS never reads raw JSON aloud
+        text = text.replacingOccurrences(
+            of: #"(?m)^\s*\{[^\n]*"type"\s*:[^\n]*\}\s*$"#,
             with: " ",
             options: .regularExpression
         )

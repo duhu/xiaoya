@@ -1,4 +1,5 @@
 import SwiftUI
+import XiaoyaAI
 
 // MARK: - Diagram Color Semantics (Morning Paper & Dark Mode Harmonized)
 
@@ -239,8 +240,8 @@ public enum ExamCompanionDiagramParser {
 
             if let rawParts = rawRow["parts"] as? [[String: Any]], !rawParts.isEmpty {
                 for p in rawParts.prefix(10) {
-                    let text = ((p["text"] as? String) ?? (p["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let weight = max(0.05, parseDouble(p["w"] ?? p["weight"] ?? p["value"]) ?? 1.0)
+                    let text = ((p["text"] as? String) ?? (p["label"] as? String) ?? (p["unit"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let weight = max(0.05, parseDouble(p["w"] ?? p["weight"] ?? p["value"]) ?? inferTapeWeight(from: text) ?? 1.0)
                     let tone = ExamCompanionDiagramTone(rawFlexible: p["tone"] as? String)
                     let dashed = (p["dashed"] as? Bool) ?? false
                     parts.append(ExamTapePart(text: text, weight: weight, tone: tone, dashed: dashed))
@@ -261,6 +262,29 @@ public enum ExamCompanionDiagramParser {
                         parts.append(ExamTapePart(text: segText, weight: 1.0, tone: tone, dashed: dashed))
                     }
                 }
+            } else {
+                // Single-bar shorthand row (e.g. {"label":"爸爸","unit":"1份","tone":"blue"} or {"label":"贝贝","unit":"半份","tone":"amber"})
+                let explicitWeight = parseDouble(rawRow["w"] ?? rawRow["weight"] ?? rawRow["value"] ?? rawRow["split"])
+                let textCandidate = ((rawRow["unit"] as? String)
+                    ?? (rawRow["text"] as? String)
+                    ?? (rawRow["note"] as? String)
+                    ?? (rawRow["display"] as? String)
+                    ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let barText: String
+                if !textCandidate.isEmpty {
+                    barText = textCandidate
+                } else if let explicitWeight {
+                    barText = explicitWeight.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(explicitWeight))" : String(format: "%.1f", explicitWeight)
+                } else {
+                    barText = label
+                }
+                if !barText.isEmpty {
+                    let inferred = inferTapeWeight(from: barText)
+                    let weight = max(0.05, (explicitWeight.flatMap { $0 > 0 ? $0 : nil }) ?? inferred ?? 1.0)
+                    let tone = ExamCompanionDiagramTone(rawFlexible: rawRow["tone"] as? String)
+                    let dashed = (rawRow["dashed"] as? Bool) ?? false
+                    parts.append(ExamTapePart(text: barText, weight: weight, tone: tone, dashed: dashed))
+                }
             }
 
             if !parts.isEmpty {
@@ -276,8 +300,33 @@ public enum ExamCompanionDiagramParser {
         ))
     }
 
+    /// Infers proportional bar weight from Chinese/numeric shorthand labels like "半份" (0.5), "1份" (1), "2倍" (2), "1/4" (0.25).
+    private static func inferTapeWeight(from text: String) -> Double? {
+        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        if s.contains("四分之一") || s.contains("1/4") { return 0.25 }
+        if s.contains("三分之一") || s.contains("1/3") { return 1.0 / 3.0 }
+        if s.contains("半") || s.contains("1/2") || s.contains("二分之一") { return 0.5 }
+        // Numeric literal such as "1份", "2.5倍", "12元"
+        if let regex = try? NSRegularExpression(pattern: #"(?<![0-9.])(\d+(?:\.\d+)?)"#),
+           let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+           let range = Range(match.range(at: 1), in: s),
+           let num = Double(s[range]), num > 0 {
+            return num
+        }
+        // Simple Chinese numerals ("一份", "两份", "三倍")
+        let cnMap: [(String, Double)] = [("一", 1), ("两", 2), ("二", 2), ("三", 3), ("四", 4), ("五", 5), ("六", 6)]
+        for (glyph, val) in cnMap {
+            if s.hasPrefix(glyph) { return val }
+        }
+        return nil
+    }
+
     private static func parseGroups(_ obj: [String: Any], title: String) -> ExamCompanionDiagram? {
-        guard let rawItems = obj["items"] as? [[String: Any]], !rawItems.isEmpty else { return nil }
+        guard let rawItems = (obj["items"] as? [[String: Any]])
+            ?? (obj["groups"] as? [[String: Any]])
+            ?? (obj["rows"] as? [[String: Any]]),
+              !rawItems.isEmpty else { return nil }
         var items: [ExamGroupItem] = []
         for item in rawItems.prefix(12) {
             let label = ((item["label"] as? String) ?? (item["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -395,7 +444,8 @@ public enum ExamCompanionDiagramParser {
     }
 
     private static func parseSteps(_ obj: [String: Any], title: String) -> ExamCompanionDiagram? {
-        guard let rawItems = obj["items"] as? [[String: Any]], !rawItems.isEmpty else { return nil }
+        guard let rawItems = (obj["items"] as? [[String: Any]]) ?? (obj["steps"] as? [[String: Any]]),
+              !rawItems.isEmpty else { return nil }
         var items: [ExamStepItem] = []
         for (idx, item) in rawItems.prefix(8).enumerated() {
             let itemTitle = ((item["title"] as? String) ?? "第 \(idx + 1) 步").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -479,8 +529,10 @@ public enum ExamCompanionMarkdownParser {
     }
 
     public static func parse(_ markdown: String, isStreaming: Bool = false) -> [ExamCompanionContentBlock] {
+        // Belt-and-suspenders defense: strip any leaked `<think>` or `思考过程：` trace before rendering.
+        let sanitizedInput = isStreaming ? markdown : XiaoyaAIReasoningStreamFilter.sanitize(markdown)
         // Normalize CRLF and ensure any inline ``` fence starts on its own line so diagram blocks always parse reliably.
-        let normalized = markdown
+        let normalized = sanitizedInput
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: #"([^\n])```"#, with: "$1\n```", options: .regularExpression)
@@ -591,6 +643,20 @@ public enum ExamCompanionMarkdownParser {
                 continue
             }
 
+            // Standalone unfenced diagram JSON line (when model forgot triple backticks around `{"type":"tape",...}`)
+            if trimmed.hasPrefix("{") && trimmed.hasSuffix("}") && trimmed.contains("\"type\"") {
+                flushAllTextBuffers()
+                if let diagram = ExamCompanionDiagramParser.parse(trimmed) {
+                    blocks.append(.diagram(diagram))
+                    continue
+                } else if Self.looksLikeDiagramPayload(trimmed) {
+                    if let fallbackSummary = Self.extractDiagramFallbackSummary(trimmed) {
+                        blocks.append(.callout(text: fallbackSummary))
+                    }
+                    continue
+                }
+            }
+
             // Standalone equation lines (e.g. "6 × ? = 228 + 24 = 252" or "→ ? = 252 ÷ 6 = 42")
             if isStandaloneMathEquationLine(trimmed) {
                 flushParagraph()
@@ -654,11 +720,19 @@ public enum ExamCompanionMarkdownParser {
                 return
             }
         }
-        if lang == "xiaoya-diagram" || lang == "diagram" || (lang == "json" && code.contains("\"type\"")) {
+        let isDiagramCandidate = lang == "xiaoya-diagram"
+            || lang == "diagram"
+            || ((lang == "json" || lang.isEmpty) && Self.looksLikeDiagramPayload(code))
+        if isDiagramCandidate {
             if let diagram = ExamCompanionDiagramParser.parse(code) {
                 blocks.append(.diagram(diagram))
                 return
             }
+            // Never dump raw `xiaoya-diagram` JSON braces to an elementary school student!
+            if let fallbackSummary = Self.extractDiagramFallbackSummary(code) {
+                blocks.append(.callout(text: fallbackSummary))
+            }
+            return
         }
         let nonEmptyLines = code.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -674,6 +748,29 @@ public enum ExamCompanionMarkdownParser {
             }
         }
         blocks.append(.codeBlock(language: language, code: code))
+    }
+
+    private static func looksLikeDiagramPayload(_ code: String) -> Bool {
+        let t = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("{"), t.contains("\"type\"") else { return false }
+        return t.contains("\"rows\"") || t.contains("\"items\"") || t.contains("\"jumps\"")
+            || t.contains("\"shapes\"") || t.contains("\"steps\"") || t.contains("\"tape\"")
+            || t.contains("\"groups\"") || t.contains("\"number_line\"") || t.contains("\"geometry\"")
+    }
+
+    private static func extractDiagramFallbackSummary(_ code: String) -> String? {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"),
+              let end = trimmed.lastIndex(of: "}"),
+              start <= end,
+              let data = String(trimmed[start...end]).data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let summary = ((obj["total"] as? String) ?? (obj["summary"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = [title, summary].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "：")
     }
 
     private static func isDividerLine(_ line: String) -> Bool {

@@ -745,3 +745,77 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(!spoken.contains("<svg"))
     #expect(!spoken.contains("xiaoya-interactive"))
 }
+
+@Test func reasoningStreamFilterStripsLeakedThinkAndPlainThinkingWithoutBreakingNormalChinese() {
+    // 1. Normal Chinese reply (even starting with "思考过程很重要") passes untouched
+    var normal = XiaoyaAIReasoningStreamFilter()
+    let n1 = normal.push("思考过程很重要，我们先找圆心。") + normal.flush()
+    #expect(n1 == "思考过程很重要，我们先找圆心。")
+    #expect(!normal.didStripReasoning)
+
+    // 2. Split <think>...</think> tags stripped seamlessly
+    var tagged = XiaoyaAIReasoningStreamFilter()
+    let tOut = tagged.push("<thi") + tagged.push("nk>Let me count the grid cells.</th") + tagged.push("ink>\n先找到圆心在哪一格！") + tagged.flush()
+    #expect(tOut == "先找到圆心在哪一格！")
+    #expect(tagged.didStripReasoning)
+
+    // 3. Plain-text "思考过程：\nThe user is a child..." followed by real Chinese answer
+    var leaked = XiaoyaAIReasoningStreamFilter()
+    let chunks = [
+        "思考过程：\n",
+        "The user is a child who's stuck on a translation problem.\n",
+        "Looking at the image: there's a grid.\n\n",
+        "先找圆心的位置，向南就是往下数 4 格，试试看！"
+    ]
+    var collected = ""
+    for c in chunks { collected += leaked.push(c) }
+    collected += leaked.flush()
+    #expect(collected == "先找圆心的位置，向南就是往下数 4 格，试试看！")
+    #expect(leaked.didStripReasoning)
+
+    // 4. Truncated stream containing ONLY leaked English CoT returns empty string
+    let pureLeak = """
+    思考过程：
+    The user is a child who's stuck on a translation (parallel movement) problem.
+    Looking at the image: there's a grid. Let me carefully examine it.
+    """
+    #expect(XiaoyaAIReasoningStreamFilter.sanitize(pureLeak).isEmpty)
+}
+
+@Test func tapeDiagramParserHandlesSingleBarUnitShorthandAndNeverLeaksRawJSON() throws {
+    let shorthandJSON = #"{"type":"tape","title":"买票花啦","rows":[{"label":"爸爸","unit":"1份","tone":"blue"},{"label":"妈妈","unit":"1份","tone":"blue"},{"label":"贝贝","unit":"半份","tone":"amber"}],"total":"3个大人 + 1个小孩"}"#
+    let parsed = try #require(ExamCompanionDiagramParser.parse(shorthandJSON))
+    if case .tape(let tape) = parsed {
+        #expect(tape.title == "买票花啦")
+        #expect(tape.rows.count == 3)
+        #expect(tape.rows[0].parts.first?.text == "1份")
+        #expect(tape.rows[0].parts.first?.weight == 1.0)
+        #expect(tape.rows[2].label == "贝贝")
+        #expect(tape.rows[2].parts.first?.text == "半份")
+        #expect(tape.rows[2].parts.first?.weight == 0.5)
+        #expect(tape.total == "3个大人 + 1个小孩")
+    } else {
+        Issue.record("Expected tape diagram")
+    }
+
+    // Unfenced bare JSON line also renders as native diagram, not raw JSON text
+    let bareMarkdown = "\(shorthandJSON)\n\n这家人一共去了几个人呀？"
+    let bareBlocks = ExamCompanionMarkdownParser.parse(bareMarkdown)
+    #expect(bareBlocks.contains { if case .diagram(.tape) = $0 { return true }; return false })
+    #expect(!bareBlocks.contains { if case .codeBlock = $0 { return true }; return false })
+
+    // Malformed xiaoya-diagram JSON NEVER leaks raw JSON braces as .codeBlock
+    let brokenFence = """
+    ```xiaoya-diagram
+    {"type":"tape","title":"买票","rows":[]}
+    ```
+    先数一数人数吧！
+    """
+    let brokenBlocks = ExamCompanionMarkdownParser.parse(brokenFence)
+    #expect(!brokenBlocks.contains { if case .codeBlock = $0 { return true }; return false })
+
+    // Speech sanitizer strips bare diagram JSON too
+    let spoken = ExamCompanionSpeechChunker.prepareForSpeech(bareMarkdown)
+    #expect(spoken.contains("这家人一共去了几个人呀"))
+    #expect(!spoken.contains("买票花啦"))
+}

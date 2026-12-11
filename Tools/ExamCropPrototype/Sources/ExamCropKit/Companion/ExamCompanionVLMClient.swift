@@ -80,7 +80,7 @@ extension ExamCompanionScenario: XiaoyaAIPromptProfile {
     public var capability: XiaoyaAICapability { .vision }
 
     public var maxTokens: Int {
-        isGuidedTutor ? 1500 : 1800
+        isGuidedTutor ? 2000 : 1800
     }
 
     public var temperature: Double { 0.4 }
@@ -104,7 +104,7 @@ public enum ExamCompanionPromptBuilder {
        - 独立算式单独成行，一步一步清清楚楚。
     2. 【能用图讲明白就主动上图】不要等孩子要求画图；只要遇到数量倍数/和差/平均分、分数、行程相遇追及、几何周长面积/割补、钟表/天平/植树/排队等题，主动输出 1 个最直观的可视化块（纯口算、纯识字或一句话确认无需画图；严禁用字符拼 ASCII 图）：
        - 静态快轨（数量对比/分组/数轴/简单几何/分步算式优先）：输出单个 ```xiaoya-diagram 纯 JSON（无注释，tone 可选 green/amber/coral/blue/gray）：
-         • tape（线段对比，split 仅用于≤10等分）：{"type":"tape","title":"标题","rows":[{"label":"6辆车","split":6,"unit":"?人","tone":"green"},{"label":"人数+空位","parts":[{"text":"已坐228人","w":228,"tone":"green"},{"text":"空位24个","w":24,"tone":"amber","dashed":true}]}],"total":"总座位 = 228 + 24 = 252"}
+         • tape（线段对比，每行写 parts:[{"text":"...","w":数值,"tone":"..."}]，或等分写 split:2~10 + unit）：{"type":"tape","title":"标题","rows":[{"label":"爸爸","parts":[{"text":"1份","w":1,"tone":"blue"}]},{"label":"贝贝","parts":[{"text":"半份","w":0.5,"tone":"amber"}]}],"total":"说明"}
          • groups（分组/容器）：{"type":"groups","title":"标题","items":[{"label":"车1","fill":1,"note":"满座","tone":"green"}],"summary":"说明"}
          • number_line（数轴/间隔）：{"type":"number_line","title":"标题","min":0,"max":10,"ticks":[0,3,8,10],"jumps":[{"from":3,"to":8,"label":"+5","tone":"green"}]}
          • geometry（0~100静态几何）：{"type":"geometry","title":"标题","shapes":[{"kind":"rect|polygon|circle|line|right_angle","points":[[15,20],[85,20],[85,75],[15,75]],"label":"","tone":"green"}],"labels":[{"x":50,"y":12,"text":"长8cm"}]}

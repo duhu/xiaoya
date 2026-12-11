@@ -113,13 +113,330 @@ public enum XiaoyaAIFoundationGuardrails {
     1. 【严格防编造】你只能依据当前对话中真实附带的桌面/试卷图片与文字上下文作答；若未附带任何图片而用户询问画面内容，请如实友好提示打开摄像头或导入试卷，严禁凭空编造题目或虚构画面内容。
     2. 【图像约定】当消息附带 2 张图时，图 1 是带红框标注的整页上下文，图 2 是红框区域的高清局部特写；当附带 1 张整页图时，直接观察完整桌面/试卷画面。
     3. 【自然可读排版】严禁输出任何原始 LaTeX 代码（禁止出现 $、\\frac、\\times、\\div 等符号），统一使用自然中文数学符号（×、÷、=、○、（））。
+    4. 【严禁暴露思考过程】只输出给孩子或家长看的最终中文回复，严禁在正文中输出「思考过程：」「Thinking Process:」、<think> 标签、英文自我推理或内心草稿。
     """
 
     public static let textOnlyChildSafeFormatting = """
     【通用基础规范】
     1. 【实事求是】依据用户给出的真实上下文作答，不虚构未提供的事实或题目内容。
     2. 【自然可读排版】面向中小学生与家长使用清晰、友善的中文表达，严禁输出原始 LaTeX 代码（统一使用自然数学符号 ×、÷、=、○、（））。
+    3. 【严禁暴露思考过程】只输出最终中文回复，严禁输出「思考过程：」「Thinking Process:」、<think> 标签或英文自我推理草稿。
     """
+}
+
+// MARK: - Streaming & Static Reasoning Leak Sanitizer (OS-Wide Defense in Depth)
+
+/// Strips leaked chain-of-thought traces (`<think>...</think>`, `思考过程：\n...`, `Thinking Process:\n...`)
+/// that some reasoning/multimodal models occasionally spill into `delta.content`.
+/// Safe for real-time token streaming (zero delay for normal replies; suppresses leaked CoT before UI/TTS).
+public struct XiaoyaAIReasoningStreamFilter: Sendable {
+    private enum Mode: Sendable {
+        case probingStart
+        case passThrough
+        case insideThinkTag
+        case insidePlainThinking
+    }
+
+    private var mode: Mode = .probingStart
+    private var buffer: String = ""
+    private var plainLineBuffer: String = ""
+    private var skippedPlainReasoningLines: Int = 0
+    private var detectedLeak: Bool = false
+
+    public init() {}
+
+    /// True while currently suppressing a `<think>` block or leaked plain-text reasoning header.
+    public var isSuppressingReasoning: Bool {
+        mode == .insideThinkTag || mode == .insidePlainThinking
+    }
+
+    /// True if any leaked reasoning block/header was detected during this stream.
+    public var didStripReasoning: Bool {
+        detectedLeak
+    }
+
+    public mutating func push(_ chunk: String) -> String {
+        guard !chunk.isEmpty else { return "" }
+        switch mode {
+        case .probingStart:
+            buffer += chunk
+            return processProbe()
+        case .passThrough:
+            buffer += chunk
+            return processPassThrough()
+        case .insideThinkTag:
+            buffer += chunk
+            return processThinkTag()
+        case .insidePlainThinking:
+            plainLineBuffer += chunk
+            return processPlainThinking(isEOF: false)
+        }
+    }
+
+    public mutating func flush() -> String {
+        switch mode {
+        case .probingStart:
+            let rem = buffer
+            buffer = ""
+            if Self.matchesPlainThinkingHeader(rem) != nil || Self.startsWithThinkOpen(rem) {
+                detectedLeak = true
+                return ""
+            }
+            return rem
+        case .passThrough:
+            let rem = buffer
+            buffer = ""
+            return rem
+        case .insideThinkTag:
+            buffer = ""
+            return ""
+        case .insidePlainThinking:
+            let out = processPlainThinking(isEOF: true)
+            plainLineBuffer = ""
+            return out
+        }
+    }
+
+    /// One-shot cleanup for completed or persisted assistant text.
+    public static func sanitize(_ raw: String) -> String {
+        guard !raw.isEmpty else { return raw }
+        var filter = XiaoyaAIReasoningStreamFilter()
+        var out = filter.push(raw)
+        out += filter.flush()
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Internal State Machine
+
+    private mutating func processProbe() -> String {
+        let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return ""
+        }
+
+        // 1. Check `<think>` tag at start
+        if let range = buffer.range(of: "<think>", options: .caseInsensitive) {
+            let prefix = String(buffer[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            buffer = String(buffer[range.upperBound...])
+            detectedLeak = true
+            mode = .insideThinkTag
+            return prefix + processThinkTag()
+        }
+
+        // 2. Check plain-text thinking header at start (e.g. "思考过程：\n", "Thinking Process:\n")
+        if let afterHeader = Self.matchesPlainThinkingHeader(buffer) {
+            detectedLeak = true
+            buffer = ""
+            plainLineBuffer = afterHeader
+            mode = .insidePlainThinking
+            return processPlainThinking(isEOF: false)
+        }
+
+        // 3. Could the current buffer still become a thinking prefix as more tokens arrive?
+        if Self.couldStillBeThinkingPrefix(trimmed) && buffer.count < 36 {
+            return ""
+        }
+
+        // Definitely normal user-facing text -> switch to zero-latency passThrough!
+        mode = .passThrough
+        return processPassThrough()
+    }
+
+    private mutating func processPassThrough() -> String {
+        var out = ""
+        while true {
+            if let openRange = buffer.range(of: "<think>", options: .caseInsensitive) {
+                out += String(buffer[..<openRange.lowerBound])
+                buffer = String(buffer[openRange.upperBound...])
+                detectedLeak = true
+                mode = .insideThinkTag
+                out += processThinkTag()
+                return out
+            }
+            // Hold up to 6 trailing characters if they could be the start of "<think>"
+            let holdLen = Self.trailingPartialThinkTagLength(buffer)
+            if holdLen > 0 {
+                let splitIdx = buffer.index(buffer.endIndex, offsetBy: -holdLen)
+                out += String(buffer[..<splitIdx])
+                buffer = String(buffer[splitIdx...])
+            } else {
+                out += buffer
+                buffer = ""
+            }
+            return out
+        }
+    }
+
+    private mutating func processThinkTag() -> String {
+        guard let closeRange = buffer.range(of: "</think>", options: .caseInsensitive) else {
+            // Keep only last 8 chars in case `</think>` splits across chunks
+            if buffer.count > 8 {
+                buffer = String(buffer.suffix(8))
+            }
+            return ""
+        }
+        var rest = String(buffer[closeRange.upperBound...])
+        while rest.first == "\n" || rest.first == "\r" {
+            rest.removeFirst()
+        }
+        buffer = rest
+        mode = .passThrough
+        return processPassThrough()
+    }
+
+    private mutating func processPlainThinking(isEOF: Bool) -> String {
+        var out = ""
+        while true {
+            guard let nlIdx = plainLineBuffer.firstIndex(of: "\n") else {
+                if isEOF {
+                    let rem = plainLineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                    plainLineBuffer = ""
+                    if !rem.isEmpty && Self.isClearlyFinalChineseReply(rem, afterLines: skippedPlainReasoningLines) {
+                        mode = .passThrough
+                        out += rem
+                    }
+                }
+                return out
+            }
+            let line = String(plainLineBuffer[..<nlIdx])
+            let rest = String(plainLineBuffer[plainLineBuffer.index(after: nlIdx)...])
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if trimmed.isEmpty {
+                plainLineBuffer = rest
+                continue
+            }
+
+            // Explicit answer marker switches straight back to passThrough!
+            if let afterAnswer = Self.stripExplicitAnswerMarker(trimmed) {
+                mode = .passThrough
+                buffer = afterAnswer.isEmpty ? rest : (afterAnswer + "\n" + rest)
+                plainLineBuffer = ""
+                return out + processPassThrough()
+            }
+
+            // Horizontal rule after reasoning lines transitions into final reply
+            if skippedPlainReasoningLines >= 2 && (trimmed == "---" || trimmed == "***") {
+                mode = .passThrough
+                buffer = rest
+                plainLineBuffer = ""
+                return out + processPassThrough()
+            }
+
+            // Fenced diagram / interactive block or clearly Chinese reply after reasoning lines
+            if Self.isClearlyFinalChineseReply(trimmed, afterLines: skippedPlainReasoningLines) {
+                mode = .passThrough
+                buffer = line + "\n" + rest
+                plainLineBuffer = ""
+                return out + processPassThrough()
+            }
+
+            skippedPlainReasoningLines += 1
+            plainLineBuffer = rest
+        }
+    }
+
+    private static let plainHeaders: [String] = [
+        "思考过程：", "思考过程:", "【思考过程】", "**思考过程：**", "**思考过程:**", "**思考过程**",
+        "### 思考过程", "## 思考过程",
+        "thinking process:", "thinking process：", "thought process:", "reasoning:", "reasoning：",
+        "internal reasoning:", "chain of thought:"
+    ]
+
+    private static func matchesPlainThinkingHeader(_ text: String) -> String? {
+        let leadingTrimmed = text.drop(while: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
+        let lower = leadingTrimmed.lowercased()
+        for header in plainHeaders {
+            if lower.hasPrefix(header) {
+                let after = leadingTrimmed.dropFirst(header.count)
+                // Require newline or English reasoning right after header so normal Chinese prose like "思考过程很重要" is never stripped!
+                if after.first == "\n" || after.first == "\r" {
+                    return String(after.drop(while: { $0 == "\n" || $0 == "\r" }))
+                }
+                let trimmedAfter = after.trimmingCharacters(in: .whitespaces)
+                if header.hasSuffix(":") || header.hasSuffix("：") || header.hasSuffix("】") || header.hasSuffix("**") {
+                    if trimmedAfter.isEmpty {
+                        return nil // wait for next token to see if newline/English follows
+                    }
+                    if Self.isPredominantlyASCIIProse(trimmedAfter) {
+                        return String(trimmedAfter)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func startsWithThinkOpen(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("<think>")
+    }
+
+    private static func couldStillBeThinkingPrefix(_ trimmed: String) -> Bool {
+        let lower = trimmed.lowercased()
+        if "<think>".hasPrefix(lower) { return true }
+        for header in plainHeaders {
+            if header.hasPrefix(lower) || lower.hasPrefix(header) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func trailingPartialThinkTagLength(_ text: String) -> Int {
+        let lower = text.lowercased()
+        let tag = "<think>"
+        for len in stride(from: min(tag.count - 1, lower.count), through: 1, by: -1) {
+            if lower.hasSuffix(String(tag.prefix(len))) {
+                return len
+            }
+        }
+        return 0
+    }
+
+    private static func stripExplicitAnswerMarker(_ line: String) -> String? {
+        let markers = [
+            "最终回复：", "最终回复:", "正式回复：", "正式回复:", "回复：", "回复:",
+            "回答：", "回答:", "给孩子的回复：", "给孩子的回复:",
+            "final answer:", "final response:", "answer:", "response:"
+        ]
+        let cleaned = line.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces)
+        let lower = cleaned.lowercased()
+        for m in markers {
+            if lower.hasPrefix(m) {
+                return String(cleaned.dropFirst(m.count)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    private static func isPredominantlyASCIIProse(_ text: String) -> Bool {
+        var latinCount = 0
+        var cjkCount = 0
+        for scalar in text.unicodeScalars {
+            if (0x4E00...0x9FFF).contains(scalar.value) {
+                cjkCount += 1
+            } else if (0x41...0x5A).contains(scalar.value) || (0x61...0x7A).contains(scalar.value) {
+                latinCount += 1
+            }
+        }
+        return latinCount >= 6 && latinCount > cjkCount * 2
+    }
+
+    private static func isClearlyFinalChineseReply(_ line: String, afterLines: Int) -> Bool {
+        if line.hasPrefix("```") { return true }
+        guard afterLines >= 1 else { return false }
+        var latinCount = 0
+        var cjkCount = 0
+        for scalar in line.unicodeScalars {
+            if (0x4E00...0x9FFF).contains(scalar.value) {
+                cjkCount += 1
+            } else if (0x41...0x5A).contains(scalar.value) || (0x61...0x7A).contains(scalar.value) {
+                latinCount += 1
+            }
+        }
+        // Final Chinese reply has substantial CJK text and very little English prose
+        return cjkCount >= 6 && latinCount <= 4
+    }
 }
 
 // MARK: - Request & Transport Protocol
