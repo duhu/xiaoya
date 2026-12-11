@@ -176,9 +176,22 @@ extension LiquidGlassDesktopPrototypeView {
 
         let baseWidth = CGFloat(widget.colSpan) * cellSize
         let baseHeight = CGFloat(widget.rowSpan) * cellSize
-        let displayWidth = isResizing ? CGFloat(activeDrag?.previewColSpan ?? widget.colSpan) * cellSize : baseWidth
-        let displayHeight = isResizing ? CGFloat(activeDrag?.previewRowSpan ?? widget.rowSpan) * cellSize : baseHeight
+        let isExpandedTimerReview = (widget.type == "timer" && !viewModel.isEditing && focusService.screen == .review)
+        let stageW = CGFloat(cols) * cellSize
+        let stageH = CGFloat(rows) * cellSize
+        let reviewWidth = min(max(baseWidth, 516), max(baseWidth, stageW - 12))
+        let reviewHeight = min(max(baseHeight, 382), max(baseHeight, stageH - 12))
+        let displayWidth = isResizing
+            ? CGFloat(activeDrag?.previewColSpan ?? widget.colSpan) * cellSize
+            : (isExpandedTimerReview ? reviewWidth : baseWidth)
+        let displayHeight = isResizing
+            ? CGFloat(activeDrag?.previewRowSpan ?? widget.rowSpan) * cellSize
+            : (isExpandedTimerReview ? reviewHeight : baseHeight)
         let dragOffset = isMoving ? (activeDrag?.translation ?? .zero) : .zero
+        let rawX = CGFloat(widget.col) * cellSize
+        let rawY = CGFloat(widget.row) * cellSize
+        let resolvedX = isExpandedTimerReview ? min(rawX, max(0, stageW - displayWidth)) : rawX
+        let resolvedY = isExpandedTimerReview ? min(rawY, max(0, stageH - displayHeight)) : rawY
 
         ZStack(alignment: .topLeading) {
             widgetBody(widget: widget, width: displayWidth, height: displayHeight)
@@ -281,12 +294,17 @@ extension LiquidGlassDesktopPrototypeView {
         }
         .frame(width: displayWidth, height: displayHeight)
         .scaleEffect(isMoving ? 1.02 : 1.0)
-        .shadow(color: .black.opacity(isMoving ? 0.24 : 0.0), radius: isMoving ? 16 : 0, y: isMoving ? 8 : 0)
-        .offset(
-            x: CGFloat(widget.col) * cellSize + dragOffset.width,
-            y: CGFloat(widget.row) * cellSize + dragOffset.height
+        .shadow(
+            color: .black.opacity(isMoving ? 0.24 : (isExpandedTimerReview ? 0.12 : 0.0)),
+            radius: isMoving ? 16 : (isExpandedTimerReview ? 22 : 0),
+            y: isMoving ? 8 : (isExpandedTimerReview ? 10 : 0)
         )
-        .zIndex(isBeingDragged ? 50 : 1)
+        .offset(
+            x: resolvedX + dragOffset.width,
+            y: resolvedY + dragOffset.height
+        )
+        .zIndex(isBeingDragged ? 50 : (isExpandedTimerReview ? 24 : 1))
+        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: isExpandedTimerReview)
     }
 
     @ViewBuilder

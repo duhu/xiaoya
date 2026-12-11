@@ -26,6 +26,21 @@ enum DabingVoiceInteractionState: Equatable, Sendable {
     }
 }
 
+enum DabingFollowUpListenState: Equatable, Sendable {
+    case idle
+    case awaitingSpeechEnd
+    case listening(remainingSeconds: Int, speechDetected: Bool)
+    case recognizing
+    case feedback(String)
+
+    var isListeningOrRecognizing: Bool {
+        switch self {
+        case .listening, .recognizing: return true
+        default: return false
+        }
+    }
+}
+
 struct DabingVoiceDesktopHooks {
     var openHanziHelper: () -> Void = {}
     var setLittleForestOpen: (Bool) -> Void = { _ in }
@@ -44,10 +59,15 @@ struct DabingVoiceDesktopHooks {
 @MainActor
 final class DabingVoiceController: ObservableObject {
     @Published private(set) var state: DabingVoiceInteractionState = .idle
+    @Published private(set) var followUpState: DabingFollowUpListenState = .idle
     @Published private(set) var micLevel: CGFloat = 0
     @Published private(set) var outputLevel: CGFloat = 0
     @Published private(set) var isCancelZone: Bool = false
     @Published private(set) var lastTranscript: String? = nil
+
+    var isFollowUpListeningOrRecognizing: Bool {
+        followUpState.isListeningOrRecognizing
+    }
 
     var desktopHooks = DabingVoiceDesktopHooks()
 
@@ -66,6 +86,13 @@ final class DabingVoiceController: ObservableObject {
     private var audioLockToken: UUID?
     private var activeTurnToken: UUID?
     private var turnTask: Task<Void, Never>?
+
+    // Hands-free follow-up listening state (e.g. 10s voice reply after Dabing asks a question)
+    private var followUpToken: UUID?
+    private var followUpCapture: HanziAudioCapture?
+    private var followUpAudioLockToken: UUID?
+    private var followUpTimerTask: Task<Void, Never>?
+    private var followUpTranscribeTask: Task<Void, Never>?
 
     init(
         dabing: NativeDabingPetController,
@@ -98,6 +125,8 @@ final class DabingVoiceController: ObservableObject {
         guard !clean.isEmpty, voicePlayer.enabled, focus.screen != .active else { return }
         guard holdToken == nil, capture == nil else { return }
         guard state == .idle || state == .speaking else { return }
+
+        cancelFollowUpListening()
 
         if state == .speaking || turnTask != nil {
             activeTurnToken = nil
@@ -133,7 +162,97 @@ final class DabingVoiceController: ObservableObject {
         }
     }
 
+    /// Speaks a proactive prompt and then automatically opens a hands-free listening window
+    /// (default 10s, smart end-of-speech stop) so the child can answer directly by voice.
+    func speakProactiveAndListen(
+        _ text: String,
+        emotion: DabingVoiceEmotion = .happy,
+        cacheable: Bool = true,
+        showBubble: Bool = true,
+        bubbleDuration: TimeInterval = 5.0,
+        windowSeconds: Int = 10,
+        context: FocusVoiceReplyContext,
+        shouldStillApply: @escaping @MainActor () -> Bool,
+        onCommand: @escaping @MainActor (FocusVoiceReplyCommand) -> Void
+    ) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard focus.screen != .active else { return }
+        guard holdToken == nil, capture == nil else { return }
+        guard state == .idle || state == .speaking else { return }
+
+        cancelFollowUpListening()
+
+        if state == .speaking || turnTask != nil {
+            activeTurnToken = nil
+            turnTask?.cancel()
+            turnTask = nil
+            voicePlayer.stop()
+            resetVisualState()
+        }
+
+        if showBubble && !clean.isEmpty && dabing.profile.visible {
+            dabing.say(clean, duration: bubbleDuration, interactive: true, forceDisplay: true)
+        }
+
+        let token = UUID()
+        activeTurnToken = token
+        followUpState = .awaitingSpeechEnd
+        turnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if !clean.isEmpty && self.voicePlayer.enabled {
+                await self.speakReply(
+                    clean,
+                    emotion: emotion,
+                    cacheable: cacheable,
+                    bypassFocusMute: true,
+                    turnToken: token
+                )
+            }
+            guard !Task.isCancelled, self.activeTurnToken == token else { return }
+            self.activeTurnToken = nil
+            self.turnTask = nil
+            if self.state == .speaking {
+                self.state = .idle
+                self.resetVisualState()
+            }
+            // Wait a brief acoustic tail after speaker stops to prevent TTS echo capture.
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled, self.holdToken == nil, self.capture == nil, shouldStillApply() else {
+                if self.followUpState == .awaitingSpeechEnd {
+                    self.followUpState = .idle
+                }
+                return
+            }
+            self.beginFollowUpListening(
+                windowSeconds: windowSeconds,
+                context: context,
+                requestPermissionIfNeeded: true,
+                shouldStillApply: shouldStillApply,
+                onCommand: onCommand
+            )
+        }
+    }
+
+    /// Manually starts a fresh hands-free listening window (e.g. clicking "语音回答" / "再说一遍").
+    func startFollowUpListeningNow(
+        windowSeconds: Int = 10,
+        context: FocusVoiceReplyContext,
+        shouldStillApply: @escaping @MainActor () -> Bool,
+        onCommand: @escaping @MainActor (FocusVoiceReplyCommand) -> Void
+    ) {
+        guard holdToken == nil, capture == nil else { return }
+        stopProactiveIfSpeaking()
+        beginFollowUpListening(
+            windowSeconds: windowSeconds,
+            context: context,
+            requestPermissionIfNeeded: true,
+            shouldStillApply: shouldStillApply,
+            onCommand: onCommand
+        )
+    }
+
     func stopProactiveIfSpeaking() {
+        cancelFollowUpListening()
         guard holdToken == nil, capture == nil else { return }
         guard state == .speaking || turnTask != nil else { return }
         activeTurnToken = nil
@@ -144,9 +263,260 @@ final class DabingVoiceController: ObservableObject {
         resetVisualState()
     }
 
+    func cancelFollowUpListening(clearFeedback: Bool = true) {
+        followUpToken = nil
+        followUpTimerTask?.cancel()
+        followUpTimerTask = nil
+        followUpTranscribeTask?.cancel()
+        followUpTranscribeTask = nil
+        if let activeCapture = followUpCapture {
+            followUpCapture = nil
+            activeCapture.stop()
+        }
+        if let lockToken = followUpAudioLockToken {
+            followUpAudioLockToken = nil
+            XiaoyaAudioCaptureCoordinator.shared.release(token: lockToken)
+        }
+        if holdToken == nil && capture == nil {
+            micLevel = 0
+            if state == .idle {
+                dabing.setVoiceVisual(state: .none, level: 0)
+            }
+        }
+        if clearFeedback {
+            followUpState = .idle
+        }
+    }
+
+    private func beginFollowUpListening(
+        windowSeconds: Int,
+        context: FocusVoiceReplyContext,
+        requestPermissionIfNeeded: Bool,
+        shouldStillApply: @escaping @MainActor () -> Bool,
+        onCommand: @escaping @MainActor (FocusVoiceReplyCommand) -> Void
+    ) {
+        cancelFollowUpListening()
+        guard holdToken == nil, capture == nil, shouldStillApply() else { return }
+
+        let token = UUID()
+        followUpToken = token
+        let clampedWindow = max(3, min(14, windowSeconds))
+
+        Task { @MainActor [weak self] in
+            guard let self, self.followUpToken == token, shouldStillApply() else { return }
+
+            let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+            switch authStatus {
+            case .authorized:
+                break
+            case .notDetermined:
+                guard requestPermissionIfNeeded else {
+                    self.followUpToken = nil
+                    self.followUpState = .idle
+                    return
+                }
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                guard granted, self.followUpToken == token, shouldStillApply() else {
+                    self.followUpToken = nil
+                    if !granted {
+                        self.followUpState = .feedback("请在系统设置中允许小芽访问麦克风，或直接点击按钮")
+                    } else {
+                        self.followUpState = .idle
+                    }
+                    return
+                }
+            case .denied, .restricted:
+                self.followUpToken = nil
+                self.followUpState = .feedback("麦克风未授权，可在系统设置开启或直接点击下方按钮")
+                return
+            @unknown default:
+                self.followUpToken = nil
+                self.followUpState = .idle
+                return
+            }
+
+            guard let lockToken = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .dabing) else {
+                self.followUpToken = nil
+                self.followUpState = .idle
+                return
+            }
+            self.followUpAudioLockToken = lockToken
+
+            let audioCapture: HanziAudioCapture
+            do {
+                audioCapture = try HanziAudioCapture()
+            } catch {
+                self.cancelFollowUpListening(clearFeedback: !requestPermissionIfNeeded)
+                if requestPermissionIfNeeded {
+                    self.followUpState = .feedback("麦克风暂时不可用，请直接点击下方按钮")
+                }
+                return
+            }
+
+            self.followUpCapture = audioCapture
+            self.followUpState = .listening(remainingSeconds: clampedWindow, speechDetected: false)
+            self.dabing.setVoiceVisual(state: .listening, level: 0.14)
+
+            let startedAt = Date()
+            var speechDetected = false
+            var consecutiveSpeechFrames = 0
+            var lastSpeechAt = Date.distantPast
+            var discardOnStop = false
+            var stopRequested = false
+
+            let stopCaptureNow: (Bool) -> Void = { [weak self] discard in
+                guard let self, !stopRequested, self.followUpToken == token else { return }
+                stopRequested = true
+                discardOnStop = discard
+                self.followUpTimerTask?.cancel()
+                self.followUpTimerTask = nil
+                self.followUpCapture?.stop()
+            }
+
+            do {
+                try audioCapture.start(
+                    onLevel: { [weak self] level in
+                        guard let self, self.followUpToken == token, !stopRequested else { return }
+                        let smoothed = self.micLevel * 0.35 + CGFloat(level) * 0.65
+                        self.micLevel = smoothed
+                        self.dabing.setVoiceVisual(state: .listening, level: Double(smoothed))
+
+                        if level >= 0.10 {
+                            consecutiveSpeechFrames += 1
+                            if consecutiveSpeechFrames >= 2 {
+                                speechDetected = true
+                                lastSpeechAt = Date()
+                            }
+                        } else if speechDetected && level >= 0.06 {
+                            lastSpeechAt = Date()
+                        } else if !speechDetected {
+                            consecutiveSpeechFrames = 0
+                        }
+                    },
+                    completion: { [weak self] result in
+                        guard let self else { return }
+                        if self.followUpCapture === audioCapture {
+                            self.followUpCapture = nil
+                        }
+                        if let activeLock = self.followUpAudioLockToken {
+                            self.followUpAudioLockToken = nil
+                            XiaoyaAudioCaptureCoordinator.shared.release(token: activeLock)
+                        }
+                        self.followUpTimerTask?.cancel()
+                        self.followUpTimerTask = nil
+                        if self.holdToken == nil && self.capture == nil {
+                            self.micLevel = 0
+                            if self.state == .idle {
+                                self.dabing.setVoiceVisual(state: .none, level: 0)
+                            }
+                        }
+
+                        guard self.followUpToken == token, !discardOnStop, shouldStillApply() else {
+                            if self.followUpToken == token {
+                                self.followUpToken = nil
+                                self.followUpState = .idle
+                            }
+                            return
+                        }
+
+                        switch result {
+                        case let .success(wavData):
+                            self.processFollowUpRecording(
+                                wavData: wavData,
+                                token: token,
+                                context: context,
+                                shouldStillApply: shouldStillApply,
+                                onCommand: onCommand
+                            )
+                        case .failure:
+                            self.followUpToken = nil
+                            self.followUpState = .idle
+                        }
+                    }
+                )
+            } catch {
+                self.cancelFollowUpListening()
+                return
+            }
+
+            self.followUpTimerTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard let self, self.followUpToken == token, !stopRequested else { break }
+                    if !shouldStillApply() {
+                        stopCaptureNow(true)
+                        break
+                    }
+                    let now = Date()
+                    let elapsed = now.timeIntervalSince(startedAt)
+                    let remaining = max(1, Int(ceil(Double(clampedWindow) - elapsed)))
+                    self.followUpState = .listening(remainingSeconds: remaining, speechDetected: speechDetected)
+
+                    // End-of-speech early stop: 1.25s silence after speech detected
+                    if speechDetected && elapsed >= 0.85 && now.timeIntervalSince(lastSpeechAt) >= 1.25 {
+                        stopCaptureNow(false)
+                        break
+                    }
+
+                    // Full listening window elapsed
+                    if elapsed >= Double(clampedWindow) {
+                        stopCaptureNow(!speechDetected)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private func processFollowUpRecording(
+        wavData: Data,
+        token: UUID,
+        context: FocusVoiceReplyContext,
+        shouldStillApply: @escaping @MainActor () -> Bool,
+        onCommand: @escaping @MainActor (FocusVoiceReplyCommand) -> Void
+    ) {
+        guard wavData.count > 1024 else {
+            followUpToken = nil
+            followUpState = .idle
+            return
+        }
+        followUpState = .recognizing
+        followUpTranscribeTask?.cancel()
+        followUpTranscribeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData)
+                guard !Task.isCancelled, self.followUpToken == token, shouldStillApply() else { return }
+                let transcript = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.lastTranscript = transcript
+                self.followUpToken = nil
+                self.followUpTranscribeTask = nil
+
+                if let command = FocusVoiceReplyParser.parse(transcript: transcript, context: context) {
+                    self.followUpState = .idle
+                    onCommand(command)
+                } else if transcript.isEmpty {
+                    self.followUpState = .feedback("没听到说话，可以直接点下方按钮或再说一次")
+                } else {
+                    let preview = transcript.count > 16 ? "\(transcript.prefix(16))…" : transcript
+                    let hint = context == .postFocusRestPrompt
+                        ? "听到了「\(preview)」，可说「休息 5 分钟」「再来一轮」或「不学了」"
+                        : "听到了「\(preview)」，可说「开始下一轮」「再歇 3 分钟」或「先不学了」"
+                    self.followUpState = .feedback(hint)
+                }
+            } catch {
+                guard !Task.isCancelled, self.followUpToken == token, shouldStillApply() else { return }
+                self.followUpToken = nil
+                self.followUpTranscribeTask = nil
+                self.followUpState = .feedback("语音识别暂不可用，请直接点击下方按钮")
+            }
+        }
+    }
+
     func beginHoldToTalk(source: DabingVoiceTriggerSource) {
         guard dabing.profile.settings.enableVoiceInteraction else { return }
         guard holdToken == nil, capture == nil else { return }
+        cancelFollowUpListening()
 
         // Interrupt any ongoing TTS or thinking turn immediately when the child starts speaking again.
         if state == .speaking || state == .thinking || state == .transcribing || turnTask != nil {

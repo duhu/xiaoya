@@ -472,4 +472,36 @@ struct XiaoyaAITests {
         #expect(player.numberOfChannels == 1)
         #expect(abs(player.duration - 1.25) < 0.02)
     }
+
+    @Test("Tiered rest alarm chimes (school bell + escalated pulse) synthesize strong non-clipping WAVs")
+    func tieredRestAlarmChimesSynthesizeAudibleNonClippingWAV() throws {
+        let cases: [(wav: Data, expectedBytes: Int, expectedDuration: Double)] = [
+            (XiaoyaAIWAVEncoder.makeBrightSchoolBellRestAlarmWAV(), 122_444, 2.55),
+            (XiaoyaAIWAVEncoder.makeUrgentPulseRestAlarmWAV(), 124_844, 2.60),
+        ]
+
+        for item in cases {
+            #expect(item.wav.count == item.expectedBytes)
+            #expect(String(data: item.wav.prefix(4), encoding: .ascii) == "RIFF")
+            #expect(String(data: item.wav.subdata(in: 8..<12), encoding: .ascii) == "WAVE")
+
+            var peak: Int16 = 0
+            var lastSample: Int16 = 0
+            for offset in stride(from: 44, to: item.wav.count, by: 2) {
+                let lo = UInt16(item.wav[offset])
+                let hi = UInt16(item.wav[offset + 1]) << 8
+                let sample = Int16(bitPattern: lo | hi)
+                let mag = sample == Int16.min ? Int16.max : abs(sample)
+                if mag > peak { peak = mag }
+                lastSample = sample
+            }
+            #expect(peak > 24_000)
+            #expect(peak <= Int16(Float(Int16.max) * 0.96))
+            #expect(abs(Int(lastSample)) < 64)
+
+            let player = try AVAudioPlayer(data: item.wav)
+            #expect(player.numberOfChannels == 1)
+            #expect(abs(player.duration - item.expectedDuration) < 0.02)
+        }
+    }
 }

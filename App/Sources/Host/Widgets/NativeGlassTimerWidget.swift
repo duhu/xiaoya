@@ -7,6 +7,7 @@ import XiaoyaCore
 struct NativeGlassTimerWidget: View {
     @ObservedObject var focusService: FocusSessionService
     @ObservedObject private var companion: FocusCompanion
+    @ObservedObject private var dabingVoice: DabingVoiceController
     let accent: Color
     let initialMode: String
     let initialMinutes: Int
@@ -22,18 +23,24 @@ struct NativeGlassTimerWidget: View {
     @State private var customMinutesInput: String
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
+    @State private var hoveredSegmentId: UUID? = nil
+    @State private var selectedRestMinutes: Int = FocusRestAlarmRules.defaultMinutes
+    @State private var isEditingCustomRest: Bool = false
+    @State private var customRestInput: String = ""
     @State private var showGoalPopover = false
     @State private var showCompanionPopover = false
     @State private var isEditingCustomMinutes = false
-    @State private var isStartButtonHovered = false
+    @State private var isSetupDigitsHovered = false
     @State private var didSeedInitialPreferences = false
     @FocusState private var isCustomMinutesFocused: Bool
+    @FocusState private var isCustomRestFocused: Bool
 
     private let durationPresets = [10, 15, 20, 30, 45]
     private let goalPresets = ["专注学习", "语文", "数学", "英语", "阅读", "作业", "练琴", "科学"]
 
     init(
         focusService: FocusSessionService = XiaoyaOSKernel.shared.focus,
+        dabingVoice: DabingVoiceController = XiaoyaOSKernel.shared.dabingVoice,
         accent: Color,
         initialMode: String,
         initialMinutes: Int,
@@ -48,6 +55,7 @@ struct NativeGlassTimerWidget: View {
     ) {
         self.focusService = focusService
         self.companion = focusService.companion
+        self.dabingVoice = dabingVoice
         self.accent = accent
         self.initialMode = initialMode
         let clamped = max(1, min(120, initialMinutes))
@@ -61,6 +69,7 @@ struct NativeGlassTimerWidget: View {
         self.onPersistPreferences = onPersistPreferences
         self.onOpenLittleForest = onOpenLittleForest
         _customMinutesInput = State(initialValue: String(focusService.screen == .setup ? clamped : focusService.focusMinutes))
+        _selectedRestMinutes = State(initialValue: focusService.restMinutes)
     }
 
     private var timerMode: FocusTimerMode { focusService.timerMode }
@@ -126,6 +135,19 @@ struct NativeGlassTimerWidget: View {
             let nextText = String(newMins)
             if customMinutesInput != nextText {
                 customMinutesInput = nextText
+            }
+        }
+        .onChange(of: focusService.screen) { _, nextScreen in
+            if nextScreen == .review {
+                selectedSegmentId = nil
+                selectedRestMinutes = focusService.restMinutes
+                if FocusRestAlarmRules.presetMinutes.contains(selectedRestMinutes) {
+                    isEditingCustomRest = false
+                    customRestInput = ""
+                } else {
+                    isEditingCustomRest = true
+                    customRestInput = String(selectedRestMinutes)
+                }
             }
         }
         .onChange(of: externalFocusRequest) { _, req in
@@ -222,7 +244,7 @@ struct NativeGlassTimerWidget: View {
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(FocusClockPalette.muted.opacity(0.75))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusTactileButtonStyle())
             .help("清除当前事项标签")
         }
         .padding(.horizontal, compact ? 8 : 9.5)
@@ -250,12 +272,12 @@ struct NativeGlassTimerWidget: View {
                         .padding(.horizontal, compact ? 7.5 : 9)
                         .padding(.vertical, compact ? 3.5 : 4.5)
                         .background(
-                            selected ? Color.white.opacity(0.76) : Color.clear,
+                            selected ? Color.white.opacity(0.78) : Color.clear,
                             in: Capsule()
                         )
                         .shadow(color: .black.opacity(selected ? 0.05 : 0), radius: 2, y: 1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FocusTactileButtonStyle(hoverScale: 1.02))
             }
         }
         .padding(2.5)
@@ -310,10 +332,25 @@ struct NativeGlassTimerWidget: View {
                                 .animation(.snappy(duration: 0.22), value: focusMinutes)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 2)
                                 .frame(minWidth: compact ? 96 : 132)
+                                .background(
+                                    Color.white.opacity(isSetupDigitsHovered ? 0.42 : 0.0),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(
+                                            FocusClockPalette.ink.opacity(isSetupDigitsHovered ? 0.12 : 0.0),
+                                            lineWidth: 0.85
+                                        )
+                                )
+                                .animation(.easeOut(duration: 0.16), value: isSetupDigitsHovered)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover { isSetupDigitsHovered = $0 }
                         .help("点击自定义分钟数 (1–120)")
                     }
 
@@ -338,21 +375,10 @@ struct NativeGlassTimerWidget: View {
                                 Text("\(mins)")
                                     .font(.system(size: compact ? 10.5 : 11.5, weight: selected ? .semibold : .regular, design: .rounded))
                                     .monospacedDigit()
-                                    .foregroundStyle(selected ? FocusClockPalette.ink : FocusClockPalette.muted.opacity(0.85))
                                     .frame(minWidth: compact ? 28 : 34)
                                     .padding(.vertical, compact ? 3.5 : 4.5)
-                                    .background(
-                                        selected ? Color.white.opacity(0.68) : Color.clear,
-                                        in: Capsule()
-                                    )
-                                    .overlay(
-                                        Capsule().stroke(
-                                            selected ? FocusClockPalette.ink.opacity(0.12) : Color.clear,
-                                            lineWidth: 0.8
-                                        )
-                                    )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(FocusSelectableCapsuleStyle(selected: selected, accent: FocusClockPalette.ink))
                         }
                     }
                     .padding(.horizontal, 4)
@@ -428,7 +454,7 @@ struct NativeGlassTimerWidget: View {
                         in: Circle()
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusTactileButtonStyle())
             .disabled(isCustomMinutesInvalid)
         }
         .frame(minWidth: compact ? 104 : 132)
@@ -444,12 +470,10 @@ struct NativeGlassTimerWidget: View {
         return Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
-                .foregroundStyle(disabled ? FocusClockPalette.muted.opacity(0.32) : FocusClockPalette.ink.opacity(0.76))
+                .foregroundStyle(disabled ? FocusClockPalette.muted.opacity(0.32) : FocusClockPalette.ink.opacity(0.80))
                 .frame(width: size, height: size)
-                .background(Color.white.opacity(disabled ? 0.16 : 0.42), in: Circle())
-                .overlay(Circle().stroke(Color.white.opacity(disabled ? 0.2 : 0.55), lineWidth: 0.8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FocusLiquidGlassCircleButtonStyle(accent: accent))
         .disabled(disabled)
     }
 
@@ -482,24 +506,11 @@ struct NativeGlassTimerWidget: View {
                     .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white.opacity(0.94))
+            .foregroundStyle(Color.white.opacity(0.96))
             .frame(maxWidth: .infinity)
             .padding(.vertical, compact ? 7.5 : 9.5)
-            .background(
-                Color(red: 0.082, green: 0.145, blue: 0.132).opacity(isStartButtonHovered ? 0.94 : 0.86),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8)
-            )
-            .shadow(color: .black.opacity(isStartButtonHovered ? 0.18 : 0.11), radius: isStartButtonHovered ? 8 : 5, y: 2)
-            .scaleEffect(isStartButtonHovered ? 1.01 : 1.0)
-            .animation(.easeOut(duration: 0.16), value: isStartButtonHovered)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            isStartButtonHovered = hovering
-        }
+        .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: Color(red: 0.082, green: 0.145, blue: 0.132), compact: compact, customPadding: true))
         .disabled(isEditingCustomMinutes && isCustomMinutesInvalid)
         .opacity((isEditingCustomMinutes && isCustomMinutesInvalid) ? 0.48 : 1)
     }
@@ -591,7 +602,7 @@ struct NativeGlassTimerWidget: View {
                         .background(Color.white.opacity(0.42), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 0.8))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FocusTactileButtonStyle())
                     .popover(isPresented: $showGoalPopover, arrowEdge: .bottom) {
                         goalPickerPopover
                     }
@@ -615,7 +626,7 @@ struct NativeGlassTimerWidget: View {
                         .padding(.vertical, 4.5)
                         .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.88), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FocusTactileButtonStyle())
                     .help("展开全屏暗场沉浸走时")
                 }
 
@@ -632,6 +643,7 @@ struct NativeGlassTimerWidget: View {
                         .onTapGesture {
                             toggleFocusDistractedQuickly()
                         }
+                        .xiaoyaPointerHover()
                         .help("轻点时间快速切换 专注中 / 走神了")
 
                     HStack(spacing: 5.5) {
@@ -681,7 +693,7 @@ struct NativeGlassTimerWidget: View {
                 in: Capsule()
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FocusTactileButtonStyle())
         .accessibilityLabel(companion.isEnabled ? "伴学观察已开启" : "伴学观察")
         .help(companion.status.isEmpty ? "伴学观察" : companion.status)
         .popover(isPresented: $showCompanionPopover, arrowEdge: .bottom) {
@@ -770,7 +782,7 @@ struct NativeGlassTimerWidget: View {
                             )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FocusTactileButtonStyle())
                 }
             }
 
@@ -791,7 +803,7 @@ struct NativeGlassTimerWidget: View {
                         in: Capsule()
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusTactileButtonStyle())
             .help("结束本轮并查看专注复盘")
 
             Button {
@@ -803,222 +815,72 @@ struct NativeGlassTimerWidget: View {
                     .frame(width: compact ? 25 : 27, height: compact ? 25 : 27)
                     .background(Color.white.opacity(0.36), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusTactileButtonStyle(hoverScale: 1.06))
             .help("放弃本轮并返回设置")
         }
     }
 
-    // MARK: - 3. Review Screen (通透彩虹复盘条 + 点击分片解读 + 能量格 + 再来一轮)
+    // MARK: - 3. In-Place Unified Completion, Review, Rest & Voice Screen
+
+    private var parsedCustomRestMinutes: Int? {
+        FocusRestAlarmRules.parseCustomMinutes(customRestInput)
+    }
+
+    private var effectiveRestMinutes: Int {
+        if isEditingCustomRest {
+            return parsedCustomRestMinutes ?? selectedRestMinutes
+        }
+        return selectedRestMinutes
+    }
+
+    private var isCustomRestInvalid: Bool {
+        isEditingCustomRest && parsedCustomRestMinutes == nil
+    }
+
+    private var reviewVoiceCaption: String {
+        switch dabingVoice.followUpState {
+        case .awaitingSpeechEnd:
+            return "大饼说完会自动听你回答 10 秒，也可以直接点击下方按钮"
+        case let .listening(_, speechDetected):
+            return speechDetected
+                ? "听到你说话啦，说完停一下会自动执行…"
+                : "可直接说「休息 5 分钟」「再来一轮」或「不学了」"
+        case .recognizing:
+            return "正在理解你的回答…"
+        case let .feedback(msg):
+            return msg
+        case .idle:
+            return "定好休息闹钟后，时间到了会有清脆铃声和大饼叫你回来"
+        }
+    }
 
     private var reviewScreen: some View {
-        let isTiny = height < 148 || width < 225
-        let isCompact = height < 210 || width < 285
-        let showPraise = height >= 245 && width >= 285
-        let showLegend = height >= 148
-        let showMetricSub = height >= 148
-        let outerPadH: CGFloat = isTiny ? 10 : (isCompact ? 12 : 16)
-        let outerPadV: CGFloat = isTiny ? 8 : (isCompact ? 10 : 14)
-        let vSpacing: CGFloat = isTiny ? 5 : (isCompact ? 6 : 10)
-
-        return Group {
+        Group {
             if let record = lastRecord {
-                let inspected = record.segments.first(where: { $0.id == selectedSegmentId })
-                VStack(alignment: .leading, spacing: vSpacing) {
-                    // Header
-                    HStack(spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text("本轮完成")
-                                .font(.system(size: isTiny ? 12 : 14, weight: .semibold))
-                                .foregroundStyle(FocusClockPalette.ink)
-                                .fixedSize(horizontal: true, vertical: false)
-                            Text("· \(record.goal)\(record.timerMode == .countUp ? "（正计时）" : "")")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(FocusClockPalette.muted)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                let isCompact = height < 350 || width < 420
+                VStack(alignment: .leading, spacing: isCompact ? 9 : 11) {
+                    // Zone 1: Focus Review Summary (Header + Glass Rainbow Track + 3 Metrics + Praise)
+                    VStack(alignment: .leading, spacing: isCompact ? 6.5 : 8) {
+                        reviewHeaderRow(record: record, compact: isCompact)
+                        reviewRainbowSection(record: record, compact: isCompact)
+                        reviewMetricsRow(record: record, compact: isCompact)
 
-                        HStack(spacing: 3) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: isCompact ? 9 : 9.5, weight: .bold))
-                            Text("+\(record.energyCells) 格")
-                                .font(.system(size: isCompact ? 10 : 11, weight: .semibold))
+                        if height >= 330 {
+                            Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.86))
                                 .lineLimit(1)
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(FocusClockState.focus.textColor)
-                        .padding(.horizontal, isCompact ? 7 : 9)
-                        .padding(.vertical, isCompact ? 2.5 : 3.5)
-                        .background(FocusClockState.focus.pillBackground.opacity(0.88), in: Capsule())
                     }
 
-                    // Interactive 3-color rainbow segment bar
-                    VStack(alignment: .leading, spacing: isCompact ? 3 : 5) {
-                        GeometryReader { geo in
-                            let total = max(1.0, record.totals.totalMs)
-                            let barH: CGFloat = isCompact ? 8 : 11
-                            HStack(spacing: 1.5) {
-                                ForEach(record.segments) { seg in
-                                    let segW = max(5, geo.size.width * (seg.durationMs / total))
-                                    let isSelected = (seg.id == selectedSegmentId)
-                                    Button {
-                                        selectedSegmentId = (selectedSegmentId == seg.id) ? nil : seg.id
-                                    } label: {
-                                        RoundedRectangle(cornerRadius: isCompact ? 3 : 4, style: .continuous)
-                                            .fill(seg.state.rainbowColor.opacity(0.9))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: isCompact ? 3 : 4, style: .continuous)
-                                                    .stroke(isSelected ? FocusClockPalette.ink : Color.clear, lineWidth: 1.4)
-                                            )
-                                            .frame(width: segW, height: isSelected ? barH + 2 : barH)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        }
-                        .frame(height: isCompact ? 11 : 14)
+                    // Zone 2: Compact Rest Duration & Voice Card
+                    reviewRestDecisionPanel(compact: isCompact)
 
-                        if showLegend {
-                            if let seg = inspected {
-                                let minuteIndex = max(1, Int(floor(seg.startMs / 60_000.0)) + 1)
-                                Text("第 \(minuteIndex) 分钟左右：\(seg.state.label)（持续 \(FocusClockEngine.formatDurationChinese(seg.durationMs))）")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(seg.state.textColor)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2.5)
-                                    .background(seg.state.pillBackground.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            } else {
-                                HStack(spacing: isCompact ? 8 : 10) {
-                                    rainbowLegendDot(state: .focus)
-                                    rainbowLegendDot(state: .distracted)
-                                    rainbowLegendDot(state: .interrupted)
-                                    Spacer(minLength: 0)
-                                    if width >= 290 {
-                                        Text("点击色块看详情")
-                                            .font(.system(size: 9.5, weight: .regular))
-                                            .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3-Column Metrics Summary
-                    HStack(spacing: isCompact ? 5 : 7) {
-                        reviewMetricTile(
-                            title: "有效专注",
-                            value: FocusClockEngine.formatDurationMMSS(record.totals.focusMs),
-                            sub: showMetricSub ? "\(record.totals.focusPercent)%" : nil,
-                            tint: FocusClockState.focus.textColor,
-                            compact: isCompact
-                        )
-                        reviewMetricTile(
-                            title: "最长连续",
-                            value: FocusClockEngine.formatDurationMMSS(record.totals.longestFocusMs),
-                            sub: showMetricSub ? "单段最高" : nil,
-                            tint: FocusClockPalette.ink,
-                            compact: isCompact
-                        )
-                        reviewMetricTile(
-                            title: "走神次数",
-                            value: "\(record.totals.distractionCount) 次",
-                            sub: showMetricSub ? (record.totals.distractionCount == 0 ? "全程稳稳" : "已拉回") : nil,
-                            tint: record.totals.distractionCount == 0 ? FocusClockState.focus.textColor : FocusClockState.distracted.textColor,
-                            compact: isCompact
-                        )
-                    }
-
-                    if showPraise {
-                        Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.88))
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    // Bottom Action Buttons
-                    HStack(spacing: isCompact ? 5 : 7) {
-                        Button {
-                            startSession()
-                        } label: {
-                            HStack(spacing: 4) {
-                                if !isTiny {
-                                    Image(systemName: "moon.stars.fill")
-                                        .font(.system(size: isCompact ? 9.5 : 10.5, weight: .semibold))
-                                }
-                                Text(isTiny ? "重来" : "再来一轮")
-                                    .font(.system(size: isCompact ? 11 : 12, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white.opacity(0.94))
-                            .padding(.horizontal, isCompact ? 8 : 12)
-                            .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
-                            .frame(maxWidth: .infinity)
-                            .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.88), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            focusService.openRestPromptManually()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "cup.and.saucer.fill")
-                                    .font(.system(size: isCompact ? 9.5 : 10.5, weight: .semibold))
-                                Text(isTiny ? "休息" : "休息一下")
-                                    .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(FocusClockPalette.restText)
-                            .padding(.horizontal, isTiny ? 7 : (isCompact ? 9 : 11))
-                            .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
-                            .background(FocusClockPalette.restPillBg.opacity(0.92), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("设定休息闹钟，时间到自动叫你回来学习")
-
-                        if let onOpenLittleForest, width >= 320 {
-                            Button {
-                                onOpenLittleForest()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "tree.fill")
-                                        .font(.system(size: isCompact ? 10 : 11, weight: .semibold))
-                                    Text("小森林")
-                                        .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold))
-                                        .lineLimit(1)
-                                }
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(FocusClockState.focus.textColor)
-                                .padding(.horizontal, isCompact ? 9 : 11)
-                                .padding(.vertical, isCompact ? 6 : 8)
-                                .background(FocusClockState.focus.pillBackground.opacity(0.88), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Button {
-                            focusService.screen = .setup
-                        } label: {
-                            Text("返回")
-                                .font(.system(size: isCompact ? 11 : 11.5, weight: .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(FocusClockPalette.inkSoft)
-                                .padding(.horizontal, isTiny ? 7 : (isCompact ? 9 : 11))
-                                .padding(.vertical, isTiny ? 5 : (isCompact ? 6 : 8))
-                                .background(Color.white.opacity(0.42), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    // Zone 3: Unified Single-Row Action Bar (去休息 X 分钟 / 继续专注 / 结束了)
+                    reviewUnifiedActionRow(compact: isCompact)
                 }
-                .padding(.horizontal, outerPadH)
-                .padding(.vertical, outerPadV)
+                .padding(.horizontal, isCompact ? 14 : 20)
+                .padding(.vertical, isCompact ? 12 : 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 setupScreen
@@ -1026,11 +888,414 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
+    private func reviewHeaderRow(record: FocusSessionRecord, compact: Bool) -> some View {
+        let cleanGoal = record.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goalSuffix: String = {
+            let hasCustomGoal = !cleanGoal.isEmpty && cleanGoal != "专注学习"
+            if hasCustomGoal && record.timerMode == .countUp { return " · \(cleanGoal)（正计时）" }
+            if hasCustomGoal { return " · \(cleanGoal)" }
+            if record.timerMode == .countUp { return " · 正计时" }
+            return ""
+        }()
+
+        return HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("本轮完成")
+                    .font(.system(size: compact ? 14.5 : 16.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(FocusClockPalette.ink)
+                    .fixedSize(horizontal: true, vertical: false)
+                if !goalSuffix.isEmpty {
+                    Text(goalSuffix)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(FocusClockPalette.muted)
+                        .lineLimit(1)
+                }
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 3.5) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text("+\(record.energyCells) 格")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(FocusClockState.focus.textColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(FocusClockState.focus.pillBackground.opacity(0.92), in: Capsule())
+
+            Button {
+                focusService.dismissRestPrompt()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(FocusClockPalette.muted)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(FocusLiquidGlassCircleButtonStyle(accent: accent))
+            .help("关闭复盘并返回专注设置")
+        }
+    }
+
+    private func reviewRainbowSection(record: FocusSessionRecord, compact: Bool) -> some View {
+        let activeSegId = hoveredSegmentId ?? selectedSegmentId
+        let inspected = record.segments.first(where: { $0.id == activeSegId })
+        let trackHeight: CGFloat = compact ? 14 : 16
+        let hasMultipleSegments = record.segments.count > 1
+
+        return VStack(alignment: .leading, spacing: 5) {
+            GeometryReader { geo in
+                let innerWidth = max(1, geo.size.width - 4)
+                let total = max(1.0, record.totals.totalMs)
+                let segGap: CGFloat = hasMultipleSegments ? 2.0 : 0
+                let totalGap = segGap * CGFloat(max(0, record.segments.count - 1))
+                let usableWidth = max(1, innerWidth - totalGap)
+
+                ZStack(alignment: .leading) {
+                    // Recessed glass track well
+                    Capsule()
+                        .fill(FocusClockPalette.ink.opacity(0.065))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(FocusClockPalette.ink.opacity(0.09), lineWidth: 0.75)
+                        )
+                        .shadow(color: Color.white.opacity(0.65), radius: 0.5, y: 0.75)
+
+                    HStack(spacing: segGap) {
+                        ForEach(record.segments) { seg in
+                            let frac = max(0, seg.durationMs / total)
+                            let segW = max(hasMultipleSegments ? 6 : innerWidth, usableWidth * frac)
+                            let isSelected = (seg.id == selectedSegmentId)
+                            let isHovered = (seg.id == hoveredSegmentId)
+                            let isEmphasized = isSelected || isHovered
+                            let segShape = RoundedRectangle(cornerRadius: hasMultipleSegments ? 4.5 : (trackHeight - 4) / 2, style: .continuous)
+
+                            Button {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    selectedSegmentId = (selectedSegmentId == seg.id) ? nil : seg.id
+                                }
+                            } label: {
+                                ZStack {
+                                    segShape
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    seg.state.rainbowColor.opacity(isEmphasized ? 1.0 : 0.92),
+                                                    seg.state.rainbowColor.opacity(isEmphasized ? 0.90 : 0.78),
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+
+                                    // Top liquid-glass specular sheen
+                                    segShape
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color.white.opacity(isEmphasized ? 0.44 : 0.28),
+                                                    Color.white.opacity(0.04),
+                                                    Color.black.opacity(0.06),
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+
+                                    segShape
+                                        .strokeBorder(
+                                            isSelected
+                                                ? FocusClockPalette.ink.opacity(0.55)
+                                                : (isHovered ? Color.white.opacity(0.82) : Color.white.opacity(0.22)),
+                                            lineWidth: isEmphasized ? 1.15 : 0.65
+                                        )
+                                }
+                                .frame(width: segW, height: trackHeight - 4)
+                                .shadow(
+                                    color: seg.state.rainbowColor.opacity(isEmphasized ? 0.35 : 0.14),
+                                    radius: isEmphasized ? 4 : 1.5,
+                                    y: 1
+                                )
+                                .animation(.easeOut(duration: 0.14), value: isEmphasized)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(2)
+                    .clipShape(Capsule())
+                }
+                .contentShape(Capsule())
+                .onContinuousHover(coordinateSpace: .local) { phase in
+                    switch phase {
+                    case let .active(location):
+                        let clampedX = max(0, min(innerWidth, location.x - 2))
+                        var cursorX: CGFloat = 0
+                        var matchedId: UUID?
+                        for seg in record.segments {
+                            let frac = max(0, seg.durationMs / total)
+                            let w = max(hasMultipleSegments ? 6 : innerWidth, usableWidth * frac)
+                            if clampedX <= cursorX + w + segGap * 0.5 {
+                                matchedId = seg.id
+                                break
+                            }
+                            cursorX += w + segGap
+                        }
+                        let resolved = matchedId ?? record.segments.last?.id
+                        if hoveredSegmentId != resolved {
+                            hoveredSegmentId = resolved
+                        }
+                    case .ended:
+                        if hoveredSegmentId != nil {
+                            hoveredSegmentId = nil
+                        }
+                    }
+                }
+                .xiaoyaPointerHover()
+            }
+            .frame(height: trackHeight)
+
+            // Fixed-height 22pt caption slot prevents vertical layout shift / hover flicker
+            ZStack(alignment: .leading) {
+                if let seg = inspected {
+                    let minuteIndex = max(1, Int(floor(seg.startMs / 60_000.0)) + 1)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(seg.state.rainbowColor)
+                            .frame(width: 6, height: 6)
+                        Text("第 \(minuteIndex) 分钟左右 · \(seg.state.label) · 持续 \(FocusClockEngine.formatDurationChinese(seg.durationMs))")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(seg.state.textColor)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3)
+                    .background(seg.state.pillBackground.opacity(0.92), in: Capsule())
+                    .overlay(Capsule().strokeBorder(seg.state.rainbowColor.opacity(0.24), lineWidth: 0.7))
+                    .transition(.opacity)
+                } else {
+                    HStack(spacing: 10) {
+                        rainbowLegendDot(state: .focus)
+                        rainbowLegendDot(state: .distracted)
+                        rainbowLegendDot(state: .interrupted)
+                        Spacer(minLength: 0)
+                        Text("悬停或点击色块看详情")
+                            .font(.system(size: 10, weight: .regular))
+                            .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(height: 22, alignment: .leading)
+            .animation(.easeOut(duration: 0.14), value: activeSegId)
+        }
+    }
+
+    private func reviewMetricsRow(record: FocusSessionRecord, compact: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 8) {
+            reviewMetricTile(
+                title: "有效专注",
+                value: FocusClockEngine.formatDurationMMSS(record.totals.focusMs),
+                sub: "\(record.totals.focusPercent)%",
+                tint: FocusClockState.focus.textColor,
+                compact: compact
+            )
+            reviewMetricTile(
+                title: "最长连续",
+                value: FocusClockEngine.formatDurationMMSS(record.totals.longestFocusMs),
+                sub: "单段最高",
+                tint: FocusClockPalette.ink,
+                compact: compact
+            )
+            reviewMetricTile(
+                title: "走神次数",
+                value: "\(record.totals.distractionCount) 次",
+                sub: record.totals.distractionCount == 0 ? "全程稳稳" : "已拉回",
+                tint: record.totals.distractionCount == 0 ? FocusClockState.focus.textColor : FocusClockState.distracted.textColor,
+                compact: compact
+            )
+        }
+    }
+
+    private func reviewRestDecisionPanel(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 7 : 8.5) {
+            // Panel Header: Rest question + Dabing 10s voice reply pill
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("要不要休息几分钟再回来？")
+                        .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(FocusClockPalette.ink)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                FocusHandsFreeVoicePill(
+                    dabingVoice: dabingVoice,
+                    accent: accent,
+                    context: .postFocusRestPrompt
+                )
+            }
+
+            Text(reviewVoiceCaption)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(FocusClockPalette.muted)
+                .lineLimit(1)
+
+            // Duration Selection Row (with tactile hover/press feedback)
+            HStack(spacing: 6) {
+                ForEach(FocusRestAlarmRules.presetMinutes, id: \.self) { mins in
+                    let isSelected = !isEditingCustomRest && selectedRestMinutes == mins
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            isEditingCustomRest = false
+                            isCustomRestFocused = false
+                            selectedRestMinutes = mins
+                        }
+                    } label: {
+                        Text("\(mins) 分")
+                            .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6.5)
+                    }
+                    .buttonStyle(FocusRestDurationChipStyle(selected: isSelected, accent: accent))
+                }
+
+                if isEditingCustomRest {
+                    inlineCustomRestField
+                } else {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            isEditingCustomRest = true
+                            customRestInput = String(selectedRestMinutes)
+                        }
+                        DispatchQueue.main.async {
+                            isCustomRestFocused = true
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("自定义")
+                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6.5)
+                    }
+                    .buttonStyle(FocusRestDurationChipStyle(selected: false, accent: accent))
+                }
+            }
+        }
+        .padding(.horizontal, compact ? 11 : 14)
+        .padding(.vertical, compact ? 9 : 11)
+        .background(Color.white.opacity(0.58), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(FocusClockPalette.ink.opacity(0.08), lineWidth: 0.85)
+        )
+        .shadow(color: Color.black.opacity(0.025), radius: 5, y: 1.5)
+    }
+
+    private var inlineCustomRestField: some View {
+        HStack(spacing: 4) {
+            TextField("5", text: $customRestInput)
+                .textFieldStyle(.plain)
+                .focused($isCustomRestFocused)
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .multilineTextAlignment(.center)
+                .foregroundStyle(isCustomRestInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.ink)
+                .frame(width: 40)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            isCustomRestInvalid ? FocusClockPalette.inputInvalid : accent.opacity(0.50),
+                            lineWidth: 1.15
+                        )
+                )
+                .onChange(of: customRestInput) { _, newValue in
+                    let digitsOnly = String(newValue.filter(\.isNumber).prefix(2))
+                    if digitsOnly != newValue {
+                        customRestInput = digitsOnly
+                        return
+                    }
+                    if let parsed = FocusRestAlarmRules.parseCustomMinutes(digitsOnly) {
+                        selectedRestMinutes = parsed
+                    }
+                }
+                .onSubmit {
+                    if !isCustomRestInvalid {
+                        focusService.startRest(minutes: effectiveRestMinutes, persistPreference: true)
+                    }
+                }
+
+            Text("分")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isCustomRestInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.muted)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func reviewUnifiedActionRow(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                guard !isCustomRestInvalid else { return }
+                focusService.startRest(minutes: effectiveRestMinutes, persistPreference: true)
+            } label: {
+                HStack(spacing: 5.5) {
+                    Image(systemName: "bell.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("去休息 \(effectiveRestMinutes) 分钟")
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: accent, compact: compact))
+            .disabled(isCustomRestInvalid)
+
+            Button {
+                startSession()
+            } label: {
+                HStack(spacing: 4.5) {
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("继续专注")
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, compact ? 2 : 6)
+            }
+            .buttonStyle(FocusLiquidGlassSecondaryStyle(accent: accent, compact: compact))
+            .fixedSize(horizontal: true, vertical: false)
+
+            Button {
+                focusService.dismissRestPrompt()
+            } label: {
+                Text("结束了")
+                    .lineLimit(1)
+                    .padding(.horizontal, compact ? 2 : 6)
+            }
+            .buttonStyle(FocusLiquidGlassSecondaryStyle(accent: accent, compact: compact))
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
     private func rainbowLegendDot(state: FocusClockState) -> some View {
         HStack(spacing: 4) {
             Circle().fill(state.rainbowColor).frame(width: 5.5, height: 5.5)
             Text(state.label)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(FocusClockPalette.muted)
         }
     }
@@ -1038,32 +1303,30 @@ struct NativeGlassTimerWidget: View {
     private func reviewMetricTile(
         title: String,
         value: String,
-        sub: String?,
+        sub: String,
         tint: Color,
         compact: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 1.5 : 2) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: compact ? 9.5 : 10, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(FocusClockPalette.muted)
                 .lineLimit(1)
             Text(value)
-                .font(.system(size: compact ? 13 : 14.5, weight: .semibold, design: .rounded))
+                .font(.system(size: compact ? 14 : 16, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-            if let sub {
-                Text(sub)
-                    .font(.system(size: compact ? 9 : 9.5, weight: .regular))
-                    .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
-                    .lineLimit(1)
-            }
+            Text(sub)
+                .font(.system(size: 9.5, weight: .regular))
+                .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
+                .lineLimit(1)
         }
-        .padding(.horizontal, compact ? 7 : 9)
-        .padding(.vertical, compact ? 5 : 7)
+        .padding(.horizontal, compact ? 8 : 11)
+        .padding(.vertical, compact ? 6 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.32), in: RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous))
+        .background(Color.white.opacity(0.42), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
     // MARK: - 4. Resting Alarm Screen (收起回桌面时的休息闹钟走时卡)
@@ -1146,7 +1409,7 @@ struct NativeGlassTimerWidget: View {
                 .padding(.vertical, 4.5)
                 .background(FocusClockPalette.restAccent.opacity(0.92), in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusTactileButtonStyle())
             .help("展开全屏暗场大字休息倒计时")
         }
     }
@@ -1177,13 +1440,9 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 Text("+\(snoozeMins) 分")
                     .font(.system(size: fontSize, weight: .semibold, design: .rounded))
-                    .foregroundStyle(FocusClockPalette.inkSoft)
-                    .padding(.horizontal, compact ? 9 : 11)
-                    .padding(.vertical, padV)
-                    .background(Color.white.opacity(0.46), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 0.8))
+                    .padding(.horizontal, compact ? 2 : 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusLiquidGlassSecondaryStyle(accent: FocusClockPalette.restAccent, compact: true))
             .help("多休息 \(snoozeMins) 分钟")
 
             Button {
@@ -1191,13 +1450,11 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 Text(width < 260 ? "继续学" : "提前回来学习")
                     .font(.system(size: fontSize, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.95))
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, compact ? 8 : 11)
                     .padding(.vertical, padV)
-                    .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.88), in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: Color(red: 0.082, green: 0.145, blue: 0.132), compact: compact, customPadding: true))
 
             Button {
                 focusService.cancelRest()
@@ -1206,9 +1463,8 @@ struct NativeGlassTimerWidget: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(FocusClockPalette.muted)
                     .frame(width: cancelSize, height: cancelSize)
-                    .background(Color.white.opacity(0.36), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FocusLiquidGlassCircleButtonStyle(accent: FocusClockPalette.restAccent))
             .help("结束休息并返回设置")
         }
     }
@@ -1247,7 +1503,7 @@ struct NativeGlassTimerWidget: View {
                         .padding(.vertical, isCompact ? 6 : 7.5)
                         .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.90), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FocusTactileButtonStyle())
 
                 Button {
                     focusService.extendRest(byMinutes: FocusRestAlarmRules.snoozeMinutes)
@@ -1259,7 +1515,7 @@ struct NativeGlassTimerWidget: View {
                         .padding(.vertical, isCompact ? 6 : 7.5)
                         .background(Color.white.opacity(0.46), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FocusTactileButtonStyle())
             }
         }
         .padding(.horizontal, isCompact ? 12 : 16)
@@ -1344,7 +1600,6 @@ struct NativeGlassTimerWidget: View {
 
     private func startSession() {
         guard !isCustomMinutesInvalid else { return }
-        selectedSegmentId = nil
         focusService.start()
     }
 
@@ -1357,7 +1612,6 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func finishSessionAndReview() {
-        selectedSegmentId = nil
         _ = focusService.finishAndReview()
     }
 
@@ -1367,5 +1621,375 @@ struct NativeGlassTimerWidget: View {
 
     private func persistPrefs() {
         onPersistPreferences(focusService.timerMode.rawValue, focusService.focusMinutes, focusService.restMinutes, initialLongBreakMinutes, focusService.focusTag)
+    }
+}
+
+// MARK: - Tactile Liquid Glass Button Styles for Focus Timer Widget
+
+private struct FocusLiquidGlassPrimaryCTAStyle: ButtonStyle {
+    let tint: Color
+    var compact: Bool = false
+    var customPadding: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, tint: tint, compact: compact, customPadding: customPadding)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let tint: Color
+        let compact: Bool
+        let customPadding: Bool
+        @State private var isHovered = false
+
+        private var scale: CGFloat {
+            guard !reduceMotion, isEnabled else { return 1.0 }
+            if configuration.isPressed { return 0.965 }
+            if isHovered { return 1.018 }
+            return 1.0
+        }
+
+        private var yOffset: CGFloat {
+            guard !reduceMotion, isEnabled else { return 0 }
+            if configuration.isPressed { return 0.4 }
+            if isHovered { return -0.7 }
+            return 0
+        }
+
+        @ViewBuilder
+        var body: some View {
+            let content = configuration.label
+                .font(.system(size: compact ? 12 : 12.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, customPadding ? 0 : (compact ? 13 : 16))
+                .padding(.vertical, customPadding ? 0 : (compact ? 6.5 : 8.5))
+                .contentShape(Capsule())
+
+            Group {
+                if #available(macOS 26.0, *) {
+                    content
+                        .background(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            tint.opacity(isHovered ? 0.80 : 0.74),
+                                            tint.opacity(isHovered ? 0.68 : 0.62),
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        )
+                        .xiaoyaLiquidGlass(
+                            in: Capsule(),
+                            tint: tint.opacity(configuration.isPressed ? 0.62 : (isHovered ? 0.50 : 0.38)),
+                            interactive: true
+                        )
+                } else {
+                    content
+                        .background(
+                            LinearGradient(
+                                colors: [tint.opacity(isHovered ? 0.96 : 0.92), tint.opacity(0.84)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: Capsule()
+                        )
+                }
+            }
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isHovered ? 0.50 : 0.36),
+                                Color.white.opacity(0.08),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
+                    .allowsHitTesting(false)
+            )
+            .shadow(
+                color: tint.opacity(isEnabled ? (isHovered ? 0.30 : 0.18) : 0),
+                radius: isHovered ? 10 : 6,
+                y: isHovered ? 3.5 : 2
+            )
+            .scaleEffect(scale)
+            .offset(y: yOffset)
+            .opacity(isEnabled ? 1 : 0.44)
+            .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+            .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .xiaoyaPointerHover(enabled: isEnabled) { isHovered = $0 }
+        }
+    }
+}
+
+private struct FocusLiquidGlassSecondaryStyle: ButtonStyle {
+    let accent: Color
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, accent: accent, compact: compact)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let accent: Color
+        let compact: Bool
+        @State private var isHovered = false
+
+        private var glassTint: Color {
+            if configuration.isPressed { return accent.opacity(0.18) }
+            if isHovered { return accent.opacity(0.10) }
+            return Color.white.opacity(0.32)
+        }
+
+        private var scale: CGFloat {
+            guard !reduceMotion, isEnabled else { return 1.0 }
+            if configuration.isPressed { return 0.96 }
+            if isHovered { return 1.022 }
+            return 1.0
+        }
+
+        private var yOffset: CGFloat {
+            guard !reduceMotion, isEnabled else { return 0 }
+            if configuration.isPressed { return 0.4 }
+            if isHovered { return -0.7 }
+            return 0
+        }
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: compact ? 12 : 12.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(isHovered ? FocusClockPalette.ink : FocusClockPalette.inkSoft)
+                .padding(.horizontal, compact ? 11 : 14)
+                .padding(.vertical, compact ? 6.5 : 8.5)
+                .contentShape(Capsule())
+                .xiaoyaLiquidGlass(in: Capsule(), tint: glassTint, interactive: true)
+                .overlay(
+                    Capsule()
+                        .fill(Color.white.opacity(isHovered && !configuration.isPressed ? 0.16 : 0.0))
+                        .allowsHitTesting(false)
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isHovered ? 0.92 : 0.68),
+                                    FocusClockPalette.ink.opacity(isHovered ? 0.12 : 0.06),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: Color.black.opacity(isEnabled ? (isHovered ? 0.09 : 0.035) : 0),
+                    radius: isHovered ? 8 : 3,
+                    y: isHovered ? 2.5 : 1
+                )
+                .scaleEffect(scale)
+                .offset(y: yOffset)
+                .opacity(isEnabled ? 1 : 0.44)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .xiaoyaPointerHover(enabled: isEnabled) { isHovered = $0 }
+        }
+    }
+}
+
+private struct FocusLiquidGlassCircleButtonStyle: ButtonStyle {
+    let accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, accent: accent)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let accent: Color
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .contentShape(Circle())
+                .xiaoyaLiquidGlass(
+                    in: Circle(),
+                    tint: configuration.isPressed
+                        ? accent.opacity(0.18)
+                        : (isHovered ? Color.white.opacity(0.45) : Color.white.opacity(0.24)),
+                    interactive: true
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            Color.white.opacity(isHovered ? 0.90 : 0.60),
+                            lineWidth: 0.85
+                        )
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: Color.black.opacity(isEnabled && isHovered ? 0.09 : 0.025),
+                    radius: isHovered ? 6 : 2,
+                    y: isHovered ? 2 : 1
+                )
+                .scaleEffect(!reduceMotion && isEnabled ? (configuration.isPressed ? 0.92 : (isHovered ? 1.06 : 1.0)) : 1.0)
+                .opacity(isEnabled ? 1 : 0.42)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .xiaoyaPointerHover(enabled: isEnabled) { isHovered = $0 }
+        }
+    }
+}
+
+private struct FocusTactileButtonStyle: ButtonStyle {
+    var hoverScale: CGFloat = 1.03
+    var pressScale: CGFloat = 0.96
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, hoverScale: hoverScale, pressScale: pressScale)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let hoverScale: CGFloat
+        let pressScale: CGFloat
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .contentShape(Rectangle())
+                .brightness(isEnabled && isHovered ? 0.035 : 0)
+                .scaleEffect(!reduceMotion && isEnabled ? (configuration.isPressed ? pressScale : (isHovered ? hoverScale : 1.0)) : 1.0)
+                .opacity(isEnabled ? 1 : 0.45)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .xiaoyaPointerHover(enabled: isEnabled) { isHovered = $0 }
+        }
+    }
+}
+
+private struct FocusSelectableCapsuleStyle: ButtonStyle {
+    let selected: Bool
+    let accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, selected: selected, accent: accent)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let selected: Bool
+        let accent: Color
+        @State private var isHovered = false
+
+        var body: some View {
+            Group {
+                if selected || isHovered {
+                    configuration.label
+                        .foregroundStyle(selected ? accent : FocusClockPalette.ink)
+                        .contentShape(Capsule())
+                        .xiaoyaLiquidGlass(
+                            in: Capsule(),
+                            tint: selected ? Color.white.opacity(0.46) : Color.white.opacity(0.24),
+                            interactive: true
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                selected ? accent.opacity(0.22) : Color.white.opacity(0.65),
+                                lineWidth: 0.85
+                            )
+                            .allowsHitTesting(false)
+                        )
+                } else {
+                    configuration.label
+                        .foregroundStyle(FocusClockPalette.muted.opacity(0.85))
+                        .contentShape(Capsule())
+                }
+            }
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.94 : 1.0)
+            .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+            .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .xiaoyaPointerHover { isHovered = $0 }
+        }
+    }
+}
+
+private struct FocusRestDurationChipStyle: ButtonStyle {
+    let selected: Bool
+    let accent: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, selected: selected, accent: accent)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let selected: Bool
+        let accent: Color
+        @State private var isHovered = false
+
+        private var chipShape: RoundedRectangle {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+        }
+
+        private var glassTint: Color {
+            if selected {
+                return accent.opacity(configuration.isPressed ? 0.26 : (isHovered ? 0.20 : 0.14))
+            }
+            if configuration.isPressed {
+                return accent.opacity(0.16)
+            }
+            return isHovered ? accent.opacity(0.08) : Color.white.opacity(0.26)
+        }
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(selected ? accent : (isHovered ? FocusClockPalette.ink : FocusClockPalette.inkSoft))
+                .contentShape(chipShape)
+                .xiaoyaLiquidGlass(in: chipShape, tint: glassTint, interactive: true)
+                .overlay(
+                    chipShape
+                        .fill(Color.white.opacity(isHovered && !configuration.isPressed ? 0.14 : 0.0))
+                        .allowsHitTesting(false)
+                )
+                .overlay(
+                    chipShape
+                        .strokeBorder(
+                            selected
+                                ? accent.opacity(isHovered ? 0.62 : 0.48)
+                                : (isHovered ? Color.white.opacity(0.88) : Color.white.opacity(0.56)),
+                            lineWidth: selected ? 1.2 : 0.85
+                        )
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: (selected ? accent : Color.black).opacity(isHovered ? 0.11 : (selected ? 0.06 : 0.025)),
+                    radius: isHovered ? 6 : 2.5,
+                    y: isHovered ? 2 : 1
+                )
+                .scaleEffect(!reduceMotion ? (configuration.isPressed ? 0.955 : (isHovered ? 1.02 : 1.0)) : 1.0)
+                .offset(y: !reduceMotion ? (configuration.isPressed ? 0.4 : (isHovered ? -0.5 : 0)) : 0)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+                .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+                .xiaoyaPointerHover { isHovered = $0 }
+        }
     }
 }

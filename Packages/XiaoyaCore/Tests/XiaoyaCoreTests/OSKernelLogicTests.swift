@@ -146,4 +146,40 @@ struct OSKernelLogicTests {
         )
         #expect(capped.endDate == mid.addingTimeInterval(60 * 60))
     }
+
+    @Test("FocusVoiceReplyParser resolves post-focus rest prompt spoken answers accurately")
+    func voiceReplyParserPostFocusPrompt() {
+        #expect(FocusVoiceReplyParser.parse(transcript: "休息5分钟", context: .postFocusRestPrompt) == .startRest(minutes: 5))
+        #expect(FocusVoiceReplyParser.parse(transcript: "我要休息十分钟！", context: .postFocusRestPrompt) == .startRest(minutes: 10))
+        #expect(FocusVoiceReplyParser.parse(transcript: "休息一刻钟", context: .postFocusRestPrompt) == .startRest(minutes: 15))
+        #expect(FocusVoiceReplyParser.parse(transcript: "歇一会儿吧", context: .postFocusRestPrompt) == .startRest(minutes: nil))
+        #expect(FocusVoiceReplyParser.parse(transcript: "好呀", context: .postFocusRestPrompt) == .startRest(minutes: nil))
+        #expect(FocusVoiceReplyParser.parse(transcript: "五分钟", context: .postFocusRestPrompt) == .startRest(minutes: 5))
+        #expect(FocusVoiceReplyParser.parse(transcript: "15", context: .postFocusRestPrompt) == .startRest(minutes: 15))
+
+        #expect(FocusVoiceReplyParser.parse(transcript: "不用休息，直接再来一轮", context: .postFocusRestPrompt) == .startNextFocus(minutes: nil))
+        #expect(FocusVoiceReplyParser.parse(transcript: "不休息了，继续学习20分钟", context: .postFocusRestPrompt) == .startNextFocus(minutes: 20))
+        #expect(FocusVoiceReplyParser.parse(transcript: "不休息", context: .postFocusRestPrompt) == .dismissToDesktop)
+        #expect(FocusVoiceReplyParser.parse(transcript: "今天就到这儿吧", context: .postFocusRestPrompt) == .dismissToDesktop)
+        #expect(FocusVoiceReplyParser.parse(transcript: "去小森林看看小树", context: .postFocusRestPrompt) == .openLittleForest)
+
+        // Unrelated sentence must not misfire
+        #expect(FocusVoiceReplyParser.parse(transcript: "今天天气不错", context: .postFocusRestPrompt) == nil)
+        #expect(FocusVoiceReplyParser.parse(transcript: "   ", context: .postFocusRestPrompt) == nil)
+    }
+
+    @Test("FocusVoiceReplyParser resolves rest alarm wake-up spoken answers accurately")
+    func voiceReplyParserRestWakeUp() {
+        #expect(FocusVoiceReplyParser.parse(transcript: "开始下一轮", context: .restAlarmWakeUp) == .startNextFocus(minutes: nil))
+        #expect(FocusVoiceReplyParser.parse(transcript: "我回来了，继续学习", context: .restAlarmWakeUp) == .startNextFocus(minutes: nil))
+        #expect(FocusVoiceReplyParser.parse(transcript: "好的", context: .restAlarmWakeUp) == .startNextFocus(minutes: nil))
+
+        #expect(FocusVoiceReplyParser.parse(transcript: "再歇3分钟", context: .restAlarmWakeUp) == .snoozeRest(minutes: 3))
+        #expect(FocusVoiceReplyParser.parse(transcript: "再休息五分钟", context: .restAlarmWakeUp) == .snoozeRest(minutes: 5))
+        #expect(FocusVoiceReplyParser.parse(transcript: "等一下", context: .restAlarmWakeUp) == .snoozeRest(minutes: nil))
+
+        #expect(FocusVoiceReplyParser.parse(transcript: "先不学了", context: .restAlarmWakeUp) == .dismissToDesktop)
+        #expect(FocusVoiceReplyParser.parse(transcript: "知道了，关掉吧", context: .restAlarmWakeUp) == .dismissToDesktop)
+        #expect(FocusVoiceReplyParser.parse(transcript: "妈妈叫我吃饭", context: .restAlarmWakeUp) == nil)
+    }
 }

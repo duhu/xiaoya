@@ -302,6 +302,125 @@ public enum XiaoyaAIWAVEncoder {
             targetSampleRate: sampleRate
         )
     }
+
+    /// Synthesizes a crisp, room-audible school-bell double chime (24 kHz mono 16-bit PCM WAV, ~2.55s)
+    /// for Round 1 of the post-focus rest alarm: bright metallic glockenspiel arpeggio followed by
+    /// two energetic double-hit ring bursts.
+    public static func makeBrightSchoolBellRestAlarmWAV() -> Data {
+        let sampleRate = 24_000
+        let totalSeconds = 2.55
+        let totalSamples = Int((Double(sampleRate) * totalSeconds).rounded())
+        var raw = [Double](repeating: 0, count: totalSamples)
+
+        let notes: [(start: Double, freq: Double, gain: Double, decay: Double)] = [
+            // Brisk ascending call (叮-铃-铃-铃)
+            (0.00, 783.99, 0.44, 6.2),   // G5
+            (0.10, 987.77, 0.48, 5.8),   // B5
+            (0.20, 1174.66, 0.54, 5.2),  // D6
+            (0.30, 1567.98, 0.62, 4.2),  // G6
+            // Urgent double-ring (叮-叮!)
+            (0.84, 1174.66, 0.56, 6.4),  // D6
+            (0.96, 1567.98, 0.68, 5.2),  // G6
+            (1.10, 1567.98, 0.72, 3.6),  // G6
+            // Confirming final double-ring (叮-叮!)
+            (1.64, 1174.66, 0.58, 6.4),  // D6
+            (1.76, 1567.98, 0.72, 4.8),  // G6
+            (1.90, 1567.98, 0.76, 3.0),  // G6
+        ]
+
+        let twoPi = 2.0 * Double.pi
+        var peak = 0.0
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            var acc = 0.0
+            for note in notes {
+                let dt = t - note.start
+                guard dt >= 0 else { continue }
+                let attack = min(1.0, dt / 0.0035)
+                let env = attack * exp(-note.decay * dt)
+                let sig = sin(twoPi * note.freq * dt)
+                    + 0.40 * sin(twoPi * note.freq * 2.0 * dt) * exp(-3.2 * dt)
+                    + 0.18 * sin(twoPi * note.freq * 3.0 * dt) * exp(-5.5 * dt)
+                    + 0.09 * sin(twoPi * note.freq * 4.03 * dt) * exp(-8.5 * dt)
+                acc += note.gain * env * sig
+            }
+            let tailStart = totalSeconds - 0.10
+            if t > tailStart {
+                acc *= max(0.0, (totalSeconds - t) / 0.10)
+            }
+            raw[i] = acc
+            let mag = abs(acc)
+            if mag > peak { peak = mag }
+        }
+
+        let normScale = peak > 0 ? (0.88 / peak) : 1.0
+        let samples = raw.map { Float(max(-0.95, min(0.95, $0 * normScale))) }
+        return encodeMono16BitWAV(
+            samples: samples,
+            sourceSampleRate: Double(sampleRate),
+            targetSampleRate: sampleRate
+        )
+    }
+
+    /// Synthesizes an escalated triple-pulse desk alarm (24 kHz mono 16-bit PCM WAV, ~2.60s)
+    /// for Rounds 2+ when the child has not yet returned from rest: three punchy high-clarity
+    /// alarm pulse bursts finishing on a crisp ascending C7 alert tone.
+    public static func makeUrgentPulseRestAlarmWAV() -> Data {
+        let sampleRate = 24_000
+        let totalSeconds = 2.60
+        let totalSamples = Int((Double(sampleRate) * totalSeconds).rounded())
+        var raw = [Double](repeating: 0, count: totalSamples)
+
+        let notes: [(start: Double, freq: Double, gain: Double, decay: Double)] = [
+            // Burst 1
+            (0.00, 1318.51, 0.56, 11.5), // E6
+            (0.11, 1760.00, 0.66, 9.5),  // A6
+            (0.26, 1318.51, 0.56, 11.5), // E6
+            (0.37, 1760.00, 0.70, 7.2),  // A6
+            // Burst 2
+            (0.84, 1318.51, 0.60, 11.5), // E6
+            (0.95, 1760.00, 0.70, 9.5),  // A6
+            (1.10, 1318.51, 0.60, 11.5), // E6
+            (1.21, 1760.00, 0.74, 7.2),  // A6
+            // Burst 3 (ascending alert finish)
+            (1.68, 1318.51, 0.64, 11.0), // E6
+            (1.79, 1760.00, 0.74, 8.8),  // A6
+            (1.92, 2093.00, 0.80, 4.2),  // C7
+        ]
+
+        let twoPi = 2.0 * Double.pi
+        var peak = 0.0
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            var acc = 0.0
+            for note in notes {
+                let dt = t - note.start
+                guard dt >= 0 else { continue }
+                let attack = min(1.0, dt / 0.0025)
+                let env = attack * exp(-note.decay * dt)
+                let sig = sin(twoPi * note.freq * dt)
+                    + 0.34 * sin(twoPi * note.freq * 2.0 * dt) * exp(-4.5 * dt)
+                    + 0.14 * sin(twoPi * note.freq * 3.0 * dt) * exp(-7.5 * dt)
+                    + 0.06 * sin(twoPi * note.freq * 5.0 * dt) * exp(-12.0 * dt)
+                acc += note.gain * env * sig
+            }
+            let tailStart = totalSeconds - 0.10
+            if t > tailStart {
+                acc *= max(0.0, (totalSeconds - t) / 0.10)
+            }
+            raw[i] = acc
+            let mag = abs(acc)
+            if mag > peak { peak = mag }
+        }
+
+        let normScale = peak > 0 ? (0.90 / peak) : 1.0
+        let samples = raw.map { Float(max(-0.96, min(0.96, $0 * normScale))) }
+        return encodeMono16BitWAV(
+            samples: samples,
+            sourceSampleRate: Double(sampleRate),
+            targetSampleRate: sampleRate
+        )
+    }
 }
 
 // MARK: - OS-Level Hardware Push-to-Talk Notifications (Sandbox-Safe, Nil UserInfo)

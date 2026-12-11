@@ -461,7 +461,8 @@ final class FocusRestChimePlayer: NSObject, AVAudioPlayerDelegate {
     private var activeFallbackSound: NSSound?
     private var finishCallback: (() -> Void)?
     private var watchdogTask: Task<Void, Never>?
-    private lazy var cachedChimeWAV: Data = XiaoyaAIWAVEncoder.makeGentleRestChimeWAV()
+    private lazy var cachedRoundOneBellWAV: Data = XiaoyaAIWAVEncoder.makeBrightSchoolBellRestAlarmWAV()
+    private lazy var cachedEscalatedPulseWAV: Data = XiaoyaAIWAVEncoder.makeUrgentPulseRestAlarmWAV()
 
     private override init() {
         super.init()
@@ -478,12 +479,14 @@ final class FocusRestChimePlayer: NSObject, AVAudioPlayerDelegate {
         activeFallbackSound = nil
     }
 
-    func play(volume: Float = 0.78, onFinish: @escaping () -> Void = {}) {
+    func play(round: Int = 1, volume: Float? = nil, onFinish: @escaping () -> Void = {}) {
         stop()
-        let wav = cachedChimeWAV
+        let isEscalated = round >= 2
+        let wav = isEscalated ? cachedEscalatedPulseWAV : cachedRoundOneBellWAV
+        let resolvedVolume: Float = volume ?? (round >= 3 ? 1.0 : (isEscalated ? 0.98 : 0.94))
         if !wav.isEmpty, let player = try? AVAudioPlayer(data: wav) {
             player.delegate = self
-            player.volume = max(0.0, min(1.0, volume))
+            player.volume = max(0.0, min(1.0, resolvedVolume))
             if player.prepareToPlay(), player.play() {
                 activePlayer = player
                 finishCallback = onFinish
@@ -633,6 +636,12 @@ final class FocusSessionService: ObservableObject {
                 companion.stop()
                 isImmersivePresented = false
             }
+            if oldValue == .review, screen != .review {
+                if isRestPromptPresented {
+                    isRestPromptPresented = false
+                    onRestPromptDismissed?()
+                }
+            }
             if oldValue == .resting, screen != .resting {
                 isRestImmersivePresented = false
             }
@@ -704,6 +713,7 @@ final class FocusSessionService: ObservableObject {
     var onRestStarted: ((Int) -> Void)?
     var onRestAlarmTriggered: ((Int) -> Void)?
     var onRestEnded: (() -> Void)?
+    var onShouldDeferRestAlarmRound: (() -> Bool)?
 
     private static let dateKey = "xiaoya.focusService.todayDate"
     private static let roundsKey = "xiaoya.focusService.todayRounds"
@@ -923,8 +933,8 @@ final class FocusSessionService: ObservableObject {
         if totals.focusMs >= 30_000 {
             onSessionCompleted?(record)
         }
+        isRestPromptPresented = true
         if FocusRestAlarmRules.shouldPromptRest(focusTotalMs: totals.totalMs) {
-            isRestPromptPresented = true
             onRestPromptPresented?(record)
         }
         return record
@@ -939,6 +949,9 @@ final class FocusSessionService: ObservableObject {
     func dismissRestPrompt() {
         let wasPresented = isRestPromptPresented
         isRestPromptPresented = false
+        if screen == .review {
+            screen = .setup
+        }
         standbyDismissedAt = Date()
         if wasPresented {
             onRestPromptDismissed?()
@@ -1065,6 +1078,13 @@ final class FocusSessionService: ObservableObject {
             for round in 1...FocusRestAlarmRules.maxReminderRounds {
                 guard let self, !Task.isCancelled, self.screen == .restComplete, !self.restAlarmMuted else {
                     return
+                }
+                // Wait quietly if Dabing is currently listening for or recognizing the child's voice reply.
+                while self.onShouldDeferRestAlarmRound?() == true {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled, self.screen == .restComplete, !self.restAlarmMuted else {
+                        return
+                    }
                 }
                 self.restAlarmRound = round
                 self.onRestAlarmTriggered?(round)
@@ -1298,11 +1318,20 @@ final class XiaoyaOSKernel: ObservableObject {
 
         focus.onRestPromptPresented = { [weak self] _ in
             guard let self else { return }
-            self.dabingVoice.speakProactive(
+            self.dabingVoice.speakProactiveAndListen(
                 "刚专注完超棒！要不要休息几分钟再回来呀？",
                 emotion: .happy,
                 cacheable: true,
-                showBubble: false
+                showBubble: false,
+                windowSeconds: 10,
+                context: .postFocusRestPrompt,
+                shouldStillApply: { [weak self] in
+                    guard let self else { return false }
+                    return (self.focus.screen == .review || self.focus.isRestPromptPresented) && self.focus.screen != .active
+                },
+                onCommand: { [weak self] cmd in
+                    self?.handleFocusVoiceReply(cmd, context: .postFocusRestPrompt)
+                }
             )
         }
 
@@ -1317,20 +1346,39 @@ final class XiaoyaOSKernel: ObservableObject {
             self.dabing.reactToRestStarted(minutes: minutes)
         }
 
+        focus.onShouldDeferRestAlarmRound = { [weak self] in
+            self?.dabingVoice.isFollowUpListeningOrRecognizing == true
+        }
+
         focus.onRestAlarmTriggered = { [weak self] round in
             guard let self else { return }
             self.dabing.reactToRestAlarmRing()
-            let line = round == 1
-                ? "休息时间到啦，喝口水，回来继续学习吧！"
-                : "休息时间已经到啦，准备好就回来继续学习吧～"
-            let emotion: DabingVoiceEmotion = round == 1 ? .happy : .encourage
-            FocusRestChimePlayer.shared.play { [weak self] in
+            let line: String
+            switch round {
+            case ...1:
+                line = "叮铃铃！休息时间到啦，快回到书桌前，大饼等你开始下一轮专注！"
+            case 2:
+                line = "喂喂，已经超时啦！快回来坐好，大饼马上要帮你开启下一轮专注咯！"
+            default:
+                line = "最后提醒一遍哦！休息结束啦，快回来继续学习，或者告诉大饼再加三分钟！"
+            }
+            let emotion: DabingVoiceEmotion = round <= 1 ? .happy : .encourage
+            FocusRestChimePlayer.shared.play(round: round) { [weak self] in
                 guard let self, self.focus.screen == .restComplete, !self.focus.restAlarmMuted else { return }
-                self.dabingVoice.speakProactive(
+                self.dabingVoice.speakProactiveAndListen(
                     line,
                     emotion: emotion,
                     cacheable: true,
-                    showBubble: false
+                    showBubble: false,
+                    windowSeconds: 10,
+                    context: .restAlarmWakeUp,
+                    shouldStillApply: { [weak self] in
+                        guard let self else { return false }
+                        return self.focus.isRestAlarmActive
+                    },
+                    onCommand: { [weak self] cmd in
+                        self?.handleFocusVoiceReply(cmd, context: .restAlarmWakeUp)
+                    }
                 )
             }
         }
@@ -1354,6 +1402,47 @@ final class XiaoyaOSKernel: ObservableObject {
     }
 
     /// Standard OS entry point for external `.xiaoyaapp` plugins and desktop widgets to report learning growth.
+    func startManualFocusVoiceReply(context: FocusVoiceReplyContext) {
+        dabingVoice.startFollowUpListeningNow(
+            windowSeconds: 10,
+            context: context,
+            shouldStillApply: { [weak self] in
+                guard let self else { return false }
+                switch context {
+                case .postFocusRestPrompt:
+                    return (self.focus.screen == .review || self.focus.isRestPromptPresented) && self.focus.screen != .active
+                case .restAlarmWakeUp:
+                    return self.focus.isRestAlarmActive
+                }
+            },
+            onCommand: { [weak self] cmd in
+                self?.handleFocusVoiceReply(cmd, context: context)
+            }
+        )
+    }
+
+    func handleFocusVoiceReply(_ cmd: FocusVoiceReplyCommand, context: FocusVoiceReplyContext) {
+        switch cmd {
+        case let .startRest(minutes):
+            let chosen = minutes ?? focus.restMinutes
+            focus.startRest(minutes: chosen, persistPreference: true)
+        case let .snoozeRest(minutes):
+            focus.extendRest(byMinutes: minutes ?? FocusRestAlarmRules.snoozeMinutes)
+        case let .startNextFocus(minutes):
+            focus.dismissRestPrompt()
+            focus.start(minutes: minutes)
+        case .openLittleForest:
+            focus.dismissRestPrompt()
+            dabingVoice.desktopHooks.setLittleForestOpen(true)
+        case .dismissToDesktop:
+            if context == .restAlarmWakeUp {
+                focus.cancelRest()
+            } else {
+                focus.dismissRestPrompt()
+            }
+        }
+    }
+
     func handleExternalGrowthEvent(
         sourceAppId: String,
         kind: String,

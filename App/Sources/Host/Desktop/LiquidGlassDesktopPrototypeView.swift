@@ -122,11 +122,18 @@ struct LiquidGlassDesktopPrototypeView: View {
         return viewModel.customWallpaperImage()
     }
 
+    private var showFallbackRestPromptOverlay: Bool {
+        focusService.isRestPromptPresented
+            && !viewModel.hasWidget(type: "timer")
+            && !isImmersiveFocusVisible
+            && !focusService.isRestAlarmActive
+    }
+
     private var canShowHomeworkOnDesktop: Bool {
         !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
             && !showHanziHelper && !showChineseStudy && !showLittleForest && !showFootprints && !showCastReceiver
             && !isImmersiveFocusVisible
-            && !focusService.isRestPromptPresented
+            && !showFallbackRestPromptOverlay
             && !focusService.isRestAlarmActive
     }
 
@@ -394,10 +401,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(65)
             }
 
-            if focusService.isRestPromptPresented && !isImmersiveFocusVisible && !focusService.isRestAlarmActive {
+            if showFallbackRestPromptOverlay {
                 NativeFocusRestPromptOverlay(
                     focusService: focusService,
-                    accent: effectiveAccent
+                    dabingVoice: osKernel.dabingVoice,
+                    accent: effectiveAccent,
+                    onOpenLittleForest: {
+                        openLittleForest()
+                    }
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 .zIndex(68.5)
@@ -406,6 +417,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             if focusService.isRestAlarmActive {
                 NativeFocusRestAlarmOverlay(
                     focusService: focusService,
+                    dabingVoice: osKernel.dabingVoice,
                     accent: effectiveAccent
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
