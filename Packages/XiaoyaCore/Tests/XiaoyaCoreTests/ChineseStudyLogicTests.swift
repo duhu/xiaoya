@@ -353,4 +353,78 @@ struct ChineseStudyLogicTests {
         )
         #expect(mondayQueue.map(\.text) == ["轰响", "阵雨"])
     }
+
+    @Test("BulkWordParser splits sentence punctuation like 。！？ without breaking numbered prefixes")
+    func parserSplitsSentencePunctuation() {
+        let parsed = BulkWordParser.parse("蝴蝶。飞扬！孤单？1. 暴风雨!蜡烛?")
+        #expect(parsed == ["蝴蝶", "飞扬", "孤单", "暴风雨", "蜡烛"])
+    }
+
+    @Test("VoiceWordPauseSegmenter cuts independent segments per pause, resists gray-zone hum, and keeps 4-char idioms intact")
+    func voiceWordPauseSegmenterBehavior() {
+        let rate: Double = 16_000
+        let frameSize = 320 // 20ms frames
+        func frame(amplitude: Float) -> [Float] {
+            [Float](repeating: amplitude, count: frameSize)
+        }
+        func feed(_ seg: inout VoiceWordPauseSegmenter, frames: Int, amplitude: Float) -> [VoiceWordSegment] {
+            var emitted: [VoiceWordSegment] = []
+            for _ in 0..<frames {
+                let tick = seg.ingest(samples: frame(amplitude: amplitude))
+                if let item = tick.emittedSegment {
+                    emitted.append(item)
+                }
+            }
+            return emitted
+        }
+
+        // 1. Two words separated by a 0.36s pause produce TWO isolated compact segments (never merged)
+        var seg = VoiceWordPauseSegmenter(sampleRate: rate)
+        _ = feed(&seg, frames: 15, amplitude: 0.002) // 0.30s quiet pre-roll
+        let word1DuringSpeech = feed(&seg, frames: 25, amplitude: 0.05) // 0.50s speech (level=0.40)
+        #expect(word1DuringSpeech.isEmpty)
+        let word1Cut = feed(&seg, frames: 18, amplitude: 0.002) // 0.36s pause -> cuts at 0.30s
+        #expect(word1Cut.count == 1)
+        #expect(word1Cut[0].sequenceId == 1)
+        let word1Duration = Double(word1Cut[0].samples.count) / rate
+        #expect(word1Duration > 0.55 && word1Duration < 1.05)
+
+        let word2DuringSpeech = feed(&seg, frames: 25, amplitude: 0.05) // 0.50s second word
+        #expect(word2DuringSpeech.isEmpty)
+        let word2Cut = feed(&seg, frames: 18, amplitude: 0.002) // 0.36s pause -> second independent cut
+        #expect(word2Cut.count == 1)
+        #expect(word2Cut[0].sequenceId == 2)
+        let word2Duration = Double(word2Cut[0].samples.count) / rate
+        #expect(word2Duration > 0.55 && word2Duration < 1.05)
+
+        // 2. Gray-zone room/fan noise after loud speech still triggers clean pause cut without deadlocking
+        var noisySeg = VoiceWordPauseSegmenter(sampleRate: rate)
+        _ = feed(&noisySeg, frames: 20, amplitude: 0.0085) // level=0.068 steady room hum
+        _ = feed(&noisySeg, frames: 25, amplitude: 0.07)   // level=0.56 speech
+        let noisyCut = feed(&noisySeg, frames: 22, amplitude: 0.0085) // 0.44s return to hum
+        #expect(noisyCut.count == 1)
+        #expect(noisyCut[0].sequenceId == 1)
+
+        // 3. Brief 0.12s internal syllable dip inside a 4-character idiom does NOT split the word
+        var idiomSeg = VoiceWordPauseSegmenter(sampleRate: rate)
+        _ = feed(&idiomSeg, frames: 10, amplitude: 0.002)
+        _ = feed(&idiomSeg, frames: 15, amplitude: 0.05)  // 0.30s "自言"
+        let midDip = feed(&idiomSeg, frames: 6, amplitude: 0.002) // 0.12s micro-gap
+        #expect(midDip.isEmpty)
+        _ = feed(&idiomSeg, frames: 15, amplitude: 0.05)  // 0.30s "自语"
+        let idiomCut = feed(&idiomSeg, frames: 18, amplitude: 0.002)
+        #expect(idiomCut.count == 1)
+
+        // 4. Short click (< 0.16s) is discarded; flushFinalIfNeeded emits in-progress speech
+        var clickSeg = VoiceWordPauseSegmenter(sampleRate: rate)
+        _ = feed(&clickSeg, frames: 10, amplitude: 0.002)
+        _ = feed(&clickSeg, frames: 4, amplitude: 0.06) // 0.08s click
+        let clickCut = feed(&clickSeg, frames: 18, amplitude: 0.002)
+        #expect(clickCut.isEmpty)
+
+        _ = feed(&clickSeg, frames: 15, amplitude: 0.05) // 0.30s speech then user taps Stop
+        let flushed = clickSeg.flushFinalIfNeeded()
+        #expect(flushed != nil)
+        #expect(flushed?.sequenceId == 1)
+    }
 }

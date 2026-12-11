@@ -91,7 +91,7 @@ public enum BulkWordParser {
         guard !trimmed.isEmpty else { return [] }
 
         let lines = trimmed.components(separatedBy: CharacterSet.newlines)
-        let intraLineSeparators = CharacterSet(charactersIn: ",，;；、\t")
+        let intraLineSeparators = CharacterSet(charactersIn: ",，;；、。！？!?\t")
         var seen = Set<String>()
         var result: [String] = []
 
