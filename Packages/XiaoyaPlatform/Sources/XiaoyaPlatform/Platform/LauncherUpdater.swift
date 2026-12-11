@@ -719,6 +719,7 @@ public enum LauncherUpdateInstaller {
         TARGET=\(shQuote(targetAppPath))
         BACKUP=\(shQuote(backupAppPath))
         STAGE_DIR=\(shQuote(stagingDirPath))
+        LEGACY_BACKUP="$(dirname "$TARGET")/XiaoyaLauncher.previous.app"
 
         i=0
         while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 150 ]; do
@@ -726,24 +727,41 @@ public enum LauncherUpdateInstaller {
           i=$((i + 1))
         done
 
-        if [ -d "$TARGET" ]; then
+        if [ "$TARGET" != "$BACKUP" ] && [ -d "$TARGET" ]; then
+          mkdir -p "$(dirname "$BACKUP")"
           rm -rf "$BACKUP"
           mv "$TARGET" "$BACKUP"
+        elif [ -d "$TARGET" ]; then
+          rm -rf "$TARGET"
         fi
         if ! mv "$STAGED" "$TARGET"; then
-          if [ ! -e "$TARGET" ] && [ -d "$BACKUP" ]; then
+          if [ "$TARGET" != "$BACKUP" ] && [ ! -e "$TARGET" ] && [ -d "$BACKUP" ]; then
             mv "$BACKUP" "$TARGET"
           fi
           exit 1
         fi
+        if [ "$LEGACY_BACKUP" != "$TARGET" ] && [ "$LEGACY_BACKUP" != "$BACKUP" ] && [ -d "$LEGACY_BACKUP" ]; then
+          rm -rf "$LEGACY_BACKUP"
+        fi
         rm -rf "$STAGE_DIR"
         if [ "$(id -u)" -eq 0 ] && [ "$LAUNCH_UID" -ne 0 ]; then
+          chown -R "$LAUNCH_UID" "$(dirname "$BACKUP")" 2>/dev/null || true
           /bin/launchctl asuser "$LAUNCH_UID" /usr/bin/open -n "$TARGET"\(openArgsSuffix)
         else
           /usr/bin/open -n "$TARGET"\(openArgsSuffix)
         fi
         rm -f "$0"
         """
+    }
+
+    /// Stores the single-machine recovery backup outside `/Applications` so Spotlight & Launchpad
+    /// never index a duplicate "小芽学习桌面" app bundle.
+    public static func defaultBackupAppURL(
+        userDataDirectory: URL = XiaoyaAppEnvironment.userDataDirectory
+    ) -> URL {
+        userDataDirectory
+            .appendingPathComponent("Backups", isDirectory: true)
+            .appendingPathComponent("XiaoyaLauncher.previous.app", isDirectory: true)
     }
 
     public static func installAndRelaunch(
@@ -758,7 +776,7 @@ public enum LauncherUpdateInstaller {
             throw LauncherUpdateError.installFailed("当前不是从 .app 应用包运行，无法原地替换。")
         }
         let parentDir = resolvedTarget.deletingLastPathComponent()
-        let backupURL = parentDir.appendingPathComponent("XiaoyaLauncher.previous.app", isDirectory: true)
+        let backupURL = defaultBackupAppURL()
         let scriptURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("xiaoya-apply-update-\(UUID().uuidString).sh")
         let script = makeSwapScript(

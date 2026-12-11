@@ -236,7 +236,13 @@ struct LauncherUpdaterTests {
         #expect(script.contains("PID=12345"))
         #expect(script.contains("LAUNCH_UID=501"))
         #expect(script.contains("mv \"$TARGET\" \"$BACKUP\""))
+        #expect(script.contains("[ \"$TARGET\" != \"$BACKUP\" ]"))
+        #expect(script.contains("LEGACY_BACKUP="))
         #expect(script.contains("/bin/launchctl asuser \"$LAUNCH_UID\" /usr/bin/open -n \"$TARGET\" --args '--post-update-resume-supervision'"))
+
+        let backupPath = LauncherUpdateInstaller.defaultBackupAppURL().path
+        #expect(!backupPath.hasPrefix("/Applications/"))
+        #expect(backupPath.hasSuffix("/Backups/XiaoyaLauncher.previous.app"))
 
         // Verify 401 DEVICE_REVOKED during update check invalidates local pairing cleanly
         let revokedClient = LauncherUpdateClient(

@@ -172,7 +172,7 @@ package_name="XiaoyaLauncher-${version}-universal"
 
 手工发布时，在目标后台的「桌面更新」页选同一次构建的 ZIP 和清单。Agent 从 `bam.work` 发布办公版时，将这两个文件上传到 `bam.server` 的私有临时目录，再用 `/opt/homebrew/bin/python3.13` 从 `/Users/bam/.local/share/xiaoya-platform/current` 运行 `publish-launcher-release`。数据目录为 `/Users/bam/Library/Application Support/XiaoyaPlatform`。完整命令和两套环境的核对步骤见 [运维与恢复手册](docs/运维与恢复手册.md#31-两套环境的桌面更新发布)。
 
-发布后在目标家庭的后台核对版本与 Build，用一台配对到该环境的旧版 Mac 检查更新、下载并重启，确认 App 已替换及版本正确。包含 AirPlay 时实测投屏。只验到模拟设备成功下载时，记录实机替换仍待验收。单机恢复可用 `XiaoyaLauncher.previous.app`。给已升级设备推送修复时，构建并发布更高版本。
+发布后在目标家庭的后台核对版本与 Build，用一台配对到该环境的旧版 Mac 检查更新、下载并重启，确认 App 已替换及版本正确。包含 AirPlay 时实测投屏。只验到模拟设备成功下载时，记录实机替换仍待验收。单机恢复可用 `~/Library/Application Support/XiaoyaLauncher/Backups/XiaoyaLauncher.previous.app`。给已升级设备推送修复时，构建并发布更高版本。
 
 后端接口规格与客户端验签细节见 [docs/安装与在线更新设计.md](docs/安装与在线更新设计.md)；多账户 `/Library` 只读运维与应急回滚见 [docs/运维与恢复手册.md](docs/运维与恢复手册.md)。
 
