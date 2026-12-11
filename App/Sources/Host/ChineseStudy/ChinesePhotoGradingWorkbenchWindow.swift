@@ -694,12 +694,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private func featureHintRow(icon: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 13) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(brandGreen)
-                .frame(width: 36, height: 36)
-                .background(brandGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 28, height: 28)
+                .background(brandGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3.5) {
                 Text(title)
                     .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -791,12 +791,29 @@ struct ChinesePhotoGradingWorkbenchView: View {
         guard let first = providers.first else { return false }
         if first.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             first.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                guard let data = item as? Data,
-                      let url = URL(dataRepresentation: data, relativeTo: nil),
-                      let imgData = try? Data(contentsOf: url),
+                let url: URL?
+                if let directURL = item as? URL {
+                    url = directURL
+                } else if let data = item as? Data {
+                    url = URL(dataRepresentation: data, relativeTo: nil)
+                } else {
+                    url = nil
+                }
+                guard let resolvedURL = url,
+                      let imgData = try? Data(contentsOf: resolvedURL),
                       let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: imgData) else { return }
                 Task { @MainActor in
-                    self.handleIncomingImage(cg, source: url.lastPathComponent)
+                    self.handleIncomingImage(cg, source: resolvedURL.lastPathComponent)
+                }
+            }
+            return true
+        }
+        if first.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            first.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                guard let data,
+                      let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else { return }
+                Task { @MainActor in
+                    self.handleIncomingImage(cg, source: "拖入图片")
                 }
             }
             return true

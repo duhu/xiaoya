@@ -977,7 +977,7 @@ private struct DictationGenerativeBoardWidget: View {
                                     .background(accent.opacity(0.11), in: Capsule())
                             }
                             if item.isWrong && !item.recognizedText.isEmpty {
-                                Text("纸面写成：\(item.recognizedText)")
+                                Text("纸面写成：\(XiaoyaTextSanitizer.clean(item.recognizedText))")
                                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                                     .foregroundStyle(Color.red.opacity(0.85))
                             }

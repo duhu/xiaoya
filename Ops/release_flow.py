@@ -19,6 +19,7 @@ Design goals:
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
 import hashlib
 import json
@@ -208,14 +209,27 @@ def resolve_code_signing(cfg: dict[str, Any]) -> tuple[str | None, str | None]:
 
 
 def detect_platform_schema_version(platform_repo: Path) -> int:
-    out = run_cmd(
-        ["python3", "-c", "from xiaoya_platform.database import MIGRATIONS; print(len(MIGRATIONS))"],
+    """Reads MIGRATIONS count from git HEAD so archived tarball and minBackendSchemaVersion always match."""
+    src = run_cmd(
+        ["git", "show", "HEAD:xiaoya_platform/database.py"],
         cwd=platform_repo,
         capture=True,
-    ).stdout.strip()
-    if not out.isdigit():
-        raise FlowError(f"无法读取 dev-xiaoya-platform MIGRATIONS 数量：{out!r}")
-    return int(out)
+    ).stdout
+    try:
+        tree = ast.parse(src, filename="HEAD:xiaoya_platform/database.py")
+    except SyntaxError as exc:
+        raise FlowError(f"无法解析 dev-xiaoya-platform HEAD:xiaoya_platform/database.py：{exc}") from None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "MIGRATIONS":
+                    if isinstance(node.value, (ast.Tuple, ast.List)):
+                        return len(node.value.elts)
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "MIGRATIONS":
+                if isinstance(node.value, (ast.Tuple, ast.List)):
+                    return len(node.value.elts)
+    raise FlowError("无法从 dev-xiaoya-platform HEAD:xiaoya_platform/database.py 读取 MIGRATIONS 数量")
 
 
 def verify_bundle(bundle_dir: Path, expected_pubkey: str | None = None, *, verify_app_binary: bool = False) -> dict[str, Any]:

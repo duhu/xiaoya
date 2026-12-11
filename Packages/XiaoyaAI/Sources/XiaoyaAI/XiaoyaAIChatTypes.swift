@@ -434,8 +434,9 @@ public struct XiaoyaAIReasoningStreamFilter: Sendable {
                 latinCount += 1
             }
         }
-        // Final Chinese reply has substantial CJK text and very little English prose
-        return cjkCount >= 6 && latinCount <= 4
+        // Final Chinese reply: either a pure Chinese opener ("好嘞！" / "第一步：") with zero Latin letters,
+        // or substantial CJK prose with minimal inline symbols/letters.
+        return (cjkCount >= 2 && latinCount == 0) || (cjkCount >= 6 && latinCount <= 4)
     }
 }
 

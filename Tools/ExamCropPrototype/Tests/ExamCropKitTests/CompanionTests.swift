@@ -759,18 +759,19 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(tOut == "先找到圆心在哪一格！")
     #expect(tagged.didStripReasoning)
 
-    // 3. Plain-text "思考过程：\nThe user is a child..." followed by real Chinese answer
+    // 3. Plain-text "思考过程：\nThe user is a child..." followed by short Chinese opener + real Chinese answer
     var leaked = XiaoyaAIReasoningStreamFilter()
     let chunks = [
         "思考过程：\n",
         "The user is a child who's stuck on a translation problem.\n",
         "Looking at the image: there's a grid.\n\n",
+        "好嘞！\n",
         "先找圆心的位置，向南就是往下数 4 格，试试看！"
     ]
     var collected = ""
     for c in chunks { collected += leaked.push(c) }
     collected += leaked.flush()
-    #expect(collected == "先找圆心的位置，向南就是往下数 4 格，试试看！")
+    #expect(collected == "好嘞！\n先找圆心的位置，向南就是往下数 4 格，试试看！")
     #expect(leaked.didStripReasoning)
 
     // 4. Truncated stream containing ONLY leaked English CoT returns empty string
