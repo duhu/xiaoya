@@ -202,17 +202,25 @@ struct ChineseAIGradingVisualState: Equatable {
     var errorMessage: String?
     var thinkingText: String
     var firstImpression: ChineseStudyFirstImpression?
+    var paperType: String
+    var tianzigeAlignMode: String
+    var pageStats: ChineseStudyPageStats?
     var parentTip: String
     var overallComment: String
     var dimensions: [ChineseAIGradingDimensionState]
+    var deductionAnnotations: [ChineseStudyDeductionAnnotation]
     var aiTotal: Int?
     var bestChars: [ChineseStudyBestChar]
     var fixChar: HandwritingFixChar?
+    var nextFocusOneLiner: String
+    var tomorrowGoalOptions: [ChineseStudyTomorrowGoalOption]
+    var previousGoalCheck: ChineseStudyPreviousGoalCheck?
+    var selectedTomorrowGoalId: String?
     var gradedWords: [ChineseStudyDictationAIGradeItem]
     var extractedCandidates: [ChineseStudyExtractedWordCandidate]
     var anchorCountUsed: Int
 
-    static func initial(mode: ChineseStudyCaptureMode, imageData: Data) -> ChineseAIGradingVisualState {
+    static func initial(mode: ChineseStudyCaptureMode, imageData: Data, paperType: String = "") -> ChineseAIGradingVisualState {
         let initialLabel: String
         switch mode {
         case .extractWords: initialLabel = "正在准备扫描课本页面…"
@@ -229,12 +237,20 @@ struct ChineseAIGradingVisualState: Equatable {
             errorMessage: nil,
             thinkingText: "",
             firstImpression: nil,
+            paperType: paperType,
+            tianzigeAlignMode: "",
+            pageStats: nil,
             parentTip: "",
             overallComment: "",
             dimensions: mode == .scoreHandwriting ? ChineseAIGradingDimensionState.defaultDimensions : [],
+            deductionAnnotations: [],
             aiTotal: nil,
             bestChars: [],
             fixChar: nil,
+            nextFocusOneLiner: "",
+            tomorrowGoalOptions: [],
+            previousGoalCheck: nil,
+            selectedTomorrowGoalId: nil,
             gradedWords: [],
             extractedCandidates: [],
             anchorCountUsed: 0
@@ -310,9 +326,13 @@ final class ChineseStudyController: ObservableObject {
     @Published var inFlightVoiceWordCount: Int = 0
     @Published var flyingWordEvent: ChineseFlyingWordEvent? = nil
 
-    // Handwriting 3-step wizard runtime
+    // Handwriting 3-step wizard runtime & v3 paper/goal/weekly state
     @Published var handwritingStep: Int = 1 // 1...4
     @Published var expandedDimension: HandwritingDimension? = nil
+    @Published var selectedPaperType: String = "" // "" = auto, or lined/tianzige/square/blank
+    @Published var activeTomorrowGoal: ChineseStudyActiveTomorrowGoal? = nil
+    @Published var handwritingWeeklyComparison: ChineseStudyWeeklyComparison? = nil
+    @Published var isSavingTomorrowGoal: Bool = false
     @Published var dimChecks: [HandwritingDimension: [Bool]] = [
         .grid: [true, true, true, false],
         .spacing: [true, true, true, false],
@@ -411,9 +431,16 @@ final class ChineseStudyController: ObservableObject {
             // Drain pending offline actions first so remote refresh never clobbers unsynced kid progress.
             _ = await pairing.syncPendingChineseStudy()
             guard scope == expectedScope else { return }
-            if let remote = try? await pairing.fetchChineseStudyToday(day: today, scope: activeScope) {
+            if let remoteDetail = try? await pairing.fetchChineseStudyTodayDetail(day: today, scope: activeScope) {
                 guard scope == expectedScope else { return }
-                snapshot = Self.rolloverToTodayIfNeeded(remote, today: today)
+                snapshot = Self.rolloverToTodayIfNeeded(remoteDetail.snapshot, today: today)
+                activeTomorrowGoal = remoteDetail.activeTomorrowGoal
+                if !snapshot.todayHandwriting.paperType.isEmpty {
+                    selectedPaperType = snapshot.todayHandwriting.paperType
+                }
+            }
+            Task { @MainActor [weak self] in
+                await self?.refreshHandwritingProgress()
             }
             if let remoteRec = try? await pairing.fetchChineseRecitations(day: today) {
                 guard scope == expectedScope else { return }
@@ -886,6 +913,8 @@ final class ChineseStudyController: ObservableObject {
             state.thinkingText = combined.count > 1800 ? String(combined.suffix(1800)) : combined
         case let .firstImpression(imp):
             state.firstImpression = imp
+        case let .pageStats(stats):
+            state.pageStats = stats
         case let .wordItem(item):
             if let idx = state.gradedWords.firstIndex(where: { $0.text == item.text }) {
                 state.gradedWords[idx] = item
@@ -909,12 +938,25 @@ final class ChineseStudyController: ObservableObject {
             if scoredCount > 0 {
                 state.aiTotal = state.dimensions.compactMap(\.score).reduce(0, +)
             }
+        case let .deduction(ann):
+            if let idx = state.deductionAnnotations.firstIndex(where: { $0.index == ann.index }) {
+                state.deductionAnnotations[idx] = ann
+            } else {
+                state.deductionAnnotations.append(ann)
+                state.deductionAnnotations.sort { $0.index < $1.index }
+            }
         case let .bestChar(best):
-            if !state.bestChars.contains(where: { $0.char == best.char }) {
+            if !state.bestChars.contains(where: { $0.char == best.char }) && state.bestChars.count < 3 {
                 state.bestChars.append(best)
             }
         case let .fixChar(fix):
             state.fixChar = fix
+        case let .tomorrowGoal(goal):
+            if !state.tomorrowGoalOptions.contains(where: { $0.id == goal.id }) {
+                state.tomorrowGoalOptions.append(goal)
+            }
+        case let .previousGoalCheck(check):
+            state.previousGoalCheck = check
         case let .parentTip(tip):
             state.parentTip = tip
         case let .wordCandidate(candidate):
@@ -930,7 +972,7 @@ final class ChineseStudyController: ObservableObject {
         activeAITask?.cancel()
         let expectedScope = scope
         isRunningAI = true
-        aiGradingVisual = .initial(mode: mode, imageData: photo.jpegData)
+        aiGradingVisual = .initial(mode: mode, imageData: photo.jpegData, paperType: mode == .scoreHandwriting ? selectedPaperType : "")
         switch mode {
         case .extractWords:
             aiStatusText = "小芽正在从照片中识取生字词语…"
@@ -1041,6 +1083,7 @@ final class ChineseStudyController: ObservableObject {
             aiStatusText = "小芽正在按 25 分五维量表批改作业本…"
             let checkId = snapshot.todayHandwriting.checkId
             let day = snapshot.day
+            let chosenPaper = selectedPaperType
             activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
@@ -1064,6 +1107,7 @@ final class ChineseStudyController: ObservableObject {
                         day: day,
                         imageData: photo.jpegData,
                         mimeType: photo.mimeType,
+                        paperType: chosenPaper,
                         onEvent: { [weak self] event in
                             await MainActor.run {
                                 self?.applyAIStreamEvent(event, expectedScope: expectedScope)
@@ -1071,15 +1115,24 @@ final class ChineseStudyController: ObservableObject {
                         }
                     )
                     guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    let resolvedPaper = !scored.paperType.isEmpty ? scored.paperType : chosenPaper
+                    self.snapshot.todayHandwriting.paperType = resolvedPaper
                     self.snapshot.todayHandwriting.aiScores = scored.aiScores
                     self.snapshot.todayHandwriting.aiTotal = scored.aiTotal
                     self.snapshot.todayHandwriting.aiFeedback = ChineseStudyAIFeedback(
                         firstImpression: scored.firstImpression,
+                        paperType: resolvedPaper,
+                        tianzigeAlignMode: scored.tianzigeAlignMode,
+                        pageStats: scored.pageStats,
                         dimensionChecks: scored.dimensionChecks,
                         dimensionTags: scored.dimensionTags,
                         dimensionComments: scored.dimensionComments,
-                        bestChars: scored.bestChars,
+                        deductionAnnotations: scored.deductionAnnotations,
+                        bestChars: Array(scored.bestChars.prefix(3)),
                         suggestedFixChar: scored.suggestedFixChar,
+                        nextFocusOneLiner: scored.nextFocusOneLiner,
+                        tomorrowGoalOptions: scored.tomorrowGoalOptions,
+                        previousGoalCheck: scored.previousGoalCheck,
                         parentTip: scored.parentTip,
                         overallComment: scored.overallComment,
                         anchorCountUsed: scored.anchorCountUsed
@@ -1097,7 +1150,7 @@ final class ChineseStudyController: ObservableObject {
                         }
                     }
                     if !scored.bestChars.isEmpty {
-                        self.snapshot.todayHandwriting.bestChars = scored.bestChars
+                        self.snapshot.todayHandwriting.bestChars = Array(scored.bestChars.prefix(3))
                     }
                     if let fix = scored.suggestedFixChar, !fix.char.isEmpty {
                         self.snapshot.todayHandwriting.kidFixChar = fix
@@ -1108,12 +1161,20 @@ final class ChineseStudyController: ObservableObject {
                         state.isComplete = true
                         state.progress = 1.0
                         state.firstImpression = scored.firstImpression
+                        state.paperType = resolvedPaper
+                        state.tianzigeAlignMode = scored.tianzigeAlignMode
+                        state.pageStats = scored.pageStats
+                        state.deductionAnnotations = scored.deductionAnnotations
                         state.aiTotal = scored.aiTotal
                         state.anchorCountUsed = scored.anchorCountUsed
                         state.parentTip = scored.parentTip
                         state.overallComment = scored.overallComment
-                        state.bestChars = scored.bestChars
+                        state.bestChars = Array(scored.bestChars.prefix(3))
                         state.fixChar = scored.suggestedFixChar
+                        state.nextFocusOneLiner = scored.nextFocusOneLiner
+                        state.tomorrowGoalOptions = scored.tomorrowGoalOptions
+                        state.previousGoalCheck = scored.previousGoalCheck
+                        state.selectedTomorrowGoalId = self.snapshot.todayHandwriting.selectedTomorrowGoal?.id
                         state.stageLabel = "评分完成：\(scored.aiTotal)/25 分"
                         for idx in state.dimensions.indices {
                             let key = state.dimensions[idx].key
@@ -1136,6 +1197,9 @@ final class ChineseStudyController: ObservableObject {
                             }
                         }
                         self.aiGradingVisual = state
+                    }
+                    Task { @MainActor [weak self] in
+                        await self?.refreshHandwritingProgress()
                     }
                 } catch is CancellationError {
                     return
@@ -1811,6 +1875,51 @@ final class ChineseStudyController: ObservableObject {
         persistSnapshot()
     }
 
+    func selectTomorrowGoal(_ option: ChineseStudyTomorrowGoalOption) {
+        snapshot.todayHandwriting.selectedTomorrowGoal = option
+        if var visual = aiGradingVisual {
+            visual.selectedTomorrowGoalId = option.id
+            aiGradingVisual = visual
+        }
+        activeTomorrowGoal = ChineseStudyActiveTomorrowGoal(
+            id: option.id,
+            dimension: option.dimension,
+            dimensionName: option.dimensionName,
+            title: option.title,
+            targetRule: option.targetRule,
+            strictnessLevel: option.strictnessLevel,
+            selectedDay: snapshot.day.rawValue
+        )
+        persistSnapshot()
+        showBanner("已选定明天目标：\(option.title)")
+
+        guard scope != nil else { return }
+        let checkId = snapshot.todayHandwriting.checkId
+        let day = snapshot.day
+        let expectedScope = scope
+        isSavingTomorrowGoal = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isSavingTomorrowGoal = false }
+            do {
+                let resp = try await self.pairing.selectChineseTomorrowGoal(checkId: checkId, day: day, goal: option)
+                guard self.scope == expectedScope else { return }
+                self.snapshot.todayHandwriting.selectedTomorrowGoal = resp.selectedTomorrowGoal
+                self.persistSnapshot()
+            } catch {
+                // Keep local selection; it will also be sent when submitting handwriting self-check.
+            }
+        }
+    }
+
+    func refreshHandwritingProgress() async {
+        guard let expectedScope = scope else { return }
+        if let resp = try? await pairing.fetchChineseHandwritingProgress(days: 21, endDay: snapshot.day) {
+            guard scope == expectedScope else { return }
+            handwritingWeeklyComparison = resp.weeklyComparison
+        }
+    }
+
     func submitHandwritingSelfCheck() {
         lastHandwritingReward = nil
         snapshot.todayHandwriting.selfSubmitted = true
@@ -1844,13 +1953,16 @@ final class ChineseStudyController: ObservableObject {
             )
             completeLinkedHomeworkIfPresent(id: "handwriting-check-\(snapshot.day.rawValue)")
         } else {
+            let resolvedPaper = !draft.paperType.isEmpty ? draft.paperType : (selectedPaperType.isEmpty ? nil : selectedPaperType)
             let payload = ChineseStudyHandwritingCheckPayload(
                 checkId: draft.checkId,
                 day: snapshot.day,
                 homeworkTypes: draft.homeworkTypes,
                 selfScores: draft.selfScores,
-                bestChars: draft.bestChars,
-                kidFixChar: draft.kidFixChar
+                bestChars: Array(draft.bestChars.prefix(3)),
+                kidFixChar: draft.kidFixChar,
+                paperType: resolvedPaper,
+                selectedTomorrowGoal: draft.selectedTomorrowGoal
             )
             let eventId = "hw-\(draft.checkId)-\(UUID().uuidString.prefix(8).lowercased())"
             let activeScope = scope

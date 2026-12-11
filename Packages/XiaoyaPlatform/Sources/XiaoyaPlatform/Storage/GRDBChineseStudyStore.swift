@@ -42,51 +42,385 @@ public struct ChineseStudyYesterdayFixState: Codable, Equatable, Sendable {
     }
 }
 
+public struct ChineseStudyPageStats: Codable, Equatable, Sendable {
+    public var totalChars: Int
+    public var gridIssueCount: Int
+    public var structureIssueCount: Int
+    public var mainStrokeIssueCount: Int
+    public var neatnessIssueCount: Int
+    public var summaryLine: String
+
+    public init(
+        totalChars: Int = 0,
+        gridIssueCount: Int = 0,
+        structureIssueCount: Int = 0,
+        mainStrokeIssueCount: Int = 0,
+        neatnessIssueCount: Int = 0,
+        summaryLine: String = ""
+    ) {
+        self.totalChars = totalChars
+        self.gridIssueCount = gridIssueCount
+        self.structureIssueCount = structureIssueCount
+        self.mainStrokeIssueCount = mainStrokeIssueCount
+        self.neatnessIssueCount = neatnessIssueCount
+        self.summaryLine = summaryLine
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case totalChars, gridIssueCount, structureIssueCount, mainStrokeIssueCount, neatnessIssueCount, summaryLine
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalChars = try c.decodeIfPresent(Int.self, forKey: .totalChars) ?? 0
+        gridIssueCount = try c.decodeIfPresent(Int.self, forKey: .gridIssueCount) ?? 0
+        structureIssueCount = try c.decodeIfPresent(Int.self, forKey: .structureIssueCount) ?? 0
+        mainStrokeIssueCount = try c.decodeIfPresent(Int.self, forKey: .mainStrokeIssueCount) ?? 0
+        neatnessIssueCount = try c.decodeIfPresent(Int.self, forKey: .neatnessIssueCount) ?? 0
+        summaryLine = try c.decodeIfPresent(String.self, forKey: .summaryLine) ?? ""
+    }
+}
+
+public struct ChineseStudyDeductionAnnotation: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "deduction-\(index)" }
+    public var index: Int
+    public var label: String
+    public var location: String?
+    public var dimension: String
+    public var deduct: Int
+    public var note: String
+    public var bbox: [Double]?
+
+    public init(
+        index: Int,
+        label: String = "",
+        location: String? = nil,
+        dimension: String = "grid",
+        deduct: Int = 1,
+        note: String = "",
+        bbox: [Double]? = nil
+    ) {
+        self.index = index
+        self.label = label
+        self.location = location
+        self.dimension = dimension
+        self.deduct = deduct
+        self.note = note
+        self.bbox = bbox
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case index, label, location, dimension, deduct, note, bbox
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 1
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        location = try c.decodeIfPresent(String.self, forKey: .location)
+        dimension = try c.decodeIfPresent(String.self, forKey: .dimension) ?? "grid"
+        deduct = try c.decodeIfPresent(Int.self, forKey: .deduct) ?? 1
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        bbox = try c.decodeIfPresent([Double].self, forKey: .bbox)
+    }
+}
+
+public struct ChineseStudyTomorrowGoalOption: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var dimension: String
+    public var dimensionName: String
+    public var title: String
+    public var targetRule: String
+    public var strictnessLevel: Int
+
+    public init(
+        id: String,
+        dimension: String = "grid",
+        dimensionName: String = "占格",
+        title: String = "",
+        targetRule: String = "",
+        strictnessLevel: Int = 2
+    ) {
+        self.id = id
+        self.dimension = dimension
+        self.dimensionName = dimensionName
+        self.title = title
+        self.targetRule = targetRule
+        self.strictnessLevel = strictnessLevel
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, dimension, dimensionName, title, targetRule, strictnessLevel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        dimension = try c.decodeIfPresent(String.self, forKey: .dimension) ?? "grid"
+        dimensionName = try c.decodeIfPresent(String.self, forKey: .dimensionName) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        targetRule = try c.decodeIfPresent(String.self, forKey: .targetRule) ?? ""
+        strictnessLevel = try c.decodeIfPresent(Int.self, forKey: .strictnessLevel) ?? 2
+    }
+}
+
+public struct ChineseStudyActiveTomorrowGoal: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var dimension: String
+    public var dimensionName: String
+    public var title: String
+    public var targetRule: String
+    public var strictnessLevel: Int
+    public var selectedDay: String
+
+    public init(
+        id: String,
+        dimension: String = "grid",
+        dimensionName: String = "占格",
+        title: String = "",
+        targetRule: String = "",
+        strictnessLevel: Int = 2,
+        selectedDay: String = ""
+    ) {
+        self.id = id
+        self.dimension = dimension
+        self.dimensionName = dimensionName
+        self.title = title
+        self.targetRule = targetRule
+        self.strictnessLevel = strictnessLevel
+        self.selectedDay = selectedDay
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, dimension, dimensionName, title, targetRule, strictnessLevel, selectedDay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        dimension = try c.decodeIfPresent(String.self, forKey: .dimension) ?? "grid"
+        dimensionName = try c.decodeIfPresent(String.self, forKey: .dimensionName) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        targetRule = try c.decodeIfPresent(String.self, forKey: .targetRule) ?? ""
+        strictnessLevel = try c.decodeIfPresent(Int.self, forKey: .strictnessLevel) ?? 2
+        selectedDay = try c.decodeIfPresent(String.self, forKey: .selectedDay) ?? ""
+    }
+}
+
+public struct ChineseStudyPreviousGoalCheck: Codable, Equatable, Sendable {
+    public var goalTitle: String
+    public var dimension: String
+    public var achieved: Bool
+    public var comment: String
+
+    public init(goalTitle: String = "", dimension: String = "", achieved: Bool = false, comment: String = "") {
+        self.goalTitle = goalTitle
+        self.dimension = dimension
+        self.achieved = achieved
+        self.comment = comment
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case goalTitle, dimension, achieved, comment
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        goalTitle = try c.decodeIfPresent(String.self, forKey: .goalTitle) ?? ""
+        dimension = try c.decodeIfPresent(String.self, forKey: .dimension) ?? ""
+        achieved = try c.decodeIfPresent(Bool.self, forKey: .achieved) ?? false
+        comment = try c.decodeIfPresent(String.self, forKey: .comment) ?? ""
+    }
+}
+
+public struct ChineseStudyWeeklyWindow: Codable, Equatable, Sendable {
+    public var startDay: String
+    public var endDay: String
+    public var checkCount: Int
+
+    public init(startDay: String = "", endDay: String = "", checkCount: Int = 0) {
+        self.startDay = startDay
+        self.endDay = endDay
+        self.checkCount = checkCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case startDay, endDay, checkCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        startDay = try c.decodeIfPresent(String.self, forKey: .startDay) ?? ""
+        endDay = try c.decodeIfPresent(String.self, forKey: .endDay) ?? ""
+        checkCount = try c.decodeIfPresent(Int.self, forKey: .checkCount) ?? 0
+    }
+}
+
+public struct ChineseStudyWeeklyComparison: Codable, Equatable, Sendable {
+    public var isReadyForReview: Bool
+    public var daySpan: Int
+    public var recentWindow: ChineseStudyWeeklyWindow
+    public var priorWindow: ChineseStudyWeeklyWindow
+    public var recentAverages: [String: Double]?
+    public var priorAverages: [String: Double]?
+    public var recentTotalAverage: Double?
+    public var priorTotalAverage: Double?
+    public var totalDelta: Double?
+    public var dimensionDeltas: [String: Double]
+    public var improvedDimensions: [String]
+    public var needsAttentionDimensions: [String]
+    public var goalsChosenCount: Int
+
+    public init(
+        isReadyForReview: Bool = false,
+        daySpan: Int = 7,
+        recentWindow: ChineseStudyWeeklyWindow = ChineseStudyWeeklyWindow(),
+        priorWindow: ChineseStudyWeeklyWindow = ChineseStudyWeeklyWindow(),
+        recentAverages: [String: Double]? = nil,
+        priorAverages: [String: Double]? = nil,
+        recentTotalAverage: Double? = nil,
+        priorTotalAverage: Double? = nil,
+        totalDelta: Double? = nil,
+        dimensionDeltas: [String: Double] = [:],
+        improvedDimensions: [String] = [],
+        needsAttentionDimensions: [String] = [],
+        goalsChosenCount: Int = 0
+    ) {
+        self.isReadyForReview = isReadyForReview
+        self.daySpan = daySpan
+        self.recentWindow = recentWindow
+        self.priorWindow = priorWindow
+        self.recentAverages = recentAverages
+        self.priorAverages = priorAverages
+        self.recentTotalAverage = recentTotalAverage
+        self.priorTotalAverage = priorTotalAverage
+        self.totalDelta = totalDelta
+        self.dimensionDeltas = dimensionDeltas
+        self.improvedDimensions = improvedDimensions
+        self.needsAttentionDimensions = needsAttentionDimensions
+        self.goalsChosenCount = goalsChosenCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case isReadyForReview, daySpan, recentWindow, priorWindow, recentAverages, priorAverages
+        case recentTotalAverage, priorTotalAverage, totalDelta, dimensionDeltas
+        case improvedDimensions, needsAttentionDimensions, goalsChosenCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isReadyForReview = try c.decodeIfPresent(Bool.self, forKey: .isReadyForReview) ?? false
+        daySpan = try c.decodeIfPresent(Int.self, forKey: .daySpan) ?? 7
+        recentWindow = try c.decodeIfPresent(ChineseStudyWeeklyWindow.self, forKey: .recentWindow) ?? ChineseStudyWeeklyWindow()
+        priorWindow = try c.decodeIfPresent(ChineseStudyWeeklyWindow.self, forKey: .priorWindow) ?? ChineseStudyWeeklyWindow()
+        recentAverages = try c.decodeIfPresent([String: Double].self, forKey: .recentAverages)
+        priorAverages = try c.decodeIfPresent([String: Double].self, forKey: .priorAverages)
+        recentTotalAverage = try c.decodeIfPresent(Double.self, forKey: .recentTotalAverage)
+        priorTotalAverage = try c.decodeIfPresent(Double.self, forKey: .priorTotalAverage)
+        totalDelta = try c.decodeIfPresent(Double.self, forKey: .totalDelta)
+        dimensionDeltas = try c.decodeIfPresent([String: Double].self, forKey: .dimensionDeltas) ?? [:]
+        improvedDimensions = try c.decodeIfPresent([String].self, forKey: .improvedDimensions) ?? []
+        needsAttentionDimensions = try c.decodeIfPresent([String].self, forKey: .needsAttentionDimensions) ?? []
+        goalsChosenCount = try c.decodeIfPresent(Int.self, forKey: .goalsChosenCount) ?? 0
+    }
+}
+
+public struct ChineseStudyHandwritingProgressResponse: Codable, Equatable, Sendable {
+    public let startDay: String
+    public let endDay: String
+    public let weekStartDay: String
+    public let weeklyComparison: ChineseStudyWeeklyComparison?
+
+    enum CodingKeys: String, CodingKey {
+        case startDay, endDay, weekStartDay, weeklyComparison
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        startDay = try c.decodeIfPresent(String.self, forKey: .startDay) ?? ""
+        endDay = try c.decodeIfPresent(String.self, forKey: .endDay) ?? ""
+        weekStartDay = try c.decodeIfPresent(String.self, forKey: .weekStartDay) ?? ""
+        weeklyComparison = try c.decodeIfPresent(ChineseStudyWeeklyComparison.self, forKey: .weeklyComparison)
+    }
+}
+
 public struct ChineseStudyAIFeedback: Codable, Equatable, Sendable {
     public var firstImpression: ChineseStudyFirstImpression?
+    public var paperType: String
+    public var tianzigeAlignMode: String
+    public var pageStats: ChineseStudyPageStats?
     public var dimensionChecks: [String: [Bool]]
     public var dimensionTags: [String: String]
     public var dimensionComments: [String: String]
+    public var deductionAnnotations: [ChineseStudyDeductionAnnotation]
     public var bestChars: [ChineseStudyBestChar]
     public var suggestedFixChar: HandwritingFixChar?
+    public var nextFocusOneLiner: String
+    public var tomorrowGoalOptions: [ChineseStudyTomorrowGoalOption]
+    public var previousGoalCheck: ChineseStudyPreviousGoalCheck?
     public var parentTip: String
     public var overallComment: String
     public var anchorCountUsed: Int
 
     public init(
         firstImpression: ChineseStudyFirstImpression? = nil,
+        paperType: String = "",
+        tianzigeAlignMode: String = "",
+        pageStats: ChineseStudyPageStats? = nil,
         dimensionChecks: [String: [Bool]] = [:],
         dimensionTags: [String: String] = [:],
         dimensionComments: [String: String] = [:],
+        deductionAnnotations: [ChineseStudyDeductionAnnotation] = [],
         bestChars: [ChineseStudyBestChar] = [],
         suggestedFixChar: HandwritingFixChar? = nil,
+        nextFocusOneLiner: String = "",
+        tomorrowGoalOptions: [ChineseStudyTomorrowGoalOption] = [],
+        previousGoalCheck: ChineseStudyPreviousGoalCheck? = nil,
         parentTip: String = "",
         overallComment: String = "",
         anchorCountUsed: Int = 0
     ) {
         self.firstImpression = firstImpression
+        self.paperType = paperType
+        self.tianzigeAlignMode = tianzigeAlignMode
+        self.pageStats = pageStats
         self.dimensionChecks = dimensionChecks
         self.dimensionTags = dimensionTags
         self.dimensionComments = dimensionComments
+        self.deductionAnnotations = deductionAnnotations
         self.bestChars = bestChars
         self.suggestedFixChar = suggestedFixChar
+        self.nextFocusOneLiner = nextFocusOneLiner
+        self.tomorrowGoalOptions = tomorrowGoalOptions
+        self.previousGoalCheck = previousGoalCheck
         self.parentTip = parentTip
         self.overallComment = overallComment
         self.anchorCountUsed = anchorCountUsed
     }
 
     enum CodingKeys: String, CodingKey {
-        case firstImpression, dimensionChecks, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
+        case firstImpression, paperType, tianzigeAlignMode, pageStats
+        case dimensionChecks, dimensionTags, dimensionComments
+        case deductionAnnotations, bestChars, suggestedFixChar
+        case nextFocusOneLiner, tomorrowGoalOptions, previousGoalCheck
+        case parentTip, overallComment, anchorCountUsed
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         firstImpression = try c.decodeIfPresent(ChineseStudyFirstImpression.self, forKey: .firstImpression)
+        paperType = try c.decodeIfPresent(String.self, forKey: .paperType) ?? ""
+        tianzigeAlignMode = try c.decodeIfPresent(String.self, forKey: .tianzigeAlignMode) ?? ""
+        pageStats = try c.decodeIfPresent(ChineseStudyPageStats.self, forKey: .pageStats)
         dimensionChecks = try c.decodeIfPresent([String: [Bool]].self, forKey: .dimensionChecks) ?? [:]
         dimensionTags = try c.decodeIfPresent([String: String].self, forKey: .dimensionTags) ?? [:]
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
+        deductionAnnotations = try c.decodeIfPresent([ChineseStudyDeductionAnnotation].self, forKey: .deductionAnnotations) ?? []
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
         suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
+        nextFocusOneLiner = try c.decodeIfPresent(String.self, forKey: .nextFocusOneLiner) ?? ""
+        tomorrowGoalOptions = try c.decodeIfPresent([ChineseStudyTomorrowGoalOption].self, forKey: .tomorrowGoalOptions) ?? []
+        previousGoalCheck = try c.decodeIfPresent(ChineseStudyPreviousGoalCheck.self, forKey: .previousGoalCheck)
         parentTip = try c.decodeIfPresent(String.self, forKey: .parentTip) ?? ""
         overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
         anchorCountUsed = try c.decodeIfPresent(Int.self, forKey: .anchorCountUsed) ?? 0
@@ -190,40 +524,68 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
 
 public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendable {
     public let firstImpression: ChineseStudyFirstImpression?
+    public let paperType: String
+    public let tianzigeAlignMode: String
+    public let pageStats: ChineseStudyPageStats?
     public let aiScores: HandwritingScores
     public let aiTotal: Int
     public let fivePointScale: Double
     public let dimensionChecks: [String: [Bool]]
     public let dimensionTags: [String: String]
     public let dimensionComments: [String: String]
+    public let deductionAnnotations: [ChineseStudyDeductionAnnotation]
     public let bestChars: [ChineseStudyBestChar]
     public let suggestedFixChar: HandwritingFixChar?
+    public let nextFocusOneLiner: String
+    public let tomorrowGoalOptions: [ChineseStudyTomorrowGoalOption]
+    public let previousGoalCheck: ChineseStudyPreviousGoalCheck?
     public let parentTip: String
     public let overallComment: String
     public let anchorCountUsed: Int
 
     enum CodingKeys: String, CodingKey {
-        case firstImpression, aiScores, aiTotal, fivePointScale, dimensionChecks, dimensionTags, dimensionComments, bestChars, suggestedFixChar, parentTip, overallComment, anchorCountUsed
+        case firstImpression, paperType, tianzigeAlignMode, pageStats
+        case aiScores, aiTotal, fivePointScale
+        case dimensionChecks, dimensionTags, dimensionComments
+        case deductionAnnotations, bestChars, suggestedFixChar
+        case nextFocusOneLiner, tomorrowGoalOptions, previousGoalCheck
+        case parentTip, overallComment, anchorCountUsed
     }
 
     public init(
         firstImpression: ChineseStudyFirstImpression? = nil,
+        paperType: String = "",
+        tianzigeAlignMode: String = "",
+        pageStats: ChineseStudyPageStats? = nil,
         aiScores: HandwritingScores, aiTotal: Int, fivePointScale: Double,
         dimensionChecks: [String: [Bool]] = [:],
         dimensionTags: [String: String] = [:],
-        dimensionComments: [String: String] = [:], bestChars: [ChineseStudyBestChar] = [],
-        suggestedFixChar: HandwritingFixChar? = nil, parentTip: String = "",
+        dimensionComments: [String: String] = [:],
+        deductionAnnotations: [ChineseStudyDeductionAnnotation] = [],
+        bestChars: [ChineseStudyBestChar] = [],
+        suggestedFixChar: HandwritingFixChar? = nil,
+        nextFocusOneLiner: String = "",
+        tomorrowGoalOptions: [ChineseStudyTomorrowGoalOption] = [],
+        previousGoalCheck: ChineseStudyPreviousGoalCheck? = nil,
+        parentTip: String = "",
         overallComment: String = "", anchorCountUsed: Int = 0
     ) {
         self.firstImpression = firstImpression
+        self.paperType = paperType
+        self.tianzigeAlignMode = tianzigeAlignMode
+        self.pageStats = pageStats
         self.aiScores = aiScores
         self.aiTotal = aiTotal
         self.fivePointScale = fivePointScale
         self.dimensionChecks = dimensionChecks
         self.dimensionTags = dimensionTags
         self.dimensionComments = dimensionComments
+        self.deductionAnnotations = deductionAnnotations
         self.bestChars = bestChars
         self.suggestedFixChar = suggestedFixChar
+        self.nextFocusOneLiner = nextFocusOneLiner
+        self.tomorrowGoalOptions = tomorrowGoalOptions
+        self.previousGoalCheck = previousGoalCheck
         self.parentTip = parentTip
         self.overallComment = overallComment
         self.anchorCountUsed = anchorCountUsed
@@ -232,6 +594,9 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         firstImpression = try c.decodeIfPresent(ChineseStudyFirstImpression.self, forKey: .firstImpression)
+        paperType = try c.decodeIfPresent(String.self, forKey: .paperType) ?? ""
+        tianzigeAlignMode = try c.decodeIfPresent(String.self, forKey: .tianzigeAlignMode) ?? ""
+        pageStats = try c.decodeIfPresent(ChineseStudyPageStats.self, forKey: .pageStats)
         let decodedScores = try c.decodeIfPresent(HandwritingScores.self, forKey: .aiScores)
             ?? HandwritingScores(grid: 3, spacing: 3, structure: 3, mainStroke: 3, neatness: 3)
         aiScores = decodedScores
@@ -240,8 +605,12 @@ public struct ChineseStudyHandwritingAIScoreResponse: Codable, Equatable, Sendab
         dimensionChecks = try c.decodeIfPresent([String: [Bool]].self, forKey: .dimensionChecks) ?? [:]
         dimensionTags = try c.decodeIfPresent([String: String].self, forKey: .dimensionTags) ?? [:]
         dimensionComments = try c.decodeIfPresent([String: String].self, forKey: .dimensionComments) ?? [:]
+        deductionAnnotations = try c.decodeIfPresent([ChineseStudyDeductionAnnotation].self, forKey: .deductionAnnotations) ?? []
         bestChars = try c.decodeIfPresent([ChineseStudyBestChar].self, forKey: .bestChars) ?? []
         suggestedFixChar = try c.decodeIfPresent(HandwritingFixChar.self, forKey: .suggestedFixChar)
+        nextFocusOneLiner = try c.decodeIfPresent(String.self, forKey: .nextFocusOneLiner) ?? ""
+        tomorrowGoalOptions = try c.decodeIfPresent([ChineseStudyTomorrowGoalOption].self, forKey: .tomorrowGoalOptions) ?? []
+        previousGoalCheck = try c.decodeIfPresent(ChineseStudyPreviousGoalCheck.self, forKey: .previousGoalCheck)
         parentTip = try c.decodeIfPresent(String.self, forKey: .parentTip) ?? ""
         overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
         anchorCountUsed = try c.decodeIfPresent(Int.self, forKey: .anchorCountUsed) ?? 0
@@ -322,11 +691,13 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
     public var aiTotal: Int?
     public var aiFeedback: ChineseStudyAIFeedback?
     public var photoURLs: [String]
+    public var paperType: String
+    public var selectedTomorrowGoal: ChineseStudyTomorrowGoalOption?
 
     enum CodingKeys: String, CodingKey {
         case checkId, checkDay, homeworkTypes, selfScores, bestChars, kidFixChar
         case selfSubmitted, parentReviewed, parentTotal, parentNote
-        case aiScores, aiTotal, aiFeedback, photoURLs
+        case aiScores, aiTotal, aiFeedback, photoURLs, paperType, selectedTomorrowGoal
     }
 
     public init(
@@ -352,7 +723,9 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
         aiScores: HandwritingScores? = nil,
         aiTotal: Int? = nil,
         aiFeedback: ChineseStudyAIFeedback? = nil,
-        photoURLs: [String] = []
+        photoURLs: [String] = [],
+        paperType: String = "",
+        selectedTomorrowGoal: ChineseStudyTomorrowGoalOption? = nil
     ) {
         self.checkId = checkId
         self.checkDay = checkDay
@@ -368,6 +741,8 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
         self.aiTotal = aiTotal
         self.aiFeedback = aiFeedback
         self.photoURLs = photoURLs
+        self.paperType = paperType
+        self.selectedTomorrowGoal = selectedTomorrowGoal
     }
 
     public init(from decoder: Decoder) throws {
@@ -386,6 +761,8 @@ public struct ChineseStudyHandwritingDraftState: Codable, Equatable, Sendable {
         aiTotal = try c.decodeIfPresent(Int.self, forKey: .aiTotal)
         aiFeedback = try c.decodeIfPresent(ChineseStudyAIFeedback.self, forKey: .aiFeedback)
         photoURLs = try c.decodeIfPresent([String].self, forKey: .photoURLs) ?? []
+        paperType = try c.decodeIfPresent(String.self, forKey: .paperType) ?? ""
+        selectedTomorrowGoal = try c.decodeIfPresent(ChineseStudyTomorrowGoalOption.self, forKey: .selectedTomorrowGoal)
     }
 }
 
@@ -515,6 +892,8 @@ public struct ChineseStudyHandwritingCheckPayload: Codable, Equatable, Sendable 
     public let selfScores: HandwritingScores
     public let bestChars: [ChineseStudyBestChar]
     public let kidFixChar: HandwritingFixChar
+    public let paperType: String?
+    public let selectedTomorrowGoal: ChineseStudyTomorrowGoalOption?
 
     public init(
         checkId: String,
@@ -522,7 +901,9 @@ public struct ChineseStudyHandwritingCheckPayload: Codable, Equatable, Sendable 
         homeworkTypes: [HomeworkTypeTag],
         selfScores: HandwritingScores,
         bestChars: [ChineseStudyBestChar],
-        kidFixChar: HandwritingFixChar
+        kidFixChar: HandwritingFixChar,
+        paperType: String? = nil,
+        selectedTomorrowGoal: ChineseStudyTomorrowGoalOption? = nil
     ) {
         self.checkId = checkId
         self.day = day
@@ -530,6 +911,8 @@ public struct ChineseStudyHandwritingCheckPayload: Codable, Equatable, Sendable 
         self.selfScores = selfScores
         self.bestChars = bestChars
         self.kidFixChar = kidFixChar
+        self.paperType = paperType
+        self.selectedTomorrowGoal = selectedTomorrowGoal
     }
 }
 

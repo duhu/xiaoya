@@ -6,9 +6,18 @@ import XiaoyaPlatform
 /// Normalized bounding box overlay item rendered on top of the scanned photo.
 struct ChinesePhotoCalloutPin: Identifiable, Equatable {
     enum Kind: Equatable {
+        case deduction
         case goodChar
         case fixChar
         case wrongWord
+    }
+
+    static func circledNumber(_ index: Int) -> String {
+        let symbols = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"]
+        if index >= 1 && index <= symbols.count {
+            return symbols[index - 1]
+        }
+        return "#\(index)"
     }
 
     let id: String
@@ -46,14 +55,25 @@ struct ChinesePhotoScanStageView: View {
     @State private var panOffset: CGSize = .zero
     @State private var dragStartOffset: CGSize = .zero
     @State private var isDragging: Bool = false
+    @State private var showDeductionPins: Bool = true
     @State private var showAllPins: Bool = false
+
+    private var deductionPins: [ChinesePhotoCalloutPin] {
+        calloutPins.filter { $0.kind == .deduction }
+    }
 
     private var visiblePins: [ChinesePhotoCalloutPin] {
         if showAllPins { return calloutPins }
-        if let activeId = highlightedPinId {
-            return calloutPins.filter { $0.id == activeId }
+        var pins: [ChinesePhotoCalloutPin] = []
+        if showDeductionPins {
+            pins.append(contentsOf: deductionPins)
         }
-        return []
+        if let activeId = highlightedPinId,
+           let hit = calloutPins.first(where: { $0.id == activeId }),
+           !pins.contains(where: { $0.id == hit.id }) {
+            pins.append(hit)
+        }
+        return pins
     }
 
     private var effectiveZoom: CGFloat {
@@ -64,7 +84,14 @@ struct ChinesePhotoScanStageView: View {
         var pins: [ChinesePhotoCalloutPin] = []
         switch state.mode {
         case .scoreHandwriting:
-            for (idx, best) in state.bestChars.enumerated() {
+            for ann in state.deductionAnnotations {
+                if let rect = ChinesePhotoCalloutPin.normalizedRect(from: ann.bbox) {
+                    let num = ChinesePhotoCalloutPin.circledNumber(ann.index)
+                    let suffix = ann.label.isEmpty ? "" : " \(ann.label.prefix(2))"
+                    pins.append(.init(id: ann.id, label: "\(num)\(suffix)", kind: .deduction, rect: rect))
+                }
+            }
+            for (idx, best) in state.bestChars.prefix(3).enumerated() {
                 if let rect = ChinesePhotoCalloutPin.normalizedRect(from: best.bbox), !best.char.isEmpty {
                     pins.append(.init(id: "best-\(idx)-\(best.char)", label: best.char, kind: .goodChar, rect: rect))
                 }
@@ -126,7 +153,7 @@ struct ChinesePhotoScanStageView: View {
                                     .aspectRatio(contentMode: .fit)
                                     .frame(width: geo.size.width, height: geo.size.height)
 
-                                // On-demand non-occluding bounding-box highlights (only focused pin by default, or all when toggled)
+                                // Direct red-box numbered deduction overlays (on by default) + on-demand callout highlights
                                 ForEach(visiblePins) { pin in
                                     let box = CGRect(
                                         x: fitted.minX + pin.rect.minX * fitted.width,
@@ -134,27 +161,44 @@ struct ChinesePhotoScanStageView: View {
                                         width: max(24, pin.rect.width * fitted.width),
                                         height: max(24, pin.rect.height * fitted.height)
                                     )
-                                    let color: Color = pin.kind == .goodChar ? brandGreen : (pin.kind == .fixChar ? Color.orange : Color.red)
+                                    let color: Color = {
+                                        switch pin.kind {
+                                        case .deduction: return Color(red: 0.90, green: 0.22, blue: 0.20)
+                                        case .goodChar: return brandGreen
+                                        case .fixChar: return Color.orange
+                                        case .wrongWord: return Color.red
+                                        }
+                                    }()
                                     let isFocused = highlightedPinId == pin.id
-                                    ZStack(alignment: .bottomTrailing) {
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(color.opacity(isFocused ? 0.16 : 0.08))
+                                    let isDeduction = pin.kind == .deduction
+                                    ZStack(alignment: isDeduction ? .topLeading : .bottomTrailing) {
+                                        RoundedRectangle(cornerRadius: isDeduction ? 5 : 6, style: .continuous)
+                                            .fill(color.opacity(isFocused ? 0.20 : (isDeduction ? 0.06 : 0.08)))
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .stroke(color.opacity(0.9), style: StrokeStyle(lineWidth: (isFocused ? 2.2 : 1.5) / max(1, effectiveZoom * 0.7), dash: pin.kind == .fixChar ? [5, 3] : []))
+                                                RoundedRectangle(cornerRadius: isDeduction ? 5 : 6, style: .continuous)
+                                                    .stroke(
+                                                        color.opacity(isFocused ? 1.0 : 0.92),
+                                                        style: StrokeStyle(
+                                                            lineWidth: (isFocused ? 2.5 : (isDeduction ? 1.8 : 1.5)) / max(1, effectiveZoom * 0.7),
+                                                            dash: pin.kind == .fixChar ? [5, 3] : []
+                                                        )
+                                                    )
                                             )
                                             .frame(width: box.width, height: box.height)
                                         Text(pin.label)
-                                            .font(.system(size: max(8, 9.5 / max(1, effectiveZoom * 0.6)), weight: .bold, design: .rounded))
+                                            .font(.system(size: max(8, (isDeduction ? 10.0 : 9.5) / max(1, effectiveZoom * 0.6)), weight: .bold, design: .rounded))
                                             .foregroundStyle(.white)
-                                            .padding(.horizontal, 4.5)
-                                            .padding(.vertical, 1)
-                                            .background(color.opacity(0.88), in: Capsule())
-                                            .offset(x: 6, y: 11)
+                                            .padding(.horizontal, isDeduction ? 5 : 4.5)
+                                            .padding(.vertical, 1.5)
+                                            .background(color.opacity(isFocused ? 0.98 : 0.90), in: Capsule())
+                                            .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
+                                            .offset(x: isDeduction ? -4 : 6, y: isDeduction ? -11 : 11)
                                     }
                                     .position(x: box.midX, y: box.midY)
                                     .onTapGesture {
-                                        highlightedPinId = (highlightedPinId == pin.id) ? nil : pin.id
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            highlightedPinId = (highlightedPinId == pin.id) ? nil : pin.id
+                                        }
                                     }
                                     .transition(.scale.combined(with: .opacity))
                                 }
@@ -276,6 +320,32 @@ struct ChinesePhotoScanStageView: View {
 
                         Spacer()
 
+                        if !deductionPins.isEmpty && !state.isScanning {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    showDeductionPins.toggle()
+                                    if !showDeductionPins && !showAllPins {
+                                        highlightedPinId = nil
+                                    }
+                                }
+                            } label: {
+                                Label(
+                                    showDeductionPins ? "隐藏红框（\(deductionPins.count)）" : "显示扣分红框（\(deductionPins.count)）",
+                                    systemImage: showDeductionPins ? "eye.slash" : "exclamationmark.square"
+                                )
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(
+                                    showDeductionPins ? Color(red: 0.86, green: 0.24, blue: 0.22).opacity(0.90) : Color.black.opacity(0.62),
+                                    in: Capsule()
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+
                         if !calloutPins.isEmpty && !state.isScanning {
                             Button {
                                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -283,7 +353,7 @@ struct ChinesePhotoScanStageView: View {
                                     if !showAllPins { highlightedPinId = nil }
                                 }
                             } label: {
-                                Label(showAllPins ? "隐藏全部标框" : "显示 AI 标框（\(calloutPins.count)）", systemImage: showAllPins ? "eye.slash" : "viewfinder")
+                                Label(showAllPins ? "隐藏全部标框" : "全部标框（\(calloutPins.count)）", systemImage: showAllPins ? "eye.slash" : "viewfinder")
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 10)

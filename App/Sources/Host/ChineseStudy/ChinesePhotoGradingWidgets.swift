@@ -13,6 +13,9 @@ struct ChinesePhotoGradingRightCanvas: View {
     @Binding var selectedDimKey: String?
     @Binding var highlightedPinId: String?
     @Binding var showRawReasoning: Bool
+    var activeTomorrowGoal: ChineseStudyActiveTomorrowGoal? = nil
+    var weeklyComparison: ChineseStudyWeeklyComparison? = nil
+    var onSelectTomorrowGoal: ((ChineseStudyTomorrowGoalOption) -> Void)? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -21,12 +24,31 @@ struct ChinesePhotoGradingRightCanvas: View {
                 VStack(alignment: .leading, spacing: 16) {
                     switch state.mode {
                     case .scoreHandwriting:
+                        if let prev = state.previousGoalCheck, !prev.goalTitle.isEmpty {
+                            HandwritingPreviousGoalCheckBanner(
+                                check: prev,
+                                brandGreen: brandGreen,
+                                ink: ink,
+                                muted: muted
+                            )
+                        }
+
                         HandwritingScoreOverviewWidget(
                             state: state,
                             brandGreen: brandGreen,
                             ink: ink,
                             muted: muted
                         )
+
+                        if let stats = state.pageStats, (stats.totalChars > 0 || !stats.summaryLine.isEmpty) {
+                            HandwritingPageStatsStrip(
+                                stats: stats,
+                                brandGreen: brandGreen,
+                                ink: ink,
+                                muted: muted
+                            )
+                        }
+
                         HandwritingDimensionMatrixWidget(
                             dimensions: state.dimensions,
                             isScanning: state.isScanning,
@@ -36,6 +58,24 @@ struct ChinesePhotoGradingRightCanvas: View {
                             isUltraWide: isUltraWide,
                             selectedDimKey: $selectedDimKey
                         )
+
+                        if !state.deductionAnnotations.isEmpty {
+                            HandwritingDeductionListWidget(
+                                annotations: state.deductionAnnotations,
+                                highlightedPinId: $highlightedPinId,
+                                brandGreen: brandGreen,
+                                ink: ink,
+                                muted: muted
+                            )
+                        }
+
+                        if !state.nextFocusOneLiner.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            HandwritingNextFocusBanner(
+                                text: state.nextFocusOneLiner,
+                                brandGreen: brandGreen,
+                                ink: ink
+                            )
+                        }
 
                         if isUltraWide {
                             HStack(alignment: .top, spacing: 16) {
@@ -97,6 +137,26 @@ struct ChinesePhotoGradingRightCanvas: View {
                                     ink: ink
                                 )
                             }
+                        }
+
+                        if !state.tomorrowGoalOptions.isEmpty {
+                            HandwritingTomorrowGoalPickerWidget(
+                                options: state.tomorrowGoalOptions,
+                                selectedId: state.selectedTomorrowGoalId ?? activeTomorrowGoal?.id,
+                                brandGreen: brandGreen,
+                                ink: ink,
+                                muted: muted,
+                                onSelect: onSelectTomorrowGoal
+                            )
+                        }
+
+                        if let weekly = weeklyComparison, weekly.isReadyForReview {
+                            HandwritingWeeklyComparisonCard(
+                                comparison: weekly,
+                                brandGreen: brandGreen,
+                                ink: ink,
+                                muted: muted
+                            )
                         }
 
                     case .gradeDictation:
@@ -251,7 +311,7 @@ private struct HandwritingScoreOverviewWidget: View {
             }
             .frame(width: 124)
 
-            // Center: 3-second tier & clear readable headline
+            // Center: 3-second tier, paper type badge & clear readable headline
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "eye.fill")
@@ -267,6 +327,22 @@ private struct HandwritingScoreOverviewWidget: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
                             .background(brandGreen.opacity(0.13), in: Capsule())
+                    }
+                    if let paperLabel = paperTypeDisplayName(state.paperType) {
+                        Text(paperLabel)
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink.opacity(0.78))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ink.opacity(0.07), in: Capsule())
+                    }
+                    if state.paperType == "tianzige" && !state.tianzigeAlignMode.isEmpty {
+                        Text(tianzigeModeLabel(state.tianzigeAlignMode))
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ink.opacity(0.05), in: Capsule())
                     }
                 }
 
@@ -295,6 +371,24 @@ private struct HandwritingScoreOverviewWidget: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(brandGreen.opacity(0.18), lineWidth: 1)
         )
+    }
+
+    private func paperTypeDisplayName(_ raw: String) -> String? {
+        switch raw {
+        case "lined": return "横线纸"
+        case "tianzige": return "田字格"
+        case "square": return "方格本"
+        case "blank": return "空白纸"
+        default: return nil
+        }
+    }
+
+    private func tianzigeModeLabel(_ raw: String) -> String {
+        switch raw {
+        case "centered": return "居中占格"
+        case "baseline": return "底线对齐"
+        default: return raw
+        }
     }
 }
 
@@ -899,6 +993,417 @@ private struct HandwritingParentCoachWidget: View {
         .padding(16)
         .background(brandGreen.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(brandGreen.opacity(0.22), lineWidth: 1))
+    }
+}
+
+// MARK: - v3 Widgets: Previous Goal Check, Page Stats, Deduction Red-Box List, Next Focus, Tomorrow Goal Picker, 1-Week Review
+
+private struct HandwritingPreviousGoalCheckBanner: View {
+    let check: ChineseStudyPreviousGoalCheck
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+
+    var body: some View {
+        let accent = check.achieved ? brandGreen : Color.orange
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: check.achieved ? "checkmark.seal.fill" : "flag.badge.ellipsis")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(accent)
+                .frame(width: 30, height: 30)
+                .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("昨日目标验收")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(muted)
+                    Text(check.achieved ? "已达标" : "继续加油")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(accent.opacity(0.13), in: Capsule())
+                }
+                Text(XiaoyaTextSanitizer.clean(check.goalTitle))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                if !check.comment.isEmpty {
+                    Text(XiaoyaTextSanitizer.clean(check.comment))
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(ink.opacity(0.84))
+                        .lineSpacing(3.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(accent.opacity(0.26), lineWidth: 1))
+    }
+}
+
+private struct HandwritingPageStatsStrip: View {
+    let stats: ChineseStudyPageStats
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("整页量化统计", systemImage: "number.square.fill")
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                if stats.totalChars > 0 {
+                    Text("共 \(stats.totalChars) 字")
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(brandGreen)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(brandGreen.opacity(0.11), in: Capsule())
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                statPill("占格", count: stats.gridIssueCount)
+                statPill("结构", count: stats.structureIssueCount)
+                statPill("主笔", count: stats.mainStrokeIssueCount)
+                statPill("涂改", count: stats.neatnessIssueCount)
+            }
+
+            if !stats.summaryLine.isEmpty {
+                Text(XiaoyaTextSanitizer.clean(stats.summaryLine))
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ink.opacity(0.84))
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
+    }
+
+    private func statPill(_ title: String, count: Int) -> some View {
+        let hasIssue = count > 0
+        let tint: Color = hasIssue ? Color.orange : brandGreen
+        return HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(muted)
+            Text(hasIssue ? "\(count) 处" : "0 处")
+                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .foregroundStyle(tint)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct HandwritingDeductionListWidget: View {
+    let annotations: [ChineseStudyDeductionAnnotation]
+    @Binding var highlightedPinId: String?
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+
+    private let redAccent = Color(red: 0.88, green: 0.22, blue: 0.20)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Label("纸面扣分标注（\(annotations.count) 处）", systemImage: "exclamationmark.square.fill")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(redAccent)
+                Spacer()
+                Text("点击编号与左图红框联动")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(annotations) { ann in
+                    let isSelected = highlightedPinId == ann.id
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            highlightedPinId = isSelected ? nil : ann.id
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 11) {
+                            Text(ChinesePhotoCalloutPin.circledNumber(ann.index))
+                                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(redAccent.opacity(isSelected ? 1.0 : 0.88), in: Circle())
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 7) {
+                                    if !ann.label.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(ann.label))
+                                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(ink)
+                                    }
+                                    Text(dimensionName(ann.dimension))
+                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                        .foregroundStyle(redAccent)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(redAccent.opacity(0.11), in: Capsule())
+                                    if ann.deduct > 0 {
+                                        Text("-\(ann.deduct) 分")
+                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(redAccent)
+                                    }
+                                    if let loc = ann.location, !loc.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(loc))
+                                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                                            .foregroundStyle(muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                if !ann.note.isEmpty {
+                                    Text(XiaoyaTextSanitizer.clean(ann.note))
+                                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(ink.opacity(0.86))
+                                        .lineSpacing(3.5)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(isSelected ? redAccent.opacity(0.08) : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(isSelected ? redAccent : redAccent.opacity(0.18), lineWidth: isSelected ? 1.8 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
+            }
+        }
+        .padding(15)
+        .background(Color.white.opacity(0.70), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func dimensionName(_ raw: String) -> String {
+        switch raw {
+        case "grid": return "占格"
+        case "spacing": return "字距"
+        case "structure": return "结构"
+        case "mainStroke", "main_stroke": return "主笔"
+        case "neatness": return "涂改"
+        default: return raw
+        }
+    }
+}
+
+private struct HandwritingNextFocusBanner: View {
+    let text: String
+    let brandGreen: Color
+    let ink: Color
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "scope")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(brandGreen, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text("下次只改这一个")
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(brandGreen)
+                Text(XiaoyaTextSanitizer.clean(text))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(brandGreen.opacity(0.10), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(brandGreen.opacity(0.32), lineWidth: 1.2))
+    }
+}
+
+private struct HandwritingTomorrowGoalPickerWidget: View {
+    let options: [ChineseStudyTomorrowGoalOption]
+    let selectedId: String?
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+    let onSelect: ((ChineseStudyTomorrowGoalOption) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Label("明天小目标（选 1 条）", systemImage: "flag.checkered")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Spacer()
+                Text("选定后下次打分自动验收")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
+            }
+
+            VStack(spacing: 9) {
+                ForEach(options.prefix(3)) { option in
+                    let isSelected = selectedId == option.id
+                    Button {
+                        onSelect?(option)
+                    } label: {
+                        HStack(alignment: .top, spacing: 11) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(isSelected ? brandGreen : muted.opacity(0.6))
+                                .padding(.top, 1)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 7) {
+                                    if !option.dimensionName.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(option.dimensionName))
+                                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                                            .foregroundStyle(brandGreen)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(brandGreen.opacity(0.12), in: Capsule())
+                                    }
+                                    Text(strictnessLabel(option.strictnessLevel))
+                                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(strictnessColor(option.strictnessLevel))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(strictnessColor(option.strictnessLevel).opacity(0.12), in: Capsule())
+                                }
+                                Text(XiaoyaTextSanitizer.clean(option.title))
+                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(ink)
+                                    .multilineTextAlignment(.leading)
+                                if !option.targetRule.isEmpty {
+                                    Text(XiaoyaTextSanitizer.clean(option.targetRule))
+                                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                                        .foregroundStyle(muted)
+                                        .lineSpacing(3)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(isSelected ? brandGreen.opacity(0.09) : Color.white, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(isSelected ? brandGreen : ink.opacity(0.10), lineWidth: isSelected ? 1.8 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
+            }
+        }
+        .padding(15)
+        .background(Color.white.opacity(0.70), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func strictnessLabel(_ level: Int) -> String {
+        switch level {
+        case 1: return "稳妥起步"
+        case 3: return "进阶挑战"
+        default: return "推荐标准"
+        }
+    }
+
+    private func strictnessColor(_ level: Int) -> Color {
+        switch level {
+        case 1: return brandGreen
+        case 3: return Color.orange
+        default: return Color(red: 0.18, green: 0.45, blue: 0.78)
+        }
+    }
+}
+
+private struct HandwritingWeeklyComparisonCard: View {
+    let comparison: ChineseStudyWeeklyComparison
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+
+    var body: some View {
+        let delta = comparison.totalDelta ?? 0
+        let isUp = delta >= 0
+        let deltaColor = isUp ? brandGreen : Color.orange
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("近 7 天复盘对比", systemImage: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Spacer()
+                if let recent = comparison.recentTotalAverage {
+                    Text(String(format: "近一周均分 %.1f", recent))
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundStyle(ink)
+                }
+                if comparison.totalDelta != nil {
+                    Text(String(format: "%@%.1f", isUp ? "+" : "", delta))
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(deltaColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(deltaColor.opacity(0.12), in: Capsule())
+                }
+            }
+
+            HStack(spacing: 10) {
+                if !comparison.improvedDimensions.isEmpty {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.right.circle.fill")
+                            .foregroundStyle(brandGreen)
+                        Text("进步项：\(comparison.improvedDimensions.map(dimName).joined(separator: "、"))")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ink.opacity(0.86))
+                    }
+                }
+                if !comparison.needsAttentionDimensions.isEmpty {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(Color.orange)
+                        Text("需关注：\(comparison.needsAttentionDimensions.map(dimName).joined(separator: "、"))")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ink.opacity(0.86))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text("近 7 天打卡 \(comparison.recentWindow.checkCount) 次 · 上一周期 \(comparison.priorWindow.checkCount) 次 · 设定目标 \(comparison.goalsChosenCount) 次")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(muted)
+        }
+        .padding(15)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(brandGreen.opacity(0.20), lineWidth: 1))
+    }
+
+    private func dimName(_ raw: String) -> String {
+        switch raw {
+        case "grid": return "占格"
+        case "spacing": return "字距"
+        case "structure": return "结构"
+        case "mainStroke", "main_stroke": return "主笔"
+        case "neatness": return "涂改"
+        default: return raw
+        }
     }
 }
 

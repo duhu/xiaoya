@@ -641,7 +641,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     muted: muted,
                     selectedDimKey: $selectedDimKey,
                     highlightedPinId: $highlightedPinId,
-                    showRawReasoning: $showRawReasoning
+                    showRawReasoning: $showRawReasoning,
+                    activeTomorrowGoal: controller.activeTomorrowGoal,
+                    weeklyComparison: controller.handwritingWeeklyComparison,
+                    onSelectTomorrowGoal: { option in
+                        controller.selectTomorrowGoal(option)
+                    }
                 )
                 .padding(14)
             } else {
@@ -658,7 +663,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private var readyPlaceholderPane: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("等待作业照片", systemImage: "sparkles")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -669,12 +674,53 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     .lineSpacing(4.5)
             }
 
+            if activeMode == .scoreHandwriting {
+                paperTypeSelectorBar
+
+                if let activeGoal = controller.activeTomorrowGoal, !activeGoal.title.isEmpty {
+                    HStack(alignment: .top, spacing: 11) {
+                        Image(systemName: "flag.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(brandGreen)
+                            .frame(width: 28, height: 28)
+                            .background(brandGreen.opacity(0.13), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("上次选定的重点目标")
+                                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(brandGreen)
+                                if !activeGoal.dimensionName.isEmpty {
+                                    Text(activeGoal.dimensionName)
+                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ink.opacity(0.75))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(ink.opacity(0.07), in: Capsule())
+                                }
+                            }
+                            Text(XiaoyaTextSanitizer.clean(activeGoal.title))
+                                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            if !activeGoal.targetRule.isEmpty {
+                                Text(XiaoyaTextSanitizer.clean(activeGoal.targetRule))
+                                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(muted)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(13)
+                    .background(brandGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(brandGreen.opacity(0.24), lineWidth: 1))
+                }
+            }
+
             VStack(spacing: 12) {
                 if activeMode == .scoreHandwriting {
                     featureHintRow(icon: "wand.and.stars", title: "自动剥离红笔与纸背透字", detail: "老师红笔批改绝不误扣涂改分，同时严格抓出正面铅笔涂改与出格")
-                    featureHintRow(icon: "chart.bar.xaxis", title: "25 分仪表盘 + 五维能力雷达图", detail: "占格 / 字距 / 结构 / 主笔 / 涂改 5 分起扣，附 4 项可视化核查点")
+                    featureHintRow(icon: "exclamationmark.square.fill", title: "纸面红框编号直标 + 量化计数", detail: "直接在原图用 ①–⑩ 标出扣分处，并统计整页字数与各维度问题数")
                     featureHintRow(icon: "square.grid.2x2", title: "矢量汉字结构解剖图", detail: "精准挑出 1 个最值得改的字，用真实笔画库画出偏旁分区与主笔高亮")
-                    featureHintRow(icon: "person.2.fill", title: "今日好字榜 + 家长沟通小贴士", detail: "语境定位 1 秒找字，给出明天最高优的一条提分口令")
+                    featureHintRow(icon: "flag.checkered", title: "今日好字榜 + 明天目标 2–3 选 1", detail: "挑选明天重点攻克目标，下次拍照自动验收并支持 7 天复盘对比")
                 } else if activeMode == .gradeDictation {
                     featureHintRow(icon: "text.badge.checkmark", title: "逐词比对今日默写词单", detail: "自动识别错别字、同音字、漏写与笔画失误")
                     featureHintRow(icon: "mappin.and.ellipse", title: "左侧纸面按需高亮定位", detail: "点击错词在左侧原图定位，支持双击放大与拖拽平移核对")
@@ -691,6 +737,42 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var paperTypeSelectorBar: some View {
+        let options: [(value: String, title: String)] = [
+            ("", "自动识别"),
+            ("lined", "横线纸"),
+            ("tianzige", "田字格"),
+            ("square", "方格本"),
+            ("blank", "空白纸"),
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("纸张类型（可选）")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(muted)
+            HStack(spacing: 8) {
+                ForEach(options, id: \.value) { item in
+                    let isSelected = controller.selectedPaperType == item.value
+                    Button {
+                        controller.selectedPaperType = item.value
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(isSelected ? .white : ink.opacity(0.84))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6.5)
+                            .background(isSelected ? brandGreen : canvasBG.opacity(0.9), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(isSelected ? brandGreen : ink.opacity(0.10), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
+            }
+        }
     }
 
     private func featureHintRow(icon: String, title: String, detail: String) -> some View {

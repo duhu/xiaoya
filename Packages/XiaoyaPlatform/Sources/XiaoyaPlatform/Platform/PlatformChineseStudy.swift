@@ -5,6 +5,13 @@ import XiaoyaCore
 public struct PlatformChineseStudyTodayResponse: Codable, Equatable, Sendable {
     public let snapshot: ChineseStudyLocalSnapshot
     public let activePests: [PlatformGrowthPestDTO]?
+    public let activeTomorrowGoal: ChineseStudyActiveTomorrowGoal?
+}
+
+public struct PlatformChineseStudyTomorrowGoalResponse: Codable, Equatable, Sendable {
+    public let checkId: String
+    public let day: String
+    public let selectedTomorrowGoal: ChineseStudyTomorrowGoalOption
 }
 
 public struct PlatformChineseStudyWordExtractResponse: Codable, Equatable, Sendable {
@@ -59,6 +66,13 @@ extension PlatformPairingClient {
         day: StudyDay,
         scope: PlatformGrowthScope
     ) async throws -> ChineseStudyLocalSnapshot? {
+        try await fetchChineseStudyTodayDetail(day: day, scope: scope)?.snapshot
+    }
+
+    public func fetchChineseStudyTodayDetail(
+        day: StudyDay,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformChineseStudyTodayResponse? {
         guard let binding = try deviceBinding(), binding.growthScope == scope else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
@@ -108,7 +122,11 @@ extension PlatformPairingClient {
             }
             try? store.saveSnapshot(merged, ownerKey: ownerKey)
         }
-        return merged
+        return PlatformChineseStudyTodayResponse(
+            snapshot: merged,
+            activePests: decoded.activePests,
+            activeTomorrowGoal: decoded.activeTomorrowGoal
+        )
     }
 
     /// Drains queued Chinese study actions in FIFO order inside the shared 8-second `platformStudySyncTask`.
@@ -283,17 +301,22 @@ extension PlatformPairingClient {
         checkId: String,
         day: StudyDay,
         imageData: Data,
-        mimeType: String = "image/jpeg"
+        mimeType: String = "image/jpeg",
+        paperType: String = ""
     ) async throws -> ChineseStudyHandwritingAIScoreResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
         var req = binding.request(path: "chinese-study/handwriting/ai-score")
         if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
-            comps.queryItems = [
+            var items = [
                 URLQueryItem(name: "checkId", value: checkId),
                 URLQueryItem(name: "date", value: day.rawValue),
             ]
+            if !paperType.isEmpty {
+                items.append(URLQueryItem(name: "paperType", value: paperType))
+            }
+            comps.queryItems = items
             req.url = comps.url
         }
         req.httpMethod = "POST"
@@ -307,6 +330,58 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(ChineseStudyHandwritingAIScoreResponse.self, from: data)
+    }
+
+    public func selectChineseTomorrowGoal(
+        checkId: String,
+        day: StudyDay,
+        goal: ChineseStudyTomorrowGoalOption
+    ) async throws -> PlatformChineseStudyTomorrowGoalResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct Req: Encodable {
+            let checkId: String
+            let day: String
+            let goal: ChineseStudyTomorrowGoalOption
+        }
+        var req = binding.request(path: "chinese-study/handwriting/tomorrow-goal")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(Req(checkId: checkId, day: day.rawValue, goal: goal))
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyTomorrowGoalResponse.self, from: data)
+    }
+
+    public func fetchChineseHandwritingProgress(
+        days: Int = 21,
+        endDay: StudyDay
+    ) async throws -> ChineseStudyHandwritingProgressResponse? {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/handwriting/progress")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [
+                URLQueryItem(name: "days", value: String(days)),
+                URLQueryItem(name: "endDay", value: endDay.rawValue),
+            ]
+            req.url = comps.url
+        }
+        req.httpMethod = "GET"
+        let (data, response) = try await performRawRequest(req)
+        if response.statusCode == 404 { return nil }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(ChineseStudyHandwritingProgressResponse.self, from: data)
     }
 
     /// Submits a dictation session directly online to get the immediate Growth Engine v4 reward receipt.
@@ -556,10 +631,14 @@ public enum ChineseStudyAIStreamEvent: Equatable, Sendable {
     case stage(stage: String, label: String, progress: Double)
     case thinkingDelta(String)
     case firstImpression(ChineseStudyFirstImpression)
+    case pageStats(ChineseStudyPageStats)
     case wordItem(ChineseStudyDictationAIGradeItem)
     case handwritingDimension(dimension: String, score: Int, tag: String, checks: [Bool]?, comment: String)
+    case deduction(ChineseStudyDeductionAnnotation)
     case bestChar(ChineseStudyBestChar)
     case fixChar(HandwritingFixChar)
+    case tomorrowGoal(ChineseStudyTomorrowGoalOption)
+    case previousGoalCheck(ChineseStudyPreviousGoalCheck)
     case parentTip(String)
     case wordCandidate(ChineseStudyExtractedWordCandidate)
 }
@@ -647,6 +726,7 @@ extension PlatformPairingClient {
         day: StudyDay,
         imageData: Data,
         mimeType: String = "image/jpeg",
+        paperType: String = "",
         onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
     ) async throws -> ChineseStudyHandwritingAIScoreResponse {
         guard let binding = try deviceBinding() else {
@@ -654,11 +734,15 @@ extension PlatformPairingClient {
         }
         var req = binding.request(path: "chinese-study/handwriting/ai-score")
         if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
-            comps.queryItems = [
+            var items = [
                 URLQueryItem(name: "checkId", value: checkId),
                 URLQueryItem(name: "date", value: day.rawValue),
                 URLQueryItem(name: "stream", value: "1"),
             ]
+            if !paperType.isEmpty {
+                items.append(URLQueryItem(name: "paperType", value: paperType))
+            }
+            comps.queryItems = items
             req.url = comps.url
         }
         req.httpMethod = "POST"
@@ -776,6 +860,10 @@ extension PlatformPairingClient {
                     if let imp = try? decoder.decode(ChineseStudyFirstImpression.self, from: payloadData) {
                         await onEvent(.firstImpression(imp))
                     }
+                case "pageStats":
+                    if let stats = try? decoder.decode(ChineseStudyPageStats.self, from: payloadData) {
+                        await onEvent(.pageStats(stats))
+                    }
                 case "word":
                     if let item = try? decoder.decode(ChineseStudyDictationAIGradeItem.self, from: payloadData) {
                         await onEvent(.wordItem(item))
@@ -784,6 +872,10 @@ extension PlatformPairingClient {
                     if let dim = try? decoder.decode(ChineseAIDimensionDTO.self, from: payloadData) {
                         await onEvent(.handwritingDimension(dimension: dim.dimension, score: dim.score, tag: dim.tag ?? "", checks: dim.checks, comment: dim.comment))
                     }
+                case "deduction":
+                    if let ann = try? decoder.decode(ChineseStudyDeductionAnnotation.self, from: payloadData) {
+                        await onEvent(.deduction(ann))
+                    }
                 case "bestChar":
                     if let best = try? decoder.decode(ChineseStudyBestChar.self, from: payloadData) {
                         await onEvent(.bestChar(best))
@@ -791,6 +883,14 @@ extension PlatformPairingClient {
                 case "fixChar":
                     if let fix = try? decoder.decode(HandwritingFixChar.self, from: payloadData) {
                         await onEvent(.fixChar(fix))
+                    }
+                case "tomorrowGoal":
+                    if let goal = try? decoder.decode(ChineseStudyTomorrowGoalOption.self, from: payloadData) {
+                        await onEvent(.tomorrowGoal(goal))
+                    }
+                case "previousGoalCheck":
+                    if let check = try? decoder.decode(ChineseStudyPreviousGoalCheck.self, from: payloadData) {
+                        await onEvent(.previousGoalCheck(check))
                     }
                 case "parentTip":
                     if let tip = try? decoder.decode(ChineseAIParentTipDTO.self, from: payloadData), !tip.text.isEmpty {
