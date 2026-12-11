@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 
 // MARK: - Homework Block Tower State (Shared by Dev Preview & Live Family Homework)
 
@@ -8,6 +9,7 @@ struct HomeworkMotionPreviewState {
         let id: String
         let subject: String
         let body: String
+        let estimatedMinutes: Int
 
         var title: String {
             subject.isEmpty ? body : "\(subject) · \(body)"
@@ -15,19 +17,17 @@ struct HomeworkMotionPreviewState {
 
         var focusGoalTitle: String {
             let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
-            if subject.isEmpty || subject == "其他" {
-                return String(trimmedBody.prefix(16))
-            }
-            return String("\(subject)·\(trimmedBody)".prefix(16))
+            return String(trimmedBody.prefix(16))
         }
 
-        init(id: String, subject: String, body: String) {
+        init(id: String, subject: String, body: String, estimatedMinutes: Int = 20) {
             self.id = id
             self.subject = subject
             self.body = body
+            self.estimatedMinutes = min(180, max(5, estimatedMinutes))
         }
 
-        init(id: String, title: String) {
+        init(id: String, title: String, estimatedMinutes: Int = 20) {
             let parts = title.split(separator: "·", maxSplits: 1).map {
                 String($0).trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -40,18 +40,19 @@ struct HomeworkMotionPreviewState {
                 self.subject = "其他"
                 self.body = title
             }
+            self.estimatedMinutes = min(180, max(5, estimatedMinutes))
         }
     }
 
-    private static let presetSamples: [(String, String)] = [
-        ("语文", "抄写词语两遍"),
-        ("数学", "口算 20 题"),
-        ("英语", "跟读课文两遍"),
-        ("阅读", "自由阅读 15 分钟"),
-        ("语文", "背诵古诗一首"),
-        ("数学", "练习册第 16 页"),
-        ("科学", "记录植物发芽变化"),
-        ("英语", "复习本周单词"),
+    private static let presetSamples: [(String, String, Int)] = [
+        ("语文", "抄写词语两遍", 20),
+        ("数学", "口算 20 题", 15),
+        ("英语", "跟读课文两遍", 15),
+        ("阅读", "自由阅读课外书", 30),
+        ("语文", "背诵古诗一首", 15),
+        ("数学", "练习册第 16 页", 30),
+        ("科学", "记录植物发芽变化", 20),
+        ("其他", "整理明日书包", 10),
     ]
 
     private(set) var samples: [Sample] = []
@@ -61,8 +62,8 @@ struct HomeworkMotionPreviewState {
     private var nextTitleIndex = 0
 
     mutating func addSample() {
-        let (subj, body) = Self.presetSamples[nextTitleIndex]
-        let sample = Sample(id: UUID().uuidString, subject: subj, body: body)
+        let (subj, body, mins) = Self.presetSamples[nextTitleIndex]
+        let sample = Sample(id: UUID().uuidString, subject: subj, body: body, estimatedMinutes: mins)
         nextTitleIndex = (nextTitleIndex + 1) % Self.presetSamples.count
         samples.insert(sample, at: 0)
         latestInsertedID = sample.id
@@ -92,18 +93,92 @@ struct HomeworkMotionPreviewState {
     }
 }
 
-// MARK: - Subject Tints
+// MARK: - Hape-Style Lacquered Painted-Wood Block Palette
 
 enum HomeworkSubjectStyle {
-    static func color(for subject: String) -> Color {
+    struct WoodPalette: Sendable {
+        let topLight: Color
+        let topDark: Color
+        let sideEdge: Color
+        let grainColor: Color
+        let accentInk: Color
+        let titleInk: Color
+        let badgeBg: Color
+    }
+
+    static func woodPalette(for subject: String) -> WoodPalette {
         switch subject {
-        case "语文": return Color(red: 0.90, green: 0.49, blue: 0.24) // warm apricot
-        case "数学": return Color(red: 0.18, green: 0.56, blue: 0.89) // crisp cerulean
-        case "英语": return Color(red: 0.54, green: 0.42, blue: 0.86) // soft lavender
-        case "阅读": return Color(red: 0.13, green: 0.65, blue: 0.48) // forest jade
-        case "科学": return Color(red: 0.10, green: 0.64, blue: 0.72) // aqua teal
-        default: return Color(red: 0.44, green: 0.52, blue: 0.54)     // calm slate
+        case "语文":
+            // Warm apricot-terracotta painted wood (暖橘木)
+            return WoodPalette(
+                topLight: Color(red: 0.96, green: 0.76, blue: 0.55),
+                topDark: Color(red: 0.91, green: 0.65, blue: 0.41),
+                sideEdge: Color(red: 0.71, green: 0.43, blue: 0.21),
+                grainColor: Color(red: 0.62, green: 0.34, blue: 0.14),
+                accentInk: Color(red: 0.58, green: 0.27, blue: 0.09),
+                titleInk: Color(red: 0.18, green: 0.10, blue: 0.04),
+                badgeBg: Color(red: 0.88, green: 0.46, blue: 0.22).opacity(0.18)
+            )
+        case "数学":
+            // Sea-salt cerulean painted wood (海盐蓝木)
+            return WoodPalette(
+                topLight: Color(red: 0.63, green: 0.80, blue: 0.93),
+                topDark: Color(red: 0.50, green: 0.71, blue: 0.87),
+                sideEdge: Color(red: 0.29, green: 0.49, blue: 0.66),
+                grainColor: Color(red: 0.22, green: 0.41, blue: 0.58),
+                accentInk: Color(red: 0.11, green: 0.32, blue: 0.52),
+                titleInk: Color(red: 0.07, green: 0.15, blue: 0.23),
+                badgeBg: Color(red: 0.16, green: 0.50, blue: 0.82).opacity(0.17)
+            )
+        case "英语":
+            // Wisteria lavender painted wood (柔紫藤木)
+            return WoodPalette(
+                topLight: Color(red: 0.78, green: 0.72, blue: 0.93),
+                topDark: Color(red: 0.68, green: 0.60, blue: 0.87),
+                sideEdge: Color(red: 0.45, green: 0.37, blue: 0.67),
+                grainColor: Color(red: 0.37, green: 0.29, blue: 0.59),
+                accentInk: Color(red: 0.30, green: 0.21, blue: 0.55),
+                titleInk: Color(red: 0.13, green: 0.08, blue: 0.23),
+                badgeBg: Color(red: 0.48, green: 0.37, blue: 0.78).opacity(0.17)
+            )
+        case "阅读":
+            // Forest sage painted wood (森林绿木)
+            return WoodPalette(
+                topLight: Color(red: 0.60, green: 0.84, blue: 0.70),
+                topDark: Color(red: 0.47, green: 0.75, blue: 0.60),
+                sideEdge: Color(red: 0.26, green: 0.53, blue: 0.39),
+                grainColor: Color(red: 0.19, green: 0.45, blue: 0.31),
+                accentInk: Color(red: 0.09, green: 0.38, blue: 0.24),
+                titleInk: Color(red: 0.06, green: 0.18, blue: 0.12),
+                badgeBg: Color(red: 0.13, green: 0.58, blue: 0.42).opacity(0.17)
+            )
+        case "科学":
+            // Celadon turquoise painted wood (青瓷木)
+            return WoodPalette(
+                topLight: Color(red: 0.57, green: 0.83, blue: 0.85),
+                topDark: Color(red: 0.44, green: 0.75, blue: 0.78),
+                sideEdge: Color(red: 0.24, green: 0.53, blue: 0.56),
+                grainColor: Color(red: 0.18, green: 0.45, blue: 0.48),
+                accentInk: Color(red: 0.08, green: 0.37, blue: 0.41),
+                titleInk: Color(red: 0.05, green: 0.17, blue: 0.19),
+                badgeBg: Color(red: 0.11, green: 0.57, blue: 0.64).opacity(0.17)
+            )
+        default:
+            // Warm malt-honey maple wood (麦芽黄木)
+            return WoodPalette(
+                topLight: Color(red: 0.96, green: 0.85, blue: 0.54),
+                topDark: Color(red: 0.90, green: 0.75, blue: 0.39),
+                sideEdge: Color(red: 0.70, green: 0.54, blue: 0.19),
+                grainColor: Color(red: 0.60, green: 0.44, blue: 0.12),
+                accentInk: Color(red: 0.52, green: 0.36, blue: 0.06),
+                titleInk: Color(red: 0.19, green: 0.13, blue: 0.03),
+                badgeBg: Color(red: 0.76, green: 0.58, blue: 0.16).opacity(0.18)
+            )
         }
+    }
+
+    static func color(for subject: String) -> Color {
+        woodPalette(for: subject).accentInk
     }
 
     static func symbol(for subject: String) -> String {
@@ -116,15 +191,45 @@ enum HomeworkSubjectStyle {
         default: return "checklist"
         }
     }
+
+    /// Deterministic gentle organic tilt (±1.05 deg) & horizontal offset (±2.4 pt) so stacked blocks
+    /// look naturally placed by hand rather than flat computer list rows.
+    static func organicTilt(for id: String) -> Double {
+        let hash = stableHash(id)
+        let normalized = Double(hash % 210) / 100.0 - 1.05 // -1.05 ... +1.05 deg
+        return normalized
+    }
+
+    static func organicOffsetX(for id: String) -> CGFloat {
+        let hash = stableHash(id + "#x")
+        let normalized = CGFloat(hash % 48) / 10.0 - 2.4 // -2.4 ... +2.4 pt
+        return normalized
+    }
+
+    private static func stableHash(_ value: String) -> UInt64 {
+        var h: UInt64 = 14_695_981_039_346_656_037
+        for byte in value.utf8 {
+            h ^= UInt64(byte)
+            h = h &* 1_099_511_628_211
+        }
+        return h
+    }
 }
 
-// MARK: - Liquid Glass Homework Block Tower (Gravity-Drop Match-3 Feel)
+// MARK: - 3D Wooden Homework Block Tower (Match-3 Pop + Staggered Gravity Squash)
 
 struct NativeHomeworkMotionPreview: View {
     private struct BurstEvent: Identifiable {
         let id = UUID()
-        let color: Color
+        let palette: HomeworkSubjectStyle.WoodPalette
         let offsetYFromBottom: CGFloat
+        let isGrandFinale: Bool
+    }
+
+    private struct StardustOrbEvent: Identifiable {
+        let id = UUID()
+        let color: Color
+        let startYFromBottom: CGFloat
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -137,16 +242,21 @@ struct NativeHomeworkMotionPreview: View {
     let onComplete: (HomeworkMotionPreviewState.Sample) -> Void
     let onUndo: (() -> Void)?
     let onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)?
+    let onAddHomework: (() -> Void)?
 
     @State private var hoveredID: String?
+    @State private var poppingIDs: Set<String> = []
+    @State private var squashingIDs: Set<String> = []
     @State private var bursts: [BurstEvent] = []
+    @State private var stardustOrbs: [StardustOrbEvent] = []
     @State private var scrollTop: CGFloat = 0
     @State private var showAllClearedBadge = false
     @State private var allClearedTask: Task<Void, Never>?
     @State private var crownBounce = false
+    @State private var traySquash = false
 
     static func towerWidth(for desktopWidth: CGFloat) -> CGFloat {
-        min(296, max(228, desktopWidth * 0.225))
+        min(352, max(324, desktopWidth * 0.255))
     }
 
     init(
@@ -157,7 +267,8 @@ struct NativeHomeworkMotionPreview: View {
         ink: Color,
         onComplete: @escaping (HomeworkMotionPreviewState.Sample) -> Void,
         onUndo: (() -> Void)? = nil,
-        onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil
+        onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
+        onAddHomework: (() -> Void)? = nil
     ) {
         self.samples = samples
         self.latestInsertedID = latestInsertedID
@@ -167,6 +278,7 @@ struct NativeHomeworkMotionPreview: View {
         self.onComplete = onComplete
         self.onUndo = onUndo
         self.onStartFocus = onStartFocus
+        self.onAddHomework = onAddHomework
     }
 
     var body: some View {
@@ -174,10 +286,10 @@ struct NativeHomeworkMotionPreview: View {
             let desktopW = geometry.size.width
             let desktopH = geometry.size.height
             let towerWidth = Self.towerWidth(for: desktopW)
-            let rowHeight: CGFloat = 56
-            let rowSpacing: CGFloat = 6
+            let rowHeight: CGFloat = 76
+            let rowSpacing: CGFloat = 4
             let stepHeight = rowHeight + rowSpacing
-            let maxVisibleRows = max(3, Int(floor((desktopH * 0.56) / stepHeight)))
+            let maxVisibleRows = max(3, Int(floor((desktopH * 0.60) / stepHeight)))
             let visibleCount = min(samples.count, maxVisibleRows)
             let stackHeight: CGFloat = samples.isEmpty
                 ? 0
@@ -186,83 +298,85 @@ struct NativeHomeworkMotionPreview: View {
 
             let gravitySpring: Animation = reduceMotion
                 ? .easeOut(duration: 0.16)
-                : .spring(response: 0.44, dampingFraction: 0.68, blendDuration: 0.08)
+                : .spring(response: 0.42, dampingFraction: 0.60, blendDuration: 0.08)
 
             ZStack(alignment: .bottomTrailing) {
-                // Main bottom-anchored tower: crown + blocks + grounding shelf.
-                // Undo toast lives in a separate layer below so it NEVER shifts the tower's Y anchor!
+                // Main bottom-anchored wooden block tower: crown plaque + 3D stacked blocks + oak desk tray.
+                // Undo toast lives in a separate layer below so it NEVER shifts the tower's Y anchor.
                 VStack(alignment: .trailing, spacing: 8) {
                     if showAllClearedBadge && samples.isEmpty {
-                        allClearedCelebrationPill
-                            .transition(.opacity.combined(with: .scale(scale: 0.90)).combined(with: .offset(y: 12)))
+                        allClearedCelebrationPlaque
+                            .transition(.opacity.combined(with: .scale(scale: 0.88)).combined(with: .offset(y: 16)))
                     }
 
                     if !samples.isEmpty {
-                        towerCrownPill(count: samples.count)
+                        towerCrownPlaque(count: samples.count, width: towerWidth)
                             .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
                     }
 
                     if !samples.isEmpty {
-                        ScrollViewReader { scroll in
-                            ScrollView {
-                                VStack(spacing: rowSpacing) {
-                                    ForEach(samples) { sample in
-                                        HomeworkGlassBlockRow(
-                                            sample: sample,
-                                            height: rowHeight,
-                                            isHovered: hoveredID == sample.id,
-                                            ink: ink,
-                                            accent: accent,
-                                            canStartFocus: onStartFocus != nil,
-                                            onComplete: {
-                                                triggerBlockComplete(
-                                                    sample,
-                                                    stepHeight: stepHeight,
-                                                    visibleHeight: stackHeight
-                                                )
-                                            },
-                                            onStartFocus: {
-                                                onStartFocus?(sample)
+                        VStack(spacing: 0) {
+                            ScrollViewReader { scroll in
+                                ScrollView {
+                                    VStack(spacing: rowSpacing) {
+                                        ForEach(samples) { sample in
+                                            HomeworkWoodenBlockRow(
+                                                sample: sample,
+                                                height: rowHeight,
+                                                isHovered: hoveredID == sample.id,
+                                                isPopping: poppingIDs.contains(sample.id),
+                                                isSquashing: squashingIDs.contains(sample.id),
+                                                canStartFocus: onStartFocus != nil,
+                                                onComplete: {
+                                                    triggerBlockComplete(
+                                                        sample,
+                                                        stepHeight: stepHeight,
+                                                        visibleHeight: stackHeight
+                                                    )
+                                                },
+                                                onStartFocus: {
+                                                    onStartFocus?(sample)
+                                                }
+                                            )
+                                            .id(sample.id)
+                                            .onHover { hovering in
+                                                hoveredID = hovering ? sample.id : (hoveredID == sample.id ? nil : hoveredID)
                                             }
-                                        )
-                                        .id(sample.id)
-                                        .onHover { hovering in
-                                            hoveredID = hovering ? sample.id : (hoveredID == sample.id ? nil : hoveredID)
+                                            .transition(
+                                                reduceMotion
+                                                    ? .opacity
+                                                    : .asymmetric(
+                                                        insertion: .opacity
+                                                            .combined(with: .scale(scale: 0.92, anchor: .top))
+                                                            .combined(with: .offset(y: -58)),
+                                                        removal: .opacity
+                                                            .combined(with: .scale(scale: 0.72, anchor: .center))
+                                                    )
+                                            )
                                         }
-                                        .transition(
-                                            reduceMotion
-                                                ? .opacity
-                                                : .asymmetric(
-                                                    insertion: .opacity
-                                                        .combined(with: .scale(scale: 0.92, anchor: .top))
-                                                        .combined(with: .offset(y: -18)),
-                                                    removal: .opacity
-                                                        .combined(with: .scale(scale: 0.84, anchor: .center))
-                                                )
-                                        )
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 6)
+                                }
+                                .scrollDisabled(!canScroll)
+                                .scrollIndicators(canScroll ? .automatic : .hidden)
+                                .onScrollGeometryChange(for: CGFloat.self, of: { $0.visibleRect.minY }) { _, top in
+                                    scrollTop = top
+                                }
+                                .onChange(of: latestInsertedID) { _, newID in
+                                    guard canScroll, let newID else { return }
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                                        scroll.scrollTo(newID, anchor: .top)
                                     }
                                 }
-                                .padding(.vertical, 2)
                             }
-                            .scrollDisabled(!canScroll)
-                            .scrollIndicators(canScroll ? .automatic : .hidden)
-                            .onScrollGeometryChange(for: CGFloat.self, of: { $0.visibleRect.minY }) { _, top in
-                                scrollTop = top
-                            }
-                            .onChange(of: latestInsertedID) { _, newID in
-                                guard canScroll, let newID else { return }
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                                    scroll.scrollTo(newID, anchor: .top)
-                                }
-                            }
-                        }
-                        .frame(width: towerWidth, height: stackHeight + 4)
+                            .frame(width: towerWidth + 12, height: stackHeight + 12)
 
-                        Capsule()
-                            .fill(ink.opacity(0.18))
-                            .frame(width: towerWidth - 16, height: 2.5)
-                            .padding(.horizontal, 8)
-                            .transition(.opacity)
+                            woodenTrayBase(width: towerWidth + 16)
+                                .scaleEffect(x: traySquash ? 1.022 : 1.0, y: traySquash ? 0.88 : 1.0, anchor: .bottom)
+                                .animation(.spring(response: 0.24, dampingFraction: 0.52), value: traySquash)
+                                .transition(.opacity.combined(with: .offset(y: 10)))
+                        }
                     }
                 }
                 .animation(gravitySpring, value: samples)
@@ -270,24 +384,33 @@ struct NativeHomeworkMotionPreview: View {
                 .padding(.trailing, 18)
                 .padding(.bottom, 86)
 
-                // Sparkle bursts live outside `if !samples.isEmpty` so the final block's burst plays completely!
+                // Match-3 pop debris & grand finale particles (live outside `if !samples.isEmpty` so the last pop finishes!)
                 ZStack(alignment: .bottom) {
                     ForEach(bursts) { burst in
-                        HomeworkSparkleBurst(color: burst.color)
-                            .offset(y: -burst.offsetYFromBottom)
+                        HomeworkBlockPopBurst(
+                            palette: burst.palette,
+                            isGrandFinale: burst.isGrandFinale
+                        )
+                        .offset(y: -burst.offsetYFromBottom)
+                        .allowsHitTesting(false)
+                    }
+
+                    ForEach(stardustOrbs) { orb in
+                        FlyingStardustOrb(color: orb.color)
+                            .offset(y: -orb.startYFromBottom)
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(width: towerWidth, height: 1)
+                .frame(width: towerWidth + 16, height: 1)
                 .padding(.trailing, 18)
-                .padding(.bottom, 96)
+                .padding(.bottom, 102)
                 .allowsHitTesting(false)
 
-                // 3-second Undo capsule docked independently below the tower shelf (zero layout jump)
+                // 3-second Undo capsule docked independently below the wooden tray (zero layout shift)
                 if let undo = pendingUndo, let onUndo {
                     undoToastPill(undo: undo, onUndo: onUndo)
-                        .padding(.trailing, 18)
-                        .padding(.bottom, 40)
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 38)
                         .transition(.opacity.combined(with: .offset(y: 6)))
                         .animation(.easeInOut(duration: 0.22), value: pendingUndo?.id)
                 }
@@ -295,15 +418,18 @@ struct NativeHomeworkMotionPreview: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("今日作业塔")
+        .accessibilityLabel("今日作业积木塔")
         .accessibilityHidden(samples.isEmpty && pendingUndo == nil && !showAllClearedBadge)
         .onChange(of: samples.count) { oldCount, newCount in
-            if newCount < oldCount {
+            if newCount > oldCount {
+                triggerDropLandingFeedback()
+            } else if newCount < oldCount {
                 triggerCrownBounce()
                 if newCount == 0 {
                     triggerAllClearedCelebration()
                 }
-            } else if newCount > 0 {
+            }
+            if newCount > 0 {
                 allClearedTask?.cancel()
                 showAllClearedBadge = false
             }
@@ -313,102 +439,313 @@ struct NativeHomeworkMotionPreview: View {
         }
     }
 
-    // MARK: - Subviews
+    // MARK: - Tower Crown Plaque & Oak Tray
 
-    private func towerCrownPill(count: Int) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "leaf.fill")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(Color(red: 0.13, green: 0.65, blue: 0.48))
-                .scaleEffect(crownBounce ? 1.28 : 1.0)
-                .rotationEffect(.degrees(crownBounce ? -12 : 0))
+    private func towerCrownPlaque(count: Int, width: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Color(red: 0.56, green: 0.30, blue: 0.10))
+                .scaleEffect(crownBounce ? 1.26 : 1.0)
+                .rotationEffect(.degrees(crownBounce ? -10 : 0))
 
             Text("今日作业")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundStyle(ink.opacity(0.76))
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
 
-            Text("还剩 \(count) 项")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
+            Text("还剩 \(count) 块")
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(ink)
+                .foregroundStyle(Color(red: 0.64, green: 0.28, blue: 0.08))
                 .contentTransition(.numericText())
+
+            if let onAddHomework {
+                Divider()
+                    .frame(height: 14)
+                    .padding(.horizontal, 1)
+
+                Button {
+                    onAddHomework()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13.5, weight: .bold))
+                        Text("记作业")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.55), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                .help("语音或键盘追加今日作业 (⌘J)")
+            }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 5.5)
-        .xiaoyaLiquidGlass(in: Capsule())
-        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-        .animation(.spring(response: 0.32, dampingFraction: 0.55), value: crownBounce)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7.5)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.94, green: 0.85, blue: 0.72),
+                    Color(red: 0.87, green: 0.75, blue: 0.59),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .stroke(Color(red: 0.62, green: 0.45, blue: 0.28).opacity(0.60), lineWidth: 1.2)
+        )
+        .shadow(color: Color(red: 0.22, green: 0.13, blue: 0.05).opacity(0.18), radius: 7, y: 3)
+        .frame(maxWidth: width + 12, alignment: .trailing)
+        .animation(.spring(response: 0.30, dampingFraction: 0.52), value: crownBounce)
+    }
+
+    private func woodenTrayBase(width: CGFloat) -> some View {
+        ZStack(alignment: .bottom) {
+            // Soft contact shadow grounding the oak tray on the desktop
+            Capsule()
+                .fill(Color.black.opacity(0.22))
+                .frame(width: width - 14, height: 8)
+                .blur(radius: 5)
+                .offset(y: 4)
+
+            // 3D beveled solid oak tray
+            VStack(spacing: 0) {
+                // Top recessed rim catching the bottom wooden block
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.84, green: 0.72, blue: 0.58),
+                                Color(red: 0.76, green: 0.62, blue: 0.47),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: width, height: 8)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color.white.opacity(0.35), lineWidth: 0.8)
+                    )
+
+                // Thick darker wood front face
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.65, green: 0.50, blue: 0.36),
+                                Color(red: 0.54, green: 0.40, blue: 0.28),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: width - 6, height: 9)
+                    .offset(y: -2)
+            }
+        }
+        .frame(width: width, height: 17)
     }
 
     private func undoToastPill(undo: HomeworkUndoBanner, onUndo: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color(red: 0.13, green: 0.65, blue: 0.48))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(red: 0.13, green: 0.60, blue: 0.43))
 
-            Text("已完成「\(undo.title)」")
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(ink.opacity(0.86))
+            Text("已消掉「\(undo.title)」")
+                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color(red: 0.18, green: 0.16, blue: 0.14))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: 156, alignment: .leading)
+                .frame(maxWidth: 185, alignment: .leading)
 
             Button {
                 onUndo()
             } label: {
                 Text("撤销")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
                     .foregroundStyle(accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3.5)
                     .background(accent.opacity(0.14), in: Capsule())
             }
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6.5)
-        .xiaoyaLiquidGlass(in: Capsule())
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 7.5)
+        .background(Color(red: 0.99, green: 0.97, blue: 0.94).opacity(0.96), in: Capsule())
+        .overlay(
+            Capsule().stroke(Color(red: 0.76, green: 0.68, blue: 0.58).opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
     }
 
-    private var allClearedCelebrationPill: some View {
-        HStack(spacing: 6) {
+    private var allClearedCelebrationPlaque: some View {
+        HStack(spacing: 8) {
             Image(systemName: "sparkles")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color(red: 0.94, green: 0.66, blue: 0.14))
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Color(red: 0.90, green: 0.58, blue: 0.10))
             Text("今日作业全部清空！")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(ink)
+                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color(red: 0.20, green: 0.16, blue: 0.12))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8.5)
-        .xiaoyaLiquidGlass(in: Capsule())
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 1.00, green: 0.97, blue: 0.89),
+                    Color(red: 0.98, green: 0.92, blue: 0.78),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().stroke(Color(red: 0.88, green: 0.66, blue: 0.24).opacity(0.65), lineWidth: 1.4)
+        )
+        .shadow(color: Color(red: 0.65, green: 0.44, blue: 0.08).opacity(0.22), radius: 14, y: 5)
     }
 
-    // MARK: - Feedback Helpers
+    // MARK: - Match-3 Pop, Gravity Squash & Sound/Dabing Orchestration
 
     private func triggerBlockComplete(
         _ sample: HomeworkMotionPreviewState.Sample,
         stepHeight: CGFloat,
         visibleHeight: CGFloat
     ) {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        if !reduceMotion, let idx = samples.firstIndex(of: sample) {
+        guard !poppingIDs.contains(sample.id) else { return }
+
+        let currentIndex = samples.firstIndex(of: sample)
+        let isLastBlock = samples.count <= 1
+        let aboveIDs: [String] = {
+            guard let idx = currentIndex, idx > 0 else { return [] }
+            // Ordered from bottom-most above block upward so gravity landing ripples up the tower.
+            return samples[0..<idx].reversed().map(\.id)
+        }()
+
+        let palette = HomeworkSubjectStyle.woodPalette(for: sample.subject)
+        let fromBottom: CGFloat = {
+            guard let idx = currentIndex else { return 48 }
             let yFromTop = CGFloat(idx) * stepHeight + stepHeight * 0.5 - scrollTop
-            let fromBottom = max(24, min(visibleHeight, visibleHeight - yFromTop))
-            let event = BurstEvent(
-                color: HomeworkSubjectStyle.color(for: sample.subject),
-                offsetYFromBottom: fromBottom
+            return max(34, min(visibleHeight + 12, visibleHeight - yFromTop + 8))
+        }()
+
+        if reduceMotion {
+            HomeworkBlockSoundPlayer.shared.play(isLastBlock ? .allCleared : .clear)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            emitDabingReaction(for: sample, isLastBlock: isLastBlock)
+            onComplete(sample)
+            return
+        }
+
+        // Stage 1 (0 -> 110ms): Flash white + compress anticipation ("蓄力嘭！")
+        poppingIDs.insert(sample.id)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(110))
+            poppingIDs.remove(sample.id)
+
+            // Re-evaluate live count so rapid double-taps on the final two blocks still trigger the grand finale.
+            let isLastBlockNow = samples.count <= 1
+
+            // Stage 2 (110ms): Pop burst + stardust flight + crisp match-3 sound + Dabing cheer
+            HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
+            emitDabingReaction(for: sample, isLastBlock: isLastBlockNow)
+
+            let burst = BurstEvent(
+                palette: palette,
+                offsetYFromBottom: fromBottom,
+                isGrandFinale: isLastBlockNow
             )
-            bursts.append(event)
-            let burstId = event.id
+            bursts.append(burst)
+            let burstId = burst.id
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(650))
+                try? await Task.sleep(for: .milliseconds(isLastBlockNow ? 1100 : 780))
                 bursts.removeAll { $0.id == burstId }
             }
+
+            let orb = StardustOrbEvent(
+                color: Color(red: 0.96, green: 0.72, blue: 0.16),
+                startYFromBottom: fromBottom
+            )
+            stardustOrbs.append(orb)
+            let orbId = orb.id
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(760))
+                stardustOrbs.removeAll { $0.id == orbId }
+            }
+
+            onComplete(sample)
+
+            // Stage 3: Staggered gravity-landing squash & stretch for every block falling from above
+            if !aboveIDs.isEmpty {
+                triggerTrayImpact(afterMilliseconds: 185)
+                for (waveIndex, blockID) in aboveIDs.enumerated() {
+                    let impactDelayMs = 155 + waveIndex * 48
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(impactDelayMs))
+                        squashingIDs.insert(blockID)
+                        if waveIndex == 0 {
+                            HomeworkBlockSoundPlayer.shared.play(.drop)
+                        }
+                        try? await Task.sleep(for: .milliseconds(160))
+                        squashingIDs.remove(blockID)
+                    }
+                }
+            }
         }
-        onComplete(sample)
+    }
+
+    private func emitDabingReaction(for sample: HomeworkMotionPreviewState.Sample, isLastBlock: Bool) {
+        if isLastBlock {
+            DabingPetEventBus.shared.emit(
+                PetCompanionEvent(
+                    sourceAppId: "native-homework",
+                    event: .milestoneAchieved,
+                    message: "哇塞！今日作业积木塔全部清空啦！",
+                    rewardXp: 12,
+                    priority: .high
+                )
+            )
+        } else {
+            DabingPetEventBus.shared.emit(
+                PetCompanionEvent(
+                    sourceAppId: "native-homework",
+                    event: .taskCompleted,
+                    message: "太棒啦！消掉一块「\(sample.subject)」作业积木！",
+                    rewardXp: 4,
+                    priority: .normal
+                )
+            )
+        }
+    }
+
+    private func triggerDropLandingFeedback() {
+        HomeworkBlockSoundPlayer.shared.play(.drop)
+        if !reduceMotion {
+            triggerTrayImpact(afterMilliseconds: 140)
+            triggerCrownBounce()
+        }
+    }
+
+    private func triggerTrayImpact(afterMilliseconds delayMs: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            traySquash = true
+            try? await Task.sleep(for: .milliseconds(150))
+            traySquash = false
+        }
     }
 
     private func triggerCrownBounce() {
@@ -425,154 +762,416 @@ struct NativeHomeworkMotionPreview: View {
         showAllClearedBadge = true
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
         allClearedTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(2400))
+            try? await Task.sleep(for: .milliseconds(2800))
             guard !Task.isCancelled else { return }
             showAllClearedBadge = false
         }
     }
 }
 
-// MARK: - Single Tactile Liquid Glass Homework Block
+// MARK: - Single 3D Tactile Wooden Homework Block
 
-private struct HomeworkGlassBlockRow: View {
+private struct HomeworkWoodenBlockRow: View {
     let sample: HomeworkMotionPreviewState.Sample
     let height: CGFloat
     let isHovered: Bool
-    let ink: Color
-    let accent: Color
+    let isPopping: Bool
+    let isSquashing: Bool
     let canStartFocus: Bool
     let onComplete: () -> Void
     let onStartFocus: () -> Void
 
     @State private var isCheckHovered = false
 
-    private var subjectColor: Color {
-        HomeworkSubjectStyle.color(for: sample.subject)
+    private var palette: HomeworkSubjectStyle.WoodPalette {
+        HomeworkSubjectStyle.woodPalette(for: sample.subject)
     }
 
+    private var tiltAngle: Double {
+        (isHovered || isPopping) ? 0 : HomeworkSubjectStyle.organicTilt(for: sample.id)
+    }
+
+    private var horizontalJitter: CGFloat {
+        (isHovered || isPopping) ? 0 : HomeworkSubjectStyle.organicOffsetX(for: sample.id)
+    }
+
+    private let extrusionDepth: CGFloat = 12
+    private let cornerRadius: CGFloat = 14
+
     var body: some View {
-        HStack(spacing: 9) {
-            // Left Subject Color Spine
-            Capsule()
-                .fill(subjectColor.opacity(0.85))
-                .frame(width: 3.5, height: 24)
+        let faceHeight = max(56, height - extrusionDepth)
 
-            // Tactile Check Circle (dedicated completion hit target to prevent accidental taps)
-            Button {
-                onComplete()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(isCheckHovered ? subjectColor.opacity(0.20) : Color.white.opacity(0.32))
-                        .frame(width: 22, height: 22)
-                        .overlay(
-                            Circle().stroke(
-                                isCheckHovered ? subjectColor : subjectColor.opacity(0.55),
-                                lineWidth: 1.5
-                            )
+        ZStack(alignment: .top) {
+            // 3D Thick Solid Wood Bottom Slab Extrusion (12pt chunky toy-block edge with subtle grain)
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                palette.sideEdge,
+                                palette.grainColor.opacity(0.92),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
+                    )
 
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(subjectColor)
-                        .opacity(isCheckHovered ? 1.0 : 0.0)
-                        .scaleEffect(isCheckHovered ? 1.0 : 0.65)
-                }
-                .frame(width: 30, height: 34)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isCheckHovered = hovering
-                }
-            }
-            .help("勾选完成「\(sample.body)」")
-            .accessibilityLabel("完成 \(sample.title)")
-
-            // Body Content — tap to launch dark immersive focus for this exact task
-            Button {
-                if canStartFocus {
-                    onStartFocus()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sample.subject)
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(subjectColor)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1)
-                            .background(subjectColor.opacity(0.13), in: Capsule())
-
-                        Text(sample.body)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(ink)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.9)
-                            .truncationMode(.tail)
+                // Subtle vertical end-grain lines along the thick wooden bottom edge
+                Canvas { context, size in
+                    var ticks = Path()
+                    var x: CGFloat = 18
+                    while x < size.width - 14 {
+                        ticks.move(to: CGPoint(x: x, y: size.height - extrusionDepth + 1))
+                        ticks.addLine(to: CGPoint(x: x + 2, y: size.height - 2))
+                        x += 22
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if canStartFocus {
-                        Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink.opacity(isHovered ? 0.72 : 0.22))
-                            .frame(width: 24, height: 24)
-                            .background(
-                                Color.white.opacity(isHovered ? 0.42 : 0.0),
-                                in: Circle()
-                            )
-                            .animation(.easeOut(duration: 0.16), value: isHovered)
-                    }
+                    context.stroke(ticks, with: .color(Color.black.opacity(0.10)), lineWidth: 1.0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .allowsHitTesting(false)
+
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.9)
             }
-            .buttonStyle(.plain)
-            .help(canStartFocus ? "点击以「\(sample.focusGoalTitle)」开启沉浸专注" : sample.title)
+            .frame(height: faceHeight)
+            .offset(y: extrusionDepth)
+            .shadow(
+                color: Color(red: 0.16, green: 0.10, blue: 0.04).opacity(isHovered ? 0.30 : 0.22),
+                radius: isHovered ? 10 : 5,
+                y: isHovered ? 6 : 3
+            )
+
+            // Main Top Lacquered Wooden Block Face (rich painted timber + visible organic wood grain + satin sheen)
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [palette.topLight, palette.topDark],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+
+                // Authentic flowing wood grain fibers & fine timber pores bleeding through warm wood lacquer
+                Canvas { context, size in
+                    var primaryGrain = Path()
+                    let bands: [(CGFloat, CGFloat, CGFloat)] = [
+                        (0.18, 3.2, -2.6),
+                        (0.36, -2.8, 3.4),
+                        (0.54, 4.0, -3.2),
+                        (0.72, -2.5, 2.8),
+                        (0.88, 2.2, -1.8),
+                    ]
+                    for (ratio, c1, c2) in bands {
+                        let y = size.height * ratio
+                        primaryGrain.move(to: CGPoint(x: 4, y: y))
+                        primaryGrain.addCurve(
+                            to: CGPoint(x: size.width - 4, y: y + (c1 > 0 ? 1.5 : -1.5)),
+                            control1: CGPoint(x: size.width * 0.33, y: y + c1),
+                            control2: CGPoint(x: size.width * 0.67, y: y + c2)
+                        )
+                    }
+                    context.stroke(
+                        primaryGrain,
+                        with: .color(palette.grainColor.opacity(0.20)),
+                        lineWidth: 1.35
+                    )
+
+                    // Fine lighter wood highlights between fibers
+                    var highlightGrain = Path()
+                    for ratio in [0.27, 0.63] as [CGFloat] {
+                        let y = size.height * ratio
+                        highlightGrain.move(to: CGPoint(x: 10, y: y))
+                        highlightGrain.addQuadCurve(
+                            to: CGPoint(x: size.width - 10, y: y - 1.5),
+                            control: CGPoint(x: size.width * 0.5, y: y + 2.4)
+                        )
+                    }
+                    context.stroke(
+                        highlightGrain,
+                        with: .color(Color.white.opacity(0.24)),
+                        lineWidth: 1.0
+                    )
+
+                    // Subtle diagonal satin lacquer sheen (blends tactile wood with crisp clean finish)
+                    let sheenRect = CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.48)
+                    context.fill(
+                        Path(sheenRect),
+                        with: .linearGradient(
+                            Gradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.0)]),
+                            startPoint: CGPoint(x: 0, y: 0),
+                            endPoint: CGPoint(x: 0, y: size.height * 0.48)
+                        )
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .allowsHitTesting(false)
+
+                // Chamfered wooden bevel border
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.62),
+                                palette.grainColor.opacity(0.36),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: isHovered ? 1.6 : 1.25
+                    )
+
+                // Pure Content-Only Block Contents (No subject badge — clean bold text directly on painted wood)
+                HStack(spacing: 12) {
+                    // Left Carved Wooden Stamp Check Socket (generous 40x44 hit target)
+                    Button {
+                        onComplete()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    isPopping
+                                        ? palette.titleInk
+                                        : (isCheckHovered
+                                            ? Color.white.opacity(0.92)
+                                            : Color.white.opacity(0.68))
+                                )
+                                .frame(width: 34, height: 34)
+                                .overlay(
+                                    Circle().stroke(
+                                        (isCheckHovered || isPopping)
+                                            ? palette.titleInk
+                                            : palette.grainColor.opacity(0.62),
+                                        lineWidth: (isCheckHovered || isPopping) ? 2.2 : 1.7
+                                    )
+                                )
+                                .shadow(color: palette.grainColor.opacity(0.28), radius: 1.5, y: 1)
+
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 16.5, weight: .heavy))
+                                .foregroundStyle(isPopping ? .white : palette.titleInk)
+                                .opacity((isCheckHovered || isPopping) ? 1.0 : 0.26)
+                                .scaleEffect((isCheckHovered || isPopping) ? 1.0 : 0.72)
+                        }
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            isCheckHovered = hovering
+                        }
+                    }
+                    .help("点一下消掉「\(sample.body)」")
+                    .accessibilityLabel("完成 \(sample.body)")
+
+                    // Center Content + Permanent Right-Side Estimated Duration Focus Pill
+                    Button {
+                        if canStartFocus {
+                            onStartFocus()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(sample.body)
+                                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                                .foregroundStyle(palette.titleInk)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.84)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
+                                .shadow(color: Color.white.opacity(0.32), radius: 0.5, y: 0.8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if canStartFocus {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 13, weight: .bold))
+                                    Text("\(sample.estimatedMinutes)分")
+                                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(palette.titleInk)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Color.white.opacity(isHovered ? 0.84 : 0.58),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().stroke(
+                                        palette.grainColor.opacity(isHovered ? 0.55 : 0.30),
+                                        lineWidth: 1.1
+                                    )
+                                )
+                                .shadow(color: palette.grainColor.opacity(0.18), radius: 2, y: 1)
+                                .scaleEffect(isHovered ? 1.04 : 1.0)
+                                .animation(.easeOut(duration: 0.16), value: isHovered)
+                                .fixedSize()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .help(canStartFocus ? "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注" : sample.body)
+                }
+                .padding(.leading, 11)
+                .padding(.trailing, 12)
+
+                // Match-3 pre-pop white flash highlight
+                if isPopping {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color.white.opacity(0.55))
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(height: faceHeight)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 10)
         .frame(maxWidth: .infinity)
-        .frame(height: height)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(
-                    isHovered ? subjectColor.opacity(0.38) : Color.white.opacity(0.32),
-                    lineWidth: isHovered ? 1.15 : 0.8
-                )
+        .frame(height: height, alignment: .top)
+        .offset(x: horizontalJitter, y: isHovered ? -1.5 : 0)
+        .rotationEffect(.degrees(tiltAngle))
+        .scaleEffect(
+            x: isPopping ? 0.90 : (isSquashing ? 1.045 : (isHovered ? 1.014 : 1.0)),
+            y: isPopping ? 0.88 : (isSquashing ? 0.90 : (isHovered ? 1.014 : 1.0)),
+            anchor: .bottom
         )
-        .shadow(color: .black.opacity(isHovered ? 0.14 : 0.08), radius: isHovered ? 9 : 5, y: 2.5)
-        .scaleEffect(isHovered ? 1.012 : 1.0)
-        .animation(.easeOut(duration: 0.16), value: isHovered)
+        .animation(.spring(response: 0.22, dampingFraction: 0.56), value: isSquashing)
+        .animation(.easeOut(duration: 0.10), value: isPopping)
+        .animation(.spring(response: 0.26, dampingFraction: 0.72), value: isHovered)
     }
 }
 
-// MARK: - Subtle Star Sparkle Burst on Block Clear
+// MARK: - Match-3 Multi-Particle Pop Burst & Shockwave Ring
 
-private struct HomeworkSparkleBurst: View {
-    let color: Color
-    @State private var expanded = false
+private struct HomeworkBlockPopBurst: View {
+    private struct ParticleSpec: Identifiable {
+        let id: Int
+        let dx: CGFloat
+        let peakUpY: CGFloat
+        let dropY: CGFloat
+        let size: CGFloat
+        let rotation: Double
+        let isWoodChip: Bool
+        let tintIndex: Int
+    }
+
+    let palette: HomeworkSubjectStyle.WoodPalette
+    let isGrandFinale: Bool
+
+    @State private var phase: CGFloat = 0
+
+    private var particles: [ParticleSpec] {
+        let count = isGrandFinale ? 26 : 18
+        return (0..<count).map { i in
+            let frac = Double(i) / Double(count)
+            let angle = frac * 2.0 * .pi + (i.isMultiple(of: 2) ? 0.18 : -0.14)
+            let spreadX: CGFloat = isGrandFinale ? 155 : 138
+            let spreadY: CGFloat = isGrandFinale ? 96 : 62
+            let radial = CGFloat(0.55 + Double((i * 37) % 10) * 0.06)
+            return ParticleSpec(
+                id: i,
+                dx: CGFloat(cos(angle)) * spreadX * radial,
+                peakUpY: CGFloat(sin(angle)) * spreadY * radial - (isGrandFinale ? 46 : 24),
+                dropY: CGFloat(28 + (i % 5) * 11),
+                size: CGFloat(i % 3 == 0 ? 11 : (i % 3 == 1 ? 8 : 14)),
+                rotation: Double((i * 53) % 240 - 120),
+                isWoodChip: i % 2 == 0,
+                tintIndex: i % 4
+            )
+        }
+    }
+
+    private func particleColor(_ tintIndex: Int) -> Color {
+        if isGrandFinale {
+            let finaleColors: [Color] = [
+                Color(red: 0.95, green: 0.66, blue: 0.16),
+                Color(red: 0.88, green: 0.45, blue: 0.24),
+                Color(red: 0.18, green: 0.62, blue: 0.48),
+                Color(red: 0.26, green: 0.56, blue: 0.86),
+            ]
+            return finaleColors[tintIndex % finaleColors.count]
+        }
+        switch tintIndex {
+        case 0: return palette.sideEdge
+        case 1: return palette.accentInk
+        case 2: return Color(red: 0.96, green: 0.72, blue: 0.18)
+        default: return palette.topDark
+        }
+    }
 
     var body: some View {
         ZStack {
-            ForEach(0..<7, id: \.self) { index in
-                let angle = (Double(index) / 7.0) * 2.0 * .pi - .pi * 0.5
-                let dist: CGFloat = expanded ? 44 : 6
-                let dx = CGFloat(cos(angle)) * dist
-                let dy = CGFloat(sin(angle)) * dist * 0.72
-                Image(systemName: index % 2 == 0 ? "sparkle" : "star.fill")
-                    .font(.system(size: index % 2 == 0 ? 14 : 13, weight: .bold))
-                    .foregroundStyle(color.opacity(expanded ? 0 : 0.92))
-                    .offset(x: dx, y: dy)
-                    .scaleEffect(expanded ? 0.5 : 1.1)
+            // Expanding luminous pop ring
+            Capsule()
+                .stroke(
+                    (isGrandFinale ? Color(red: 0.96, green: 0.70, blue: 0.18) : palette.accentInk)
+                        .opacity(Double(max(0, 0.78 * (1 - phase)))),
+                    lineWidth: max(1, 3.5 * (1 - phase))
+                )
+                .frame(width: 240 * (0.45 + 0.85 * phase), height: 54 * (0.55 + 0.85 * phase))
+
+            // Parabolic flying wooden chips & sparkle stars
+            ForEach(particles) { p in
+                let x = p.dx * phase
+                let gravityDrop = p.dropY * phase * phase
+                let y = p.peakUpY * phase + gravityDrop
+                let alpha = Double(max(0, 1.0 - pow(phase, 1.55)))
+                let scale = max(0.25, 1.12 - 0.68 * phase)
+
+                Group {
+                    if p.isWoodChip {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(particleColor(p.tintIndex))
+                            .frame(width: p.size * 1.25, height: p.size * 0.72)
+                    } else {
+                        Image(systemName: p.id.isMultiple(of: 3) ? "sparkle" : "star.fill")
+                            .font(.system(size: p.size + 3, weight: .bold))
+                            .foregroundStyle(particleColor(p.tintIndex))
+                    }
+                }
+                .opacity(alpha)
+                .scaleEffect(scale)
+                .rotationEffect(.degrees(p.rotation * Double(phase)))
+                .offset(x: x, y: y)
             }
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 0.55)) {
-                expanded = true
+            withAnimation(.easeOut(duration: isGrandFinale ? 0.95 : 0.68)) {
+                phase = 1.0
+            }
+        }
+    }
+}
+
+// MARK: - Golden Stardust Orb Flying Leftward Toward Dabing & Growth Space
+
+private struct FlyingStardustOrb: View {
+    let color: Color
+    @State private var progress: CGFloat = 0
+
+    var body: some View {
+        let x: CGFloat = -230 * progress
+        let arcY: CGFloat = -92 * sin(progress * .pi) - 24 * progress
+        let alpha = Double(progress < 0.75 ? 1.0 : max(0, (1.0 - progress) / 0.25))
+
+        ZStack {
+            Circle()
+                .fill(color.opacity(0.32))
+                .frame(width: 26, height: 26)
+                .blur(radius: 4)
+            Image(systemName: "star.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(color)
+        }
+        .scaleEffect(0.75 + 0.45 * sin(progress * .pi))
+        .opacity(alpha)
+        .offset(x: x, y: arcY)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.68)) {
+                progress = 1.0
             }
         }
     }

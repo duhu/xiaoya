@@ -44,6 +44,7 @@ public struct XiaoyaDeskCaptureSheet: View {
     public let subtitle: String
     public let allowROICrop: Bool
     public let confirmButtonTitle: String
+    public let relayConfiguration: ExamCastRelayConfiguration?
     public let onCaptured: (XiaoyaDeskCapturedPhoto) -> Void
     public let onCancel: () -> Void
 
@@ -66,6 +67,7 @@ public struct XiaoyaDeskCaptureSheet: View {
         subtitle: String = "使用书桌摄像头俯拍、手机扫码/USB 传图，或选择本地照片",
         allowROICrop: Bool = false,
         confirmButtonTitle: String = "使用这张照片",
+        relayConfiguration: ExamCastRelayConfiguration? = nil,
         onCaptured: @escaping (XiaoyaDeskCapturedPhoto) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -73,6 +75,7 @@ public struct XiaoyaDeskCaptureSheet: View {
         self.subtitle = subtitle
         self.allowROICrop = allowROICrop
         self.confirmButtonTitle = confirmButtonTitle
+        self.relayConfiguration = relayConfiguration
         self.onCaptured = onCaptured
         self.onCancel = onCancel
     }
@@ -105,6 +108,7 @@ public struct XiaoyaDeskCaptureSheet: View {
         .shadow(color: .black.opacity(0.24), radius: 24, y: 10)
         .onAppear {
             wireCastCallbacks()
+            castSession.configureRelay(relayConfiguration)
             cameraEngine.startIfAuthorized()
         }
         .onDisappear {

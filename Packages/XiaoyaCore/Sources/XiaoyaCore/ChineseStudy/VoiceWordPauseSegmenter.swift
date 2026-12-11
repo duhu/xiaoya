@@ -21,12 +21,20 @@ public struct VoiceWordSegmenterTick: Sendable, Equatable {
     public let isSpeaking: Bool
     public let emittedSegment: VoiceWordSegment?
     public let didIdleTimeout: Bool
+    public let pauseProgress: Double
 
-    public init(level: Double, isSpeaking: Bool, emittedSegment: VoiceWordSegment?, didIdleTimeout: Bool) {
+    public init(
+        level: Double,
+        isSpeaking: Bool,
+        emittedSegment: VoiceWordSegment?,
+        didIdleTimeout: Bool,
+        pauseProgress: Double = 0
+    ) {
         self.level = level
         self.isSpeaking = isSpeaking
         self.emittedSegment = emittedSegment
         self.didIdleTimeout = didIdleTimeout
+        self.pauseProgress = pauseProgress
     }
 }
 
@@ -214,11 +222,19 @@ public struct VoiceWordPauseSegmenter: Sendable {
             }
         }
 
+        let pauseProgress: Double
+        if emitted == nil && !utteranceSamples.isEmpty && speechSeconds >= config.minSpeechSeconds && silentSeconds > 0.12 && config.pauseCutSeconds > 0 {
+            pauseProgress = min(1.0, max(0.0, silentSeconds / config.pauseCutSeconds))
+        } else {
+            pauseProgress = 0
+        }
+
         return VoiceWordSegmenterTick(
             level: level,
             isSpeaking: isSpeaking,
             emittedSegment: emitted,
-            didIdleTimeout: idleTimeout
+            didIdleTimeout: idleTimeout,
+            pauseProgress: pauseProgress
         )
     }
 

@@ -17,6 +17,17 @@ extension LiquidGlassDesktopPrototypeView {
             .opacity(0)
             .allowsHitTesting(false)
 
+            if canUseNativeHomework {
+                Button("") {
+                    openHomeworkComposer()
+                }
+                .keyboardShortcut("j", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+
             if canShowHomeworkMotionPreview {
                 Button("") { addHomeworkMotionSample() }
                     .keyboardShortcut("j", modifiers: [.option, .command])
@@ -305,6 +316,22 @@ extension LiquidGlassDesktopPrototypeView {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
+
+            if canUseNativeHomework {
+                let pendingCount = homework.paperTasks.count
+                menuActionRow(
+                    title: "记今日作业",
+                    subtitle: pendingCount > 0
+                        ? "当前右侧作业塔还有 \(pendingCount) 块 · 支持连续语音记多条"
+                        : "语音连录或键盘记今日作业，摞成桌面积木塔",
+                    symbol: "square.stack.3d.up.fill",
+                    tint: Color(red: 0.72, green: 0.34, blue: 0.14),
+                    trailingBadge: "⌘J"
+                ) {
+                    closeTopMenus()
+                    openHomeworkComposer()
+                }
+            }
 
             if canShowHomeworkMotionPreview {
                 menuActionRow(

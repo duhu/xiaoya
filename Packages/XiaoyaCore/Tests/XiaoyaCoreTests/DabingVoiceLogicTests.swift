@@ -185,4 +185,39 @@ final class DabingVoiceLogicTests: XCTestCase {
         let added = DabingVoiceFastPathMatcher.extractDictationWords(from: "添加默写词 蝴蝶、窗帘")
         XCTAssertEqual(added, ["蝴蝶", "窗帘"])
     }
+
+    func testParseSpokenHomeworkEntryInfersSubjectsAndFiltersFillers() {
+        let zh = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("语文抄写词语两遍。")
+        XCTAssertEqual(zh?.subject, "语文")
+        XCTAssertEqual(zh?.title, "抄写词语两遍")
+        XCTAssertEqual(zh?.estimatedMinutes, 20)
+
+        let mathExplicit = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("还有数学作业口算二十题 15 分钟吧")
+        XCTAssertEqual(mathExplicit?.subject, "数学")
+        XCTAssertEqual(mathExplicit?.title, "口算二十题")
+        XCTAssertEqual(mathExplicit?.estimatedMinutes, 15)
+
+        let halfHour = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("写作文，大概半小时")
+        XCTAssertEqual(halfHour?.subject, "语文")
+        XCTAssertEqual(halfHour?.title, "写作文")
+        XCTAssertEqual(halfHour?.estimatedMinutes, 30)
+
+        let chineseNum = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("数学口算练习第18页，二十五分钟")
+        XCTAssertEqual(chineseNum?.subject, "数学")
+        XCTAssertEqual(chineseNum?.title, "口算练习第18页")
+        XCTAssertEqual(chineseNum?.estimatedMinutes, 25)
+
+        let englishInferred = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("跟读第三单元单词两遍")
+        XCTAssertEqual(englishInferred?.subject, "英语")
+        XCTAssertEqual(englishInferred?.title, "跟读第三单元单词两遍")
+        XCTAssertEqual(englishInferred?.estimatedMinutes, 20)
+
+        let fallback = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("完成练习册第12页", fallbackSubject: "语文", defaultMinutes: 30)
+        XCTAssertEqual(fallback?.subject, "语文")
+        XCTAssertEqual(fallback?.title, "完成练习册第12页")
+        XCTAssertEqual(fallback?.estimatedMinutes, 30)
+
+        XCTAssertNil(DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("嗯，没了。"))
+        XCTAssertNil(DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("说完了"))
+    }
 }

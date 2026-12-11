@@ -545,6 +545,52 @@ final class FocusRestChimePlayer: NSObject, AVAudioPlayerDelegate {
     }
 }
 
+// MARK: - Tactile Homework Block Tower Sound Player (Zero External Asset Dependency)
+
+@MainActor
+final class HomeworkBlockSoundPlayer {
+    static let shared = HomeworkBlockSoundPlayer()
+
+    enum Effect {
+        case drop
+        case clear
+        case allCleared
+    }
+
+    private lazy var dropWAV: Data = XiaoyaAIWAVEncoder.makeHomeworkBlockDropWAV()
+    private lazy var clearWAV: Data = XiaoyaAIWAVEncoder.makeHomeworkBlockClearWAV()
+    private lazy var allClearedWAV: Data = XiaoyaAIWAVEncoder.makeHomeworkAllClearedWAV()
+    private var activePlayers: [AVAudioPlayer] = []
+
+    private init() {}
+
+    func play(_ effect: Effect) {
+        guard XiaoyaVoicePlayer.shared.enabled && !XiaoyaVoicePlayer.shared.isMutedForFocus else { return }
+        let data: Data
+        let volume: Float
+        switch effect {
+        case .drop:
+            data = dropWAV
+            volume = 0.62
+        case .clear:
+            data = clearWAV
+            volume = 0.78
+        case .allCleared:
+            data = allClearedWAV
+            volume = 0.85
+        }
+        guard !data.isEmpty, let player = try? AVAudioPlayer(data: data) else { return }
+        activePlayers.removeAll { !$0.isPlaying }
+        if activePlayers.count >= 4 {
+            activePlayers.removeFirst().stop()
+        }
+        player.volume = volume
+        if player.prepareToPlay(), player.play() {
+            activePlayers.append(player)
+        }
+    }
+}
+
 // MARK: - OS-Level Focus Session Service (Shared by Focus Widget & Phone Remote Control)
 
 enum FocusSessionScreen: Equatable, Sendable {
@@ -849,7 +895,7 @@ final class FocusSessionService: ObservableObject {
                 focusTag = String(trimmed.prefix(16))
             }
         }
-        if let minutes, (1...120).contains(minutes) {
+        if let minutes, (1...180).contains(minutes) {
             focusMinutes = minutes
         }
         sessionStartUptime = ProcessInfo.processInfo.systemUptime

@@ -806,6 +806,188 @@ public enum DabingVoiceFastPathMatcher {
         return homeworkSubjects.first { $0 == trimmed } ?? "其他"
     }
 
+    /// Parses a single spoken homework utterance captured during continuous voice recording
+    /// in the Homework Composer (no trigger word required; strips conversational fillers,
+    /// extracts optional spoken estimated minutes, and infers the subject from explicit names
+    /// or elementary-school keywords).
+    public static func parseSpokenHomeworkEntry(
+        _ raw: String,
+        fallbackSubject: String = "其他",
+        defaultMinutes: Int = 20
+    ) -> (subject: String, title: String, estimatedMinutes: Int)? {
+        let sepChars = CharacterSet(charactersIn: "，。？！?!：:、,;.； ").union(.whitespacesAndNewlines)
+        var body = raw.trimmingCharacters(in: sepChars)
+        guard !body.isEmpty else { return nil }
+
+        let leadingPrefixes = [
+            "大饼", "小芽", "请帮我", "帮我", "给我", "我要", "我想", "今天还有", "今日还有",
+            "还有一条", "还有一个", "还有", "下一条是", "下一条", "下一个", "再记一条", "再记一个", "再加一条",
+            "新增一条", "新增一个", "新增", "添加一条", "添加一个", "添加",
+            "记录一条", "记录一个", "记录", "新建一条", "新建",
+            "记一条", "记一个", "记个", "加一条", "加一个", "加个",
+            "就是", "然后", "那个", "嗯", "呃", "啊", "哦",
+            "今天的作业是", "今日作业是", "今天作业是", "作业是", "今天的", "今日", "今天",
+        ]
+        var changed = true
+        while changed {
+            changed = false
+            body = body.trimmingCharacters(in: sepChars)
+            for prefix in leadingPrefixes {
+                if body.hasPrefix(prefix), body.count > prefix.count {
+                    body = String(body.dropFirst(prefix.count))
+                    changed = true
+                    break
+                }
+            }
+        }
+        body = body.trimmingCharacters(in: sepChars)
+
+        let namedSubjects = ["语文", "数学", "英语", "阅读", "科学"]
+        var detectedSubject: String? = nil
+
+        if body.hasPrefix("作业") && body.count > 2 {
+            body = String(body.dropFirst(2)).trimmingCharacters(in: sepChars)
+        }
+
+        for subj in namedSubjects {
+            if body.hasPrefix(subj) {
+                detectedSubject = subj
+                let remainder = String(body.dropFirst(subj.count)).trimmingCharacters(in: sepChars)
+                if !remainder.isEmpty {
+                    body = remainder
+                    if body.hasPrefix("的作业") && body.count > 3 {
+                        body = String(body.dropFirst(3)).trimmingCharacters(in: sepChars)
+                    } else if body.hasPrefix("作业") && body.count > 2 {
+                        body = String(body.dropFirst(2)).trimmingCharacters(in: sepChars)
+                    } else if body.hasPrefix("是") && body.count > 1 {
+                        body = String(body.dropFirst(1)).trimmingCharacters(in: sepChars)
+                    }
+                }
+                break
+            }
+        }
+
+        if detectedSubject == nil {
+            for subj in namedSubjects where body.contains(subj) {
+                detectedSubject = subj
+                break
+            }
+        }
+
+        // Remove trailing polite/pause particles
+        for suffix in ["吧", "呀", "哦", "啊", "呢"] {
+            if body.hasSuffix(suffix), body.count > 2 {
+                body = String(body.dropLast(suffix.count))
+            }
+        }
+        body = body.trimmingCharacters(in: sepChars)
+
+        // Extract optional spoken estimated duration (e.g. "大概 30 分钟", "半小时", "十五分钟")
+        let (strippedBody, parsedMinutes) = extractSpokenHomeworkMinutes(from: body, sepChars: sepChars)
+        body = strippedBody
+
+        // Reject pure non-task noise/stop phrases
+        let ignoredFillers: Set<String> = [
+            "嗯", "呃", "啊", "哦", "哎", "好的", "好了", "好", "没了", "没有了", "结束了", "说完了", "停止", "算了", "作业",
+        ]
+        guard body.count >= 2, !ignoredFillers.contains(body) else { return nil }
+
+        if detectedSubject == nil {
+            detectedSubject = inferHomeworkSubjectByKeywords(body)
+        }
+
+        let finalSubject = detectedSubject ?? normalizeHomeworkSubject(fallbackSubject)
+        let safeTitle = String(body.unicodeScalars.prefix(120))
+        let clampedDefault = min(180, max(5, defaultMinutes))
+        let finalMinutes = parsedMinutes.map { min(180, max(5, $0)) } ?? clampedDefault
+        return (finalSubject, safeTitle, finalMinutes)
+    }
+
+    private static func extractSpokenHomeworkMinutes(
+        from text: String,
+        sepChars: CharacterSet
+    ) -> (cleanedTitle: String, minutes: Int?) {
+        let patterns: [(regex: String, multiplier: Int, fixedMinutes: Int?)] = [
+            (#"(?:大概|大约|预计|预估|需要|用时|约)?\s*半(?:个)?小时"#, 1, 30),
+            (#"(?:大概|大约|预计|预估|需要|用时|约)?\s*([0-9]{1,2}|[一二两三])\s*(?:个)?小时"#, 60, nil),
+            (#"(?:大概|大约|预计|预估|需要|用时|约)?\s*([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*(?:分钟|分种|分)"#, 1, nil),
+        ]
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        for item in patterns {
+            guard let regex = try? NSRegularExpression(pattern: item.regex),
+                  let match = regex.firstMatch(in: text, range: nsRange),
+                  let fullRange = Range(match.range, in: text) else { continue }
+
+            let rawMinutes: Int?
+            if let fixed = item.fixedMinutes {
+                rawMinutes = fixed
+            } else if match.numberOfRanges > 1,
+                      let numRange = Range(match.range(at: 1), in: text) {
+                let token = String(text[numRange])
+                if let arabic = Int(token) {
+                    rawMinutes = arabic * item.multiplier
+                } else if let zh = parseChineseNumber(token) {
+                    rawMinutes = zh * item.multiplier
+                } else {
+                    rawMinutes = nil
+                }
+            } else {
+                rawMinutes = nil
+            }
+
+            guard let rawMinutes, (5...180).contains(rawMinutes) else { continue }
+            var candidate = text
+            candidate.replaceSubrange(fullRange, with: "")
+            candidate = candidate.trimmingCharacters(in: sepChars)
+            if candidate.hasSuffix("大概") || candidate.hasSuffix("大约") || candidate.hasSuffix("预计") || candidate.hasSuffix("需要") || candidate.hasSuffix("用时") {
+                candidate = String(candidate.dropLast(2)).trimmingCharacters(in: sepChars)
+            }
+            return (candidate.count >= 2 ? candidate : text, rawMinutes)
+        }
+        return (text, nil)
+    }
+
+    private static func parseChineseNumber(_ raw: String) -> Int? {
+        let digits: [Character: Int] = [
+            "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+        ]
+        if raw == "十" { return 10 }
+        var total = 0
+        var current = 0
+        for ch in raw {
+            if let d = digits[ch] {
+                current = d
+            } else if ch == "百" {
+                total += (current == 0 ? 1 : current) * 100
+                current = 0
+            } else if ch == "十" {
+                total += (current == 0 ? 1 : current) * 10
+                current = 0
+            } else {
+                return nil
+            }
+        }
+        total += current
+        return total > 0 ? total : nil
+    }
+
+    private static func inferHomeworkSubjectByKeywords(_ text: String) -> String? {
+        let keywordBuckets: [(subject: String, keywords: [String])] = [
+            ("数学", ["口算", "计算", "竖式", "脱式", "应用题", "奥数", "算术", "分数", "小数", "乘法", "除法", "加减", "几何", "方程"]),
+            ("语文", ["抄写", "生字", "词语", "默写", "听写", "古诗", "课文", "作文", "日记", "写话", "造句", "拼音", "组词", "笔顺", "背诵", "练字", "写字"]),
+            ("英语", ["单词", "字母", "音标", "跟读", "英文", "自然拼读", "听力", "对话"]),
+            ("阅读", ["课外书", "读书", "绘本", "故事书", "朗读", "看书", "摘抄", "好词好句"]),
+            ("科学", ["实验", "观察", "植物", "标本", "昆虫", "气象"]),
+        ]
+        for bucket in keywordBuckets {
+            if bucket.keywords.contains(where: { text.contains($0) }) {
+                return bucket.subject
+            }
+        }
+        return nil
+    }
+
     private static func extractAddHomework(from raw: String) -> (subject: String, title: String)? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

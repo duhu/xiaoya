@@ -533,11 +533,18 @@ public actor PlatformPairingClient {
     }
 
     public func addHomework(
-        id: String, title: String, subject: String, day: String, scope: PlatformGrowthScope
+        id: String,
+        title: String,
+        subject: String,
+        day: String,
+        estimatedMinutes: Int = PlatformHomeworkTask.defaultEstimatedMinutes,
+        scope: PlatformGrowthScope
     ) async throws -> PlatformHomeworkTask {
-        try await saveHomework([
+        let safeMinutes = PlatformHomeworkTask.clampedEstimatedMinutes(estimatedMinutes)
+        return try await saveHomework([
             "action": .string("add"), "id": .string(id), "title": .string(title),
             "subject": .string(subject), "assignedDate": .string(day),
+            "estimatedMinutes": .number(Double(safeMinutes)),
         ], scope: scope)
     }
 
@@ -646,6 +653,17 @@ public actor PlatformPairingClient {
 
     func deviceBinding() throws -> PlatformDeviceBinding? {
         Self.deviceBinding(try load())
+    }
+
+    /// Returns the paired platform base URL and device bearer credential for OS-level shared
+    /// desk capture relay (`XiaoyaDeskCapture`), or `nil` when unpaired.
+    public func activeDeviceRelayCredentials() -> (baseURL: URL, bearerToken: String)? {
+        guard let stored = try? load(),
+              case let .paired(url, _, credential) = stored,
+              !credential.isEmpty else {
+            return nil
+        }
+        return (url, credential)
     }
 
     private static func deviceBinding(_ stored: Stored?) -> PlatformDeviceBinding? {

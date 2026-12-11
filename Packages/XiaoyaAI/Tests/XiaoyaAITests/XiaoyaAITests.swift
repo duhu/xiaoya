@@ -504,4 +504,37 @@ struct XiaoyaAITests {
             #expect(abs(player.duration - item.expectedDuration) < 0.02)
         }
     }
+
+    @Test("Homework block sound effects (drop, pop clear, all cleared) synthesize clean non-clipping WAVs")
+    func homeworkBlockSoundsSynthesizeAudibleNonClippingWAV() throws {
+        let cases: [(wav: Data, expectedBytes: Int, expectedDuration: Double)] = [
+            (XiaoyaAIWAVEncoder.makeHomeworkBlockDropWAV(), 8_684, 0.18),
+            (XiaoyaAIWAVEncoder.makeHomeworkBlockClearWAV(), 20_204, 0.42),
+            (XiaoyaAIWAVEncoder.makeHomeworkAllClearedWAV(), 42_284, 0.88),
+        ]
+
+        for item in cases {
+            #expect(item.wav.count == item.expectedBytes)
+            #expect(String(data: item.wav.prefix(4), encoding: .ascii) == "RIFF")
+            #expect(String(data: item.wav.subdata(in: 8..<12), encoding: .ascii) == "WAVE")
+
+            var peak: Int16 = 0
+            var lastSample: Int16 = 0
+            for offset in stride(from: 44, to: item.wav.count, by: 2) {
+                let lo = UInt16(item.wav[offset])
+                let hi = UInt16(item.wav[offset + 1]) << 8
+                let sample = Int16(bitPattern: lo | hi)
+                let mag = sample == Int16.min ? Int16.max : abs(sample)
+                if mag > peak { peak = mag }
+                lastSample = sample
+            }
+            #expect(peak > 20_000)
+            #expect(peak <= Int16(Float(Int16.max) * 0.96))
+            #expect(abs(Int(lastSample)) < 64)
+
+            let player = try AVAudioPlayer(data: item.wav)
+            #expect(player.numberOfChannels == 1)
+            #expect(abs(player.duration - item.expectedDuration) < 0.02)
+        }
+    }
 }

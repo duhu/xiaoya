@@ -397,4 +397,19 @@ struct PlatformPairingTests {
         #expect(signedOut == .signedOut(url))
         #expect(try await client.status() == .signedOut(url))
     }
+
+    @Test("PlatformHomeworkTask decodes estimatedMinutes with backward-compatible 20-min default and range clamp")
+    func platformHomeworkTaskDecodesEstimatedMinutesSafely() throws {
+        let legacyJSON = Data(#"{"id":"hw1","subject":"语文","title":"背古诗","assignedDate":"2026-12-11","status":"pending","revision":1}"#.utf8)
+        let legacy = try JSONDecoder().decode(PlatformHomeworkTask.self, from: legacyJSON)
+        #expect(legacy.estimatedMinutes == 20)
+
+        let modernJSON = Data(#"{"id":"hw2","subject":"数学","title":"口算20题","assignedDate":"2026-12-11","estimatedMinutes":30,"status":"pending","revision":2}"#.utf8)
+        let modern = try JSONDecoder().decode(PlatformHomeworkTask.self, from: modernJSON)
+        #expect(modern.estimatedMinutes == 30)
+
+        let clampedJSON = Data(#"{"id":"hw3","subject":"英语","title":"超长任务","assignedDate":"2026-12-11","estimatedMinutes":999,"status":"pending","revision":1}"#.utf8)
+        let clamped = try JSONDecoder().decode(PlatformHomeworkTask.self, from: clampedJSON)
+        #expect(clamped.estimatedMinutes == 180)
+    }
 }

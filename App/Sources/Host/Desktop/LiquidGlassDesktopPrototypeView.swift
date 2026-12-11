@@ -227,7 +227,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 isEditingDesktop: viewModel.isEditing,
                 isHiddenForLittleForest: showLittleForest,
                 isSteppedAsideForApp: isAppOverlayOpen || isImmersiveFocusVisible,
-                homeworkAvoidanceRightWidth: hasVisibleHomeworkTower ? 316 : 0,
+                homeworkAvoidanceRightWidth: hasVisibleHomeworkTower ? 380 : 0,
                 accent: effectiveAccent,
                 primaryInk: effectivePrimaryInk
             )
@@ -250,7 +250,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homeworkMotionPreview.undoLastComplete()
                     },
                     onStartFocus: { sample in
-                        focusService.start(goal: sample.focusGoalTitle)
+                        focusService.start(
+                            goal: sample.focusGoalTitle,
+                            minutes: sample.estimatedMinutes,
+                            mode: .countdown
+                        )
+                    },
+                    onAddHomework: {
+                        homeworkMotionPreview.addSample()
                     }
                 )
                 .zIndex(46)
@@ -270,7 +277,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homework.undoPendingComplete()
                     },
                     onStartFocus: { task in
-                        focusService.start(goal: task.focusGoalTitle)
+                        focusService.start(
+                            goal: task.focusGoalTitle,
+                            minutes: task.estimatedMinutes,
+                            mode: .countdown
+                        )
+                    },
+                    onAddHomework: {
+                        openHomeworkComposer()
                     }
                 )
                 .zIndex(46)

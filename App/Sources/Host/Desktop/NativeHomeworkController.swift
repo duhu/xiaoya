@@ -25,6 +25,8 @@ final class NativeHomeworkController: ObservableObject {
     private var day = PlatformHomeworkTask.localDay()
     private var mutationVersion = 0
     private var refreshVersion = 0
+    private var revealTask: Task<Void, Never>?
+    private var isStagedRevealing = false
 
     init(pairing: PlatformPairingClient) {
         self.pairing = pairing
@@ -35,13 +37,21 @@ final class NativeHomeworkController: ObservableObject {
             guard task.status == .pending,
                   !completing.contains(task.id),
                   !deferredCompletions.contains(task.id) else { return nil }
-            return .init(id: task.id, subject: task.subject, body: task.title)
+            return .init(
+                id: task.id,
+                subject: task.subject,
+                body: task.title,
+                estimatedMinutes: task.estimatedMinutes
+            )
         }
     }
 
     func setScope(_ scope: PlatformGrowthScope?) {
         guard self.scope != scope else { return }
         polling?.cancel()
+        revealTask?.cancel()
+        revealTask = nil
+        isStagedRevealing = false
         cancelAllDeferredCompletions()
         self.scope = scope
         isAvailable = false
@@ -63,7 +73,7 @@ final class NativeHomeworkController: ObservableObject {
     }
 
     func refresh() async {
-        guard let scope else { return }
+        guard let scope, !isStagedRevealing else { return }
         let currentDay = PlatformHomeworkTask.localDay()
         if currentDay != day {
             cancelAllDeferredCompletions()
@@ -93,10 +103,22 @@ final class NativeHomeworkController: ObservableObject {
         }
     }
 
-    func add(id: String, title: String, subject: String) async throws {
+    func add(
+        id: String,
+        title: String,
+        subject: String,
+        estimatedMinutes: Int = PlatformHomeworkTask.defaultEstimatedMinutes
+    ) async throws {
         guard let scope else { throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。") }
         let assignedDay = PlatformHomeworkTask.localDay()
-        let saved = try await pairing.addHomework(id: id, title: title, subject: subject, day: assignedDay, scope: scope)
+        let saved = try await pairing.addHomework(
+            id: id,
+            title: title,
+            subject: subject,
+            day: assignedDay,
+            estimatedMinutes: estimatedMinutes,
+            scope: scope
+        )
         guard self.scope == scope else { throw CancellationError() }
         mutationVersion += 1
         let currentDay = PlatformHomeworkTask.localDay()
@@ -110,6 +132,96 @@ final class NativeHomeworkController: ObservableObject {
             items.removeAll { $0.id == saved.id }
             items.insert(saved, at: 0)
             latestInsertedID = saved.id
+        }
+    }
+
+    /// Saves a batch of homework entries to the platform first, then drops them onto the desktop
+    /// tower one-by-one with a staggered delay after the composer closes so the child can watch
+    /// each wooden block land in sequence.
+    /// Returns the IDs that were saved successfully (if a later item fails, caller can keep unsaved ones).
+    func addBatch(
+        _ entries: [(id: String, title: String, subject: String, estimatedMinutes: Int)],
+        onAllSaved: @escaping @MainActor () -> Void
+    ) async throws -> Set<String> {
+        guard let scope else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        guard !entries.isEmpty else { return [] }
+
+        let assignedDay = PlatformHomeworkTask.localDay()
+        var savedTasks: [PlatformHomeworkTask] = []
+        var savedIDs: Set<String> = []
+        var firstError: Error?
+
+        for entry in entries {
+            do {
+                let saved = try await pairing.addHomework(
+                    id: entry.id,
+                    title: entry.title,
+                    subject: entry.subject,
+                    day: assignedDay,
+                    estimatedMinutes: entry.estimatedMinutes,
+                    scope: scope
+                )
+                guard self.scope == scope else { throw CancellationError() }
+                savedTasks.append(saved)
+                savedIDs.insert(entry.id)
+            } catch {
+                firstError = error
+                break
+            }
+        }
+
+        if !savedTasks.isEmpty {
+            mutationVersion += 1
+            let currentDay = PlatformHomeworkTask.localDay()
+            if day != currentDay {
+                cancelAllDeferredCompletions()
+                day = currentDay
+                items = []
+                latestInsertedID = nil
+            }
+            let todayTasks = savedTasks.filter { $0.assignedDate == day }
+            if firstError == nil {
+                onAllSaved()
+            }
+            if !todayTasks.isEmpty {
+                stageDropReveal(todayTasks, for: scope, targetDay: currentDay)
+            }
+        } else if firstError == nil {
+            onAllSaved()
+        }
+
+        if let firstError {
+            throw firstError
+        }
+        return savedIDs
+    }
+
+    private func stageDropReveal(
+        _ tasks: [PlatformHomeworkTask],
+        for scope: PlatformGrowthScope,
+        targetDay: String
+    ) {
+        revealTask?.cancel()
+        isStagedRevealing = true
+        revealTask = Task { @MainActor [weak self] in
+            defer {
+                self?.isStagedRevealing = false
+                self?.revealTask = nil
+            }
+            // Brief initial pause so the composer sheet finishes dismissing before blocks rain in.
+            try? await Task.sleep(for: .milliseconds(220))
+            for (index, saved) in tasks.enumerated() {
+                guard !Task.isCancelled, let self, self.scope == scope, self.day == targetDay else { return }
+                self.mutationVersion += 1
+                self.items.removeAll { $0.id == saved.id }
+                self.items.insert(saved, at: 0)
+                self.latestInsertedID = saved.id
+                if index < tasks.count - 1 {
+                    try? await Task.sleep(for: .milliseconds(190))
+                }
+            }
         }
     }
 

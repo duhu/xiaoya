@@ -9,7 +9,8 @@ import Network
 // MARK: - LAN Network & QR Utilities for Exam Scan-Cast
 
 public enum ExamCastNetworkHelper {
-    /// Returns the primary LAN IPv4 address (prefers en0 Wi-Fi, falls back to other active non-loopback IPv4).
+    /// Returns the primary physical LAN IPv4 address (prefers en0/en1/en* and filters out
+    /// VPN/proxy virtual interfaces such as utun/Tailscale 100.64.0.0/10 and Shadowrocket 198.18.0.0/15).
     public static func primaryLANIPv4() -> String {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
@@ -17,17 +18,20 @@ public enum ExamCastNetworkHelper {
         }
         defer { freeifaddrs(ifaddr) }
 
-        var fallback: String?
+        var best: (score: Int, ip: String)?
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let current = cursor {
             defer { cursor = current.pointee.ifa_next }
             let flags = Int32(current.pointee.ifa_flags)
-            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_LOOPBACK) == 0,
+                  (flags & IFF_POINTOPOINT) == 0,
                   let addr = current.pointee.ifa_addr,
                   addr.pointee.sa_family == UInt8(AF_INET) else {
                 continue
             }
             let name = String(cString: current.pointee.ifa_name)
+            if isVirtualInterface(name) { continue }
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             let result = getnameinfo(
                 addr,
@@ -40,11 +44,40 @@ public enum ExamCastNetworkHelper {
             )
             guard result == 0 else { continue }
             let ip = String(decoding: hostname.prefix(while: { $0 != 0 }).map(UInt8.init(bitPattern:)), as: UTF8.self)
-            if ip.hasPrefix("169.254.") { continue }
-            if name == "en0" { return ip }
-            if fallback == nil { fallback = ip }
+            if isLinkLocalOrTunnelIP(ip) { continue }
+
+            let score: Int
+            if name == "en0" {
+                score = 100
+            } else if name == "en1" {
+                score = 90
+            } else if name.hasPrefix("en") {
+                score = 80
+            } else {
+                score = 20
+            }
+            if best == nil || score > best!.score {
+                best = (score, ip)
+            }
         }
-        return fallback ?? "127.0.0.1"
+        return best?.ip ?? "127.0.0.1"
+    }
+
+    private static func isVirtualInterface(_ name: String) -> Bool {
+        let prefixes = ["utun", "awdl", "llw", "bridge", "anpi", "ap", "gif", "stf", "lo", "vmnet", "vmenet", "feth"]
+        return prefixes.contains { name.hasPrefix($0) }
+    }
+
+    private static func isLinkLocalOrTunnelIP(_ ip: String) -> Bool {
+        if ip.hasPrefix("169.254.") || ip.hasPrefix("198.18.") || ip.hasPrefix("198.19.") || ip.hasPrefix("127.") {
+            return true
+        }
+        // Filter RFC 6598 CGNAT / Tailscale 100.64.0.0/10
+        let parts = ip.split(separator: ".").compactMap { Int($0) }
+        if parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1]) {
+            return true
+        }
+        return false
     }
 
     public static func makeQRCodeImage(from text: String, size: CGFloat = 200) -> NSImage? {
@@ -480,8 +513,12 @@ public final class ExamCastLANServer: @unchecked Sendable {
             "Connection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
-        connection.send(content: packet, completion: .contentProcessed { _ in
-            connection.cancel()
+        // Use graceful TCP FIN (.finalMessage + isComplete: true) and defer cancel so Wi-Fi clients
+        // never get a premature TCP RST while draining the HTML/JSON payload.
+        connection.send(content: packet, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+            self?.queue.asyncAfter(deadline: .now() + .milliseconds(450)) {
+                connection.cancel()
+            }
         })
     }
 
@@ -1222,9 +1259,69 @@ public final class ExamCastLANServer: @unchecked Sendable {
 
 // MARK: - SwiftUI Observable Exam Scan-Cast Session
 
+// MARK: - Optional Paired Platform Backend Scan Relay Configuration
+
+public struct ExamCastRelayConfiguration: Equatable, Sendable {
+    public let baseURL: URL
+    public let bearerToken: String
+    public let title: String
+
+    public init(baseURL: URL, bearerToken: String, title: String = "书桌拍照") {
+        self.baseURL = baseURL
+        self.bearerToken = bearerToken
+        self.title = title
+    }
+
+    /// Reads relay credentials from helper environment variables (`XIAOYA_PLATFORM_BASE_URL` / `XIAOYA_PLATFORM_TOKEN`,
+    /// or derives origin + bearer token from `XIAOYA_PLATFORM_MODELS_URL` / `XIAOYA_PLATFORM_CHAT_URL` and
+    /// `XIAOYA_PLATFORM_CHAT_AUTH`) when running inside sandboxed helpers such as `XiaoyaExamCrop`.
+    public static func fromEnvironment(
+        _ env: [String: String] = ProcessInfo.processInfo.environment,
+        title: String = "试卷拍切"
+    ) -> ExamCastRelayConfiguration? {
+        let candidateURLStrings = [
+            env["XIAOYA_PLATFORM_BASE_URL"],
+            env["XIAOYA_PLATFORM_MODELS_URL"],
+            env["XIAOYA_PLATFORM_CHAT_URL"],
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+
+        var resolvedOrigin: URL?
+        for raw in candidateURLStrings {
+            guard let parsed = URL(string: raw),
+                  let scheme = parsed.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  let host = parsed.host, !host.isEmpty else { continue }
+            var comps = URLComponents()
+            comps.scheme = scheme
+            comps.host = host
+            comps.port = parsed.port
+            if let origin = comps.url {
+                resolvedOrigin = origin
+                break
+            }
+        }
+        guard let baseURL = resolvedOrigin else { return nil }
+
+        let rawToken: String? = {
+            if let direct = env["XIAOYA_PLATFORM_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+                return direct
+            }
+            if let auth = env["XIAOYA_PLATFORM_CHAT_AUTH"]?.trimmingCharacters(in: .whitespacesAndNewlines), !auth.isEmpty {
+                if auth.lowercased().hasPrefix("bearer ") {
+                    return String(auth.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return auth
+            }
+            return nil
+        }()
+        guard let token = rawToken, !token.isEmpty else { return nil }
+        return ExamCastRelayConfiguration(baseURL: baseURL, bearerToken: token, title: title)
+    }
+}
+
 @MainActor
 public final class ExamCastSession: ObservableObject {
     @Published public private(set) var isRunning = false
+    @Published public private(set) var isUsingRelay = false
     @Published public private(set) var listenPort: UInt16 = ExamCastLANServer.defaultPort
     @Published public private(set) var lanURLString = ""
     @Published public private(set) var usbDeskURLString = "http://127.0.0.1:19821/desk"
@@ -1233,7 +1330,7 @@ public final class ExamCastSession: ObservableObject {
     @Published public private(set) var connectedDeviceName: String?
     @Published public private(set) var isUSBDeskActive = false
     @Published public private(set) var usbDeskResolution = ""
-    @Published public private(set) var statusText = "正在启动局域网扫码服务…"
+    @Published public private(set) var statusText = "正在启动扫码传图服务…"
     @Published public private(set) var receivedCount = 0
 
     public var onPhotoCaptured: ((Data, String) -> Void)?
@@ -1244,24 +1341,46 @@ public final class ExamCastSession: ObservableObject {
     private let server = ExamCastLANServer()
     private var lanAddress = "127.0.0.1"
     private var latestLiveFrameData: Data?
+    private var relayConfig: ExamCastRelayConfiguration?
+    private var relayTask: Task<Void, Never>?
+    private var activeRelayToken: String?
+    private var activeRelayURL: String?
 
     public init() {
         setupCallbacks()
     }
 
     deinit {
+        relayTask?.cancel()
         server.stop()
+    }
+
+    public func configureRelay(_ config: ExamCastRelayConfiguration?) {
+        guard relayConfig != config else { return }
+        relayConfig = config
+        if isRunning || relayTask != nil {
+            stopRelayLoop(notifyServer: true)
+            if let config {
+                startRelayLoop(with: config)
+            } else {
+                isUsingRelay = false
+                activeRelayURL = nil
+                updateEndpointUI(port: server.listenPort)
+            }
+        }
     }
 
     private func setupCallbacks() {
         server.onStateChanged = { [weak self] running, port, message in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.isRunning = running
                 self.listenPort = port
                 self.usbDeskURLString = "http://127.0.0.1:\(port)/desk"
-                self.statusText = message
-                self.updateEndpointUI(port: port)
+                if !self.isUsingRelay {
+                    self.isRunning = running
+                    self.statusText = message
+                    self.updateEndpointUI(port: port)
+                }
             }
         }
 
@@ -1341,26 +1460,215 @@ public final class ExamCastSession: ObservableObject {
         if ip != lanAddress {
             lanAddress = ip
             server.stop()
-            isRunning = false
+            if !isUsingRelay {
+                isRunning = false
+            }
         }
-        updateEndpointUI(port: server.listenPort)
         server.start(address: lanAddress)
+        if let config = relayConfig {
+            if relayTask == nil {
+                startRelayLoop(with: config)
+            }
+        } else {
+            isUsingRelay = false
+            activeRelayURL = nil
+            updateEndpointUI(port: server.listenPort)
+        }
     }
 
     public func refresh() {
+        stopRelayLoop(notifyServer: true)
         server.stop()
         isRunning = false
+        isUsingRelay = false
+        activeRelayURL = nil
         lanAddress = ExamCastNetworkHelper.primaryLANIPv4()
-        updateEndpointUI(port: server.listenPort)
         server.start(address: lanAddress)
+        if let config = relayConfig {
+            startRelayLoop(with: config)
+        } else {
+            updateEndpointUI(port: server.listenPort)
+        }
     }
 
     public func stop() {
+        stopRelayLoop(notifyServer: true)
         server.stop()
         isRunning = false
+        isUsingRelay = false
+        activeRelayURL = nil
         isUSBDeskActive = false
         livePreviewImage = nil
         latestLiveFrameData = nil
+    }
+
+    private func stopRelayLoop(notifyServer: Bool) {
+        relayTask?.cancel()
+        relayTask = nil
+        let tokenToClose = activeRelayToken
+        let configToClose = relayConfig
+        activeRelayToken = nil
+        if notifyServer, let tokenToClose, let configToClose {
+            Task.detached(priority: .utility) {
+                await Self.sendCloseRelaySession(token: tokenToClose, config: configToClose)
+            }
+        }
+    }
+
+    private func startRelayLoop(with config: ExamCastRelayConfiguration) {
+        stopRelayLoop(notifyServer: false)
+        statusText = "正在连接小芽后台扫码通道…"
+        relayTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let sessionConfig = URLSessionConfiguration.ephemeral
+            sessionConfig.timeoutIntervalForRequest = 35
+            sessionConfig.timeoutIntervalForResource = 45
+            let urlSession = URLSession(configuration: sessionConfig)
+            defer { urlSession.invalidateAndCancel() }
+
+            var consecutiveFailures = 0
+            while !Task.isCancelled {
+                do {
+                    let created = try await Self.createRelaySession(config: config, session: urlSession)
+                    guard !Task.isCancelled else { return }
+                    consecutiveFailures = 0
+                    self.activeRelayToken = created.token
+                    let scanURL = Self.joinURL(base: config.baseURL, path: created.scanPath)
+                    self.activeRelayURL = scanURL
+                    self.isUsingRelay = true
+                    self.isRunning = true
+                    self.statusText = "后台中转就绪 · 扫码即传"
+                    self.applyDisplayURL(scanURL)
+
+                    var lastSeq = 0
+                    pollLoop: while !Task.isCancelled {
+                        do {
+                            let polled = try await Self.pollRelayNext(
+                                token: created.token,
+                                afterSeq: lastSeq,
+                                config: config,
+                                session: urlSession
+                            )
+                            guard !Task.isCancelled else { return }
+                            switch polled {
+                            case .noContent:
+                                continue pollLoop
+                            case .expired:
+                                break pollLoop
+                            case let .frame(seq, data, deviceName):
+                                lastSeq = max(lastSeq, seq)
+                                self.connectedDeviceName = deviceName
+                                self.receivedCount += 1
+                                self.statusText = "已收到第 \(self.receivedCount) 张 · \(deviceName)"
+                                self.onPhotoCaptured?(data, deviceName)
+                            }
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            consecutiveFailures += 1
+                            if consecutiveFailures >= 2 {
+                                self.fallbackToLocalLAN("后台扫码暂时离线，已切回局域网直连")
+                                return
+                            }
+                            try? await Task.sleep(for: .milliseconds(700))
+                        }
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    self.fallbackToLocalLAN("已使用局域网直连 (:\(self.server.listenPort))")
+                    return
+                }
+            }
+        }
+    }
+
+    private func fallbackToLocalLAN(_ note: String) {
+        isUsingRelay = false
+        activeRelayToken = nil
+        activeRelayURL = nil
+        statusText = note
+        updateEndpointUI(port: server.listenPort)
+    }
+
+    private struct RelayCreatedSession: Decodable {
+        let token: String
+        let scanPath: String
+    }
+
+    private enum RelayPollOutcome {
+        case noContent
+        case expired
+        case frame(seq: Int, data: Data, deviceName: String)
+    }
+
+    private nonisolated static func joinURL(base: URL, path: String) -> String {
+        let trimmedBase = base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
+        return trimmedBase + normalizedPath
+    }
+
+    private nonisolated static func createRelaySession(
+        config: ExamCastRelayConfiguration,
+        session: URLSession
+    ) async throws -> RelayCreatedSession {
+        guard let url = URL(string: joinURL(base: config.baseURL, path: "/api/v1/device/scan-relay/sessions")) else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["title": config.title])
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(RelayCreatedSession.self, from: data)
+    }
+
+    private nonisolated static func pollRelayNext(
+        token: String,
+        afterSeq: Int,
+        config: ExamCastRelayConfiguration,
+        session: URLSession
+    ) async throws -> RelayPollOutcome {
+        guard let url = URL(string: joinURL(base: config.baseURL, path: "/api/v1/device/scan-relay/sessions/\(token)/next?after=\(afterSeq)&wait=20")) else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        if http.statusCode == 204 {
+            return .noContent
+        }
+        if http.statusCode == 404 || http.statusCode == 410 {
+            return .expired
+        }
+        guard http.statusCode == 200, !data.isEmpty else {
+            throw URLError(.badServerResponse)
+        }
+        let seq = Int(http.value(forHTTPHeaderField: "X-Scan-Seq") ?? "") ?? (afterSeq + 1)
+        let rawName = http.value(forHTTPHeaderField: "X-Device-Name") ?? "手机拍照"
+        let decodedName = rawName.removingPercentEncoding?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let deviceName = (decodedName?.isEmpty == false) ? decodedName! : "手机拍照"
+        return .frame(seq: seq, data: data, deviceName: deviceName)
+    }
+
+    private nonisolated static func sendCloseRelaySession(token: String, config: ExamCastRelayConfiguration) async {
+        guard let url = URL(string: joinURL(base: config.baseURL, path: "/api/v1/device/scan-relay/sessions/\(token)/close")) else {
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        _ = try? await session.data(for: request)
     }
 
     /// Returns the most recently received JPEG bytes from a phone's live preview stream, if available.
@@ -1384,10 +1692,17 @@ public final class ExamCastSession: ObservableObject {
     }
 
     private func updateEndpointUI(port: UInt16) {
-        let url = "http://\(lanAddress):\(port)/scan"
+        if isUsingRelay, let relayURL = activeRelayURL {
+            applyDisplayURL(relayURL)
+            return
+        }
+        applyDisplayURL("http://\(lanAddress):\(port)/scan")
+    }
+
+    private func applyDisplayURL(_ url: String) {
         if lanURLString != url || qrCodeImage == nil {
             lanURLString = url
-            qrCodeImage = ExamCastNetworkHelper.makeQRCodeImage(from: url, size: 196)
+            qrCodeImage = ExamCastNetworkHelper.makeQRCodeImage(from: url, size: 220)
         }
     }
 }

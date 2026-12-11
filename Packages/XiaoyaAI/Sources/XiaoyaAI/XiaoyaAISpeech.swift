@@ -421,6 +421,154 @@ public enum XiaoyaAIWAVEncoder {
             targetSampleRate: sampleRate
         )
     }
+
+    /// Synthesizes a short, warm wooden block drop thud (24 kHz mono 16-bit PCM WAV, ~0.18s)
+    /// when a homework block lands onto the desktop tower.
+    public static func makeHomeworkBlockDropWAV() -> Data {
+        let sampleRate = 24_000
+        let totalSeconds = 0.18
+        let totalSamples = Int((Double(sampleRate) * totalSeconds).rounded())
+        var raw = [Double](repeating: 0, count: totalSamples)
+
+        let twoPi = 2.0 * Double.pi
+        var peak = 0.0
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            // Primary warm marimba / wood-block strike (descending woody pitch)
+            let attack = min(1.0, t / 0.0022)
+            let bodyFreq = 290.0 + 130.0 * exp(-42.0 * t)
+            let body = sin(twoPi * bodyFreq * t) * exp(-24.0 * t)
+            // Crisp wooden overtone knock
+            let knock = 0.52 * sin(twoPi * 760.0 * t) * exp(-36.0 * t)
+                + 0.24 * sin(twoPi * 1_420.0 * t) * exp(-55.0 * t)
+            // Subtle secondary settle tap at 58ms
+            var settle = 0.0
+            let dt2 = t - 0.058
+            if dt2 >= 0 {
+                let a2 = min(1.0, dt2 / 0.002)
+                settle = 0.30 * a2 * sin(twoPi * 360.0 * dt2) * exp(-32.0 * dt2)
+            }
+            var sample = attack * (body + knock) + settle
+            let tailStart = totalSeconds - 0.025
+            if t > tailStart {
+                sample *= max(0.0, (totalSeconds - t) / 0.025)
+            }
+            raw[i] = sample
+            let mag = abs(sample)
+            if mag > peak { peak = mag }
+        }
+
+        let normScale = peak > 0 ? (0.82 / peak) : 1.0
+        let samples = raw.map { Float(max(-0.95, min(0.95, $0 * normScale))) }
+        return encodeMono16BitWAV(
+            samples: samples,
+            sourceSampleRate: Double(sampleRate),
+            targetSampleRate: sampleRate
+        )
+    }
+
+    /// Synthesizes a crisp match-3 pop + bright sparkle chime (24 kHz mono 16-bit PCM WAV, ~0.42s)
+    /// when a child clears a homework block from the tower.
+    public static func makeHomeworkBlockClearWAV() -> Data {
+        let sampleRate = 24_000
+        let totalSeconds = 0.42
+        let totalSamples = Int((Double(sampleRate) * totalSeconds).rounded())
+        var raw = [Double](repeating: 0, count: totalSamples)
+
+        let notes: [(start: Double, freq: Double, gain: Double, decay: Double)] = [
+            (0.035, 880.00, 0.54, 12.5),  // A5
+            (0.105, 1_318.51, 0.66, 9.2), // E6
+            (0.165, 1_760.00, 0.56, 7.8), // A6 sparkle
+        ]
+
+        let twoPi = 2.0 * Double.pi
+        var peak = 0.0
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            var acc = 0.0
+            // Crisp bubble/wood pop chirp in the first 55ms (340 Hz -> 940 Hz)
+            if t < 0.065 {
+                let attack = min(1.0, t / 0.002)
+                let sweepPhase = twoPi * (340.0 * t + 4_800.0 * t * t)
+                acc += 0.72 * attack * exp(-46.0 * t) * sin(sweepPhase)
+            }
+            for note in notes {
+                let dt = t - note.start
+                guard dt >= 0 else { continue }
+                let attack = min(1.0, dt / 0.0028)
+                let env = attack * exp(-note.decay * dt)
+                let sig = sin(twoPi * note.freq * dt)
+                    + 0.30 * sin(twoPi * note.freq * 2.0 * dt) * exp(-5.0 * dt)
+                    + 0.12 * sin(twoPi * note.freq * 3.0 * dt) * exp(-9.0 * dt)
+                acc += note.gain * env * sig
+            }
+            let tailStart = totalSeconds - 0.045
+            if t > tailStart {
+                acc *= max(0.0, (totalSeconds - t) / 0.045)
+            }
+            raw[i] = acc
+            let mag = abs(acc)
+            if mag > peak { peak = mag }
+        }
+
+        let normScale = peak > 0 ? (0.86 / peak) : 1.0
+        let samples = raw.map { Float(max(-0.95, min(0.95, $0 * normScale))) }
+        return encodeMono16BitWAV(
+            samples: samples,
+            sourceSampleRate: Double(sampleRate),
+            targetSampleRate: sampleRate
+        )
+    }
+
+    /// Synthesizes a bright 4-note rising celebration arpeggio (24 kHz mono 16-bit PCM WAV, ~0.88s)
+    /// when the final homework block of the day is cleared.
+    public static func makeHomeworkAllClearedWAV() -> Data {
+        let sampleRate = 24_000
+        let totalSeconds = 0.88
+        let totalSamples = Int((Double(sampleRate) * totalSeconds).rounded())
+        var raw = [Double](repeating: 0, count: totalSamples)
+
+        let notes: [(start: Double, freq: Double, gain: Double, decay: Double)] = [
+            (0.00, 523.25, 0.46, 8.5),    // C5
+            (0.08, 659.25, 0.50, 8.0),    // E5
+            (0.16, 783.99, 0.56, 7.2),    // G5
+            (0.24, 1_046.50, 0.72, 4.4),  // C6
+            (0.32, 1_318.51, 0.42, 5.2),  // E6 shimmer
+            (0.36, 1_567.98, 0.36, 5.6),  // G6 shimmer
+        ]
+
+        let twoPi = 2.0 * Double.pi
+        var peak = 0.0
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            var acc = 0.0
+            for note in notes {
+                let dt = t - note.start
+                guard dt >= 0 else { continue }
+                let attack = min(1.0, dt / 0.003)
+                let env = attack * exp(-note.decay * dt)
+                let sig = sin(twoPi * note.freq * dt)
+                    + 0.32 * sin(twoPi * note.freq * 2.0 * dt) * exp(-4.2 * dt)
+                    + 0.14 * sin(twoPi * note.freq * 3.0 * dt) * exp(-7.5 * dt)
+                acc += note.gain * env * sig
+            }
+            let tailStart = totalSeconds - 0.08
+            if t > tailStart {
+                acc *= max(0.0, (totalSeconds - t) / 0.08)
+            }
+            raw[i] = acc
+            let mag = abs(acc)
+            if mag > peak { peak = mag }
+        }
+
+        let normScale = peak > 0 ? (0.88 / peak) : 1.0
+        let samples = raw.map { Float(max(-0.95, min(0.95, $0 * normScale))) }
+        return encodeMono16BitWAV(
+            samples: samples,
+            sourceSampleRate: Double(sampleRate),
+            targetSampleRate: sampleRate
+        )
+    }
 }
 
 // MARK: - OS-Level Hardware Push-to-Talk Notifications (Sandbox-Safe, Nil UserInfo)

@@ -162,6 +162,7 @@ public struct ExamStudioView: View {
                 camera.disconnectUSBAndroidDesk()
                 coordinator.statusMessage = "Android USB 机位已断开"
             }
+            castSession.configureRelay(ExamCastRelayConfiguration.fromEnvironment(title: "小芽作业台"))
             castSession.start()
             camera.startIfAuthorized()
             drainExternalInbox()

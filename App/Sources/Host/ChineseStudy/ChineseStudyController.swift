@@ -365,6 +365,11 @@ final class ChineseStudyController: ObservableObject {
 
     private let pairing: PlatformPairingClient
     private weak var homework: NativeHomeworkController?
+
+    func scanRelayConfiguration(title: String) async -> ExamCastRelayConfiguration? {
+        guard let creds = await pairing.activeDeviceRelayCredentials() else { return nil }
+        return ExamCastRelayConfiguration(baseURL: creds.baseURL, bearerToken: creds.bearerToken, title: title)
+    }
     private var hasCompletedInitialLoad: Bool = false
     private var peekTask: Task<Void, Never>?
     private var autoPlayTimerTask: Task<Void, Never>?

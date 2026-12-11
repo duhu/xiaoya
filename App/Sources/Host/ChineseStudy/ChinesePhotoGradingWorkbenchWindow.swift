@@ -143,7 +143,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
             wireCastCallbacks()
             if !isShowingGrading {
                 cameraEngine.startIfAuthorized()
-                castSession.start()
+                startCastSessionWithRelay()
             }
         }
         .onDisappear {
@@ -155,6 +155,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
             if grading {
                 cameraEngine.stop()
                 castSession.stop()
+            } else {
+                cameraEngine.startIfAuthorized()
+                startCastSessionWithRelay()
             }
         }
     }
@@ -352,28 +355,43 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
                     Spacer()
 
-                    // Top-right floating Phone Scan QR + full LAN URL card (visible by default, collapsible)
+                    // Top-right floating Phone Scan QR + full URL card (visible by default, collapsible)
                     if qrExpanded {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 11) {
                             if let qr = castSession.qrCodeImage {
                                 Image(nsImage: qr)
                                     .interpolation(.none)
                                     .resizable()
-                                    .frame(width: 72, height: 72)
-                                    .padding(4)
-                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .frame(width: 88, height: 88)
+                                    .padding(5)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             } else {
                                 ProgressView()
                                     .controlSize(.small)
                                     .tint(.white)
-                                    .frame(width: 72, height: 72)
+                                    .frame(width: 88, height: 88)
                             }
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 6) {
-                                    Label("手机扫码传图", systemImage: "qrcode.viewfinder")
-                                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
+                                    Label(
+                                        castSession.isUsingRelay ? "手机扫码传图（后台中转）" : "手机扫码传图（局域网）",
+                                        systemImage: "qrcode.viewfinder"
+                                    )
+                                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
                                     Spacer(minLength: 6)
+                                    Button {
+                                        refreshCastSessionWithRelay()
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.85))
+                                            .frame(width: 24, height: 24)
+                                            .background(Color.white.opacity(0.16), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
+                                    .help("刷新扫码通道与二维码")
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.18)) { qrExpanded = false }
                                     } label: {
@@ -390,20 +408,26 @@ struct ChinesePhotoGradingWorkbenchView: View {
                                     Text(castSession.lanURLString)
                                         .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(.white.opacity(0.92))
-                                        .fixedSize(horizontal: true, vertical: false)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .frame(maxWidth: 270, alignment: .leading)
                                         .textSelection(.enabled)
                                 }
-                                Text(castSession.isUSBDeskActive ? "USB 机位已连接" : "微信/浏览器扫码即拍即传")
+                                Text(castSession.isUSBDeskActive ? "USB 机位已连接" : castSession.statusText)
                                     .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(Color(red: 0.46, green: 0.90, blue: 0.70))
+                                    .foregroundStyle(
+                                        castSession.isRunning
+                                            ? Color(red: 0.46, green: 0.90, blue: 0.70)
+                                            : Color(red: 0.98, green: 0.74, blue: 0.36)
+                                    )
                                     .lineLimit(1)
                             }
                         }
-                        .padding(9)
-                        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .padding(10)
+                        .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(Color.white.opacity(0.22), lineWidth: 1)
                         )
                     } else {
                         Button {
@@ -956,7 +980,26 @@ struct ChinesePhotoGradingWorkbenchView: View {
         highlightedPinId = nil
         showRawReasoning = false
         cameraEngine.startIfAuthorized()
-        castSession.start()
+        startCastSessionWithRelay()
+    }
+
+    private func startCastSessionWithRelay() {
+        let title = modeTitle
+        Task { @MainActor in
+            let relay = await controller.scanRelayConfiguration(title: title)
+            guard !isShowingGrading else { return }
+            castSession.configureRelay(relay)
+            castSession.start()
+        }
+    }
+
+    private func refreshCastSessionWithRelay() {
+        let title = modeTitle
+        Task { @MainActor in
+            let relay = await controller.scanRelayConfiguration(title: title)
+            castSession.configureRelay(relay)
+            castSession.refresh()
+        }
     }
 
     private func downscaleIfNeeded(_ image: CGImage, maxLongEdge: CGFloat) -> CGImage {

@@ -8,7 +8,7 @@ import Network
 // MARK: - LAN Network & QR Code Utilities
 
 enum CastLANNetworkHelper {
-    /// 获取本机局域网 IPv4 地址（优先 en0 Wi-Fi，其次 en1 / 其它活跃局域网接口）。
+    /// 获取本机物理局域网 IPv4 地址（优先 en0/en1/en*，严格排除 utun/Tailscale/Shadowrocket 等虚拟网卡）。
     static func primaryLANIPv4() -> String {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else {
@@ -16,17 +16,21 @@ enum CastLANNetworkHelper {
         }
         defer { freeifaddrs(ifaddr) }
 
-        var fallback: String?
+        let virtualPrefixes = ["utun", "awdl", "llw", "bridge", "anpi", "ap", "gif", "stf", "lo", "vmnet", "vmenet", "feth"]
+        var best: (score: Int, ip: String)?
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let current = cursor {
             defer { cursor = current.pointee.ifa_next }
             let flags = Int32(current.pointee.ifa_flags)
-            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_LOOPBACK) == 0,
+                  (flags & IFF_POINTOPOINT) == 0,
                   let addr = current.pointee.ifa_addr,
                   addr.pointee.sa_family == UInt8(AF_INET) else {
                 continue
             }
             let name = String(cString: current.pointee.ifa_name)
+            if virtualPrefixes.contains(where: { name.hasPrefix($0) }) { continue }
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             let result = getnameinfo(
                 addr,
@@ -39,15 +43,19 @@ enum CastLANNetworkHelper {
             )
             guard result == 0 else { continue }
             let ip = String(decoding: hostname.prefix(while: { $0 != 0 }).map(UInt8.init(bitPattern:)), as: UTF8.self)
-            if ip.hasPrefix("169.254.") { continue }
-            if name == "en0" {
-                return ip
+            if ip.hasPrefix("169.254.") || ip.hasPrefix("198.18.") || ip.hasPrefix("198.19.") || ip.hasPrefix("127.") {
+                continue
             }
-            if fallback == nil {
-                fallback = ip
+            let octets = ip.split(separator: ".").compactMap { Int($0) }
+            if octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1]) {
+                continue
+            }
+            let score = name == "en0" ? 100 : (name == "en1" ? 90 : (name.hasPrefix("en") ? 80 : 20))
+            if best == nil || score > best!.score {
+                best = (score, ip)
             }
         }
-        return fallback ?? "127.0.0.1"
+        return best?.ip ?? "127.0.0.1"
     }
 
     /// 原生生成高清二维码 NSImage（无第三方依赖）。
@@ -271,8 +279,10 @@ final class CastLANReceiverServer: @unchecked Sendable {
             "Connection: close\r\n\r\n"
         var packet = Data(header.utf8)
         packet.append(body)
-        connection.send(content: packet, completion: .contentProcessed { _ in
-            connection.cancel()
+        connection.send(content: packet, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+            self?.queue.asyncAfter(deadline: .now() + .milliseconds(450)) {
+                connection.cancel()
+            }
         })
     }
 
