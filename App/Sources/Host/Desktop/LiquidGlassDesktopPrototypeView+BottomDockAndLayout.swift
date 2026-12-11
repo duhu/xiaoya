@@ -257,7 +257,7 @@ extension LiquidGlassDesktopPrototypeView {
                           let target = targets[id] {
                     let bounds = geometry[target.anchor]
                     Text(target.title)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 10)

@@ -228,10 +228,10 @@ struct NativeGlassTimerWidget: View {
     private func implicitGoalBadge(compact: Bool) -> some View {
         HStack(spacing: 4.5) {
             Image(systemName: goalSymbol(for: focusTag))
-                .font(.system(size: compact ? 9.5 : 10, weight: .semibold))
+                .font(.system(size: compact ? 13 : 13.5, weight: .semibold))
                 .foregroundStyle(FocusClockState.focus.textColor.opacity(0.88))
             Text(focusTag)
-                .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
+                .font(.system(size: compact ? 13.5 : 14, weight: .semibold))
                 .foregroundStyle(FocusClockPalette.ink)
                 .lineLimit(1)
             Button {
@@ -241,7 +241,7 @@ struct NativeGlassTimerWidget: View {
                 persistPrefs()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(FocusClockPalette.muted.opacity(0.75))
             }
             .buttonStyle(FocusTactileButtonStyle())
@@ -267,43 +267,46 @@ struct NativeGlassTimerWidget: View {
                     persistPrefs()
                 } label: {
                     Text(mode.label)
-                        .font(.system(size: compact ? 10 : 10.5, weight: selected ? .bold : .medium))
-                        .foregroundStyle(selected ? FocusClockPalette.ink : FocusClockPalette.muted)
-                        .padding(.horizontal, compact ? 7.5 : 9)
-                        .padding(.vertical, compact ? 3.5 : 4.5)
+                        .font(.system(size: compact ? 13.5 : 14.5, weight: selected ? .bold : .semibold, design: .rounded))
+                        .foregroundStyle(selected ? FocusClockPalette.ink : FocusClockPalette.inkSoft.opacity(0.76))
+                        .padding(.horizontal, compact ? 11 : 14)
+                        .padding(.vertical, compact ? 5 : 6.5)
                         .background(
-                            selected ? Color.white.opacity(0.78) : Color.clear,
+                            selected ? Color.white.opacity(0.88) : Color.clear,
                             in: Capsule()
                         )
-                        .shadow(color: .black.opacity(selected ? 0.05 : 0), radius: 2, y: 1)
+                        .shadow(color: .black.opacity(selected ? 0.06 : 0), radius: 2.5, y: 1)
                 }
                 .buttonStyle(FocusTactileButtonStyle(hoverScale: 1.02))
             }
         }
-        .padding(2.5)
-        .background(FocusClockPalette.ink.opacity(0.06), in: Capsule())
+        .padding(3)
+        .background(FocusClockPalette.ink.opacity(0.07), in: Capsule())
     }
 
     private var todayWhisperBadge: some View {
-        HStack(spacing: 3.5) {
+        HStack(spacing: 6) {
             Circle()
-                .fill(FocusClockState.focus.arcColor.opacity(0.85))
-                .frame(width: 5, height: 5)
+                .fill(FocusClockState.focus.arcColor.opacity(0.92))
+                .frame(width: 7, height: 7)
             Text("今日 \(todayStats.rounds) 轮")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(FocusClockPalette.muted)
+                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(FocusClockPalette.inkSoft)
         }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(FocusClockPalette.ink.opacity(0.05), in: Capsule())
     }
 
     private func heroSetupStage(compact: Bool, wide: Bool) -> some View {
         let presets = compact ? [10, 20, 30, 45] : durationPresets
         let digitSize: CGFloat = {
-            if compact { return 34 }
-            if wide { return min(56, max(44, height * 0.24)) }
-            return min(54, max(38, min(width * 0.17, height * 0.24)))
+            if compact { return 42 }
+            if wide { return min(68, max(52, height * 0.27)) }
+            return min(62, max(46, min(width * 0.19, height * 0.26)))
         }()
 
-        return VStack(spacing: compact ? 6 : 10) {
+        return VStack(spacing: compact ? 8 : 14) {
             if timerMode == .countdown {
                 HStack(spacing: compact ? 10 : 16) {
                     durationStepButton(systemName: "minus", disabled: focusMinutes <= 1, compact: compact) {
@@ -362,21 +365,24 @@ struct NativeGlassTimerWidget: View {
 
                 if isEditingCustomMinutes && isCustomMinutesInvalid {
                     Text("请输入 1–120 之间的分钟数")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(FocusClockPalette.inputInvalid)
                 } else if height >= 165 {
-                    // Whisper-quiet duration preset numbers
-                    HStack(spacing: compact ? 3 : 5) {
+                    // Crisp, effortless 60cm-readable duration preset pills
+                    HStack(spacing: compact ? 5 : 8) {
                         ForEach(presets, id: \.self) { mins in
                             let selected = (focusMinutes == mins && !isCustomMinutesInvalid)
                             Button {
                                 selectDuration(mins)
                             } label: {
-                                Text("\(mins)")
-                                    .font(.system(size: compact ? 10.5 : 11.5, weight: selected ? .semibold : .regular, design: .rounded))
+                                Text("\(mins)分")
+                                    .font(.system(size: compact ? 14 : 15.5, weight: selected ? .bold : .semibold, design: .rounded))
                                     .monospacedDigit()
-                                    .frame(minWidth: compact ? 28 : 34)
-                                    .padding(.vertical, compact ? 3.5 : 4.5)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                    .frame(minWidth: compact ? 42 : 50)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, compact ? 5.5 : 7)
                             }
                             .buttonStyle(FocusSelectableCapsuleStyle(selected: selected, accent: FocusClockPalette.ink))
                         }
@@ -385,7 +391,7 @@ struct NativeGlassTimerWidget: View {
                 }
             } else {
                 // Count-Up (正计时) Serene Hero
-                VStack(spacing: compact ? 4 : 8) {
+                VStack(spacing: compact ? 6 : 10) {
                     Text("00:00")
                         .font(.system(size: digitSize, weight: .light, design: .rounded))
                         .monospacedDigit()
@@ -395,8 +401,8 @@ struct NativeGlassTimerWidget: View {
                         .minimumScaleFactor(0.75)
 
                     Text("不限时长 · 随时结束并复盘")
-                        .font(.system(size: compact ? 10 : 11, weight: .regular))
-                        .foregroundStyle(FocusClockPalette.muted.opacity(0.88))
+                        .font(.system(size: compact ? 13.5 : 14.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.82))
                         .lineLimit(1)
                 }
             }
@@ -439,14 +445,14 @@ struct NativeGlassTimerWidget: View {
                 }
 
             Text("分")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(FocusClockPalette.muted)
 
             Button {
                 commitInlineCustomMinutes()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 22, height: 22)
                     .background(
@@ -466,11 +472,11 @@ struct NativeGlassTimerWidget: View {
         compact: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let size: CGFloat = compact ? 26 : 30
+        let size: CGFloat = compact ? 32 : 38
         return Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
-                .foregroundStyle(disabled ? FocusClockPalette.muted.opacity(0.32) : FocusClockPalette.ink.opacity(0.80))
+                .font(.system(size: compact ? 13.5 : 15, weight: .bold))
+                .foregroundStyle(disabled ? FocusClockPalette.muted.opacity(0.35) : FocusClockPalette.ink.opacity(0.86))
                 .frame(width: size, height: size)
         }
         .buttonStyle(FocusLiquidGlassCircleButtonStyle(accent: accent))
@@ -480,7 +486,7 @@ struct NativeGlassTimerWidget: View {
     private func setupBottomBar(compact: Bool, wide: Bool) -> some View {
         HStack(spacing: 8) {
             startFocusCTAButton(compact: compact, wide: wide)
-                .frame(maxWidth: wide ? 290 : .infinity)
+                .frame(maxWidth: wide ? 340 : .infinity)
         }
         .frame(maxWidth: .infinity)
     }
@@ -499,16 +505,16 @@ struct NativeGlassTimerWidget: View {
             }
             startSession()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "moon.stars.fill")
-                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .font(.system(size: compact ? 14 : 15.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
+                    .font(.system(size: compact ? 15 : 16.5, weight: .bold, design: .rounded))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white.opacity(0.96))
+            .foregroundStyle(Color.white.opacity(0.98))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, compact ? 7.5 : 9.5)
+            .padding(.vertical, compact ? 9.5 : 11.5)
         }
         .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: Color(red: 0.082, green: 0.145, blue: 0.132), compact: compact, customPadding: true))
         .disabled(isEditingCustomMinutes && isCustomMinutesInvalid)
@@ -593,7 +599,7 @@ struct NativeGlassTimerWidget: View {
                                 .fill(accentTint)
                                 .frame(width: 6, height: 6)
                             Text(focusTag)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(FocusClockPalette.ink)
                                 .lineLimit(1)
                         }
@@ -616,9 +622,9 @@ struct NativeGlassTimerWidget: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "moon.stars.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                             Text(width >= 265 ? "回到沉浸" : "沉浸")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(.white.opacity(0.94))
@@ -651,7 +657,7 @@ struct NativeGlassTimerWidget: View {
                             .fill(accentTint)
                             .frame(width: 5.5, height: 5.5)
                         Text(isOvertime && currentState == .focus ? "已达目标 · 继续走时" : currentState.label)
-                            .font(.system(size: isCompact ? 10.5 : 11.5, weight: .medium))
+                            .font(.system(size: isCompact ? 13.5 : 14, weight: .medium))
                             .foregroundStyle(isOvertime && currentState == .focus ? FocusClockPalette.overtimeNoteText : currentState.textColor)
                     }
 
@@ -684,7 +690,7 @@ struct NativeGlassTimerWidget: View {
                 Image(systemName: companion.isEnabled ? "camera.fill" : "camera")
                 if showTitle { Text("伴学观察") }
             }
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(companion.isEnabled ? FocusClockState.focus.textColor : FocusClockPalette.muted)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
@@ -765,7 +771,7 @@ struct NativeGlassTimerWidget: View {
                                 .fill(st.arcColor)
                                 .frame(width: 5.5, height: 5.5)
                             Text(showShortStateLabels ? st.shortLabel : st.label)
-                                .font(.system(size: compact ? 10.5 : 11, weight: active ? .bold : .medium))
+                                .font(.system(size: compact ? 13.5 : 14, weight: active ? .bold : .medium))
                                 .foregroundStyle(active ? st.textColor : FocusClockPalette.inkSoft.opacity(0.78))
                                 .lineLimit(1)
                         }
@@ -792,7 +798,7 @@ struct NativeGlassTimerWidget: View {
                 finishSessionAndReview()
             } label: {
                 Text(isOvertime ? "结束保存" : (width < 275 ? "结束" : "结束本轮"))
-                    .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
+                    .font(.system(size: compact ? 13.5 : 14, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
                     .padding(.horizontal, compact ? 9 : 11)
                     .padding(.vertical, compact ? 5 : 6)
@@ -810,7 +816,7 @@ struct NativeGlassTimerWidget: View {
                 abortAndResetToSetup()
             } label: {
                 Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(FocusClockPalette.muted)
                     .frame(width: compact ? 25 : 27, height: compact ? 25 : 27)
                     .background(Color.white.opacity(0.36), in: Circle())
@@ -867,7 +873,7 @@ struct NativeGlassTimerWidget: View {
 
                         if height >= 330 {
                             Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
-                                .font(.system(size: 11.5, weight: .regular))
+                                .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.86))
                                 .lineLimit(1)
                         }
@@ -906,7 +912,7 @@ struct NativeGlassTimerWidget: View {
                     .fixedSize(horizontal: true, vertical: false)
                 if !goalSuffix.isEmpty {
                     Text(goalSuffix)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(FocusClockPalette.muted)
                         .lineLimit(1)
                 }
@@ -915,9 +921,9 @@ struct NativeGlassTimerWidget: View {
 
             HStack(spacing: 3.5) {
                 Image(systemName: "bolt.fill")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                 Text("+\(record.energyCells) 格")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .monospacedDigit()
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -930,7 +936,7 @@ struct NativeGlassTimerWidget: View {
                 focusService.dismissRestPrompt()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(FocusClockPalette.muted)
                     .frame(width: 26, height: 26)
             }
@@ -1066,7 +1072,7 @@ struct NativeGlassTimerWidget: View {
                             .fill(seg.state.rainbowColor)
                             .frame(width: 6, height: 6)
                         Text("第 \(minuteIndex) 分钟左右 · \(seg.state.label) · 持续 \(FocusClockEngine.formatDurationChinese(seg.durationMs))")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(seg.state.textColor)
                             .lineLimit(1)
                     }
@@ -1082,7 +1088,7 @@ struct NativeGlassTimerWidget: View {
                         rainbowLegendDot(state: .interrupted)
                         Spacer(minLength: 0)
                         Text("悬停或点击色块看详情")
-                            .font(.system(size: 10, weight: .regular))
+                            .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
                     }
                     .transition(.opacity)
@@ -1125,10 +1131,10 @@ struct NativeGlassTimerWidget: View {
             HStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(accent)
                     Text("要不要休息几分钟再回来？")
-                        .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(FocusClockPalette.ink)
                         .lineLimit(1)
                 }
@@ -1143,7 +1149,7 @@ struct NativeGlassTimerWidget: View {
             }
 
             Text(reviewVoiceCaption)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(FocusClockPalette.muted)
                 .lineLimit(1)
 
@@ -1159,7 +1165,7 @@ struct NativeGlassTimerWidget: View {
                         }
                     } label: {
                         Text("\(mins) 分")
-                            .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
+                            .font(.system(size: 15, weight: isSelected ? .bold : .medium, design: .rounded))
                             .monospacedDigit()
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
@@ -1182,9 +1188,9 @@ struct NativeGlassTimerWidget: View {
                     } label: {
                         HStack(spacing: 3.5) {
                             Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                             Text("自定义")
-                                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                .font(.system(size: 14, weight: .medium, design: .rounded))
                                 .lineLimit(1)
                         }
                         .fixedSize(horizontal: true, vertical: false)
@@ -1210,7 +1216,7 @@ struct NativeGlassTimerWidget: View {
             TextField("5", text: $customRestInput)
                 .textFieldStyle(.plain)
                 .focused($isCustomRestFocused)
-                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .multilineTextAlignment(.center)
                 .foregroundStyle(isCustomRestInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.ink)
@@ -1241,7 +1247,7 @@ struct NativeGlassTimerWidget: View {
                 }
 
             Text("分")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(isCustomRestInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.muted)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -1255,7 +1261,7 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 HStack(spacing: 5.5) {
                     Image(systemName: "bell.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                     Text("去休息 \(effectiveRestMinutes) 分钟")
                         .monospacedDigit()
                         .lineLimit(1)
@@ -1270,7 +1276,7 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 HStack(spacing: 4.5) {
                     Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text("继续专注")
                         .lineLimit(1)
                 }
@@ -1295,7 +1301,7 @@ struct NativeGlassTimerWidget: View {
         HStack(spacing: 4) {
             Circle().fill(state.rainbowColor).frame(width: 5.5, height: 5.5)
             Text(state.label)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(FocusClockPalette.muted)
         }
     }
@@ -1309,7 +1315,7 @@ struct NativeGlassTimerWidget: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(FocusClockPalette.muted)
                 .lineLimit(1)
             Text(value)
@@ -1319,7 +1325,7 @@ struct NativeGlassTimerWidget: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(sub)
-                .font(.system(size: 9.5, weight: .regular))
+                .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(FocusClockPalette.muted.opacity(0.82))
                 .lineLimit(1)
         }
@@ -1356,7 +1362,7 @@ struct NativeGlassTimerWidget: View {
                         .minimumScaleFactor(0.72)
 
                     Text("看看远处 · 时间到会自动响铃提醒")
-                        .font(.system(size: isCompact ? 10 : 11, weight: .medium))
+                        .font(.system(size: isCompact ? 13.5 : 14, weight: .medium))
                         .foregroundStyle(FocusClockPalette.restText.opacity(0.86))
                         .lineLimit(1)
 
@@ -1384,7 +1390,7 @@ struct NativeGlassTimerWidget: View {
                     .fill(FocusClockPalette.restAccent)
                     .frame(width: 6, height: 6)
                 Text("休息闹钟")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(FocusClockPalette.restText)
             }
             .padding(.horizontal, 9)
@@ -1399,9 +1405,9 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text(width >= 265 ? "大屏休息" : "大屏")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .lineLimit(1)
                 }
                 .foregroundStyle(.white.opacity(0.94))
@@ -1460,7 +1466,7 @@ struct NativeGlassTimerWidget: View {
                 focusService.cancelRest()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(FocusClockPalette.muted)
                     .frame(width: cancelSize, height: cancelSize)
             }
@@ -1486,7 +1492,7 @@ struct NativeGlassTimerWidget: View {
                 .foregroundStyle(FocusClockPalette.ink)
 
             Text("准备好就回来继续学习吧")
-                .font(.system(size: isCompact ? 10.5 : 11.5, weight: .medium))
+                .font(.system(size: isCompact ? 13.5 : 14, weight: .medium))
                 .foregroundStyle(FocusClockPalette.muted)
                 .lineLimit(1)
 
@@ -1497,7 +1503,7 @@ struct NativeGlassTimerWidget: View {
                     focusService.returnToFocusFromRest()
                 } label: {
                     Text("开始下一轮")
-                        .font(.system(size: isCompact ? 11 : 12, weight: .semibold))
+                        .font(.system(size: isCompact ? 14 : 15, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.95))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, isCompact ? 6 : 7.5)
@@ -1509,7 +1515,7 @@ struct NativeGlassTimerWidget: View {
                     focusService.extendRest(byMinutes: FocusRestAlarmRules.snoozeMinutes)
                 } label: {
                     Text("再歇 \(FocusRestAlarmRules.snoozeMinutes) 分")
-                        .font(.system(size: isCompact ? 10.5 : 11.5, weight: .medium))
+                        .font(.system(size: isCompact ? 13.5 : 14, weight: .medium))
                         .foregroundStyle(FocusClockPalette.inkSoft)
                         .padding(.horizontal, 10)
                         .padding(.vertical, isCompact ? 6 : 7.5)
@@ -1527,7 +1533,7 @@ struct NativeGlassTimerWidget: View {
     private var goalPickerPopover: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("本轮专注目标")
-                .font(.system(size: 12.5, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(FocusClockPalette.ink)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
@@ -1539,7 +1545,7 @@ struct NativeGlassTimerWidget: View {
                         persistPrefs()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(selected ? FocusClockPalette.chipActiveText : FocusClockPalette.inkSoft)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -1557,7 +1563,7 @@ struct NativeGlassTimerWidget: View {
             HStack(spacing: 6) {
                 TextField("自定义目标，如：背古诗…", text: $customTagDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5.5)
                     .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1567,7 +1573,7 @@ struct NativeGlassTimerWidget: View {
                     applyCustomTag()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5.5)
@@ -1661,7 +1667,7 @@ private struct FocusLiquidGlassPrimaryCTAStyle: ButtonStyle {
         @ViewBuilder
         var body: some View {
             let content = configuration.label
-                .font(.system(size: compact ? 12 : 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .padding(.horizontal, customPadding ? 0 : (compact ? 13 : 16))
                 .padding(.vertical, customPadding ? 0 : (compact ? 6.5 : 8.5))
@@ -1768,7 +1774,7 @@ private struct FocusLiquidGlassSecondaryStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: compact ? 12 : 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
                 .foregroundStyle(isHovered ? FocusClockPalette.ink : FocusClockPalette.inkSoft)
                 .padding(.horizontal, compact ? 11 : 14)
                 .padding(.vertical, compact ? 6.5 : 8.5)
@@ -1919,7 +1925,12 @@ private struct FocusSelectableCapsuleStyle: ButtonStyle {
                         )
                 } else {
                     configuration.label
-                        .foregroundStyle(FocusClockPalette.muted.opacity(0.85))
+                        .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.88))
+                        .background(FocusClockPalette.ink.opacity(0.055), in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(FocusClockPalette.ink.opacity(0.09), lineWidth: 0.75)
+                                .allowsHitTesting(false)
+                        )
                         .contentShape(Capsule())
                 }
             }

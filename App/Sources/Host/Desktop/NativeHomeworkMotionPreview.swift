@@ -318,17 +318,17 @@ struct NativeHomeworkMotionPreview: View {
     private func towerCrownPill(count: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "leaf.fill")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(Color(red: 0.13, green: 0.65, blue: 0.48))
                 .scaleEffect(crownBounce ? 1.28 : 1.0)
                 .rotationEffect(.degrees(crownBounce ? -12 : 0))
 
             Text("今日作业")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(ink.opacity(0.76))
 
             Text("还剩 \(count) 项")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(.system(size: 14, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(ink)
                 .contentTransition(.numericText())
@@ -343,11 +343,11 @@ struct NativeHomeworkMotionPreview: View {
     private func undoToastPill(undo: HomeworkUndoBanner, onUndo: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color(red: 0.13, green: 0.65, blue: 0.48))
 
             Text("已完成「\(undo.title)」")
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .font(.system(size: 14, weight: .medium, design: .rounded))
                 .foregroundStyle(ink.opacity(0.86))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -357,7 +357,7 @@ struct NativeHomeworkMotionPreview: View {
                 onUndo()
             } label: {
                 Text("撤销")
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -374,10 +374,10 @@ struct NativeHomeworkMotionPreview: View {
     private var allClearedCelebrationPill: some View {
         HStack(spacing: 6) {
             Image(systemName: "sparkles")
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(Color(red: 0.94, green: 0.66, blue: 0.14))
             Text("今日作业全部清空！")
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
         }
         .padding(.horizontal, 14)
@@ -473,7 +473,7 @@ private struct HomeworkGlassBlockRow: View {
                         )
 
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(subjectColor)
                         .opacity(isCheckHovered ? 1.0 : 0.0)
                         .scaleEffect(isCheckHovered ? 1.0 : 0.65)
@@ -499,14 +499,14 @@ private struct HomeworkGlassBlockRow: View {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sample.subject)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
                             .foregroundStyle(subjectColor)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 1)
                             .background(subjectColor.opacity(0.13), in: Capsule())
 
                         Text(sample.body)
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .foregroundStyle(ink)
                             .lineLimit(2)
                             .minimumScaleFactor(0.9)
@@ -516,7 +516,7 @@ private struct HomeworkGlassBlockRow: View {
 
                     if canStartFocus {
                         Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ink.opacity(isHovered ? 0.72 : 0.22))
                             .frame(width: 24, height: 24)
                             .background(
@@ -564,7 +564,7 @@ private struct HomeworkSparkleBurst: View {
                 let dx = CGFloat(cos(angle)) * dist
                 let dy = CGFloat(sin(angle)) * dist * 0.72
                 Image(systemName: index % 2 == 0 ? "sparkle" : "star.fill")
-                    .font(.system(size: index % 2 == 0 ? 11 : 8, weight: .bold))
+                    .font(.system(size: index % 2 == 0 ? 14 : 13, weight: .bold))
                     .foregroundStyle(color.opacity(expanded ? 0 : 0.92))
                     .offset(x: dx, y: dy)
                     .scaleEffect(expanded ? 0.5 : 1.1)

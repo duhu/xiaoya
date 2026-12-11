@@ -34,9 +34,9 @@ extension LiquidGlassDesktopPrototypeView {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                     Text("控制中心")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                 }
                 .foregroundStyle(effectiveAccent)
                 .padding(.horizontal, 6)
@@ -45,7 +45,7 @@ extension LiquidGlassDesktopPrototypeView {
             .buttonStyle(XiaoyaChipButtonStyle(accent: effectiveAccent, shape: Capsule(), showBackground: false, hoverScale: 1.04))
             Spacer()
             Text(title)
-                .font(.system(size: 12.5, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
             Spacer()
             Color.clear.frame(width: 56, height: 1)
         }
@@ -76,21 +76,21 @@ extension LiquidGlassDesktopPrototypeView {
                         .fill(viewModel.isOnline ? Color.green : Color.orange)
                         .frame(width: 7, height: 7)
                     Text(viewModel.isOnline ? "在线" : "离线")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
 
                     Text("·")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.tertiary)
 
                     Text(updateController.currentVersion)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
                     Text(isDebugBuild ? "调试" : "正式")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
                         .foregroundStyle(isDebugBuild ? Color.orange : Color(nsColor: .systemGreen))
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
@@ -111,7 +111,7 @@ extension LiquidGlassDesktopPrototypeView {
 
                     TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
                         Text(FocusClockEngine.formatChineseDate(timeline.date, wideWeekday: false))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -120,10 +120,10 @@ extension LiquidGlassDesktopPrototypeView {
                 if viewModel.pendingSyncCount > 0 {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.orange)
                         Text("待同步 \(viewModel.pendingSyncCount) 条学习记录")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -174,14 +174,14 @@ extension LiquidGlassDesktopPrototypeView {
                             .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 1) {
                             Text("添加桌面组件")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                             Text("时钟 · 专注 · 小树 · 问生字 · 任务")
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
                     .padding(9)
@@ -201,13 +201,13 @@ extension LiquidGlassDesktopPrototypeView {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(effectiveAccent)
                         Text("主题与壁纸")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                         Spacer()
                         Text("全部设置")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 4)
@@ -238,7 +238,7 @@ extension LiquidGlassDesktopPrototypeView {
                                     .frame(width: 24, height: 24)
                                     .overlay(Circle().stroke(isSelected ? effectiveAccent : Color.white.opacity(0.75), lineWidth: isSelected ? 2.2 : 1))
                                 Text(item.title)
-                                    .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
+                                    .font(.system(size: 13, weight: isSelected ? .bold : .medium))
                                     .foregroundStyle(isSelected ? effectiveAccent : .secondary)
                                     .lineLimit(1)
                             }
@@ -268,9 +268,9 @@ extension LiquidGlassDesktopPrototypeView {
                         .foregroundStyle(effectiveAccent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("暗场待机时钟")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                         Text(focusService.standbyAutoEnabled ? "空闲 \(focusService.standbyIdleMinutes) 分钟自动进入" : "仅手动进入")
-                            .font(.system(size: 10))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -280,7 +280,7 @@ extension LiquidGlassDesktopPrototypeView {
                         focusService.presentStandbyClock()
                     } label: {
                         Text("立即进入")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(effectiveAccent)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -306,7 +306,7 @@ extension LiquidGlassDesktopPrototypeView {
                                 focusService.standbyIdleMinutes = mins
                             } label: {
                                 Text("\(mins) 分钟")
-                                    .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                                    .font(.system(size: 13.5, weight: selected ? .bold : .medium))
                                     .foregroundStyle(selected ? effectiveAccent : .secondary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 4.5)
@@ -362,10 +362,10 @@ extension LiquidGlassDesktopPrototypeView {
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text(controlCenterUpdateTitle)
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 15, weight: .bold))
                                 .lineLimit(1)
                             Text(controlCenterUpdateSubtitle)
-                                .font(.system(size: 10))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(hasUpdate ? effectiveAccent : .secondary)
                                 .lineLimit(1)
                         }
@@ -400,11 +400,11 @@ extension LiquidGlassDesktopPrototypeView {
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text(isConfirmingExit ? "确认退出？" : "退出学习")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(isConfirmingExit ? coralAlert : XiaoyaPalette.ink)
                                 .lineLimit(1)
                             Text(isConfirmingExit ? "再点一次退出" : "返回系统桌面")
-                                .font(.system(size: 10))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(isConfirmingExit ? coralAlert.opacity(0.85) : .secondary)
                                 .lineLimit(1)
                         }
@@ -434,10 +434,10 @@ extension LiquidGlassDesktopPrototypeView {
             } else if let statusMessage = controlCenterInlineUpdateNotice {
                 HStack(spacing: 6) {
                     Image(systemName: statusMessage.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(statusMessage.isError ? Color.orange : effectiveAccent)
                     Text(statusMessage.text)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -546,11 +546,11 @@ extension LiquidGlassDesktopPrototypeView {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("v\(manifest.version) (b\(manifest.build))")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 if updateController.lastTrustLevel != nil {
                     Text("已验签")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(effectiveAccent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
@@ -558,13 +558,13 @@ extension LiquidGlassDesktopPrototypeView {
                 }
                 Spacer(minLength: 4)
                 Text(ByteCountFormatter.string(fromByteCount: manifest.byteSize, countStyle: .file))
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 13.5, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
 
             if let notes = manifest.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                 Text(notes)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -576,21 +576,21 @@ extension LiquidGlassDesktopPrototypeView {
                     ProgressView(value: progress)
                         .tint(effectiveAccent)
                     Text("正在下载更新包… \(Int((progress * 100).rounded()))%")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             case .verifying:
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text("正在校验 SHA-256 与 Ed25519 签名…")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             case .installing:
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text("正在安装更新并重启小芽学习桌面…")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(effectiveAccent)
                 }
             default:
@@ -599,7 +599,7 @@ extension LiquidGlassDesktopPrototypeView {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("下载并重启更新")
                             .lineLimit(1)
                     }
@@ -632,9 +632,9 @@ extension LiquidGlassDesktopPrototypeView {
                     .background(active ? effectiveAccent : effectiveAccent.opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -664,9 +664,9 @@ extension LiquidGlassDesktopPrototypeView {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Text(subtitle)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -675,7 +675,7 @@ extension LiquidGlassDesktopPrototypeView {
 
                 if let badge = trailingBadge {
                     Text(badge)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundStyle(tint)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -704,7 +704,7 @@ extension LiquidGlassDesktopPrototypeView {
                         viewModel.showNotice("已恢复默认主题")
                     } label: {
                         Text("恢复默认")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(effectiveAccent)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
@@ -736,7 +736,7 @@ extension LiquidGlassDesktopPrototypeView {
                                     .frame(width: 20, height: 20)
                                     .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
                                 Text(item.title)
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 15, weight: .semibold))
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 9)
@@ -756,7 +756,7 @@ extension LiquidGlassDesktopPrototypeView {
                         }
                     } label: {
                         Label("上传本地壁纸…", systemImage: "photo.badge.plus")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                     }
@@ -767,7 +767,7 @@ extension LiquidGlassDesktopPrototypeView {
                             viewModel.themePrefs.localWallpaperPath = nil
                         } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                                 .frame(width: 32, height: 30)
                                 .foregroundStyle(.red)
                         }
@@ -780,10 +780,10 @@ extension LiquidGlassDesktopPrototypeView {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("背景暗度遮罩")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                             Spacer()
                             Text("\(Int(round(scrim * 100)))%")
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 14, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                         Slider(
@@ -803,10 +803,10 @@ extension LiquidGlassDesktopPrototypeView {
 
                         HStack {
                             Text("背景模糊")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                             Spacer()
                             Text("\(Int(round(blur))) pt")
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 14, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                         Slider(
@@ -830,7 +830,7 @@ extension LiquidGlassDesktopPrototypeView {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("文字颜色")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     HStack(spacing: 6) {
                         themeOptionChip("自动", selected: viewModel.themePrefs.textToneMode == "auto") {
                             viewModel.themePrefs.textToneMode = "auto"
@@ -854,7 +854,7 @@ extension LiquidGlassDesktopPrototypeView {
                             ),
                             supportsOpacity: false
                         )
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                     }
                 }
 
@@ -863,14 +863,14 @@ extension LiquidGlassDesktopPrototypeView {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("主题强调色")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                         Spacer()
                         if viewModel.themePrefs.accentMode == "custom" {
                             Button {
                                 viewModel.themePrefs.accentMode = "auto"
                             } label: {
                                 Text("跟随壁纸")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
@@ -915,7 +915,7 @@ extension LiquidGlassDesktopPrototypeView {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("玻璃质感")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     HStack(spacing: 6) {
                         themeOptionChip("浅色通透", selected: viewModel.themePrefs.glassTone == "light") {
                             viewModel.themePrefs.glassTone = "light"
@@ -936,7 +936,7 @@ extension LiquidGlassDesktopPrototypeView {
     func themeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
         }

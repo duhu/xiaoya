@@ -1864,25 +1864,25 @@ struct NativeGlassMyTreeWidget: View {
             if showBadge {
                 HStack(spacing: 5) {
                     Text(tree.species.emoji)
-                        .font(.system(size: 11))
+                        .font(.system(size: 14))
                     Text("Lv.\(tree.stage) \(tree.stageName)")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(ink)
                         .lineLimit(1)
                     if !ripeFruits.isEmpty {
                         Text("· \(ripeFruits.count)果可摘")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(amberDeep)
                             .lineLimit(1)
                     } else if growth.snapshot.starBalance > 0 {
                         HStack(spacing: 3) {
                             Text("·")
                             Image(systemName: "star.fill")
-                                .font(.system(size: 8.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                             Text("\(growth.snapshot.starBalance)")
                                 .monospacedDigit()
                         }
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
                 }
@@ -1949,7 +1949,7 @@ struct NativeGlassMyTreeWidget: View {
                         Text(tree.species.name)
                             .font(.system(size: 13.5, weight: .bold))
                         Text("Lv.\(tree.stage) \(tree.stageName)")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(greenDeep)
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2)
@@ -1958,15 +1958,15 @@ struct NativeGlassMyTreeWidget: View {
                     Text(tree.stage >= 6
                          ? (ripeFruits.isEmpty ? "已成熟 · 再攒 \(tree.remainingToNext) 能量结新果" : "已成熟 · 树上挂着 \(ripeFruits.count) 颗熟果")
                          : "累计 \(tree.energy) 能量 · 再浇 \(tree.remainingToNext) 点\(tree.nextHint)")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
-                    Image(systemName: "sparkles").font(.system(size: 9.5, weight: .bold))
+                    Image(systemName: "sparkles").font(.system(size: 13, weight: .bold))
                     Text("\(growth.snapshot.starBalance)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
                 }
                 .foregroundStyle(Color(red: 0.604, green: 0.345, blue: 0.047))
                 .padding(.horizontal, 8)
@@ -1989,7 +1989,7 @@ struct NativeGlassMyTreeWidget: View {
                 HStack(spacing: 2) {
                     ForEach(1...6, id: \.self) { lv in
                         Text(stageLabels[lv - 1])
-                            .font(.system(size: 9.5, weight: lv == tree.stage ? .bold : .medium))
+                            .font(.system(size: 13, weight: lv == tree.stage ? .bold : .medium))
                             .foregroundStyle(lv == tree.stage ? greenDeep : (lv < tree.stage ? Color.primary.opacity(0.65) : .secondary))
                             .frame(maxWidth: .infinity)
                     }
@@ -2066,7 +2066,7 @@ struct NativeGlassMyTreeWidget: View {
             // Display Settings (Right-Click Settings, Same Philosophy as Dabing)
             VStack(alignment: .leading, spacing: 8) {
                 Text("外观设置")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 6) {
@@ -2083,7 +2083,7 @@ struct NativeGlassMyTreeWidget: View {
                     set: { onUpdateSettings(surface, $0) }
                 )) {
                     Text("显示底部等级状态签")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
@@ -2103,9 +2103,9 @@ struct NativeGlassMyTreeWidget: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                 Text(title)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .lineLimit(1)
             }
             .foregroundStyle(highlight ? .white : Color.primary)
@@ -2125,7 +2125,7 @@ struct NativeGlassMyTreeWidget: View {
     private func treeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(

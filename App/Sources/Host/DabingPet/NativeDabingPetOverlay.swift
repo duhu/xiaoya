@@ -231,7 +231,7 @@ struct NativeDabingPetOverlay: View {
                     .zIndex(12)
             } else if let speech = controller.speechText, !speech.isEmpty {
                 Text(speech)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(primaryInk)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
@@ -361,10 +361,10 @@ struct NativeDabingPetOverlay: View {
         let tint: Color = voice.isCancelZone ? .orange : accent
         return HStack(spacing: 7) {
             Image(systemName: voice.isCancelZone ? "xmark.circle.fill" : "mic.fill")
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(tint)
             Text(voice.isCancelZone ? "松手取消" : "大饼在听…")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(voice.isCancelZone ? .orange : primaryInk)
             if !voice.isCancelZone {
                 HStack(spacing: 2.5) {
@@ -388,7 +388,7 @@ struct NativeDabingPetOverlay: View {
             ProgressView()
                 .controlSize(.mini)
             Text(voice.state == .transcribing ? "正在听清…" : "大饼在想…")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(primaryInk)
         }
         .padding(.horizontal, 12)
@@ -409,13 +409,13 @@ struct NativeDabingPetOverlay: View {
 
         return HStack(spacing: 4) {
             Image(systemName: symbolName)
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.system(size: 14, weight: .bold))
             if isRecording {
                 Text(voice.isCancelZone ? "松手取消" : "松开发送")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
             } else if isMicHovered {
                 Text("按住说话")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
             }
         }
         .foregroundStyle(isRecording ? Color.white : primaryInk)

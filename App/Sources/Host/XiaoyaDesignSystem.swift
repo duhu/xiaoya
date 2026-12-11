@@ -8,10 +8,10 @@ import SwiftUI
 enum XiaoyaPalette {
     /// 主文字墨青色（温润护眼，不用刺眼纯黑）
     static let ink = Color(red: 0.094, green: 0.176, blue: 0.153)
-    /// 次级文字与说明
-    static let secondaryInk = Color(red: 0.349, green: 0.416, blue: 0.388)
-    /// 辅助注释、禁用态、细分隔
-    static let tertiaryInk = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.40)
+    /// 次级文字与说明（31 寸 / 60cm 儿童护眼高对比度）
+    static let secondaryInk = Color(red: 0.255, green: 0.335, blue: 0.305)
+    /// 辅助注释、禁用态、次要标签（严禁低于 0.58 不透明度，避免远距发灰费眼）
+    static let tertiaryInk = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.60)
 
     /// 柔和暖米纸面基色（配合半透明叠加，绝不死白/死灰）
     static let stagePaper = Color(red: 0.988, green: 0.985, blue: 0.976)
@@ -58,7 +58,46 @@ enum XiaoyaPalette {
     /// 克制语义状态色（仅用于微圆点、极细描边与小号文字，严禁铺满大卡片）
     static let statusAmber = Color(red: 0.706, green: 0.412, blue: 0.118)
     static let statusCoral = Color(red: 0.761, green: 0.255, blue: 0.231)
-    static let statusNeutral = Color(red: 0.349, green: 0.416, blue: 0.388)
+    static let statusNeutral = Color(red: 0.255, green: 0.335, blue: 0.305)
+}
+
+// MARK: - Child-Ergonomic Typography Scale (31-inch / 60cm Viewing Distance, Zero <13pt Floor)
+
+/// 全桌面 OS 统一「31 寸大屏 · 60cm 儿童护眼」字号体系。
+/// 硬性底线：所有可见文字严禁低于 13pt，常规正文/按钮 15–16pt，汉字展示 21–28pt，避免孩子前倾趴屏伤眼。
+enum XiaoyaType {
+    /// 全界面绝对字号底线（仅限微角标/次要元信息）：13pt
+    static let floor: CGFloat = 13
+    /// 状态标签、辅助提示：13.5pt
+    static let caption: CGFloat = 13.5
+    /// 次级说明、卡片副标题：14.5pt
+    static let subhead: CGFloat = 14.5
+    /// 正文、按钮、交互选项：15.5pt
+    static let body: CGFloat = 15.5
+    /// 区块小标题、重要列表项：17pt
+    static let sectionTitle: CGFloat = 17
+    /// 卡片主标题、弹窗顶栏标题：19pt
+    static let cardTitle: CGFloat = 19
+    /// 页面大标题：22pt
+    static let pageTitle: CGFloat = 22
+    /// 汉字 / 词语 / 诗文主展示：22pt 楷体
+    static let hanzi: CGFloat = 22
+
+    static func rounded(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: max(floor, size), weight: weight, design: .rounded)
+    }
+
+    static func system(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: max(floor, size), weight: weight)
+    }
+
+    static func mono(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        .system(size: max(floor, size), weight: weight, design: .monospaced)
+    }
+
+    static func kaiti(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        .custom("STKaiti", size: max(18, size)).weight(weight)
+    }
 }
 
 // MARK: - Zero-Emoji Text Sanitizer
@@ -226,10 +265,10 @@ struct XiaoyaPrimaryButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: compact ? 12 : 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: compact ? 14.5 : 15.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
-                .padding(.horizontal, compact ? 13 : 16)
-                .padding(.vertical, compact ? 6.5 : 8.5)
+                .padding(.horizontal, compact ? 16 : 20)
+                .padding(.vertical, compact ? 8.5 : 10.5)
                 .background(
                     LinearGradient(
                         colors: [
@@ -304,10 +343,10 @@ struct XiaoyaSecondaryButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: compact ? 12 : 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: compact ? 14.5 : 15.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(fgColor)
-                .padding(.horizontal, compact ? 12 : 14)
-                .padding(.vertical, compact ? 6.5 : 8.5)
+                .padding(.horizontal, compact ? 14 : 17)
+                .padding(.vertical, compact ? 8 : 10)
                 .background(bgColor, in: Capsule())
                 .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.9))
                 .shadow(color: XiaoyaPalette.ink.opacity(isHovered && isEnabled ? 0.055 : 0.02), radius: isHovered ? 6 : 2, y: 1.5)
@@ -341,10 +380,10 @@ struct XiaoyaGlassPillButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+                .font(.system(size: compact ? 13.5 : 14.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(isActive ? .white : XiaoyaPalette.ink)
-                .padding(.horizontal, compact ? 10 : 12)
-                .padding(.vertical, compact ? 5 : 6.5)
+                .padding(.horizontal, compact ? 12 : 15)
+                .padding(.vertical, compact ? 6.5 : 8)
                 .background {
                     if isActive {
                         Capsule().fill(accent.opacity(isHovered && isEnabled ? 0.92 : 0.98))
@@ -461,19 +500,19 @@ struct XiaoyaSegmentedControl: View {
 
         var body: some View {
             Button(action: action) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text(item.title)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                     if item.badgeCount > 0 {
                         Text("\(item.badgeCount)")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(isSelected ? accent : .white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
                             .background(
                                 isSelected ? Color.white.opacity(0.94) : XiaoyaPalette.statusCoral,
                                 in: Capsule()
@@ -624,7 +663,7 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
                                 .fill(accent)
                                 .frame(width: 6, height: 6)
                             Text(cleaned)
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
                         }
                         .padding(.horizontal, 16)
@@ -657,23 +696,23 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
                         )
                     if let emblemText {
                         Text(emblemText)
-                            .font(.custom("STKaiti", size: 16).weight(.bold))
+                            .font(.custom("STKaiti", size: 17).weight(.bold))
                             .foregroundStyle(accent)
                     } else {
                         Image(systemName: symbol)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(accent)
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .font(.system(size: 18.5, weight: .bold, design: .rounded))
                         .foregroundStyle(XiaoyaPalette.ink)
                         .lineLimit(1)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 10.5, weight: .regular))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                             .lineLimit(1)
                     }
@@ -694,9 +733,9 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                 }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: XiaoyaPalette.secondaryInk, circular: true))
+                .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: XiaoyaPalette.secondaryInk, circular: true))
                 .keyboardShortcut(.escape, modifiers: [])
                 .help(closeHelp)
             }
@@ -717,28 +756,28 @@ struct XiaoyaStatusBadge: View {
     var showDot: Bool = true
 
     var body: some View {
-        HStack(spacing: 4.5) {
+        HStack(spacing: 5.5) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(tint)
             } else if showDot {
                 Circle()
                     .fill(tint)
-                    .frame(width: 5, height: 5)
+                    .frame(width: 6, height: 6)
             }
             Text(text)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(tint)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(tint.opacity(0.075), in: Capsule())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.085), in: Capsule())
     }
 }
 
-/// 精致区块标题：12pt 单色细图标 + 13pt semibold 墨色标题 + 右侧轻语说明。
+/// 精致区块标题：14.5pt 单色细图标 + 17pt bold 墨色标题 + 右侧护眼说明。
 struct XiaoyaSectionHeader: View {
     let title: String
     let symbol: String
@@ -746,17 +785,17 @@ struct XiaoyaSectionHeader: View {
     var tint: Color = XiaoyaPalette.secondaryInk
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(tint)
             Text(title)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(XiaoyaPalette.ink)
             Spacer(minLength: 8)
             if let trailingText, !trailingText.isEmpty {
                 Text(trailingText)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     .lineLimit(1)
             }

@@ -244,5 +244,6 @@ package_name="XiaoyaLauncher-${version}-universal"
 2. **全界面 100% 禁用原生 Emoji**：导航 Tab、标题、按钮、资产卡、收藏明细、弹窗提示一律禁止使用原生彩色 Emoji；功能图标统一用 SF Symbols（`12–16pt`），果实与装扮等具象收藏统一用 `XiaoyaFruitGlyph` / `XiaoyaOutfitGlyph` / `XiaoyaGiftGlyph` 轻量单色线稿矢量；后台同步文本必须经 `XiaoyaTextSanitizer.clean(_:)` 过滤 Emoji 后再展示。
 3. **一屏一主 CTA**：同一视野内最多只允许 1 个实心主色按钮（`XiaoyaPrimaryButtonStyle`），其余同级按钮必须降级为中性次按钮（`XiaoyaSecondaryButtonStyle`）或轻毛玻璃胶囊（`XiaoyaGlassPillButtonStyle`）；禁止在同屏并排放置多枚不同颜色的实心渐变大胶囊。
 4. **图标尺寸收敛**：顶栏品牌小标 ≤ `28×28pt` 浅底单色，子卡片图标 ≤ `26–28pt` 轻底或纯 `15–16pt` SF Symbol；**禁止**在卡片内部放置 `40pt+` 带高光渐变与重阴影的「大图标方块（Medallion）」。
-5. **统一弹窗壳体与交互反馈**：浮层原生窗口统一使用 `XiaoyaOverlayShell` 三段式顶栏（左小标+标题、中胶囊分段器、右轻量中性入口+统一 `30pt` 关闭钮）；所有可点击控件必须绑定 `XiaoyaMotion` 动效与 `xiaoyaPointerHover()` 手型光标。
+5. **统一弹窗壳体与交互反馈**：浮层原生窗口统一使用 `XiaoyaOverlayShell` 三段式顶栏（左小标+标题、中胶囊分段器、右轻量中性入口+统一 `32pt` 关闭钮）；所有可点击控件必须绑定 `XiaoyaMotion` 动效与 `xiaoyaPointerHover()` 手型光标。
+6. **31 寸 / 60cm 儿童护眼字号红线（严禁 `< 13pt` 蚂蚁字）**：面向小学生在大屏显示器 60cm 健康坐距下使用，所有 macOS 屏幕界面文字**严禁低于 `13pt`**（A4 物理打印除外）；常规正文/按钮/预设选项使用 `15–16.5pt`，卡片与顶栏标题 `18.5–20pt`，汉字/词单/古诗展示 `21–28pt` 楷体加粗；统一复用 `XiaoyaType` 与高对比度 `XiaoyaPalette.secondaryInk`/`tertiaryInk`（严禁低于 `0.55` 透明度的浅灰字）。
 

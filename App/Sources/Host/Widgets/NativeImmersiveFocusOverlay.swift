@@ -528,7 +528,7 @@ struct NativeImmersiveFocusOverlay: View {
 
                 if showMicroLabel {
                     Text(stateWhisperText)
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(digitColor.opacity(0.62))
                         .transition(.opacity)
                 }
@@ -594,10 +594,10 @@ struct NativeImmersiveFocusOverlay: View {
                     .frame(width: 5.5, height: 5.5)
                     .shadow(color: dotColor.opacity(dotBreath * 0.8), radius: 5)
                 Text("休息中 · 看看远处活动一下")
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
                     .foregroundStyle(digitColor.opacity(0.68))
             }
-            .frame(height: 20)
+            .frame(height: 24)
             .padding(.top, 14)
 
             // 2pt calm rest progress thread
@@ -784,24 +784,24 @@ struct NativeImmersiveFocusOverlay: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Text(focusService.focusTag)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.42))
                     .lineLimit(1)
 
                 Text("·")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.22))
 
                 Text(isCountUp ? "正计时" : "\(focusService.focusMinutes) 分钟")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.32))
 
                 Text("·")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.22))
 
                 Text(wallClockDate.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.system(size: 15, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.36))
             }
 
@@ -812,9 +812,9 @@ struct NativeImmersiveFocusOverlay: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text("收起回桌面")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                 }
                 .foregroundStyle(Color.white.opacity(0.56))
                 .padding(.horizontal, 11)
@@ -843,7 +843,7 @@ struct NativeImmersiveFocusOverlay: View {
                                 .fill(state.immersiveDotColor.opacity(active ? 0.92 : 0.42))
                                 .frame(width: 5.5, height: 5.5)
                             Text(state.label)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .font(.system(size: 14, weight: active ? .semibold : .medium))
                                 .foregroundStyle(Color.white.opacity(active ? 0.82 : 0.44))
                         }
                         .padding(.horizontal, 11)
@@ -872,7 +872,7 @@ struct NativeImmersiveFocusOverlay: View {
                 } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: companion.isEnabled ? "camera.fill" : "camera")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(
                                 companion.isEnabled
                                     ? FocusClockState.focus.immersiveDotColor.opacity(0.86)
@@ -903,7 +903,7 @@ struct NativeImmersiveFocusOverlay: View {
                     focusService.finishAndReview()
                 } label: {
                     Text(isOvertime ? "结束并保存" : "结束本轮")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.86))
                         .padding(.horizontal, 13)
                         .padding(.vertical, 7)
@@ -930,7 +930,7 @@ struct NativeImmersiveFocusOverlay: View {
                     focusService.abort()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.42))
                         .frame(width: 28, height: 28)
                         .background(Color.white.opacity(0.05), in: Circle())
@@ -947,7 +947,7 @@ struct NativeImmersiveFocusOverlay: View {
             }
 
             Text("轻点时间切换专注/走神 · 1/2/3 切换状态 · Esc 收起")
-                .font(.system(size: 10, weight: .regular))
+                .font(.system(size: 13.5, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.24))
                 .allowsHitTesting(false)
         }
@@ -959,19 +959,19 @@ struct NativeImmersiveFocusOverlay: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "cup.and.saucer.fill")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(FocusClockPalette.immersiveRestDot.opacity(0.72))
 
                 Text("休息闹钟")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.46))
 
                 Text("·")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.22))
 
                 Text(wallClockDate.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.system(size: 15, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.36))
             }
 
@@ -982,9 +982,9 @@ struct NativeImmersiveFocusOverlay: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text("收起回桌面")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                 }
                 .foregroundStyle(Color.white.opacity(0.58))
                 .padding(.horizontal, 11)
@@ -1008,9 +1008,9 @@ struct NativeImmersiveFocusOverlay: View {
                 } label: {
                     HStack(spacing: 4.5) {
                         Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                         Text("延长 \(FocusRestAlarmRules.snoozeMinutes) 分")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                     }
                     .foregroundStyle(Color.white.opacity(0.76))
                     .padding(.horizontal, 12)
@@ -1026,9 +1026,9 @@ struct NativeImmersiveFocusOverlay: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                         Text("提前回来学习")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(Color.white.opacity(0.88))
                     .padding(.horizontal, 13)
@@ -1050,7 +1050,7 @@ struct NativeImmersiveFocusOverlay: View {
                     focusService.cancelRest()
                 } label: {
                     Text("结束休息")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.50))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -1067,7 +1067,7 @@ struct NativeImmersiveFocusOverlay: View {
             }
 
             Text("时间到会自动响铃提醒回来学习 · 按 Esc 收起回桌面")
-                .font(.system(size: 10, weight: .regular))
+                .font(.system(size: 13.5, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.26))
                 .allowsHitTesting(false)
         }
@@ -1079,10 +1079,10 @@ struct NativeImmersiveFocusOverlay: View {
         HStack {
             HStack(spacing: 6) {
                 Image(systemName: "moon.stars")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.34))
                 Text("待机时钟")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.38))
             }
 
@@ -1093,9 +1093,9 @@ struct NativeImmersiveFocusOverlay: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "sun.max")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text("回到桌面")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                 }
                 .foregroundStyle(Color.white.opacity(0.58))
                 .padding(.horizontal, 11)
@@ -1119,9 +1119,9 @@ struct NativeImmersiveFocusOverlay: View {
                 } label: {
                     HStack(spacing: 5.5) {
                         Image(systemName: "timer")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("倒计时 · \(focusService.focusMinutes) 分")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(Color.white.opacity(0.84))
                     .padding(.horizontal, 13)
@@ -1138,9 +1138,9 @@ struct NativeImmersiveFocusOverlay: View {
                 } label: {
                     HStack(spacing: 5.5) {
                         Image(systemName: "stopwatch")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("开始正计时")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                     }
                     .foregroundStyle(Color.white.opacity(0.72))
                     .padding(.horizontal, 12)
@@ -1159,7 +1159,7 @@ struct NativeImmersiveFocusOverlay: View {
                     focusService.dismissStandbyClock()
                 } label: {
                     Text("退出")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.50))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -1175,7 +1175,7 @@ struct NativeImmersiveFocusOverlay: View {
             }
 
             Text("专注目标：\(focusService.focusTag) · 按 Esc 回到桌面")
-                .font(.system(size: 10, weight: .regular))
+                .font(.system(size: 13.5, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.24))
                 .allowsHitTesting(false)
         }
@@ -1185,7 +1185,7 @@ struct NativeImmersiveFocusOverlay: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: companion.isEnabled ? "camera.fill" : "camera")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                 Text("伴学观察")
                     .font(.system(size: 13, weight: .bold))
                 Spacer(minLength: 0)

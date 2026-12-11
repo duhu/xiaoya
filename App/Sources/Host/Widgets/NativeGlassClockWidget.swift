@@ -66,7 +66,7 @@ struct NativeGlassClockWidget: View {
                             onEnterStandbyClock()
                         } label: {
                             Image(systemName: "moon.stars.fill")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
                                 .frame(width: 24, height: 24)
                                 .background(
@@ -83,7 +83,7 @@ struct NativeGlassClockWidget: View {
                             showStylePopover.toggle()
                         } label: {
                             Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
                                 .frame(width: 24, height: 24)
                                 .background(
@@ -227,13 +227,13 @@ struct NativeGlassClockWidget: View {
 
             HStack(spacing: 6) {
                 Text(FocusClockEngine.formatChineseDate(date, wideWeekday: false))
-                    .font(.system(size: isCompact ? 10.5 : 12, weight: .semibold))
+                    .font(.system(size: isCompact ? 13.5 : 15, weight: .semibold))
                     .foregroundStyle(secondaryColor)
                 if !isCompact {
                     Text("·")
                         .foregroundStyle(secondaryColor.opacity(0.6))
                     Text(greetingText(at: date))
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(secondaryColor)
                         .lineLimit(1)
                 }
@@ -381,10 +381,10 @@ struct NativeGlassClockWidget: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 5) {
                             Image(systemName: periodSymbol(at: liveDate))
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(isClear ? Color.white.opacity(0.9) : accent)
                             Text(greetingText(at: liveDate))
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(isClear ? Color.white.opacity(0.84) : .secondary)
                                 .lineLimit(1)
                         }
@@ -395,7 +395,7 @@ struct NativeGlassClockWidget: View {
                             .monospacedDigit()
 
                         Text(FocusClockEngine.formatChineseDate(liveDate, wideWeekday: false))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(isClear ? Color.white.opacity(0.82) : .secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -408,11 +408,11 @@ struct NativeGlassClockWidget: View {
     private var clockStylePopover: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text("时钟外观")
-                .font(.system(size: 12.5, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("表盘样式")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     styleChip("极简数字", active: clockStyle == "digital") {
@@ -429,7 +429,7 @@ struct NativeGlassClockWidget: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("材质质感")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     styleChip("液态玻璃", active: surface != "clear") {
@@ -447,7 +447,7 @@ struct NativeGlassClockWidget: View {
                     set: { next in onUpdateSettings?(clockStyle, surface, next) }
                 )) {
                     Text("显示秒数")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
@@ -459,7 +459,7 @@ struct NativeGlassClockWidget: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("天气显示")
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                     Spacer()
                     Toggle("", isOn: Binding(
                         get: { weatherService.isEnabled },
@@ -474,13 +474,13 @@ struct NativeGlassClockWidget: View {
                     HStack(spacing: 6) {
                         Image(systemName: weatherService.snapshot?.symbolName ?? "location.fill")
                             .symbolRenderingMode(.multicolor)
-                            .font(.system(size: 11))
+                            .font(.system(size: 14))
                         Text(weatherService.location?.name ?? (weatherService.isLoading ? "自动定位中…" : "未定位"))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .lineLimit(1)
                         if let snap = weatherService.snapshot {
                             Text("\(snap.conditionText) \(snap.temperatureC)°")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 4)
@@ -489,7 +489,7 @@ struct NativeGlassClockWidget: View {
                             weatherService.clearLocationAndAutoDetect()
                         } label: {
                             Image(systemName: "location.circle")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(accent)
                         }
                         .buttonStyle(.plain)
@@ -499,7 +499,7 @@ struct NativeGlassClockWidget: View {
                     HStack(spacing: 5) {
                         TextField("搜索城市，如：杭州…", text: $citySearchDraft)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 11))
+                            .font(.system(size: 14))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -510,7 +510,7 @@ struct NativeGlassClockWidget: View {
                             weatherService.searchCity(citySearchDraft)
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(accent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 5)
@@ -527,7 +527,7 @@ struct NativeGlassClockWidget: View {
                                 } label: {
                                     HStack {
                                         Text(item.displayLabel)
-                                            .font(.system(size: 11, weight: .medium))
+                                            .font(.system(size: 14, weight: .medium))
                                             .lineLimit(1)
                                         Spacer()
                                     }
@@ -548,7 +548,7 @@ struct NativeGlassClockWidget: View {
                                 citySearchDraft = ""
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                            .font(.system(size: 13.5, weight: selected ? .bold : .medium))
                             .foregroundStyle(selected ? accent : .primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4.5)
@@ -568,7 +568,7 @@ struct NativeGlassClockWidget: View {
     private func styleChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(active ? accent.opacity(0.22) : Color.primary.opacity(0.07), in: Capsule())

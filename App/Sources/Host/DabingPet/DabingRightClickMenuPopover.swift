@@ -26,7 +26,7 @@ struct DabingRightClickMenuPopover: View {
                         Text("大饼 · \(controller.mode.displayLabel)")
                             .font(.system(size: 13, weight: .bold))
                         Text("Lv.\(bond.level) \(bond.title)")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(accent)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -35,7 +35,7 @@ struct DabingRightClickMenuPopover: View {
                     Text(controller.isCheckedInToday
                          ? "今日已打卡 · 连续 \(controller.profile.streakDays) 天 · 轻蹭头顶可撸毛"
                          : "今日未打卡 · 点「打卡」领亲密奖励")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -66,7 +66,7 @@ struct DabingRightClickMenuPopover: View {
             controller.menuTab = index
         } label: {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
                 .background(active ? accent.opacity(0.20) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -140,11 +140,11 @@ struct DabingRightClickMenuPopover: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("围巾装扮")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(controller.scarfStyle.name)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 10) {
@@ -170,7 +170,7 @@ struct DabingRightClickMenuPopover: View {
             // Inline Head Accessory Picker
             VStack(alignment: .leading, spacing: 6) {
                 Text("头饰配饰")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 5) {
                     ForEach(DabingAccessory.allCases) { acc in
@@ -255,7 +255,7 @@ struct DabingRightClickMenuPopover: View {
 
                 VStack(alignment: .leading, spacing: 7) {
                     Text("生命感与交互体验")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
 
                     toggleRow("昼夜作息感知（夜晚自动静眠）", isOn: Binding(
@@ -298,7 +298,7 @@ struct DabingRightClickMenuPopover: View {
                         controller.resetSettings()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(accent)
                 }
 
@@ -317,18 +317,18 @@ struct DabingRightClickMenuPopover: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("语音交互调试（仅 Debug）")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text(debugVoiceStateLabel)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(accent)
             }
 
             HStack(spacing: 6) {
                 TextField("输入模拟语音，如：专注20分钟数学", text: $debugVoiceText)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
+                    .font(.system(size: 14))
                     .onSubmit { submitDebugVoiceText() }
                 Button("发送") {
                     submitDebugVoiceText()
@@ -347,7 +347,7 @@ struct DabingRightClickMenuPopover: View {
                         voiceController.submitTextUtterance(sample)
                     } label: {
                         Text(sample)
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
@@ -364,7 +364,7 @@ struct DabingRightClickMenuPopover: View {
                     voiceController.debugPreviewSpeakingWithBundledVoice()
                 } label: {
                     Label("试播原声与嘴部动效", systemImage: "waveform")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -399,11 +399,11 @@ struct DabingRightClickMenuPopover: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(label)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text("\(Int(round(value)))")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
             GeometryReader { g in
@@ -422,7 +422,7 @@ struct DabingRightClickMenuPopover: View {
                 Image(systemName: symbol)
                     .font(.system(size: 13.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
             }
             .foregroundStyle(highlight ? Color.white : Color.primary)
             .frame(maxWidth: .infinity)
@@ -438,7 +438,7 @@ struct DabingRightClickMenuPopover: View {
     private func settingChipRow<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 content()
@@ -449,7 +449,7 @@ struct DabingRightClickMenuPopover: View {
     private func optionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 8.5)
             .padding(.vertical, 5)
             .background(
@@ -464,7 +464,7 @@ struct DabingRightClickMenuPopover: View {
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
         }
         .toggleStyle(.switch)
         .controlSize(.mini)

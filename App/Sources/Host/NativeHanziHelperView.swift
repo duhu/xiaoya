@@ -118,7 +118,7 @@ struct HanziDetailCardView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(charData?.metadataSummary ?? "部首 · 笔画 · 结构")
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
                     .lineLimit(1)
             }
@@ -142,11 +142,11 @@ struct HanziDetailCardView: View {
             if let item = charData {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("小学常用组词")
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                     if item.words.isEmpty {
                         Text("暂未收录小学常用组词")
-                            .font(.system(size: 12))
+                            .font(.system(size: 15))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     } else {
                         HStack(spacing: 8) {
@@ -194,7 +194,7 @@ struct HanziDetailCardView: View {
                     ? charData!.tip
                     : (isStatusError ? fallbackStatusText : "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法")
             )
-            .font(.system(size: 11.5, weight: .regular))
+            .font(.system(size: 14, weight: .regular))
             .foregroundStyle(isStatusError ? XiaoyaPalette.statusAmber : muted)
             .lineLimit(2)
         }
@@ -296,11 +296,11 @@ struct NativeHanziOverlay: View {
         let canLookup = !controller.isBusy && !controller.queryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(muted)
             TextField("输入汉字、词语或拼音（如 蝴蝶的蝶 / die）回车查笔顺", text: $controller.queryInput)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5, weight: .regular))
+                .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(ink)
                 .focused($searchFocused)
                 .onSubmit {
@@ -311,7 +311,7 @@ struct NativeHanziOverlay: View {
                     controller.queryInput = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: 15))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
                 .buttonStyle(.plain)
@@ -344,11 +344,11 @@ struct NativeHanziOverlay: View {
 
                     if matMode == .strokeOrder {
                         Text("第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔")
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .font(.system(size: 15, weight: .medium, design: .monospaced))
                             .foregroundStyle(brandAccent)
                     } else {
                         Text(activeStructure?.structureLabel ?? glyph.data.structure)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .foregroundStyle(brandAccent)
                     }
                 } else {
@@ -357,7 +357,7 @@ struct NativeHanziOverlay: View {
                         .foregroundStyle(ink)
                     Spacer()
                     Text("输入或按住右下角说话")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(muted)
                 }
             }
@@ -427,7 +427,7 @@ struct NativeHanziOverlay: View {
                     }
                 } label: {
                     Text(mode.rawValue)
-                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium, design: .rounded))
+                        .font(.system(size: 14, weight: selected ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(selected ? .white : muted)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -458,14 +458,14 @@ struct NativeHanziOverlay: View {
                             .fill(comp.role == .radical ? radicalDot : secondaryDot)
                             .frame(width: 7, height: 7)
                         Text(comp.label)
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(ink)
                     }
                 }
                 Spacer(minLength: 4)
                 ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
                     Text(badge)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(brandAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -481,7 +481,7 @@ struct NativeHanziOverlay: View {
             }
 
             Text(analysis.teachingTip)
-                .font(.system(size: 11.5, weight: .regular))
+                .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(muted)
                 .lineLimit(2)
         }
@@ -495,9 +495,9 @@ struct NativeHanziOverlay: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
             }
             .foregroundStyle(isOn.wrappedValue ? brandAccent : muted)
             .padding(.horizontal, 8)
@@ -549,7 +549,7 @@ struct NativeHanziOverlay: View {
             } else if !controller.statusText.isEmpty {
                 HStack {
                     Text(controller.statusText)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(controller.isStatusError ? XiaoyaPalette.statusAmber : muted)
                         .lineLimit(1)
                     Spacer()
@@ -725,21 +725,21 @@ struct NativeGlassHanziWidget: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "character.book.closed.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(greenDeep)
                 Text("问生字")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(ink)
                 if let ch = controller.currentChar {
                     Text("\(ch.pinyin) · \(ch.strokeCount)画")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(greenDeep)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Button(action: onExpandFullOverlay) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(muted)
                         .frame(width: 24, height: 24)
                         .background(Color.white.opacity(0.55), in: Circle())
@@ -783,7 +783,7 @@ struct NativeGlassHanziWidget: View {
                     HStack(spacing: 4) {
                         TextField("输字/拼音", text: $quickText)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(ink)
                             .onSubmit {
                                 let q = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -815,7 +815,7 @@ struct NativeGlassHanziWidget: View {
                                 controller.lookupText(ch)
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(isCur ? .white : ink)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
@@ -825,7 +825,7 @@ struct NativeGlassHanziWidget: View {
 
                     if controller.isStatusError {
                         Text(controller.statusText)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(Color(red: 0.78, green: 0.35, blue: 0.12))
                             .lineLimit(3)
                             .help(controller.statusText)
@@ -835,9 +835,9 @@ struct NativeGlassHanziWidget: View {
 
                     HStack(spacing: 5) {
                         Image(systemName: "mic.fill")
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                         Text(controller.isBusy ? "识别中…" : (controller.isRecording ? "松手查笔顺" : "按住问怎么写"))
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(.white)

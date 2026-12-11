@@ -374,7 +374,7 @@ struct LittleForestYardCanvasView: View {
         let plate = Path(roundedRect: CGRect(x: -27, y: -107, width: 54, height: 18), cornerRadius: 9)
         ctx.fill(plate, with: .color(Color(red: 1.0, green: 0.976, blue: 0.933)))
         ctx.stroke(plate, with: .color(Color(red: 0.612, green: 0.471, blue: 0.322)), lineWidth: 1.5)
-        ctx.draw(Text("大饼家").font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 0.365, green: 0.259, blue: 0.176)), at: CGPoint(x: 0, y: -98))
+        ctx.draw(Text("大饼家").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(red: 0.365, green: 0.259, blue: 0.176)), at: CGPoint(x: 0, y: -98))
     }
 
     private func drawCushion(in rawCtx: GraphicsContext, x: Double, y: Double) {
@@ -553,7 +553,7 @@ struct LittleForestYardCanvasView: View {
 
         ctx.draw(
             Text("\(seed.sproutEnergy)/\(LittleForestStore.sproutEnergyCost)")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .font(.system(size: 14, weight: .bold, design: .monospaced))
                 .foregroundStyle(Color(red: 0.149, green: 0.302, blue: 0.243)),
             at: CGPoint(x: gx, y: gy + ringR + 12)
         )

@@ -32,7 +32,7 @@ extension LiquidGlassDesktopPrototypeView {
                         .fill(Color(red: 0.92, green: 0.55, blue: 0.12))
                         .frame(width: 7, height: 7)
                     Text("\(devBadge) 隔离调试版")
-                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
                         .foregroundStyle(Color(red: 0.72, green: 0.36, blue: 0.04))
                 }
                 .padding(.horizontal, 11)
@@ -45,10 +45,10 @@ extension LiquidGlassDesktopPrototypeView {
             if viewModel.isEditing {
                 HStack(spacing: 6) {
                     Image(systemName: "square.grid.3x3.topleft.filled")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(effectiveAccent)
                     Text("编辑桌面 · \(gridCols)×\(gridRows)")
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
@@ -65,10 +65,10 @@ extension LiquidGlassDesktopPrototypeView {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "cup.and.saucer.fill")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(FocusClockPalette.restAccent)
                             Text("休息中 \(remainingText)")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(FocusClockPalette.restText)
                         }
@@ -90,7 +90,7 @@ extension LiquidGlassDesktopPrototypeView {
                     toggleTopMenu(.addWidget)
                 } label: {
                     Label("添加组件", systemImage: "plus")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
                 }
@@ -100,7 +100,7 @@ extension LiquidGlassDesktopPrototypeView {
                     toggleEditingMode()
                 } label: {
                     Label("完成编辑", systemImage: "checkmark")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                 }
@@ -112,7 +112,7 @@ extension LiquidGlassDesktopPrototypeView {
                 } label: {
                     HStack(spacing: 5) {
                         Label("学习工具", systemImage: "book.pages.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                         if castManager.isAnyCastStreaming {
                             Circle()
                                 .fill(Color.green)
@@ -131,7 +131,7 @@ extension LiquidGlassDesktopPrototypeView {
                 } label: {
                     HStack(spacing: 5) {
                         Label("成长空间", systemImage: "leaf.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                         if littleForestStore.ripeFruitCount > 0 || littleForestStore.dashboardBadgeCount > 0 {
                             Circle()
                                 .fill(Color(red: 0.92, green: 0.48, blue: 0.12))
@@ -233,10 +233,10 @@ extension LiquidGlassDesktopPrototypeView {
             let edgeMargin: CGFloat = 18
             let preferredWidth: CGFloat = {
                 switch menu {
-                case .learningTools: return 280
-                case .growthSpace: return 286
-                case .controlCenter: return 292
-                case .addWidget: return 286
+                case .learningTools: return 320
+                case .growthSpace: return 328
+                case .controlCenter: return 340
+                case .addWidget: return 328
                 }
             }()
             let panelWidth = min(preferredWidth, max(230, proxy.size.width - edgeMargin * 2))
@@ -302,7 +302,7 @@ extension LiquidGlassDesktopPrototypeView {
     var learningToolsPopoverContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("学习工具")
-                .font(.system(size: 12.5, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
@@ -414,9 +414,9 @@ extension LiquidGlassDesktopPrototypeView {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("AirPlay 常驻接收")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Text(castManager.airPlayStatusSummary)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -457,7 +457,7 @@ extension LiquidGlassDesktopPrototypeView {
 
         return VStack(alignment: .leading, spacing: 8) {
             Text("成长空间")
-                .font(.system(size: 12.5, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
@@ -507,9 +507,9 @@ extension LiquidGlassDesktopPrototypeView {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("陪伴宠物大饼")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Text("Lv.\(bond.level) \(bond.title) · \(dabingPet.mode.displayLabel)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }

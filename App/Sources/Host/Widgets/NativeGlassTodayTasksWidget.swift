@@ -125,35 +125,35 @@ struct NativeGlassTodayTasksWidget: View {
             HStack(spacing: 8) {
                 ZStack {
                     Circle()
-                        .stroke(Color.primary.opacity(0.12), lineWidth: 2.6)
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 2.8)
                     Circle()
                         .trim(from: 0, to: progress)
-                        .stroke(isAllClear ? Color.green : accent, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                        .stroke(isAllClear ? Color.green : accent, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(.easeInOut(duration: 0.25), value: progress)
                     Image(systemName: isAllClear ? "checkmark" : "checklist")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(isAllClear ? Color.green : accent)
                 }
-                .frame(width: 22, height: 22)
+                .frame(width: 26, height: 26)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("今日学习任务")
-                        .font(.system(size: 13.5, weight: .bold))
+                        .font(.system(size: 17.5, weight: .bold, design: .rounded))
                     if totalCount > 0 {
                         Text(isAllClear ? "全部完成啦，真棒！" : "还剩 \(totalCount - doneCount) 项待完成")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(isAllClear ? Color.green : .secondary)
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(isAllClear ? Color.green : XiaoyaPalette.secondaryInk)
                     }
                 }
 
                 Spacer(minLength: 4)
 
                 Text("\(doneCount)/\(totalCount)")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isAllClear ? Color.green : .secondary)
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 3)
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isAllClear ? Color.green : XiaoyaPalette.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
                     .background((isAllClear ? Color.green : Color.primary).opacity(0.10), in: Capsule())
 
                 Button {
@@ -162,10 +162,10 @@ struct NativeGlassTodayTasksWidget: View {
                     }
                 } label: {
                     Image(systemName: isAddingLocalTask ? "xmark" : "plus")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(isAddingLocalTask ? .secondary : accent)
-                        .frame(width: 24, height: 24)
-                        .background((isAddingLocalTask ? Color.primary : accent).opacity(0.13), in: Circle())
+                        .frame(width: 28, height: 28)
+                        .background((isAddingLocalTask ? Color.primary : accent).opacity(0.14), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .xiaoyaPointerHover()
@@ -177,7 +177,7 @@ struct NativeGlassTodayTasksWidget: View {
                     HStack(spacing: 6) {
                         TextField("输入今日小目标，如：口算 20 题…", text: $draftTitle)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
                             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -187,7 +187,7 @@ struct NativeGlassTodayTasksWidget: View {
                             commitLocalTask()
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
@@ -206,7 +206,7 @@ struct NativeGlassTodayTasksWidget: View {
                                 draftSubject = subj
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
                             .background(active ? col.opacity(0.22) : Color.primary.opacity(0.06), in: Capsule())
@@ -237,7 +237,7 @@ struct NativeGlassTodayTasksWidget: View {
                         .font(.system(size: 22))
                         .foregroundStyle(accent.opacity(0.85))
                     Text("今日暂无待办学习任务")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Button {
                         withAnimation(.snappy(duration: 0.2)) {
@@ -245,7 +245,7 @@ struct NativeGlassTodayTasksWidget: View {
                         }
                     } label: {
                         Label("记一条小目标", systemImage: "plus")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 5)
                             .background(accent.opacity(0.16), in: Capsule())
@@ -264,7 +264,7 @@ struct NativeGlassTodayTasksWidget: View {
                                 Image(systemName: "checkmark.seal.fill")
                                     .foregroundStyle(accent)
                                 Text("今日学习任务全部通关！")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(accent)
                                 Spacer()
                             }
@@ -303,7 +303,7 @@ struct NativeGlassTodayTasksWidget: View {
                     Circle().fill(tint).frame(width: 5.5, height: 5.5)
                 }
                 Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
             }
             .padding(.horizontal, 8.5)
             .padding(.vertical, 4)
@@ -327,19 +327,19 @@ struct NativeGlassTodayTasksWidget: View {
             }
             .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(task.title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                     .strikethrough(task.completed)
                     .foregroundStyle(task.completed ? .secondary : .primary)
                     .lineLimit(1)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Circle()
                         .fill(subjColor)
-                        .frame(width: 5, height: 5)
+                        .frame(width: 6, height: 6)
                     Text(task.subject)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -353,7 +353,7 @@ struct NativeGlassTodayTasksWidget: View {
                             onStartFocusForTask(task.title)
                         } label: {
                             Image(systemName: "timer")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .frame(width: 24, height: 24)
                                 .background(accent.opacity(0.14), in: Circle())
                                 .foregroundStyle(accent)
@@ -366,7 +366,7 @@ struct NativeGlassTodayTasksWidget: View {
                         onOpenApp(appId, task.id)
                     } label: {
                         Text("去学习")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.18), in: Capsule())
@@ -378,7 +378,7 @@ struct NativeGlassTodayTasksWidget: View {
                         onStartFocusForTask(task.title)
                     } label: {
                         Label("去专注", systemImage: "play.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .padding(.horizontal, 8.5)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.16), in: Capsule())
@@ -394,7 +394,7 @@ struct NativeGlassTodayTasksWidget: View {
                     deleteLocalTask(id: task.id)
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .background(Color.primary.opacity(0.07), in: Circle())

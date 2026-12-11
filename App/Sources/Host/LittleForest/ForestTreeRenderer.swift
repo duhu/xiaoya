@@ -470,7 +470,7 @@ enum ForestTreeRenderer {
             let pill = Path(roundedRect: CGRect(x: -pillW * 0.5, y: py, width: pillW, height: pillH), cornerRadius: 11)
             ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.996, blue: 0.985).opacity(0.90)))
             ctx.stroke(pill, with: .color(Color(red: 0.086, green: 0.220, blue: 0.188).opacity(0.14)), lineWidth: 1)
-            ctx.draw(Text(tagText).font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.14, green: 0.28, blue: 0.23)), at: CGPoint(x: 0, y: py + pillH * 0.5))
+            ctx.draw(Text(tagText).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.14, green: 0.28, blue: 0.23)), at: CGPoint(x: 0, y: py + pillH * 0.5))
         }
     }
 
@@ -564,7 +564,7 @@ enum ForestTreeRenderer {
         let pill = Path(roundedRect: CGRect(x: baseX - 36, y: baseY - 30 + wiggle * 0.3, width: 68, height: 20), cornerRadius: 10)
         ctx.fill(pill, with: .color(Color(red: 1.0, green: 0.97, blue: 0.96).opacity(0.94)))
         ctx.stroke(pill, with: .color(Color(red: 0.76, green: 0.26, blue: 0.23).opacity(0.45)), lineWidth: 1)
-        ctx.draw(Text("错字虫 ×\(count)").font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.76, green: 0.26, blue: 0.23)), at: CGPoint(x: baseX - 2, y: baseY - 20 + wiggle * 0.3))
+        ctx.draw(Text("错字虫 ×\(count)").font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.76, green: 0.26, blue: 0.23)), at: CGPoint(x: baseX - 2, y: baseY - 20 + wiggle * 0.3))
     }
 
     private static func drawSmilingPot(_ ctx: GraphicsContext) {

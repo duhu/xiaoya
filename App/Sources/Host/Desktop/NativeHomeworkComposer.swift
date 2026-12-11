@@ -22,7 +22,7 @@ struct NativeHomeworkComposer: View {
                 Spacer()
                 if addedCount > 0 {
                     Text("已记 \(addedCount) 项")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color(red: 0.13, green: 0.65, blue: 0.48))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3.5)
@@ -33,7 +33,7 @@ struct NativeHomeworkComposer: View {
             // 1-tap colored subject pills matching the homework block tower
             VStack(alignment: .leading, spacing: 7) {
                 Text("学科")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 LazyVGrid(
@@ -51,7 +51,7 @@ struct NativeHomeworkComposer: View {
                                     .fill(tint)
                                     .frame(width: 6.5, height: 6.5)
                                 Text(item)
-                                    .font(.system(size: 12, weight: selected ? .bold : .medium, design: .rounded))
+                                    .font(.system(size: 15, weight: selected ? .bold : .medium, design: .rounded))
                                     .foregroundStyle(selected ? tint : .primary)
                             }
                             .frame(maxWidth: .infinity)
@@ -74,7 +74,7 @@ struct NativeHomeworkComposer: View {
             // Clean focused task input
             VStack(alignment: .leading, spacing: 6) {
                 Text("作业内容")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 TextField("如：口算 20 题、抄写词语两遍…", text: $title)

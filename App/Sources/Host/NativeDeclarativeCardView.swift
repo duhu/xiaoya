@@ -330,11 +330,11 @@ struct NativeDeclarativeCardView: View {
 
         case let .text(content, style, tone):
             let font: Font = switch style {
-            case "metric": .system(size: 28, weight: .semibold, design: .rounded)
-            case "title": .system(size: 16, weight: .semibold, design: .rounded)
-            case "headline": .system(size: 13.5, weight: .semibold)
-            case "caption": .system(size: 11.5, weight: .regular)
-            default: .system(size: 12.5, weight: .regular)
+            case "metric": .system(size: 30, weight: .bold, design: .rounded)
+            case "title": .system(size: 18, weight: .bold, design: .rounded)
+            case "headline": .system(size: 15.5, weight: .semibold, design: .rounded)
+            case "caption": .system(size: 13.5, weight: .medium)
+            default: .system(size: 15, weight: .regular)
             }
             return AnyView(
                 Text(content)
@@ -349,10 +349,10 @@ struct NativeDeclarativeCardView: View {
                 HStack(spacing: 4) {
                     if let symbol, !symbol.isEmpty {
                         Image(systemName: symbol)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                     }
                     Text(label)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                 }
                 .foregroundStyle(color)
                 .padding(.horizontal, 8)
@@ -380,7 +380,7 @@ struct NativeDeclarativeCardView: View {
                             .rotationEffect(.degrees(-90))
                         if let label {
                             Text(label)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
                         }
                     }
                     .frame(width: 42, height: 42)
@@ -392,7 +392,7 @@ struct NativeDeclarativeCardView: View {
                             HStack {
                                 Spacer()
                                 Text(label)
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -445,7 +445,7 @@ struct NativeDeclarativeCardView: View {
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel()
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                     }
                 }
                 .frame(minHeight: 54, maxHeight: 96)
@@ -460,10 +460,10 @@ struct NativeDeclarativeCardView: View {
                     HStack(spacing: 5) {
                         if let symbol, !symbol.isEmpty {
                             Image(systemName: symbol)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                         }
                         Text(label)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                     }
                     .frame(maxWidth: isPrimary ? .infinity : nil)
                     .padding(.horizontal, 12)
@@ -488,7 +488,7 @@ struct NativeDeclarativeCardView: View {
             return AnyView(
                 Toggle(label, isOn: binding)
                     .toggleStyle(.switch)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
             )
         }
     }

@@ -26,7 +26,7 @@ struct NativeGlassLiveAppPlaceholder: View {
                     .font(.system(size: 14, weight: .semibold))
 
                 Text("拖拽移动或拖动右下角缩放")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

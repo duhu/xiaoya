@@ -41,7 +41,7 @@ extension LiquidGlassDesktopPrototypeView {
                         )
                         .overlay(alignment: .topTrailing) {
                             Text("\(drag.previewColSpan)×\(drag.previewRowSpan)")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .font(.system(size: 14, weight: .bold, design: .monospaced))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
@@ -214,7 +214,7 @@ extension LiquidGlassDesktopPrototypeView {
                     removeWidget(id: widget.id)
                 } label: {
                     Image(systemName: "minus")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 24, height: 24)
                         .background(Color.red.opacity(0.88), in: Circle())
@@ -242,7 +242,7 @@ extension LiquidGlassDesktopPrototypeView {
                             updateWidgetSettings(widgetId: widget.id, patch: ["clockStyle": .string(nextStyle)])
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -252,7 +252,7 @@ extension LiquidGlassDesktopPrototypeView {
                             updateWidgetSettings(widgetId: widget.id, patch: ["surface": .string(nextSurface)])
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -266,7 +266,7 @@ extension LiquidGlassDesktopPrototypeView {
                         updateWidgetSettings(widgetId: widget.id, patch: ["surface": .string(nextSurface)])
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -280,7 +280,7 @@ extension LiquidGlassDesktopPrototypeView {
                     HStack {
                         Spacer()
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(.primary.opacity(0.85))
                             .frame(width: 26, height: 26)
                             .background(.ultraThinMaterial, in: Circle())
@@ -501,7 +501,7 @@ extension LiquidGlassDesktopPrototypeView {
                 Image(systemName: "square.grid.2x2")
                     .font(.system(size: 20))
                 Text(widget.type)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
             }
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -674,7 +674,7 @@ extension LiquidGlassDesktopPrototypeView {
             if !viewModel.enabledApps.isEmpty {
                 Divider()
                 Text("原生应用卡片（JSON 声明式）")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
 
                 ForEach(viewModel.enabledApps.prefix(4)) { app in
@@ -696,11 +696,11 @@ extension LiquidGlassDesktopPrototypeView {
                 Divider()
                 HStack {
                     Text("桌面实时应用")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text("\(viewModel.currentLiveAppCount)/\(DesktopLayout.maxLiveAppWidgets)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
 
@@ -753,9 +753,9 @@ extension LiquidGlassDesktopPrototypeView {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -764,7 +764,7 @@ extension LiquidGlassDesktopPrototypeView {
 
                 if disabled {
                     Text(disabledBadge)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)

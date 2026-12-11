@@ -159,10 +159,10 @@ struct NativeFootprintsOverlay: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
                         Image(systemName: "bolt")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(brandAccent)
                         Text("累计成长能量")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: 15, weight: .medium, design: .rounded))
                             .foregroundStyle(muted)
                     }
 
@@ -185,11 +185,11 @@ struct NativeFootprintsOverlay: View {
                         )
                         HStack {
                             Text("主树 Lv.\(primaryTree.stage) \(primaryTree.stageName)")
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .font(.system(size: 14, weight: .medium, design: .rounded))
                                 .foregroundStyle(ink)
                             Spacer()
                             Text("已种 \(s.trees.count)/\(LittleForestStore.maxTrees) 棵")
-                                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                                .font(.system(size: 14, weight: .regular, design: .monospaced))
                                 .foregroundStyle(muted)
                         }
                     }
@@ -293,12 +293,12 @@ struct NativeFootprintsOverlay: View {
                             .frame(height: 34)
 
                             Text(sp.fruitName)
-                                .font(.system(size: 11.5, weight: hasStock ? .semibold : .medium, design: .rounded))
+                                .font(.system(size: 14, weight: hasStock ? .semibold : .medium, design: .rounded))
                                 .foregroundStyle(hasStock ? ink : muted)
                                 .lineLimit(1)
 
                             Text("余\(avail) · 摘\(picked)")
-                                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                                .font(.system(size: 13.5, weight: .regular, design: .monospaced))
                                 .foregroundStyle(hasStock ? brandAccent : XiaoyaPalette.tertiaryInk)
                         }
                         .frame(maxWidth: .infinity)
@@ -335,12 +335,12 @@ struct NativeFootprintsOverlay: View {
                                         .foregroundStyle(ink)
                                     Spacer()
                                     Text("\(camp.startDate) ~ \(camp.endDate)")
-                                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                                        .font(.system(size: 13.5, weight: .regular, design: .monospaced))
                                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                                 }
                                 if !camp.subtitle.isEmpty {
                                     Text(XiaoyaTextSanitizer.clean(camp.subtitle))
-                                        .font(.system(size: 11.5))
+                                        .font(.system(size: 14))
                                         .foregroundStyle(muted)
                                 }
 
@@ -352,17 +352,17 @@ struct NativeFootprintsOverlay: View {
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack(alignment: .firstTextBaseline) {
                                                 Text(XiaoyaTextSanitizer.clean(q.title))
-                                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                     .foregroundStyle(ink)
                                                 Spacer()
                                                 if !q.claimable && !q.claimed {
                                                     Text("\(q.currentValue) / \(q.targetValue)")
-                                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                                        .font(.system(size: 14, weight: .medium, design: .monospaced))
                                                         .foregroundStyle(muted)
                                                 }
                                             }
                                             Text(XiaoyaTextSanitizer.clean(q.description))
-                                                .font(.system(size: 11))
+                                                .font(.system(size: 14))
                                                 .foregroundStyle(muted)
                                             XiaoyaProgressTrack(
                                                 value: Double(min(q.currentValue, q.targetValue)),
@@ -413,11 +413,11 @@ struct NativeFootprintsOverlay: View {
                                 HStack(spacing: 8) {
                                     XiaoyaFruitGlyph(speciesId: tree.speciesId, unlocked: true, tint: brandAccent, size: 17)
                                     Text(tree.species.name)
-                                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                                         .foregroundStyle(ink)
                                     Spacer()
                                     Text("Lv.\(tree.stage) · \(tree.stageName)")
-                                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                                        .font(.system(size: 14, weight: .medium, design: .rounded))
                                         .foregroundStyle(brandAccent)
                                 }
                                 XiaoyaProgressTrack(
@@ -431,7 +431,7 @@ struct NativeFootprintsOverlay: View {
                                         ? "已满级 · 能量 \(tree.energy) · 再攒 \(tree.remainingToNext) 结新果"
                                         : "能量 \(tree.energy)/300 · 再攒 \(tree.remainingToNext) \(tree.nextHint)"
                                 )
-                                .font(.system(size: 11))
+                                .font(.system(size: 14))
                                 .foregroundStyle(muted)
                             }
                         }
@@ -453,10 +453,10 @@ struct NativeFootprintsOverlay: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 Text(title)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
                     .lineLimit(1)
             }
@@ -466,11 +466,11 @@ struct NativeFootprintsOverlay: View {
                     .monospacedDigit()
                     .foregroundStyle(ink)
                 Text(unit)
-                    .font(.system(size: 11, weight: .regular, design: .rounded))
+                    .font(.system(size: 14, weight: .regular, design: .rounded))
                     .foregroundStyle(muted)
             }
             Text(caption)
-                .font(.system(size: 10.5, weight: .regular))
+                .font(.system(size: 13.5, weight: .regular))
                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 .lineLimit(1)
         }
@@ -494,7 +494,7 @@ struct NativeFootprintsOverlay: View {
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(ink)
                     Text("树能量暂时减速 50% 且暂停结熟果 · 去小芽语文默对即可捉虫并赢双倍奖励")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(muted)
                 }
                 Spacer(minLength: 8)
@@ -520,7 +520,7 @@ struct NativeFootprintsOverlay: View {
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(ink)
                     Text("认真完成 1 次达标默写、写字或专注，小森林就会立刻恢复生机")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(muted)
                 }
                 Spacer(minLength: 8)
@@ -541,12 +541,12 @@ struct NativeFootprintsOverlay: View {
                     .fill(brandAccent)
                     .frame(width: 6, height: 6)
                 Text("果园水润健康 · 全速成长中")
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(ink)
                 Text("·")
                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 Text("无错字虫干扰，所有学习奖励 100% 到账")
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(muted)
                 Spacer()
             }
@@ -570,7 +570,7 @@ struct NativeFootprintsOverlay: View {
 
                 if activeGifts.isEmpty {
                     Text("爸爸妈妈还没有添加心愿礼物，可以在管理后台「今日成长」里添加。")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 15))
                         .foregroundStyle(muted)
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
@@ -601,11 +601,11 @@ struct NativeFootprintsOverlay: View {
                                     .background(brandAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(XiaoyaTextSanitizer.clean(red.giftTitle))
-                                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                                         .foregroundStyle(ink)
                                     if !red.parentNote.isEmpty {
                                         Text("爸妈留言：\(XiaoyaTextSanitizer.clean(red.parentNote))")
-                                            .font(.system(size: 11.5))
+                                            .font(.system(size: 14))
                                             .foregroundStyle(muted)
                                     }
                                 }
@@ -632,17 +632,17 @@ struct NativeFootprintsOverlay: View {
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("大饼装扮（\(s.unlockedOutfits.count)/\(s.outfitCatalog.count)）")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(muted)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 8)], alignment: .leading, spacing: 8) {
                             ForEach(s.outfitCatalog) { o in
                                 let unlocked = s.unlockedOutfits.contains(o.id)
                                 HStack(spacing: 6) {
                                     Image(systemName: XiaoyaCollectionSymbols.outfitSymbol(for: o.id))
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(unlocked ? brandAccent : XiaoyaPalette.tertiaryInk)
                                     Text(XiaoyaTextSanitizer.clean(o.name))
-                                        .font(.system(size: 11.5, weight: unlocked ? .medium : .regular, design: .rounded))
+                                        .font(.system(size: 14, weight: unlocked ? .medium : .regular, design: .rounded))
                                         .foregroundStyle(unlocked ? ink : muted)
                                         .lineLimit(1)
                                 }
@@ -663,11 +663,11 @@ struct NativeFootprintsOverlay: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("稀有树苗背包（共 \(store.totalSeedCount) 棵）")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(muted)
                         if s.seedInventory.isEmpty {
                             Text("完成节日奇遇任务即可赢取稀有树苗")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 14))
                                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
                                 .padding(.top, 4)
                         } else {
@@ -677,7 +677,7 @@ struct NativeFootprintsOverlay: View {
                                     HStack(spacing: 6) {
                                         XiaoyaFruitGlyph(speciesId: sp.id, unlocked: true, tint: brandAccent, size: 15)
                                         Text("\(sp.name) ×\(s.seedInventory[spId] ?? 0)")
-                                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                            .font(.system(size: 14, weight: .medium, design: .rounded))
                                             .foregroundStyle(ink)
                                             .lineLimit(1)
                                     }
@@ -716,11 +716,11 @@ struct NativeFootprintsOverlay: View {
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(ink)
                     Text(costText)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(canRedeem ? brandAccent : muted)
                     if !gift.description.isEmpty {
                         Text(XiaoyaTextSanitizer.clean(gift.description))
-                            .font(.system(size: 11))
+                            .font(.system(size: 14))
                             .foregroundStyle(muted)
                             .lineLimit(2)
                     }
@@ -732,7 +732,7 @@ struct NativeFootprintsOverlay: View {
                 XiaoyaProgressTrack(value: frac, total: 1.0, accent: brandAccent, height: 3.5)
                 HStack {
                     Text("\(cur) / \(gift.costAmount)")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
                         .foregroundStyle(canRedeem ? brandAccent : muted)
                     Spacer()
                     if gift.isSoldOut {
@@ -747,7 +747,7 @@ struct NativeFootprintsOverlay: View {
                             .disabled(isBusy)
                         } else {
                             Text("还差 \(max(1, gift.costAmount - cur))")
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .font(.system(size: 14, weight: .medium, design: .rounded))
                                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         }
                     }
@@ -797,7 +797,7 @@ struct NativeFootprintsOverlay: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             Text("以下规则与家庭后台最新配置实时同步，认真完成每一项学习都有清晰回报。")
-                .font(.system(size: 12))
+                .font(.system(size: 15))
                 .foregroundStyle(muted)
                 .padding(.horizontal, 4)
 
@@ -845,7 +845,7 @@ struct NativeFootprintsOverlay: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(indicatorTint)
                 Text(title)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -860,7 +860,7 @@ struct NativeFootprintsOverlay: View {
                             .frame(width: 4, height: 4)
                             .padding(.top, 6.5)
                         Text(line)
-                            .font(.system(size: 12.5, weight: .regular))
+                            .font(.system(size: 15, weight: .regular))
                             .foregroundStyle(ink.opacity(0.84))
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -887,7 +887,7 @@ struct NativeFootprintsOverlay: View {
                                 ? "每天安静学习一点点，小森林就会悄悄长大"
                                 : "完成今天的第一轮学习，点亮你的第一朵小花"
                         )
-                        .font(.system(size: 12))
+                        .font(.system(size: 15))
                         .foregroundStyle(muted)
                     }
 
@@ -922,14 +922,14 @@ struct NativeFootprintsOverlay: View {
                             let isPast = day.id < todayIdx
                             VStack(spacing: 6) {
                                 Text(day.label)
-                                    .font(.system(size: 11, weight: isToday ? .semibold : .regular, design: .rounded))
+                                    .font(.system(size: 14, weight: isToday ? .semibold : .regular, design: .rounded))
                                     .foregroundStyle(isToday ? brandAccent : muted)
 
                                 flowerStickerIcon(isDone: isDone, isToday: isToday, isPast: isPast)
                                     .frame(width: 32, height: 32)
 
                                 Text(isDone ? "\(day.focusMinutes)分" : (isToday ? "今日" : (isPast ? "休息" : "—")))
-                                    .font(.system(size: 10, weight: .regular, design: .monospaced))
+                                    .font(.system(size: 13.5, weight: .regular, design: .monospaced))
                                     .foregroundStyle(isDone ? brandAccent : XiaoyaPalette.tertiaryInk)
                                     .lineLimit(1)
                             }
@@ -982,11 +982,11 @@ struct NativeFootprintsOverlay: View {
                     .monospacedDigit()
                     .foregroundStyle(ink)
                 Text(unit)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(muted)
             }
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.system(size: 13.5))
                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1080,11 +1080,11 @@ struct NativeFootprintsOverlay: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(ms.title)
-                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(ms.unlocked ? ink : muted)
                         .lineLimit(1)
                     Text(ms.desc)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         .lineLimit(1)
                 }
@@ -1093,9 +1093,9 @@ struct NativeFootprintsOverlay: View {
             if ms.unlocked {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                     Text("已点亮")
-                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
                 }
                 .foregroundStyle(brandAccent)
             } else {
@@ -1107,7 +1107,7 @@ struct NativeFootprintsOverlay: View {
                         height: 3
                     )
                     Text("\(ms.cur)/\(ms.target)\(ms.unit)")
-                        .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                        .font(.system(size: 13, weight: .regular, design: .monospaced))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
             }

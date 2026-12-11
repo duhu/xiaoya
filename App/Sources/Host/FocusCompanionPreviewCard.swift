@@ -11,13 +11,13 @@ struct FocusCompanionPreviewCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
                     Label("伴学观察", systemImage: "camera.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Spacer(minLength: 0)
                     Button {
                         companion.stop()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .frame(width: 24, height: 24)
                             .background(.primary.opacity(0.08), in: Circle())
                     }
@@ -41,7 +41,7 @@ struct FocusCompanionPreviewCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 Text(companion.status)
-                    .font(.system(size: 12))
+                    .font(.system(size: 15))
                     .foregroundStyle(.primary)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, minHeight: 33, alignment: .topLeading)

@@ -178,7 +178,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     Text("·")
                         .foregroundStyle(muted.opacity(0.6))
                     Text(stage)
-                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                         .lineLimit(1)
                 }
@@ -193,7 +193,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             .tint(brandGreen)
                             .frame(width: 130)
                         Text("\(Int((visual.progress * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
                             .foregroundStyle(brandGreen)
                     }
                     .padding(.horizontal, 10)
@@ -246,10 +246,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
             if let hint = captureErrorHint, !hint.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(Color.orange)
                     Text(hint)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.red.opacity(0.85))
                     Spacer()
                 }
@@ -321,9 +321,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "video.fill")
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 13.5, weight: .semibold))
                                     Text(currentCameraShortName)
-                                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(.white)
@@ -371,16 +371,16 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
                                     Label("手机扫码传图", systemImage: "qrcode.viewfinder")
-                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: 14, weight: .bold, design: .rounded))
                                         .foregroundStyle(.white)
                                     Spacer(minLength: 6)
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.18)) { qrExpanded = false }
                                     } label: {
                                         Image(systemName: "chevron.up")
-                                            .font(.system(size: 9.5, weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.8))
-                                            .frame(width: 18, height: 18)
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.85))
+                                            .frame(width: 24, height: 24)
                                             .background(Color.white.opacity(0.16), in: Circle())
                                     }
                                     .buttonStyle(.plain)
@@ -388,13 +388,13 @@ struct ChinesePhotoGradingWorkbenchView: View {
                                 }
                                 if !castSession.lanURLString.isEmpty {
                                     Text(castSession.lanURLString)
-                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(.white.opacity(0.92))
                                         .fixedSize(horizontal: true, vertical: false)
                                         .textSelection(.enabled)
                                 }
                                 Text(castSession.isUSBDeskActive ? "USB 机位已连接" : "微信/浏览器扫码即拍即传")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                                     .foregroundStyle(Color(red: 0.46, green: 0.90, blue: 0.70))
                                     .lineLimit(1)
                             }
@@ -410,7 +410,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             withAnimation(.easeInOut(duration: 0.18)) { qrExpanded = true }
                         } label: {
                             Label("手机扫码", systemImage: "qrcode")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
@@ -431,7 +431,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             _ = castSession.requestUSBDeskRemoteCapture()
                         } label: {
                             Label("遥控手机拍照", systemImage: "camera.fill")
-                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
@@ -447,7 +447,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             }
                         } label: {
                             Label("定格并打分", systemImage: "camera.fill")
-                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
@@ -460,7 +460,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             captureFromCamera()
                         } label: {
                             Label("摄像头拍照", systemImage: "camera.fill")
-                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
@@ -475,7 +475,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         pickLocalImageFile()
                     } label: {
                         Label("选择本机照片", systemImage: "photo.on.rectangle")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8.5)
@@ -488,7 +488,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         pasteImageFromClipboard()
                     } label: {
                         Label("粘贴照片", systemImage: "doc.on.clipboard")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8.5)
@@ -515,7 +515,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     private func viewfinderIconPill(symbol: String, active: Bool = false, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 28, height: 28)
                 .background(active ? brandGreen.opacity(0.88) : Color.black.opacity(0.58), in: Circle())
@@ -581,7 +581,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
             VStack {
                 if allowCrop {
                     Text("拖框圈选词语区域（不框选则识别整页）")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
@@ -622,10 +622,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 if let err = visual.errorMessage {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: 15))
                             .foregroundStyle(Color.orange)
                         Text(err)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .foregroundStyle(Color.red.opacity(0.85))
                         Spacer()
                     }
@@ -687,11 +687,11 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text("上次选定的重点目标")
-                                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
                                     .foregroundStyle(brandGreen)
                                 if !activeGoal.dimensionName.isEmpty {
                                     Text(activeGoal.dimensionName)
-                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: 14, weight: .bold, design: .rounded))
                                         .foregroundStyle(ink.opacity(0.75))
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
@@ -703,7 +703,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                                 .foregroundStyle(ink)
                             if !activeGoal.targetRule.isEmpty {
                                 Text(XiaoyaTextSanitizer.clean(activeGoal.targetRule))
-                                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                    .font(.system(size: 15, weight: .medium, design: .rounded))
                                     .foregroundStyle(muted)
                             }
                         }

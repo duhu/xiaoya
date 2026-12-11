@@ -134,7 +134,7 @@ enum FocusClockState: Int, CaseIterable, Codable, Equatable, Sendable {
 enum FocusClockPalette {
     static let ink = Color(red: 0.078, green: 0.208, blue: 0.176)         // #14352D
     static let inkSoft = Color(red: 0.122, green: 0.278, blue: 0.231)     // #1F473B
-    static let muted = Color(red: 0.357, green: 0.455, blue: 0.412)       // #5B7469
+    static let muted = Color(red: 0.255, green: 0.355, blue: 0.318)       // #415B51 (60cm high-contrast)
     static let ctaStart = Color(red: 0.043, green: 0.541, blue: 0.384)    // #0B8A62
     static let ctaEnd = Color(red: 0.027, green: 0.424, blue: 0.302)      // #076C4D
     static let chipActiveBg = Color(red: 0.886, green: 0.949, blue: 0.910) // #E2F2E8

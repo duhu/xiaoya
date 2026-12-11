@@ -1201,15 +1201,26 @@ public struct ExamStudioStageView: View {
         sourceProvider: @escaping () -> (CGImage, String)?
     ) -> some View {
         ZStack {
+            // Explicit named coordinate space guarantees pixel-exact cursor tracking regardless of letterbox offsets.
             Color.clear
-                .contentShape(Rectangle())
                 .frame(width: fitted.width, height: fitted.height)
-                .position(x: fitted.midX, y: fitted.midY)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside {
+                        NSCursor.crosshair.set()
+                    } else {
+                        NSCursor.arrow.set()
+                    }
+                }
+                .onDisappear {
+                    NSCursor.arrow.set()
+                }
                 .gesture(
-                    DragGesture(minimumDistance: 6, coordinateSpace: .local)
+                    DragGesture(minimumDistance: 2, coordinateSpace: .named("companionCanvas"))
                         .onChanged { value in
-                            let nx = max(0, min(1, value.location.x / max(1, fitted.width)))
-                            let ny = max(0, min(1, value.location.y / max(1, fitted.height)))
+                            guard fitted.width > 1, fitted.height > 1 else { return }
+                            let nx = max(0, min(1, (value.location.x - fitted.minX) / fitted.width))
+                            let ny = max(0, min(1, (value.location.y - fitted.minY) / fitted.height))
                             let pt = CGPoint(x: nx, y: ny)
                             if useFreehandLasso {
                                 liveLassoPoints.append(pt)
@@ -1219,8 +1230,8 @@ public struct ExamStudioStageView: View {
                                 if let existing = liveDragStartNorm {
                                     start = existing
                                 } else {
-                                    let sx = max(0, min(1, value.startLocation.x / max(1, fitted.width)))
-                                    let sy = max(0, min(1, value.startLocation.y / max(1, fitted.height)))
+                                    let sx = max(0, min(1, (value.startLocation.x - fitted.minX) / fitted.width))
+                                    let sy = max(0, min(1, (value.startLocation.y - fitted.minY) / fitted.height))
                                     start = CGPoint(x: sx, y: sy)
                                     liveDragStartNorm = start
                                 }
@@ -1251,6 +1262,7 @@ public struct ExamStudioStageView: View {
                             }
                         }
                 )
+                .position(x: fitted.midX, y: fitted.midY)
 
             if !liveLassoPoints.isEmpty {
                 Path { path in
@@ -1323,6 +1335,7 @@ public struct ExamStudioStageView: View {
                 }
             }
         }
+        .coordinateSpace(name: "companionCanvas")
     }
 
     // MARK: - Helpers

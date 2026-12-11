@@ -307,11 +307,11 @@ struct ChinesePhotoScanStageView: View {
                                 ProgressView().controlSize(.small).tint(.white)
                             } else {
                                 Image(systemName: state.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(state.errorMessage == nil ? brandGreen : Color.orange)
                             }
                             Text(state.isScanning ? "扫描分析中…" : "双击放大 · 拖拽平移")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
                         }
                         .padding(.horizontal, 11)
@@ -333,7 +333,7 @@ struct ChinesePhotoScanStageView: View {
                                     showDeductionPins ? "隐藏红框（\(deductionPins.count)）" : "显示扣分红框（\(deductionPins.count)）",
                                     systemImage: showDeductionPins ? "eye.slash" : "exclamationmark.square"
                                 )
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5.5)
@@ -354,7 +354,7 @@ struct ChinesePhotoScanStageView: View {
                                 }
                             } label: {
                                 Label(showAllPins ? "隐藏全部标框" : "全部标框（\(calloutPins.count)）", systemImage: showAllPins ? "eye.slash" : "viewfinder")
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5.5)
@@ -367,7 +367,7 @@ struct ChinesePhotoScanStageView: View {
                         if let onRetake, !state.isScanning {
                             Button(action: onRetake) {
                                 Label("重拍 / 换图", systemImage: "arrow.triangle.2.circlepath.camera")
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5.5)
@@ -387,7 +387,7 @@ struct ChinesePhotoScanStageView: View {
                             adjustZoom(by: -0.35)
                         }
                         Text("\(Int((effectiveZoom * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
                             .foregroundStyle(.white)
                             .frame(minWidth: 42)
                         hudZoomButton(symbol: "plus.magnifyingglass") {
@@ -403,7 +403,7 @@ struct ChinesePhotoScanStageView: View {
                             }
                         } label: {
                             Text("适应")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.92))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
@@ -417,7 +417,7 @@ struct ChinesePhotoScanStageView: View {
                             }
                         } label: {
                             Text("200%")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.92))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
@@ -440,10 +440,10 @@ struct ChinesePhotoScanStageView: View {
                     ForEach(inspectionSteps, id: \.label) { step in
                         HStack(spacing: 4) {
                             Image(systemName: step.done ? "checkmark.circle.fill" : step.icon)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(step.done ? brandGreen : muted)
                             Text(step.label)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundStyle(step.done ? ink : muted)
                         }
                         .padding(.horizontal, 8)
@@ -464,7 +464,7 @@ struct ChinesePhotoScanStageView: View {
     private func hudZoomButton(symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
         }

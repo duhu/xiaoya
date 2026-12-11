@@ -276,7 +276,7 @@ private struct CuteCandyWindowButton: View {
                     .shadow(color: color.opacity(isHovered ? 0.45 : 0.24), radius: isHovered ? 5 : 2.5, y: 1.5)
 
                 Image(systemName: symbol)
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .font(.system(size: 13.5, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
             }
             .frame(width: 30, height: 30)
@@ -345,7 +345,7 @@ struct NativeAppWindowTitleBarView: View {
                     HStack(spacing: 6) {
                         Button(action: onReload) {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 28, height: 28)
                         }

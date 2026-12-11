@@ -432,7 +432,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 VStack {
                     Spacer()
                     Text(notice)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(viewModel.isErrorNotice ? .red : effectivePrimaryInk)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)

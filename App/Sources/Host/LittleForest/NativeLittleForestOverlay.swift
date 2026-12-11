@@ -72,11 +72,11 @@ struct NativeLittleForestOverlay: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("奇遇与衣橱")
                         if store.claimableQuestCount > 0 {
                             Text("\(store.claimableQuestCount)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
@@ -100,7 +100,7 @@ struct NativeLittleForestOverlay: View {
                     }
                 } label: {
                     Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                 }
                 .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: muted, circular: true))
                 .help(isFullscreen ? "退出全屏" : "全屏展开小森林")
@@ -181,7 +181,7 @@ struct NativeLittleForestOverlay: View {
                                     .fill(brandAccent)
                                     .frame(width: 5.5, height: 5.5)
                                 Text(yardWhisperText)
-                                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                                    .font(.system(size: 14, weight: .medium, design: .rounded))
                                     .foregroundStyle(ink)
                                     .lineLimit(1)
                             }
@@ -196,10 +196,10 @@ struct NativeLittleForestOverlay: View {
                                     let names = store.snapshot.activePests.prefix(3).map(\.label).joined(separator: "、")
                                     HStack(spacing: 6) {
                                         Image(systemName: "ant")
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .font(.system(size: 13.5, weight: .semibold))
                                             .foregroundStyle(XiaoyaPalette.statusCoral)
                                         Text("发现 \(store.snapshot.activePests.count) 只错字虫（\(names)）· 减速 50% · 去捉虫")
-                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                                             .foregroundStyle(XiaoyaPalette.statusCoral)
                                     }
                                     .padding(.horizontal, 12)
@@ -214,10 +214,10 @@ struct NativeLittleForestOverlay: View {
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: "drop")
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .font(.system(size: 13.5, weight: .semibold))
                                             .foregroundStyle(XiaoyaPalette.statusAmber)
                                         Text("小森林有点渴（已 \(store.snapshot.daysInactive) 天未学习）· 去浇水")
-                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                                             .foregroundStyle(XiaoyaPalette.statusAmber)
                                     }
                                     .padding(.horizontal, 12)
@@ -246,7 +246,7 @@ struct NativeLittleForestOverlay: View {
                                         yardSim.zoomBy(0.86)
                                     } label: {
                                         Image(systemName: "minus")
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .font(.system(size: 13.5, weight: .semibold))
                                             .foregroundStyle(ink)
                                             .frame(width: 26, height: 24)
                                     }
@@ -260,7 +260,7 @@ struct NativeLittleForestOverlay: View {
                                         yardSim.zoomBy(1.16)
                                     } label: {
                                         Image(systemName: "plus")
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .font(.system(size: 13.5, weight: .semibold))
                                             .foregroundStyle(ink)
                                             .frame(width: 26, height: 24)
                                     }
@@ -279,7 +279,7 @@ struct NativeLittleForestOverlay: View {
                                 statusReadout(label: "亲密", value: "Lv.\(bond.level) · \(bond.xp)")
                                 XiaoyaHairlineDivider(vertical: true).frame(height: 10)
                                 Text(yardSim.statusText)
-                                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
                                     .foregroundStyle(muted)
                                     .lineLimit(1)
                             }
@@ -311,7 +311,7 @@ struct NativeLittleForestOverlay: View {
                                             .fill(activeScarf.main)
                                             .frame(width: 7, height: 7)
                                         Text("围巾工坊")
-                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                                     }
                                     .foregroundStyle(showScarfDrawer ? .white : ink)
                                     .padding(.horizontal, 9.5)
@@ -353,10 +353,10 @@ struct NativeLittleForestOverlay: View {
                             HStack(spacing: 6) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "star")
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 13.5, weight: .semibold))
                                         .foregroundStyle(muted)
                                     Text("小星星 \(store.snapshot.starBalance)")
-                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                                         .monospacedDigit()
                                         .foregroundStyle(ink)
                                 }
@@ -368,7 +368,7 @@ struct NativeLittleForestOverlay: View {
                                     }
                                 } label: {
                                     Text("喂 1 颗 (+\(LittleForestStore.energyPerStar))")
-                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                                         .foregroundStyle(store.snapshot.starBalance > 0 ? brandAccent : XiaoyaPalette.tertiaryInk)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 4.5)
@@ -440,10 +440,10 @@ struct NativeLittleForestOverlay: View {
     private func statusReadout(label: String, value: String) -> some View {
         HStack(spacing: 3.5) {
             Text(label)
-                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                .font(.system(size: 13.5, weight: .medium, design: .rounded))
                 .foregroundStyle(muted)
             Text(value)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(ink)
         }
@@ -465,7 +465,7 @@ struct NativeLittleForestOverlay: View {
     private func yardActionPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .font(.system(size: 14, weight: .semibold, design: .rounded))
             .foregroundStyle(active ? .white : ink.opacity(0.86))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
@@ -476,7 +476,7 @@ struct NativeLittleForestOverlay: View {
     private var scarfWorkshopDrawer: some View {
         HStack(spacing: 5) {
             Text("果染围巾")
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(muted)
                 .padding(.leading, 4)
 
@@ -500,7 +500,7 @@ struct NativeLittleForestOverlay: View {
                     HStack(spacing: 4) {
                         Circle().fill(scarf.mainColor).frame(width: 7, height: 7)
                         Text("\(scarf.name) · \(badge)")
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
                             .foregroundStyle(isEq ? .white : ink)
                     }
                     .padding(.horizontal, 8)
@@ -551,11 +551,11 @@ struct NativeLittleForestOverlay: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 11, weight: feedable ? .semibold : .medium, design: .rounded))
+                        .font(.system(size: 14, weight: feedable ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(unlocked ? ink : muted)
                         .lineLimit(1)
                     Text(statusText)
-                        .font(.system(size: 10, weight: feedable ? .medium : .regular, design: .rounded))
+                        .font(.system(size: 13.5, weight: feedable ? .medium : .regular, design: .rounded))
                         .foregroundStyle(feedable ? brandAccent : XiaoyaPalette.tertiaryInk)
                         .lineLimit(1)
                 }
@@ -593,7 +593,7 @@ struct NativeLittleForestOverlay: View {
                         .foregroundStyle(ink)
                 }
                 Text("摘进果篮可以喂大饼零食或染围巾；落地育苗后攒满 \(LittleForestStore.sproutEnergyCost) 点能量就能长出新果树。")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 15))
                     .foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -641,7 +641,7 @@ struct NativeLittleForestOverlay: View {
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Text("还差 \(need) 点能量破土长出新树苗。当前持有 \(store.snapshot.starBalance) 颗专注小星星，1 颗可直接注入 +\(LittleForestStore.energyPerStar) 点发芽能量。")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 15))
                     .foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -694,7 +694,7 @@ struct NativeLittleForestOverlay: View {
                                 ? "树上现有 \(ripeCount) 颗熟果 · 再攒 \(tree.remainingToNext) 点能量结新果"
                                 : "累计 \(tree.energy) 能量 · 再浇 \(tree.remainingToNext) 点就能「\(tree.nextHint)」"
                         )
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(muted)
                     }
                     Spacer()
@@ -702,7 +702,7 @@ struct NativeLittleForestOverlay: View {
                         inspectedTreeId = nil
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: true))
                 }
@@ -716,7 +716,7 @@ struct NativeLittleForestOverlay: View {
                                 .fill(reached ? brandAccent : XiaoyaPalette.ink.opacity(0.10))
                                 .frame(height: 5)
                             Text(stageLabels[lv - 1])
-                                .font(.system(size: 9.5, weight: isCur ? .bold : .medium, design: .rounded))
+                                .font(.system(size: 13, weight: isCur ? .bold : .medium, design: .rounded))
                                 .foregroundStyle(isCur ? brandAccent : (reached ? ink.opacity(0.75) : XiaoyaPalette.tertiaryInk))
                                 .lineLimit(1)
                         }
@@ -782,20 +782,20 @@ struct NativeLittleForestOverlay: View {
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(ink)
                         Text("完成学习赚取肥料与礼券，解锁装扮与稀有树苗")
-                            .font(.system(size: 11))
+                            .font(.system(size: 14))
                             .foregroundStyle(muted)
                     }
                     Spacer()
 
                     HStack(spacing: 8) {
                         Label("\(store.snapshot.fertilizerBalance)", systemImage: "leaf")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(ink)
                             .help("成长肥料 \(store.snapshot.fertilizerBalance) 袋")
                         Divider().frame(height: 11).opacity(0.35)
                         Label("\(store.snapshot.outfitTickets)", systemImage: "ticket")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(ink)
                             .help("装扮礼券 \(store.snapshot.outfitTickets) 张")
@@ -809,7 +809,7 @@ struct NativeLittleForestOverlay: View {
                         showWardrobeSheet = false
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: true))
                 }
@@ -824,22 +824,22 @@ struct NativeLittleForestOverlay: View {
                                         .foregroundStyle(ink)
                                     Spacer()
                                     Text("\(camp.startDate) ~ \(camp.endDate)")
-                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                                         .foregroundStyle(muted)
                                 }
                                 if !camp.subtitle.isEmpty {
                                     Text(XiaoyaTextSanitizer.clean(camp.subtitle))
-                                        .font(.system(size: 11.5))
+                                        .font(.system(size: 14))
                                         .foregroundStyle(muted)
                                 }
                                 ForEach(camp.quests) { q in
                                     HStack(spacing: 10) {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(XiaoyaTextSanitizer.clean(q.title))
-                                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                                .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ink)
                                             Text(XiaoyaTextSanitizer.clean(q.description))
-                                                .font(.system(size: 11))
+                                                .font(.system(size: 14))
                                                 .foregroundStyle(muted)
                                             XiaoyaProgressTrack(
                                                 value: Double(min(q.currentValue, q.targetValue)),
@@ -867,7 +867,7 @@ struct NativeLittleForestOverlay: View {
                                             .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                                         } else {
                                             Text("\(q.currentValue)/\(q.targetValue)")
-                                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                                .font(.system(size: 14, weight: .semibold, design: .monospaced))
                                                 .foregroundStyle(ink)
                                                 .padding(.horizontal, 9)
                                                 .padding(.vertical, 4)
@@ -894,10 +894,10 @@ struct NativeLittleForestOverlay: View {
                                                 .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                             VStack(alignment: .leading, spacing: 1.5) {
                                                 Text("\(sp.name)树苗 ×\(cnt)")
-                                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                     .foregroundStyle(ink)
                                                 Text("种进小森林开启 6 阶段成长")
-                                                    .font(.system(size: 11))
+                                                    .font(.system(size: 14))
                                                     .foregroundStyle(muted)
                                             }
                                             Spacer()
@@ -935,10 +935,10 @@ struct NativeLittleForestOverlay: View {
                                             )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(XiaoyaTextSanitizer.clean(outfit.name))
-                                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                                .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ink)
                                             Text(XiaoyaTextSanitizer.clean(outfit.description))
-                                                .font(.system(size: 10.5))
+                                                .font(.system(size: 13.5))
                                                 .foregroundStyle(muted)
                                                 .lineLimit(2)
                                         }

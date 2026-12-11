@@ -15,10 +15,10 @@ struct FocusHandsFreeVoicePill: View {
         case .awaitingSpeechEnd:
             HStack(spacing: 5) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(accent)
                 Text("大饼提问中…")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
             .padding(.horizontal, 10)
@@ -30,16 +30,16 @@ struct FocusHandsFreeVoicePill: View {
             HStack(spacing: 6) {
                 liveLevelBars(level: dabingVoice.micLevel, active: speechDetected)
                 Text(speechDetected ? "正在听你说…" : "正在听 · \(remainingSeconds)s")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(accent)
                 Button {
                     dabingVoice.cancelFollowUpListening()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 22, height: 22)
                         .background(XiaoyaPalette.ink.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -57,7 +57,7 @@ struct FocusHandsFreeVoicePill: View {
                     .controlSize(.mini)
                     .scaleEffect(0.78)
                 Text("识别中…")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(accent)
             }
             .padding(.horizontal, 10)
@@ -71,9 +71,9 @@ struct FocusHandsFreeVoicePill: View {
             } label: {
                 HStack(spacing: 4.5) {
                     Image(systemName: "mic.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                     Text(isFeedback ? "再说一遍" : "语音回答")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                 }
             }
             .buttonStyle(FocusVoiceReplyPillStyle(accent: accent))
@@ -282,7 +282,7 @@ struct NativeFocusRestPromptOverlay: View {
                     .foregroundStyle(XiaoyaPalette.ink)
                 if let record = focusService.lastRecord, let subtitle = goalSubtitle(for: record) {
                     Text(subtitle)
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .lineLimit(1)
                 }
@@ -293,9 +293,9 @@ struct NativeFocusRestPromptOverlay: View {
             if let record = focusService.lastRecord {
                 HStack(spacing: 4) {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                     Text("+\(record.energyCells) 格")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                 }
                 .foregroundStyle(FocusClockState.focus.textColor)
@@ -308,7 +308,7 @@ struct NativeFocusRestPromptOverlay: View {
                 focusService.dismissRestPrompt()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .frame(width: 30, height: 30)
                     .background(XiaoyaPalette.ink.opacity(0.06), in: Circle())
@@ -357,7 +357,7 @@ struct NativeFocusRestPromptOverlay: View {
                 if let seg = inspected {
                     let minuteIndex = max(1, Int(floor(seg.startMs / 60_000.0)) + 1)
                     Text("第 \(minuteIndex) 分钟左右：\(seg.state.label)（持续 \(FocusClockEngine.formatDurationChinese(seg.durationMs))）")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(seg.state.textColor)
                         .lineLimit(1)
                         .padding(.horizontal, 9)
@@ -370,7 +370,7 @@ struct NativeFocusRestPromptOverlay: View {
                         legendDot(state: .interrupted)
                         Spacer(minLength: 0)
                         Text("点击色块看详情")
-                            .font(.system(size: 10.5, weight: .regular))
+                            .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     }
                 }
@@ -400,7 +400,7 @@ struct NativeFocusRestPromptOverlay: View {
 
             // Encouraging Praise
             Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
-                .font(.system(size: 12.5, weight: .regular))
+                .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -413,7 +413,7 @@ struct NativeFocusRestPromptOverlay: View {
                 .fill(state.rainbowColor)
                 .frame(width: 6, height: 6)
             Text(state.label)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
         }
     }
@@ -421,7 +421,7 @@ struct NativeFocusRestPromptOverlay: View {
     private func metricTile(title: String, value: String, sub: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
             Text(value)
                 .font(.system(size: 19, weight: .semibold, design: .rounded))
@@ -429,7 +429,7 @@ struct NativeFocusRestPromptOverlay: View {
                 .foregroundStyle(tint)
                 .lineLimit(1)
             Text(sub)
-                .font(.system(size: 10.5, weight: .regular))
+                .font(.system(size: 13.5, weight: .regular))
                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 .lineLimit(1)
         }
@@ -461,7 +461,7 @@ struct NativeFocusRestPromptOverlay: View {
             }
 
             Text(voiceHelperCaption)
-                .font(.system(size: 12, weight: .regular))
+                .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -514,9 +514,9 @@ struct NativeFocusRestPromptOverlay: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("自定义")
-                            .font(.system(size: 12.5, weight: isEditingCustom ? .bold : .medium, design: .rounded))
+                            .font(.system(size: 15, weight: isEditingCustom ? .bold : .medium, design: .rounded))
                             .lineLimit(1)
                     }
                     .fixedSize(horizontal: true, vertical: false)
@@ -549,7 +549,7 @@ struct NativeFocusRestPromptOverlay: View {
     private var customMinutesRow: some View {
         HStack(spacing: 8) {
             Text("自定义休息时长")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
 
             TextField("5", text: $customInput)
@@ -584,7 +584,7 @@ struct NativeFocusRestPromptOverlay: View {
                 }
 
             Text("分钟（1–60）")
-                .font(.system(size: 11.5, weight: .regular))
+                .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(isCustomInvalid ? FocusClockPalette.inputInvalid : XiaoyaPalette.secondaryInk)
 
             Spacer(minLength: 0)
@@ -601,7 +601,7 @@ struct NativeFocusRestPromptOverlay: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "bell.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                     Text("开始休息 · \(effectiveMinutes) 分钟")
                         .monospacedDigit()
                         .lineLimit(1)
@@ -618,7 +618,7 @@ struct NativeFocusRestPromptOverlay: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("再来一轮")
                             .lineLimit(1)
                     }
@@ -633,7 +633,7 @@ struct NativeFocusRestPromptOverlay: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "tree.fill")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                             Text("去小森林")
                                 .lineLimit(1)
                         }
@@ -737,7 +737,7 @@ struct NativeFocusRestAlarmOverlay: View {
                             .fill(focusService.restAlarmMuted ? XiaoyaPalette.tertiaryInk : accent)
                             .frame(width: 6, height: 6)
                         Text(focusService.restAlarmMuted ? "提醒已静音" : "休息闹钟提醒中")
-                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .font(.system(size: 14, weight: .medium, design: .rounded))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
 
@@ -755,9 +755,9 @@ struct NativeFocusRestAlarmOverlay: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "speaker.slash.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 13.5, weight: .semibold))
                                 Text("静音")
-                                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                                    .font(.system(size: 14, weight: .medium, design: .rounded))
                             }
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                             .padding(.horizontal, 9.5)
@@ -793,7 +793,7 @@ struct NativeFocusRestAlarmOverlay: View {
                         .foregroundStyle(XiaoyaPalette.ink)
 
                     Text(wakeUpVoiceHint)
-                        .font(.system(size: 12.5, weight: .regular))
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
@@ -808,7 +808,7 @@ struct NativeFocusRestAlarmOverlay: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "moon.stars.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                             Text("开始下一轮专注（\(nextFocusDescriptor)）")
                                 .monospacedDigit()
                                 .lineLimit(1)
@@ -824,7 +824,7 @@ struct NativeFocusRestAlarmOverlay: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "plus.circle")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                 Text("再歇 \(FocusRestAlarmRules.snoozeMinutes) 分钟")
                                     .lineLimit(1)
                             }

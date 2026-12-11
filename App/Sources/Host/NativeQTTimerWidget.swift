@@ -671,7 +671,7 @@ struct NativeQTTimerWidget: View {
                     silenceAlarm()
                 } label: {
                     Label("关闭闹铃", systemImage: "bell.slash.fill")
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -679,7 +679,7 @@ struct NativeQTTimerWidget: View {
                 .buttonStyle(XiaoyaChipButtonStyle(accent: .orange, isSelected: true, shape: Capsule()))
             } else if remainingSeconds > 0 {
                 Text(formattedCountdown)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
                     .foregroundStyle(Color(red: 0.56, green: 0.34, blue: 0.02))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
@@ -689,7 +689,7 @@ struct NativeQTTimerWidget: View {
                     isRunning.toggle()
                 } label: {
                     Image(systemName: isRunning ? "pause.fill" : "play.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(XiaoyaChipButtonStyle(accent: accent, shape: Capsule()))
@@ -701,7 +701,7 @@ struct NativeQTTimerWidget: View {
                     totalSetSeconds = max(totalSetSeconds, next)
                 } label: {
                     Text("+5分")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                 }
@@ -711,7 +711,7 @@ struct NativeQTTimerWidget: View {
                     resetTimer()
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(XiaoyaChipButtonStyle(accent: .red, shape: Capsule()))
@@ -722,7 +722,7 @@ struct NativeQTTimerWidget: View {
                         applyDuration(minutes: mins, autoStart: true)
                     } label: {
                         Text("\(mins)分")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                     }

@@ -186,11 +186,11 @@ struct ChinesePhotoGradingRightCanvas: View {
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: "doc.text.magnifyingglass")
-                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .font(.system(size: 15, weight: .semibold))
                                         Text(showRawReasoning ? "收起原始分析" : "查看原始分析")
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                                         Image(systemName: showRawReasoning ? "chevron.up" : "chevron.down")
-                                            .font(.system(size: 10.5, weight: .bold))
+                                            .font(.system(size: 13.5, weight: .bold))
                                     }
                                     .foregroundStyle(muted)
                                     .padding(.horizontal, 12)
@@ -285,14 +285,14 @@ private struct HandwritingScoreOverviewWidget: View {
                                 .foregroundStyle(ink)
                                 .contentTransition(.numericText())
                             Text("/ 25 分")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(muted)
                         } else {
                             Image(systemName: "viewfinder")
                                 .font(.system(size: 24, weight: .semibold))
                                 .foregroundStyle(brandGreen)
                             Text("扫描中")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
                                 .foregroundStyle(muted)
                         }
                     }
@@ -302,7 +302,7 @@ private struct HandwritingScoreOverviewWidget: View {
                 if let total = state.aiTotal {
                     let fivePt = String(format: "%.1f", Double(total) / 5.0)
                     Text("5 分制 \(fivePt)")
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 15, weight: .bold, design: .monospaced))
                         .foregroundStyle(brandGreen)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 3.5)
@@ -330,7 +330,7 @@ private struct HandwritingScoreOverviewWidget: View {
                     }
                     if let paperLabel = paperTypeDisplayName(state.paperType) {
                         Text(paperLabel)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(ink.opacity(0.78))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -338,7 +338,7 @@ private struct HandwritingScoreOverviewWidget: View {
                     }
                     if state.paperType == "tianzige" && !state.tianzigeAlignMode.isEmpty {
                         Text(tianzigeModeLabel(state.tianzigeAlignMode))
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(muted)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -451,7 +451,7 @@ private struct HandwritingRadarChart: View {
                     let labelPt = point(index: idx, total: count, center: center, radius: radius + 20)
                     let isWeak = (dim.score ?? 5) <= 3
                     Text(dim.label)
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(isWeak ? Color.orange : ink.opacity(0.78))
                         .position(labelPt)
                 }
@@ -506,7 +506,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                         }
                     } label: {
                         Text(showAllComments ? "仅看扣分项" : "展开全部 5 项")
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
                             .foregroundStyle(brandGreen)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -559,7 +559,7 @@ private struct HandwritingDimensionMatrixWidget: View {
 
                             let chip = !dim.tag.isEmpty ? dim.tag : (dim.score == nil ? (isScanning ? "核查中" : "待评") : (isWeak ? "待加强" : "达标"))
                             Text(XiaoyaTextSanitizer.clean(chip))
-                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
                                 .foregroundStyle(accent)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
@@ -600,7 +600,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                                 Spacer()
                                 if !item.mantra.isEmpty {
                                     Text(item.mantra)
-                                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                                        .font(.system(size: 15, weight: .medium, design: .rounded))
                                         .foregroundStyle(muted)
                                         .lineLimit(1)
                                 }
@@ -612,10 +612,10 @@ private struct HandwritingDimensionMatrixWidget: View {
                                         let ok = checks[idx]
                                         HStack(spacing: 5) {
                                             Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                                .font(.system(size: 12.5, weight: .bold))
+                                                .font(.system(size: 15, weight: .bold))
                                                 .foregroundStyle(ok ? brandGreen : Color.orange)
                                             Text(item.checkTitles[idx])
-                                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                                .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ok ? ink.opacity(0.8) : Color.orange)
                                                 .lineLimit(1)
                                             Spacer(minLength: 0)
@@ -702,9 +702,9 @@ private struct HandwritingTianzigeFixWidget: View {
                     Button(action: onSelectPin) {
                         HStack(spacing: 4) {
                             Image(systemName: "mappin.and.ellipse")
-                                .font(.system(size: 12))
+                                .font(.system(size: 15))
                             Text(XiaoyaTextSanitizer.clean(loc))
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
                         }
                         .foregroundStyle(ink.opacity(0.78))
                         .padding(.horizontal, 10)
@@ -740,7 +740,7 @@ private struct HandwritingTianzigeFixWidget: View {
                         .frame(width: 136, height: 136)
                         let badgeText = analysis.ratioBadges.first ?? (analysis.structureLabel.isEmpty ? guideLegend : analysis.structureLabel)
                         Text(XiaoyaTextSanitizer.clean(badgeText))
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(Color.orange)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
@@ -749,7 +749,7 @@ private struct HandwritingTianzigeFixWidget: View {
                         TianzigeGuideCanvas(char: fix.char, guideType: guideType, brandGreen: brandGreen, ink: ink)
                             .frame(width: 132, height: 132)
                         Text(guideLegend)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(Color.orange)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
@@ -904,7 +904,7 @@ private struct HandwritingBestCharsWidget: View {
                     .foregroundStyle(brandGreen)
                 Spacer()
                 Text("点击单字在左图定位")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
             }
 
@@ -930,14 +930,14 @@ private struct HandwritingBestCharsWidget: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 8) {
                                     Text(XiaoyaTextSanitizer.clean(best.tag))
-                                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: 15, weight: .bold, design: .rounded))
                                         .foregroundStyle(brandGreen)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 2.5)
                                         .background(brandGreen.opacity(0.11), in: Capsule())
                                     if let loc = best.location, !loc.isEmpty {
                                         Text(XiaoyaTextSanitizer.clean(loc))
-                                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                            .font(.system(size: 15, weight: .medium, design: .rounded))
                                             .foregroundStyle(muted)
                                             .lineLimit(1)
                                     }
@@ -1008,30 +1008,30 @@ private struct HandwritingPreviousGoalCheckBanner: View {
         let accent = check.achieved ? brandGreen : Color.orange
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: check.achieved ? "checkmark.seal.fill" : "flag.badge.ellipsis")
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 14.5, weight: .bold))
                 .foregroundStyle(accent)
-                .frame(width: 30, height: 30)
-                .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
+                .frame(width: 28, height: 28)
+                .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Text("昨日目标验收")
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(muted)
                     Text(check.achieved ? "已达标" : "继续加油")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundStyle(accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
                         .background(accent.opacity(0.13), in: Capsule())
                 }
                 Text(XiaoyaTextSanitizer.clean(check.goalTitle))
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 if !check.comment.isEmpty {
                     Text(XiaoyaTextSanitizer.clean(check.comment))
-                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(ink.opacity(0.84))
-                        .lineSpacing(3.5)
+                        .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(ink.opacity(0.86))
+                        .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1053,11 +1053,11 @@ private struct HandwritingPageStatsStrip: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Label("整页量化统计", systemImage: "number.square.fill")
-                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 if stats.totalChars > 0 {
                     Text("共 \(stats.totalChars) 字")
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundStyle(brandGreen)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
@@ -1075,9 +1075,9 @@ private struct HandwritingPageStatsStrip: View {
 
             if !stats.summaryLine.isEmpty {
                 Text(XiaoyaTextSanitizer.clean(stats.summaryLine))
-                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(ink.opacity(0.84))
-                    .lineSpacing(3.5)
+                    .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ink.opacity(0.86))
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1091,10 +1091,10 @@ private struct HandwritingPageStatsStrip: View {
         let tint: Color = hasIssue ? Color.orange : brandGreen
         return HStack(spacing: 5) {
             Text(title)
-                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(muted)
             Text(hasIssue ? "\(count) 处" : "0 处")
-                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .font(.system(size: 14.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(tint)
         }
         .padding(.horizontal, 10)
@@ -1117,11 +1117,11 @@ private struct HandwritingDeductionListWidget: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Label("纸面扣分标注（\(annotations.count) 处）", systemImage: "exclamationmark.square.fill")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(redAccent)
                 Spacer()
                 Text("点击编号与左图红框联动")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
             }
 
@@ -1135,7 +1135,7 @@ private struct HandwritingDeductionListWidget: View {
                     } label: {
                         HStack(alignment: .top, spacing: 11) {
                             Text(ChinesePhotoCalloutPin.circledNumber(ann.index))
-                                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                                 .frame(width: 28, height: 28)
                                 .background(redAccent.opacity(isSelected ? 1.0 : 0.88), in: Circle())
@@ -1144,32 +1144,32 @@ private struct HandwritingDeductionListWidget: View {
                                 HStack(spacing: 7) {
                                     if !ann.label.isEmpty {
                                         Text(XiaoyaTextSanitizer.clean(ann.label))
-                                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                            .font(.system(size: 15.5, weight: .bold, design: .rounded))
                                             .foregroundStyle(ink)
                                     }
                                     Text(dimensionName(ann.dimension))
-                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                         .foregroundStyle(redAccent)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
                                         .background(redAccent.opacity(0.11), in: Capsule())
                                     if ann.deduct > 0 {
                                         Text("-\(ann.deduct) 分")
-                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
                                             .foregroundStyle(redAccent)
                                     }
                                     if let loc = ann.location, !loc.isEmpty {
                                         Text(XiaoyaTextSanitizer.clean(loc))
-                                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
                                             .foregroundStyle(muted)
                                             .lineLimit(1)
                                     }
                                 }
                                 if !ann.note.isEmpty {
                                     Text(XiaoyaTextSanitizer.clean(ann.note))
-                                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                                        .foregroundStyle(ink.opacity(0.86))
-                                        .lineSpacing(3.5)
+                                        .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(ink.opacity(0.88))
+                                        .lineSpacing(4)
                                         .multilineTextAlignment(.leading)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -1213,18 +1213,18 @@ private struct HandwritingNextFocusBanner: View {
     var body: some View {
         HStack(spacing: 11) {
             Image(systemName: "scope")
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 14.5, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(brandGreen, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 2.5) {
+                .frame(width: 28, height: 28)
+                .background(brandGreen, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
                 Text("下次只改这一个")
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
                     .foregroundStyle(brandGreen)
                 Text(XiaoyaTextSanitizer.clean(text))
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
-                    .lineSpacing(3.5)
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -1247,11 +1247,11 @@ private struct HandwritingTomorrowGoalPickerWidget: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Label("明天小目标（选 1 条）", systemImage: "flag.checkered")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Spacer()
                 Text("选定后下次打分自动验收")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
             }
 
@@ -1271,28 +1271,28 @@ private struct HandwritingTomorrowGoalPickerWidget: View {
                                 HStack(spacing: 7) {
                                     if !option.dimensionName.isEmpty {
                                         Text(XiaoyaTextSanitizer.clean(option.dimensionName))
-                                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                             .foregroundStyle(brandGreen)
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 2)
                                             .background(brandGreen.opacity(0.12), in: Capsule())
                                     }
                                     Text(strictnessLabel(option.strictnessLevel))
-                                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                                         .foregroundStyle(strictnessColor(option.strictnessLevel))
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
                                         .background(strictnessColor(option.strictnessLevel).opacity(0.12), in: Capsule())
                                 }
                                 Text(XiaoyaTextSanitizer.clean(option.title))
-                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 15.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(ink)
                                     .multilineTextAlignment(.leading)
                                 if !option.targetRule.isEmpty {
                                     Text(XiaoyaTextSanitizer.clean(option.targetRule))
-                                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                                        .font(.system(size: 14, weight: .medium, design: .rounded))
                                         .foregroundStyle(muted)
-                                        .lineSpacing(3)
+                                        .lineSpacing(3.5)
                                         .multilineTextAlignment(.leading)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -1346,17 +1346,17 @@ private struct HandwritingWeeklyComparisonCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("近 7 天复盘对比", systemImage: "chart.line.uptrend.xyaxis")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Spacer()
                 if let recent = comparison.recentTotalAverage {
                     Text(String(format: "近一周均分 %.1f", recent))
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundStyle(ink)
                 }
                 if comparison.totalDelta != nil {
                     Text(String(format: "%@%.1f", isUp ? "+" : "", delta))
-                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 14.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(deltaColor)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -1370,7 +1370,7 @@ private struct HandwritingWeeklyComparisonCard: View {
                         Image(systemName: "arrow.up.right.circle.fill")
                             .foregroundStyle(brandGreen)
                         Text("进步项：\(comparison.improvedDimensions.map(dimName).joined(separator: "、"))")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(ink.opacity(0.86))
                     }
                 }
@@ -1379,7 +1379,7 @@ private struct HandwritingWeeklyComparisonCard: View {
                         Image(systemName: "exclamationmark.circle.fill")
                             .foregroundStyle(Color.orange)
                         Text("需关注：\(comparison.needsAttentionDimensions.map(dimName).joined(separator: "、"))")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(ink.opacity(0.86))
                     }
                 }
@@ -1387,7 +1387,7 @@ private struct HandwritingWeeklyComparisonCard: View {
             }
 
             Text("近 7 天打卡 \(comparison.recentWindow.checkCount) 次 · 上一周期 \(comparison.priorWindow.checkCount) 次 · 设定目标 \(comparison.goalsChosenCount) 次")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .font(.system(size: 13.5, weight: .medium, design: .rounded))
                 .foregroundStyle(muted)
         }
         .padding(15)
@@ -1436,7 +1436,7 @@ private struct DictationGenerativeBoardWidget: View {
                             .font(.system(size: 24, weight: .heavy, design: .rounded))
                             .foregroundStyle(ink)
                         Text("正确率")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
                             .foregroundStyle(muted)
                     }
                 }
@@ -1475,7 +1475,7 @@ private struct DictationGenerativeBoardWidget: View {
                                     .foregroundStyle(ink)
                                 Spacer()
                                 Text(errorBadge(item.errorType, isWrong: item.isWrong))
-                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 14, weight: .bold, design: .rounded))
                                     .foregroundStyle(accent)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2.5)
@@ -1561,7 +1561,7 @@ private struct ExtractedWordsGenerativeWidget: View {
                                 .foregroundStyle(ink)
                             if !cand.pinyin.isEmpty {
                                 Text(cand.pinyin)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: 15, weight: .medium))
                                     .foregroundStyle(muted)
                             }
                         }
