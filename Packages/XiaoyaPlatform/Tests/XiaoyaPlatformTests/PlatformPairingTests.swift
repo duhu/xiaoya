@@ -412,4 +412,19 @@ struct PlatformPairingTests {
         let clamped = try JSONDecoder().decode(PlatformHomeworkTask.self, from: clampedJSON)
         #expect(clamped.estimatedMinutes == 180)
     }
+
+    @Test("ChineseRecitationAnnotation decodes optional isTextbook flag with backward-compatible false default")
+    func recitationAnnotationDecodesOptionalIsTextbook() throws {
+        let legacy = try JSONDecoder().decode(
+            ChineseRecitationAnnotation.self,
+            from: Data(#"{"term":"石径","meaning":"石头小路。"}"#.utf8)
+        )
+        #expect(legacy.isTextbook == false)
+
+        let textbook = try JSONDecoder().decode(
+            ChineseRecitationAnnotation.self,
+            from: Data(#"{"term":"寒山","meaning":"深秋时节的山。","isTextbook":true}"#.utf8)
+        )
+        #expect(textbook.isTextbook == true)
+    }
 }

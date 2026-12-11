@@ -521,13 +521,26 @@ public enum ChineseRecitationCategory: String, Codable, CaseIterable, Sendable {
 }
 
 public struct ChineseRecitationAnnotation: Codable, Equatable, Sendable, Identifiable {
-    public var id: String { term + "|" + meaning }
+    public var id: String { "\(term)|\(meaning)|\(isTextbook)" }
     public let term: String
     public let meaning: String
+    public let isTextbook: Bool
 
-    public init(term: String, meaning: String) {
+    public init(term: String, meaning: String, isTextbook: Bool = false) {
         self.term = term
         self.meaning = meaning
+        self.isTextbook = isTextbook
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case term, meaning, isTextbook
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.term = try container.decode(String.self, forKey: .term)
+        self.meaning = try container.decode(String.self, forKey: .meaning)
+        self.isTextbook = try container.decodeIfPresent(Bool.self, forKey: .isTextbook) ?? false
     }
 }
 

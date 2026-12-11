@@ -3026,35 +3026,64 @@ struct NativeChineseStudyOverlay: View {
 
                     // Warm-Paper Annotations & Plain-Chinese Translation Card
                     if !item.annotations.isEmpty || !item.translation.isEmpty {
+                        let textbookRed = Color(red: 0.76, green: 0.19, blue: 0.15)
+                        let hasTextbookNotes = item.annotations.contains(where: \.isTextbook)
                         VStack(alignment: .leading, spacing: 10) {
-                            Label("字词注释与白话译文", systemImage: "lightbulb.fill")
-                                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                .foregroundStyle(warmAmber)
+                            HStack(spacing: 8) {
+                                Label("字词注释与白话译文", systemImage: "lightbulb.fill")
+                                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(warmAmber)
+
+                                if hasTextbookNotes {
+                                    Text("红标为课本原注")
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(textbookRed)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2.5)
+                                        .background(textbookRed.opacity(0.09), in: Capsule())
+                                }
+                            }
 
                             if !item.annotations.isEmpty {
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 8)], alignment: .leading, spacing: 8) {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], alignment: .leading, spacing: 8) {
                                     ForEach(item.annotations) { ann in
-                                        HStack(alignment: .top, spacing: 5) {
+                                        HStack(alignment: .top, spacing: 6) {
+                                            if ann.isTextbook {
+                                                Text("课本")
+                                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                                    .foregroundStyle(textbookRed)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 1.5)
+                                                    .background(textbookRed.opacity(0.11), in: Capsule())
+                                                    .fixedSize()
+                                            }
                                             Text("「\(ann.term)」")
                                                 .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                                .foregroundStyle(ink)
+                                                .foregroundStyle(ann.isTextbook ? textbookRed : ink)
+                                                .fixedSize()
                                             Text(ann.meaning)
                                                 .font(.system(size: 15, weight: .medium, design: .rounded))
-                                                .foregroundStyle(muted)
+                                                .foregroundStyle(ann.isTextbook ? ink.opacity(0.88) : muted)
                                                 .fixedSize(horizontal: false, vertical: true)
                                             Spacer(minLength: 0)
                                         }
                                         .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
+                                        .padding(.vertical, 7)
                                         .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(warmAmber.opacity(0.18), lineWidth: 1))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(
+                                                    ann.isTextbook ? textbookRed.opacity(0.32) : warmAmber.opacity(0.18),
+                                                    lineWidth: ann.isTextbook ? 1.2 : 1.0
+                                                )
+                                        )
                                     }
                                 }
                             }
 
                             if !item.translation.isEmpty {
                                 Text(item.translation)
-                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                    .font(.system(size: 15, weight: .medium, design: .rounded))
                                     .foregroundStyle(ink.opacity(0.88))
                                     .lineSpacing(4)
                                     .fixedSize(horizontal: false, vertical: true)

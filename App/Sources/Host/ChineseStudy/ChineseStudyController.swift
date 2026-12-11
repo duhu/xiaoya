@@ -2935,22 +2935,22 @@ final class ChineseStudyController: ObservableObject {
                     "众皆弃去，____，水迸，____。"
                 ],
                 annotations: [
-                    ChineseRecitationAnnotation(term: "庭", meaning: "庭院。"),
-                    ChineseRecitationAnnotation(term: "瓮", meaning: "口小肚大的陶器。"),
-                    ChineseRecitationAnnotation(term: "皆", meaning: "全，都。"),
-                    ChineseRecitationAnnotation(term: "迸", meaning: "涌出。")
+                    ChineseRecitationAnnotation(term: "庭", meaning: "庭院。", isTextbook: true),
+                    ChineseRecitationAnnotation(term: "瓮", meaning: "口小肚大的陶器。大口为缸，小口为瓮。", isTextbook: true),
+                    ChineseRecitationAnnotation(term: "皆", meaning: "全，都。", isTextbook: true),
+                    ChineseRecitationAnnotation(term: "迸", meaning: "涌出，喷出。", isTextbook: true)
                 ],
-                translation: "一群孩子在庭院里玩耍，一个孩子爬到大水缸上，失足掉进了水缸里被水淹没。别的孩子都吓跑了，只有司马光拿起石头把水缸砸破，水一下子涌了出来，掉进去的孩子得救了。",
+                translation: "一群孩子在庭院中玩耍，一个小孩爬上水瓮，失足跌落水中被淹没。其他孩子都吓跑了，只有司马光拿起石头砸破水瓮，水喷涌而出，落水的小孩因此得救。",
                 status: "active",
                 srsStage: 0,
                 nextReviewDay: day.addingDays(1).rawValue
             ),
             ChineseRecitationItem(
                 id: "seed-rc-qiutian",
-                title: "秋天的雨（第 2 自然段）",
+                title: "秋天的雨（第2自然段）",
                 author: "陶金鸿",
                 category: .passage,
-                gradeTerm: "三年级上册",
+                gradeTerm: "三上",
                 unitTag: "第二单元",
                 lessonTag: "第6课 秋天的雨",
                 bodyLines: [
@@ -2972,27 +2972,29 @@ final class ChineseStudyController: ObservableObject {
                 nextReviewDay: day.addingDays(2).rawValue
             ),
             ChineseRecitationItem(
-                id: "seed-rc-yanyu3",
-                title: "语文园地三·明理谚语",
-                author: "日积月累",
+                id: "seed-rc-mingyan3",
+                title: "语文园地三·日积月累（名言）",
+                author: "《论语》《墨子》《孟子》《荀子》",
                 category: .proverb,
-                gradeTerm: "三年级上册",
+                gradeTerm: "三上",
                 unitTag: "第三单元",
                 lessonTag: "语文园地三",
                 bodyLines: [
-                    "灯不拨不亮，理不辩不明。",
-                    "有理走遍天下，无理寸步难行。",
-                    "一时强弱在于力，万古胜负在于理。"
+                    "不迁怒，不贰过。（《论语》）",
+                    "爱人若爱其身。（《墨子》）",
+                    "仁者爱人，有礼者敬人。（《孟子》）",
+                    "与人善言，暖于布帛；伤人以言，深于矛戟。（《荀子》）"
                 ],
                 clozeLines: [
-                    "灯不拨不亮，____。",
-                    "有理走遍天下，____。",
-                    "一时强弱在于力，____。"
+                    "不迁怒，____。（《论语》）",
+                    "爱人若____。（《墨子》）",
+                    "____，有礼者敬人。（《孟子》）",
+                    "与人____，暖于布帛；____，深于矛戟。（《荀子》）"
                 ],
                 annotations: [
-                    ChineseRecitationAnnotation(term: "辩", meaning: "辩论，申辩。")
+                    ChineseRecitationAnnotation(term: "不迁怒，不贰过", meaning: "不把怒气发泄到别人身上，不重复犯同样的错误。")
                 ],
-                translation: "道理要通过辩论才能越辩越清楚，凭借正理可以走遍天下，真正的长久胜负取决于是否合乎公理。",
+                translation: "四句先秦经典仁爱与待人名言，教导我们不迁怒、不重犯错，以仁爱和礼貌对待他人、口出善言。",
                 status: "active",
                 srsStage: 0,
                 nextReviewDay: day.addingDays(3).rawValue
