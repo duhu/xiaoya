@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XiaoyaCore
+import XiaoyaPlatform
 
 // MARK: - Homework Block Tower State (Shared by Dev Preview & Live Family Homework)
 
@@ -10,6 +11,16 @@ struct HomeworkMotionPreviewState {
         let subject: String
         let body: String
         let estimatedMinutes: Int
+        let actualMinutes: Int
+        let planKind: PlatformHomeworkPlanKind
+        let weekSlot: Int?
+        let weekTotalSlots: Int?
+        let deferCount: Int
+        let canDefer: Bool
+
+        var subjectGroup: HomeworkSubjectGroup {
+            HomeworkSubjectGroup.group(for: subject)
+        }
 
         var title: String {
             subject.isEmpty ? body : "\(subject) · \(body)"
@@ -20,14 +31,41 @@ struct HomeworkMotionPreviewState {
             return String(trimmedBody.prefix(16))
         }
 
-        init(id: String, subject: String, body: String, estimatedMinutes: Int = 20) {
+        init(
+            id: String,
+            subject: String,
+            body: String,
+            estimatedMinutes: Int = 20,
+            actualMinutes: Int = 0,
+            planKind: PlatformHomeworkPlanKind = .once,
+            weekSlot: Int? = nil,
+            weekTotalSlots: Int? = nil,
+            deferCount: Int = 0,
+            canDefer: Bool = true
+        ) {
             self.id = id
             self.subject = subject
             self.body = body
             self.estimatedMinutes = min(180, max(5, estimatedMinutes))
+            self.actualMinutes = max(0, actualMinutes)
+            self.planKind = planKind
+            self.weekSlot = weekSlot
+            self.weekTotalSlots = weekTotalSlots
+            self.deferCount = max(0, deferCount)
+            self.canDefer = canDefer
         }
 
-        init(id: String, title: String, estimatedMinutes: Int = 20) {
+        init(
+            id: String,
+            title: String,
+            estimatedMinutes: Int = 20,
+            actualMinutes: Int = 0,
+            planKind: PlatformHomeworkPlanKind = .once,
+            weekSlot: Int? = nil,
+            weekTotalSlots: Int? = nil,
+            deferCount: Int = 0,
+            canDefer: Bool = true
+        ) {
             let parts = title.split(separator: "·", maxSplits: 1).map {
                 String($0).trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -41,6 +79,12 @@ struct HomeworkMotionPreviewState {
                 self.body = title
             }
             self.estimatedMinutes = min(180, max(5, estimatedMinutes))
+            self.actualMinutes = max(0, actualMinutes)
+            self.planKind = planKind
+            self.weekSlot = weekSlot
+            self.weekTotalSlots = weekTotalSlots
+            self.deferCount = max(0, deferCount)
+            self.canDefer = canDefer
         }
     }
 
@@ -239,10 +283,13 @@ struct NativeHomeworkMotionPreview: View {
     let pendingUndo: HomeworkUndoBanner?
     let accent: Color
     let ink: Color
+    let tensionStatus: HomeworkDeadlineTensionStatus
     let onComplete: (HomeworkMotionPreviewState.Sample) -> Void
     let onUndo: (() -> Void)?
     let onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)?
     let onAddHomework: (() -> Void)?
+    let onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)?
+    let onItemCompletedVoice: ((HomeworkMotionPreviewState.Sample, Bool) -> Void)?
 
     @State private var hoveredID: String?
     @State private var poppingIDs: Set<String> = []
@@ -269,21 +316,34 @@ struct NativeHomeworkMotionPreview: View {
         pendingUndo: HomeworkUndoBanner? = nil,
         accent: Color,
         ink: Color,
+        tensionStatus: HomeworkDeadlineTensionStatus = .relaxed,
         onComplete: @escaping (HomeworkMotionPreviewState.Sample) -> Void,
         onUndo: (() -> Void)? = nil,
         onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
-        onAddHomework: (() -> Void)? = nil
+        onAddHomework: (() -> Void)? = nil,
+        onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
+        onItemCompletedVoice: ((HomeworkMotionPreviewState.Sample, Bool) -> Void)? = nil
     ) {
         self.samples = samples
         self.latestInsertedID = latestInsertedID
         self.pendingUndo = pendingUndo
         self.accent = accent
         self.ink = ink
+        self.tensionStatus = tensionStatus
         self.onComplete = onComplete
         self.onUndo = onUndo
         self.onStartFocus = onStartFocus
         self.onAddHomework = onAddHomework
+        self.onDefer = onDefer
+        self.onItemCompletedVoice = onItemCompletedVoice
         self._liveSampleCount = State(initialValue: samples.count)
+    }
+
+    private var groupedSections: [(group: HomeworkSubjectGroup, samples: [HomeworkMotionPreviewState.Sample])] {
+        HomeworkSubjectGroup.allCases.compactMap { group in
+            let bucket = samples.filter { $0.subjectGroup == group }
+            return bucket.isEmpty ? nil : (group, bucket)
+        }
     }
 
     var body: some View {
@@ -294,12 +354,23 @@ struct NativeHomeworkMotionPreview: View {
             let rowHeight: CGFloat = 76
             let rowSpacing: CGFloat = 4
             let stepHeight = rowHeight + rowSpacing
-            let maxVisibleRows = max(3, Int(floor((desktopH * 0.60) / stepHeight)))
-            let visibleCount = min(samples.count, maxVisibleRows)
-            let stackHeight: CGFloat = samples.isEmpty
-                ? 0
-                : CGFloat(visibleCount) * rowHeight + CGFloat(max(0, visibleCount - 1)) * rowSpacing
-            let canScroll = samples.count > maxVisibleRows
+            let headerHeight: CGFloat = 24
+            let headerGap: CGFloat = 4
+            let sectionSpacing: CGFloat = 8
+            let sections = groupedSections
+            let orderedSamples = sections.flatMap(\.samples)
+            let naturalStackHeight: CGFloat = {
+                guard !sections.isEmpty else { return 0 }
+                let sectionHeights = sections.reduce(CGFloat(0)) { acc, section in
+                    let n = section.samples.count
+                    let rowsH = CGFloat(n) * rowHeight + CGFloat(max(0, n - 1)) * rowSpacing
+                    return acc + headerHeight + headerGap + rowsH
+                }
+                return sectionHeights + CGFloat(max(0, sections.count - 1)) * sectionSpacing
+            }()
+            let maxStackHeight = max(220, min(desktopH * 0.80 - 48, desktopH - 240))
+            let stackHeight: CGFloat = samples.isEmpty ? 0 : min(naturalStackHeight, maxStackHeight)
+            let canScroll = naturalStackHeight > maxStackHeight + 1
 
             let gravitySpring: Animation = reduceMotion
                 ? .easeOut(duration: 0.16)
@@ -315,7 +386,7 @@ struct NativeHomeworkMotionPreview: View {
                     }
 
                     if !samples.isEmpty {
-                        towerCrownPlaque(count: samples.count, width: towerWidth)
+                        towerCrownPlaque(samples: samples, width: towerWidth)
                             .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
                     }
 
@@ -323,48 +394,62 @@ struct NativeHomeworkMotionPreview: View {
                         VStack(spacing: 0) {
                             ScrollViewReader { scroll in
                                 ScrollView {
-                                    VStack(spacing: rowSpacing) {
-                                        ForEach(samples) { sample in
-                                            HomeworkWoodenBlockRow(
-                                                sample: sample,
-                                                height: rowHeight,
-                                                isHovered: hoveredID == sample.id,
-                                                isPopping: poppingIDs.contains(sample.id),
-                                                isSquashing: squashingIDs.contains(sample.id),
-                                                canStartFocus: onStartFocus != nil,
-                                                onComplete: {
-                                                    triggerBlockComplete(
-                                                        sample,
-                                                        stepHeight: stepHeight,
-                                                        visibleHeight: stackHeight
-                                                    )
-                                                },
-                                                onStartFocus: {
-                                                    onStartFocus?(sample)
+                                    VStack(spacing: sectionSpacing) {
+                                        ForEach(sections, id: \.group) { section in
+                                            VStack(alignment: .leading, spacing: headerGap) {
+                                                subjectGroupHeader(group: section.group, count: section.samples.count)
+                                                    .frame(height: headerHeight)
+
+                                                VStack(spacing: rowSpacing) {
+                                                    ForEach(section.samples) { sample in
+                                                        HomeworkWoodenBlockRow(
+                                                            sample: sample,
+                                                            height: rowHeight,
+                                                            isHovered: hoveredID == sample.id,
+                                                            isPopping: poppingIDs.contains(sample.id),
+                                                            isSquashing: squashingIDs.contains(sample.id),
+                                                            canStartFocus: onStartFocus != nil,
+                                                            canDefer: sample.canDefer && onDefer != nil,
+                                                            onComplete: {
+                                                                triggerBlockComplete(
+                                                                    sample,
+                                                                    orderedSamples: orderedSamples,
+                                                                    stepHeight: stepHeight,
+                                                                    visibleHeight: stackHeight
+                                                                )
+                                                            },
+                                                            onStartFocus: {
+                                                                onStartFocus?(sample)
+                                                            },
+                                                            onDefer: {
+                                                                onDefer?(sample)
+                                                            }
+                                                        )
+                                                        .id(sample.id)
+                                                        .onHover { hovering in
+                                                            hoveredID = hovering ? sample.id : (hoveredID == sample.id ? nil : hoveredID)
+                                                        }
+                                                        .transition(
+                                                            reduceMotion
+                                                                ? .opacity
+                                                                : .asymmetric(
+                                                                    insertion: .opacity
+                                                                        .combined(with: .scale(scale: 0.92, anchor: .top))
+                                                                        .combined(with: .offset(y: -58)),
+                                                                    removal: .opacity
+                                                                        .combined(with: .scale(scale: 0.72, anchor: .center))
+                                                                )
+                                                        )
+                                                    }
                                                 }
-                                            )
-                                            .id(sample.id)
-                                            .onHover { hovering in
-                                                hoveredID = hovering ? sample.id : (hoveredID == sample.id ? nil : hoveredID)
                                             }
-                                            .transition(
-                                                reduceMotion
-                                                    ? .opacity
-                                                    : .asymmetric(
-                                                        insertion: .opacity
-                                                            .combined(with: .scale(scale: 0.92, anchor: .top))
-                                                            .combined(with: .offset(y: -58)),
-                                                        removal: .opacity
-                                                            .combined(with: .scale(scale: 0.72, anchor: .center))
-                                                    )
-                                            )
                                         }
                                     }
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 6)
                                 }
                                 .scrollDisabled(!canScroll)
-                                .scrollIndicators(canScroll ? .automatic : .hidden)
+                                .scrollIndicators(.hidden)
                                 .onScrollGeometryChange(for: CGFloat.self, of: { $0.visibleRect.minY }) { _, top in
                                     scrollTop = top
                                 }
@@ -456,52 +541,126 @@ struct NativeHomeworkMotionPreview: View {
         }
     }
 
-    // MARK: - Tower Crown Plaque & Oak Tray
+    // MARK: - Tower Crown Plaque, Subject Divider & Oak Tray
 
-    private func towerCrownPlaque(count: Int, width: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Color(red: 0.56, green: 0.30, blue: 0.10))
-                .scaleEffect(crownBounce ? 1.26 : 1.0)
-                .rotationEffect(.degrees(crownBounce ? -10 : 0))
-
-            Text("今日作业")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
-
-            Text("还剩 \(count) 块")
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(Color(red: 0.64, green: 0.28, blue: 0.08))
-                .contentTransition(.numericText())
-
-            if let onAddHomework {
-                Divider()
-                    .frame(height: 14)
-                    .padding(.horizontal, 1)
-
-                Button {
-                    onAddHomework()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13.5, weight: .bold))
-                        Text("记作业")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                    }
-                    .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.55), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-                .help("语音或键盘追加今日作业 (⌘J)")
+    private func subjectGroupHeader(group: HomeworkSubjectGroup, count: Int) -> some View {
+        let dotColor = HomeworkSubjectStyle.color(for: group.rawValue)
+        return HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                Text(group.rawValue)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.20, green: 0.16, blue: 0.12))
+                Text("\(count) 项")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(red: 0.34, green: 0.28, blue: 0.22).opacity(0.84))
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 2.5)
+            .background(Color(red: 0.98, green: 0.96, blue: 0.92).opacity(0.86), in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color(red: 0.62, green: 0.50, blue: 0.38).opacity(0.32), lineWidth: 0.8)
+            )
+
+            Rectangle()
+                .fill(Color(red: 0.96, green: 0.92, blue: 0.86).opacity(0.42))
+                .frame(height: 1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7.5)
+        .padding(.horizontal, 4)
+    }
+
+    private func towerCrownPlaque(samples: [HomeworkMotionPreviewState.Sample], width: CGFloat) -> some View {
+        let count = samples.count
+        let estimate = HomeworkDurationEstimate.estimate(
+            workMinutes: samples.reduce(0) { $0 + $1.estimatedMinutes }
+        )
+        let estimateTooltip = "含每 40 分钟休息 10 分钟，作业 \(estimate.workMinutes) 分 + 休息 \(estimate.restMinutes) 分"
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.56, green: 0.30, blue: 0.10))
+                    .scaleEffect(crownBounce ? 1.24 : 1.0)
+                    .rotationEffect(.degrees(crownBounce ? -10 : 0))
+
+                Text("今日作业 · \(count) 项")
+                    .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if tensionStatus.shouldAlertUrgent {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("时间紧张")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(Color(red: 0.64, green: 0.25, blue: 0.04))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color(red: 0.99, green: 0.82, blue: 0.52).opacity(0.92), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color(red: 0.84, green: 0.46, blue: 0.10).opacity(0.65), lineWidth: 1.0)
+                    )
+                    .fixedSize()
+                }
+
+                if let onAddHomework {
+                    Button {
+                        onAddHomework()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("记作业")
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.58), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .fixedSize()
+                    .help("语音或键盘追加今日作业 (⌘J)")
+                }
+            }
+
+            HStack(spacing: 5) {
+                Image(systemName: "clock")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.52, green: 0.30, blue: 0.12))
+
+                Text("预计 \(estimate.formattedChineseDuration)")
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(red: 0.34, green: 0.20, blue: 0.08))
+                    .lineLimit(1)
+
+                if estimate.restMinutes > 0 {
+                    Text("· 含休息 \(estimate.restMinutes) 分")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(red: 0.44, green: 0.28, blue: 0.14).opacity(0.84))
+                        .lineLimit(1)
+                }
+            }
+            .help(estimateTooltip)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8.5)
+        .frame(width: width, alignment: .leading)
         .background(
             LinearGradient(
                 colors: [
@@ -511,11 +670,16 @@ struct NativeHomeworkMotionPreview: View {
                 startPoint: .top,
                 endPoint: .bottom
             ),
-            in: Capsule()
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
         .overlay(
-            Capsule()
-                .stroke(Color(red: 0.62, green: 0.45, blue: 0.28).opacity(0.60), lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    tensionStatus.shouldAlertUrgent
+                        ? Color(red: 0.86, green: 0.48, blue: 0.12).opacity(0.75)
+                        : Color(red: 0.62, green: 0.45, blue: 0.28).opacity(0.60),
+                    lineWidth: tensionStatus.shouldAlertUrgent ? 1.5 : 1.2
+                )
         )
         .shadow(color: Color(red: 0.22, green: 0.13, blue: 0.05).opacity(0.18), radius: 7, y: 3)
         .frame(maxWidth: width + 12, alignment: .trailing)
@@ -637,16 +801,17 @@ struct NativeHomeworkMotionPreview: View {
 
     private func triggerBlockComplete(
         _ sample: HomeworkMotionPreviewState.Sample,
+        orderedSamples: [HomeworkMotionPreviewState.Sample],
         stepHeight: CGFloat,
         visibleHeight: CGFloat
     ) {
         guard !poppingIDs.contains(sample.id), !completedPendingRemovalIDs.contains(sample.id) else { return }
 
-        let currentIndex = samples.firstIndex(of: sample)
+        let currentIndex = orderedSamples.firstIndex(of: sample)
         let aboveIDs: [String] = {
             guard let idx = currentIndex, idx > 0 else { return [] }
             // Ordered from bottom-most above block upward so gravity landing ripples up the tower.
-            return samples[0..<idx].reversed().map(\.id)
+            return orderedSamples[0..<idx].reversed().map(\.id)
         }()
 
         let palette = HomeworkSubjectStyle.woodPalette(for: sample.subject)
@@ -662,6 +827,7 @@ struct NativeHomeworkMotionPreview: View {
             HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
             emitDabingReaction(for: sample, isLastBlock: isLastBlockNow)
+            onItemCompletedVoice?(sample, isLastBlockNow)
             onComplete(sample)
             return
         }
@@ -681,6 +847,7 @@ struct NativeHomeworkMotionPreview: View {
             // Stage 2 (110ms): Pop burst + stardust flight + crisp match-3 sound + Dabing cheer
             HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
             emitDabingReaction(for: sample, isLastBlock: isLastBlockNow)
+            onItemCompletedVoice?(sample, isLastBlockNow)
 
             let burst = BurstEvent(
                 palette: palette,
@@ -802,10 +969,18 @@ private struct HomeworkWoodenBlockRow: View {
     let isPopping: Bool
     let isSquashing: Bool
     let canStartFocus: Bool
+    let canDefer: Bool
     let onComplete: () -> Void
     let onStartFocus: () -> Void
+    let onDefer: () -> Void
 
     @State private var isCheckHovered = false
+
+    private var hasMetadataBadges: Bool {
+        (sample.planKind == .weekly && sample.weekSlot != nil && sample.weekTotalSlots != nil)
+            || sample.actualMinutes > 0
+            || sample.deferCount > 0
+    }
 
     private var palette: HomeworkSubjectStyle.WoodPalette {
         HomeworkSubjectStyle.woodPalette(for: sample.subject)
@@ -996,28 +1171,46 @@ private struct HomeworkWoodenBlockRow: View {
                             onStartFocus()
                         }
                     } label: {
-                        HStack(spacing: 10) {
-                            Text(sample.body)
-                                .font(.system(size: 18, weight: .heavy, design: .rounded))
-                                .foregroundStyle(palette.titleInk)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.84)
-                                .truncationMode(.tail)
-                                .multilineTextAlignment(.leading)
-                                .shadow(color: Color.white.opacity(0.32), radius: 0.5, y: 0.8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2.5) {
+                                Text(sample.body)
+                                    .font(.system(size: hasMetadataBadges ? 16.5 : 18, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(palette.titleInk)
+                                    .lineLimit(hasMetadataBadges ? 1 : 2)
+                                    .minimumScaleFactor(0.84)
+                                    .truncationMode(.tail)
+                                    .multilineTextAlignment(.leading)
+                                    .shadow(color: Color.white.opacity(0.32), radius: 0.5, y: 0.8)
+
+                                if hasMetadataBadges {
+                                    HStack(spacing: 5) {
+                                        if sample.planKind == .weekly,
+                                           let slot = sample.weekSlot,
+                                           let total = sample.weekTotalSlots {
+                                            blockMetaBadge("周 \(slot)/\(total)")
+                                        }
+                                        if sample.actualMinutes > 0 {
+                                            blockMetaBadge("已专注 \(sample.actualMinutes)分")
+                                        }
+                                        if sample.deferCount > 0 {
+                                            blockMetaBadge("延")
+                                        }
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
                             if canStartFocus {
                                 HStack(spacing: 4) {
                                     Image(systemName: "play.fill")
                                         .font(.system(size: 13, weight: .bold))
                                     Text("\(sample.estimatedMinutes)分")
-                                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                        .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                                         .monospacedDigit()
                                 }
                                 .foregroundStyle(palette.titleInk)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5.5)
                                 .background(
                                     Color.white.opacity(isHovered ? 0.84 : 0.58),
                                     in: Capsule()
@@ -1040,6 +1233,34 @@ private struct HomeworkWoodenBlockRow: View {
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
                     .help(canStartFocus ? "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注" : sample.body)
+
+                    if canDefer && isHovered {
+                        Button {
+                            onDefer()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.uturn.right")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("明天")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                            }
+                            .foregroundStyle(palette.titleInk.opacity(0.88))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5.5)
+                            .background(Color.white.opacity(0.76), in: Capsule())
+                            .overlay(
+                                Capsule().stroke(
+                                    palette.grainColor.opacity(0.36),
+                                    lineWidth: 1.0
+                                )
+                            )
+                            .fixedSize()
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .help("推迟到明天完成")
+                    }
                 }
                 .padding(.leading, 11)
                 .padding(.trailing, 12)
@@ -1065,6 +1286,17 @@ private struct HomeworkWoodenBlockRow: View {
         .animation(.spring(response: 0.22, dampingFraction: 0.56), value: isSquashing)
         .animation(.easeOut(duration: 0.10), value: isPopping)
         .animation(.spring(response: 0.26, dampingFraction: 0.72), value: isHovered)
+    }
+
+    private func blockMetaBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(palette.titleInk.opacity(0.84))
+            .lineLimit(1)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 1)
+            .background(Color.white.opacity(0.46), in: Capsule())
     }
 }
 

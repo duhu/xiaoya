@@ -19,11 +19,13 @@ struct NativeGlassTimerWidget: View {
     let height: CGFloat
     let onPersistPreferences: (String, Int, Int, Int, String) -> Void
     let onOpenLittleForest: (() -> Void)?
+    let onMarkHomeworkCompleted: ((String) -> Void)?
 
     @State private var customMinutesInput: String
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
     @State private var hoveredSegmentId: UUID? = nil
+    @State private var markedCompletedRecordId: UUID? = nil
     @State private var selectedRestMinutes: Int = FocusRestAlarmRules.defaultMinutes
     @State private var isEditingCustomRest: Bool = false
     @State private var customRestInput: String = ""
@@ -51,7 +53,8 @@ struct NativeGlassTimerWidget: View {
         width: CGFloat,
         height: CGFloat,
         onPersistPreferences: @escaping (String, Int, Int, Int, String) -> Void,
-        onOpenLittleForest: (() -> Void)? = nil
+        onOpenLittleForest: (() -> Void)? = nil,
+        onMarkHomeworkCompleted: ((String) -> Void)? = nil
     ) {
         self.focusService = focusService
         self.companion = focusService.companion
@@ -68,6 +71,7 @@ struct NativeGlassTimerWidget: View {
         self.height = height
         self.onPersistPreferences = onPersistPreferences
         self.onOpenLittleForest = onOpenLittleForest
+        self.onMarkHomeworkCompleted = onMarkHomeworkCompleted
         let resolvedInitialMode = FocusTimerMode(persistedMode: initialMode)
         let seedMinutes = resolvedInitialMode == .alarm
             ? focusService.restMinutes
@@ -956,6 +960,10 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
+    private var resolvedMarkHomeworkCompleted: ((String) -> Void)? {
+        onMarkHomeworkCompleted ?? focusService.onMarkHomeworkCompleted
+    }
+
     private var reviewScreen: some View {
         Group {
             if let record = lastRecord {
@@ -967,7 +975,49 @@ struct NativeGlassTimerWidget: View {
                         reviewRainbowSection(record: record, compact: isCompact)
                         reviewMetricsRow(record: record, compact: isCompact)
 
-                        if height >= 330 {
+                        if let hwId = record.homeworkTaskId, let markComplete = resolvedMarkHomeworkCompleted {
+                            let isDone = (markedCompletedRecordId == record.id)
+                            HStack(spacing: 8) {
+                                if height >= 330 {
+                                    Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
+                                        .font(.system(size: 13.5, weight: .regular))
+                                        .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.86))
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Button {
+                                    guard !isDone else { return }
+                                    markedCompletedRecordId = record.id
+                                    markComplete(hwId)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: isDone ? "checkmark.circle.fill" : "checkmark.circle")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                        Text(isDone ? "已打钩" : "标记这项作业已完成")
+                                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(isDone ? FocusClockState.focus.textColor : FocusClockPalette.ink)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        isDone
+                                            ? FocusClockState.focus.pillBackground.opacity(0.95)
+                                            : Color.white.opacity(0.68),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            isDone ? FocusClockState.focus.pillBorder : FocusClockPalette.ink.opacity(0.14),
+                                            lineWidth: 0.9
+                                        )
+                                    )
+                                }
+                                .buttonStyle(FocusTactileButtonStyle())
+                                .disabled(isDone)
+                                .help(isDone ? "已将这项作业标记为已完成" : "将这项关联作业标记为已完成")
+                            }
+                        } else if height >= 330 {
                             Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
                                 .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.86))

@@ -538,33 +538,115 @@ public actor PlatformPairingClient {
         subject: String,
         day: String,
         estimatedMinutes: Int = PlatformHomeworkTask.defaultEstimatedMinutes,
+        planKind: PlatformHomeworkPlanKind = .once,
+        weekdays: [Int]? = nil,
+        weeklyCount: Int? = nil,
         scope: PlatformGrowthScope
     ) async throws -> PlatformHomeworkTask {
         let safeMinutes = PlatformHomeworkTask.clampedEstimatedMinutes(estimatedMinutes)
-        return try await saveHomework([
+        var payload: [String: JSONValue] = [
             "action": .string("add"), "id": .string(id), "title": .string(title),
             "subject": .string(subject), "assignedDate": .string(day),
             "estimatedMinutes": .number(Double(safeMinutes)),
-        ], scope: scope)
+        ]
+        if planKind != .once {
+            payload["planKind"] = .string(planKind.rawValue)
+            if let weekdays {
+                payload["weekdays"] = .array(weekdays.map { .number(Double($0)) })
+            }
+            if let weeklyCount {
+                payload["weeklyCount"] = .number(Double(weeklyCount))
+            }
+        }
+        return try await saveHomework(payload, scope: scope)
     }
 
     public func completeHomework(
         _ task: PlatformHomeworkTask, scope: PlatformGrowthScope
     ) async throws -> PlatformHomeworkTask {
-        try await saveHomework([
-            "action": .string("complete"), "id": .string(task.id), "revision": .number(Double(task.revision)),
-        ], scope: scope)
+        try await completeHomeworkWithBonus(
+            id: task.id,
+            revision: task.revision,
+            actualMinutes: nil,
+            scope: scope
+        ).task
+    }
+
+    public func completeHomeworkWithBonus(
+        id: String,
+        revision: Int,
+        actualMinutes: Int? = nil,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkCompleteResponse {
+        var payload: [String: JSONValue] = [
+            "action": .string("complete"),
+            "id": .string(id),
+            "revision": .number(Double(revision)),
+        ]
+        if let actualMinutes {
+            payload["actualMinutes"] = .number(Double(max(0, actualMinutes)))
+        }
+        return try await postHomework(payload, scope: scope, as: PlatformHomeworkCompleteResponse.self)
+    }
+
+    public func recordHomeworkFocus(
+        id: String,
+        sessionId: String,
+        minutes: Int,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkFocusRecordResponse {
+        try await postHomework([
+            "action": .string("record_focus"),
+            "id": .string(id),
+            "sessionId": .string(sessionId),
+            "minutes": .number(Double(max(0, minutes))),
+        ], scope: scope, as: PlatformHomeworkFocusRecordResponse.self)
+    }
+
+    public func deferHomework(
+        id: String,
+        revision: Int,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkTask {
+        try await postHomework([
+            "action": .string("defer"),
+            "id": .string(id),
+            "revision": .number(Double(revision)),
+        ], scope: scope, as: HomeworkTaskEnvelope.self).task
+    }
+
+    private struct HomeworkTaskEnvelope: Decodable {
+        let task: PlatformHomeworkTask
+
+        private enum CodingKeys: String, CodingKey {
+            case task
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            if container.contains(.task) {
+                self.task = try container.decode(PlatformHomeworkTask.self, forKey: .task)
+            } else {
+                self.task = try PlatformHomeworkTask(from: decoder)
+            }
+        }
     }
 
     private func saveHomework(
         _ payload: [String: JSONValue], scope: PlatformGrowthScope
     ) async throws -> PlatformHomeworkTask {
+        try await postHomework(payload, scope: scope, as: HomeworkTaskEnvelope.self).task
+    }
+
+    private func postHomework<Value: Decodable>(
+        _ payload: [String: JSONValue], scope: PlatformGrowthScope, as type: Value.Type
+    ) async throws -> Value {
         let binding = try homeworkBinding(scope)
         var request = binding.request(path: "homework")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(payload)
-        return try await homeworkResponse(request, binding: binding, as: PlatformHomeworkTask.self)
+        return try await homeworkResponse(request, binding: binding, as: type)
     }
 
     private func homeworkBinding(_ scope: PlatformGrowthScope) throws -> PlatformDeviceBinding {

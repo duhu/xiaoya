@@ -67,6 +67,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
     @State var homeworkPreviewUndoTask: Task<Void, Never>?
+    @State var homeworkCompletionVoiceTask: Task<Void, Never>?
     @State var showHomeworkComposer = false
     @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State var activeTopMenu: TopBarMenuKind? = nil
@@ -258,6 +259,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                     },
                     onAddHomework: {
                         homeworkMotionPreview.addSample()
+                    },
+                    onItemCompletedVoice: { _, isLastBlock in
+                        triggerHomeworkCompletionVoice(isLastBlock: isLastBlock)
                     }
                 )
                 .zIndex(46)
@@ -268,6 +272,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     pendingUndo: homework.pendingUndo,
                     accent: effectiveAccent,
                     ink: effectivePrimaryInk,
+                    tensionStatus: homework.tensionStatus,
                     onComplete: { task in
                         homework.scheduleComplete(id: task.id) { error in
                             viewModel.showNotice(error, isError: true)
@@ -280,11 +285,20 @@ struct LiquidGlassDesktopPrototypeView: View {
                         focusService.start(
                             goal: task.focusGoalTitle,
                             minutes: task.estimatedMinutes,
-                            mode: .countdown
+                            mode: .countdown,
+                            homeworkTaskId: task.id
                         )
                     },
                     onAddHomework: {
                         openHomeworkComposer()
+                    },
+                    onDefer: { task in
+                        homework.deferToTomorrow(id: task.id) { err in
+                            viewModel.showNotice(err, isError: true)
+                        }
+                    },
+                    onItemCompletedVoice: { _, isLastBlock in
+                        triggerHomeworkCompletionVoice(isLastBlock: isLastBlock)
                     }
                 )
                 .zIndex(46)
@@ -484,6 +498,10 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: homework.scope) { _, _ in showHomeworkComposer = false }
         .onAppear {
             DabingPetEventBus.shared.attach(dabingPet)
+            wireHomeworkAndFocusCallbacks()
+        }
+        .onDisappear {
+            homeworkCompletionVoiceTask?.cancel()
         }
         .onChange(of: viewModel.layout.widgets) { _, _ in
             syncEmbeddedSlotsIfNeeded()
@@ -718,6 +736,65 @@ struct LiquidGlassDesktopPrototypeView: View {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
             homeworkMotionPreview.dismissUndo(id: id)
+        }
+    }
+
+    private func wireHomeworkAndFocusCallbacks() {
+        focusService.onHomeworkFocusCompleted = { [weak homework] taskId, sessionId, minutes in
+            guard let homework else { return }
+            Task {
+                await homework.recordFocusMinutes(taskId: taskId, sessionId: sessionId, minutes: minutes)
+            }
+        }
+        focusService.onMarkHomeworkCompleted = { [weak homework, weak viewModel] hwId in
+            homework?.scheduleComplete(id: hwId) { error in
+                viewModel?.showNotice(error, isError: true)
+            }
+        }
+        homework.onItemCompletedBonus = { [weak viewModel, weak focusService, weak osKernel] bonus in
+            let message: String
+            if bonus.earlyStars > 0 && bonus.allDoneStars > 0 {
+                message = "太棒啦！今日作业在 \(bonus.deadlineTime) 前全部完成，额外奖励 \(bonus.totalBonusStars) 颗星星！"
+            } else {
+                message = "太棒啦！今日作业全部完成，额外奖励 \(bonus.totalBonusStars) 颗星星！"
+            }
+            viewModel?.showNotice(message)
+            if focusService?.screen != .active {
+                osKernel?.dabingVoice.speakProactive(
+                    message,
+                    emotion: .happy,
+                    cacheable: false,
+                    showBubble: true,
+                    bubbleDuration: 6.0
+                )
+            }
+        }
+        homework.onUrgentTensionAlert = { [weak viewModel, weak focusService, weak osKernel] message in
+            viewModel?.showNotice(message)
+            if focusService?.screen != .active {
+                osKernel?.dabingVoice.speakProactive(
+                    message,
+                    emotion: .encourage,
+                    cacheable: true,
+                    showBubble: true,
+                    bubbleDuration: 6.0
+                )
+            }
+        }
+    }
+
+    private func triggerHomeworkCompletionVoice(isLastBlock: Bool) {
+        guard !isLastBlock, focusService.screen != .active else { return }
+        homeworkCompletionVoiceTask?.cancel()
+        homeworkCompletionVoiceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled, focusService.screen != .active else { return }
+            osKernel.dabingVoice.speakProactive(
+                "恭喜你又完成一项！",
+                emotion: .happy,
+                cacheable: true,
+                showBubble: false
+            )
         }
     }
 

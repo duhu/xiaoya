@@ -413,6 +413,249 @@ struct PlatformPairingTests {
         #expect(clamped.estimatedMinutes == 180)
     }
 
+    @Test("PlatformHomeworkTask v2 decodes full recurring/deferred/missed fields and legacy v1 defaults safely")
+    func platformHomeworkV2ModelsAndSummary() throws {
+        let legacyJSON = Data(#"{"id":"hw-v1","subject":"语文","title":"读课文","assignedDate":"2026-12-12","status":"pending","revision":1}"#.utf8)
+        let legacy = try JSONDecoder().decode(PlatformHomeworkTask.self, from: legacyJSON)
+        #expect(legacy.actualMinutes == 0)
+        #expect(legacy.planId == nil)
+        #expect(legacy.planKind == .once)
+        #expect(legacy.weekKey == nil)
+        #expect(legacy.weekSlot == nil)
+        #expect(legacy.weekTotalSlots == nil)
+        #expect(legacy.dueDate == nil)
+        #expect(legacy.deferredFromDate == nil)
+        #expect(legacy.deferCount == 0)
+        #expect(legacy.missedAt == nil)
+
+        let fullV2JSON = Data("""
+        {
+          "id": "hw-v2",
+          "subject": "数学",
+          "title": "计算练习",
+          "assignedDate": "2026-12-12",
+          "estimatedMinutes": 35,
+          "status": "missed",
+          "revision": 4,
+          "actualMinutes": 28,
+          "planId": "plan-weekly-1",
+          "planKind": "weekly",
+          "weekKey": "2026-W50",
+          "weekSlot": 2,
+          "weekTotalSlots": 3,
+          "dueDate": "2026-12-13",
+          "deferredFromDate": "2026-12-11",
+          "deferCount": 1,
+          "missedAt": 1765550000
+        }
+        """.utf8)
+        let full = try JSONDecoder().decode(PlatformHomeworkTask.self, from: fullV2JSON)
+        #expect(full.status == .missed)
+        #expect(full.estimatedMinutes == 35)
+        #expect(full.actualMinutes == 28)
+        #expect(full.planId == "plan-weekly-1")
+        #expect(full.planKind == .weekly)
+        #expect(full.weekKey == "2026-W50")
+        #expect(full.weekSlot == 2)
+        #expect(full.weekTotalSlots == 3)
+        #expect(full.dueDate == "2026-12-13")
+        #expect(full.deferredFromDate == "2026-12-11")
+        #expect(full.deferCount == 1)
+        #expect(full.missedAt == 1_765_550_000)
+
+        let partialSummary = try JSONDecoder().decode(PlatformHomeworkSummary.self, from: Data("{}".utf8))
+        #expect(partialSummary.pendingCount == 0)
+        #expect(partialSummary.completedCount == 0)
+        #expect(partialSummary.missedCount == 0)
+        #expect(partialSummary.deadlineTime == "21:00")
+        #expect(partialSummary.dailyBonusGranted == false)
+        #expect(partialSummary.earlyBonusGranted == false)
+        #expect(partialSummary.canDeferToday == false)
+
+        let listV2JSON = Data("""
+        {
+          "date": "2026-12-12",
+          "tasks": [
+            {"id":"hw-1","subject":"数学","title":"口算","assignedDate":"2026-12-12","estimatedMinutes":20,"status":"pending","revision":1}
+          ],
+          "summary": {
+            "pendingCount": 2,
+            "completedCount": 1,
+            "missedCount": 0,
+            "pendingWorkMinutes": 80,
+            "pendingRestMinutes": 10,
+            "pendingTotalMinutes": 90,
+            "todayRequiredPendingMinutes": 60,
+            "todayRequiredRestMinutes": 10,
+            "todayRequiredTotalMinutes": 70,
+            "deadlineTime": "20:30",
+            "dailyBonusStars": 2,
+            "earlyBonusStars": 1,
+            "dailyBonusGranted": false,
+            "earlyBonusGranted": true,
+            "canDeferToday": true
+          }
+        }
+        """.utf8)
+        let listResponse = try JSONDecoder().decode(PlatformHomeworkListResponse.self, from: listV2JSON)
+        #expect(listResponse.date == "2026-12-12")
+        #expect(listResponse.tasks.count == 1)
+        let summary = try #require(listResponse.summary)
+        #expect(summary.pendingCount == 2)
+        #expect(summary.completedCount == 1)
+        #expect(summary.pendingWorkMinutes == 80)
+        #expect(summary.pendingRestMinutes == 10)
+        #expect(summary.pendingTotalMinutes == 90)
+        #expect(summary.todayRequiredPendingMinutes == 60)
+        #expect(summary.todayRequiredRestMinutes == 10)
+        #expect(summary.todayRequiredTotalMinutes == 70)
+        #expect(summary.deadlineTime == "20:30")
+        #expect(summary.dailyBonusStars == 2)
+        #expect(summary.earlyBonusStars == 1)
+        #expect(summary.dailyBonusGranted == false)
+        #expect(summary.earlyBonusGranted == true)
+        #expect(summary.canDeferToday == true)
+
+        let bonusJSON = Data("""
+        {
+          "task": {"id":"hw-1","subject":"数学","title":"口算","assignedDate":"2026-12-12","estimatedMinutes":20,"actualMinutes":18,"status":"completed","revision":2},
+          "bonusGranted": {
+            "allDoneStars": 2,
+            "earlyStars": 1,
+            "totalBonusStars": 3,
+            "deadlineTime": "21:00"
+          }
+        }
+        """.utf8)
+        let completeResp = try JSONDecoder().decode(PlatformHomeworkCompleteResponse.self, from: bonusJSON)
+        #expect(completeResp.task.status == .completed)
+        #expect(completeResp.task.actualMinutes == 18)
+        #expect(completeResp.bonusGranted == PlatformHomeworkBonusGranted(
+            allDoneStars: 2, earlyStars: 1, totalBonusStars: 3, deadlineTime: "21:00"
+        ))
+    }
+
+    @Test("Homework v2 wire actions serialize planKind, completeWithBonus, record_focus, and defer cleanly")
+    func homeworkV2WireActions() async throws {
+        actor RequestLog {
+            var bodies: [[String: JSONValue]] = []
+            func append(_ body: [String: JSONValue]) { bodies.append(body) }
+            func all() -> [[String: JSONValue]] { bodies }
+        }
+        let log = RequestLog()
+        let day = "2026-12-12"
+        let client = PlatformPairingClient(persistence: MemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            if url.path == "/api/v1/device/login" {
+                let resp = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+                let body = #"{"deviceId":"dev_hw2","deviceName":"桌面","pairedAt":"2026-12-12T08:00:00Z","studyScope":"study_hw2"}"#
+                return (Data(body.utf8), resp)
+            }
+            #expect(url.path == "/api/v1/device/homework")
+            #expect(request.httpMethod == "POST")
+            let rawBody = try #require(request.httpBody)
+            let payload = try JSONDecoder().decode([String: JSONValue].self, from: rawBody)
+            await log.append(payload)
+
+            let responseJSON: String
+            switch payload["action"] {
+            case .string("add"):
+                let kind = payload["planKind"]?.stringValue ?? "once"
+                responseJSON = #"{"id":"\#(payload["id"]?.stringValue ?? "")","subject":"数学","title":"口算","assignedDate":"\#(day)","estimatedMinutes":25,"status":"pending","revision":1,"planKind":"\#(kind)"}"#
+            case .string("complete"):
+                responseJSON = """
+                {
+                  "task":{"id":"hw-bonus","subject":"数学","title":"口算","assignedDate":"\(day)","estimatedMinutes":25,"actualMinutes":22,"status":"completed","revision":2},
+                  "bonusGranted":{"allDoneStars":2,"earlyStars":1,"totalBonusStars":3,"deadlineTime":"21:00"}
+                }
+                """
+            case .string("record_focus"):
+                responseJSON = """
+                {
+                  "task":{"id":"hw-focus","subject":"语文","title":"默写","assignedDate":"\(day)","estimatedMinutes":20,"actualMinutes":15,"status":"pending","revision":3},
+                  "recorded":true
+                }
+                """
+            case .string("defer"):
+                responseJSON = #"{"id":"hw-defer","subject":"英语","title":"听写","assignedDate":"2026-12-13","estimatedMinutes":15,"status":"pending","revision":4,"deferredFromDate":"2026-12-12","deferCount":1}"#
+            default:
+                Issue.record("Unexpected homework action: \(String(describing: payload["action"]))")
+                responseJSON = "{}"
+            }
+            let resp = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(responseJSON.utf8), resp)
+        }
+
+        _ = try await client.login(
+            address: "http://127.0.0.1:8087", username: "parent", password: "pw",
+            deviceName: "桌面", launcherVersion: "1.0"
+        )
+        let scope = try #require(await client.deviceBinding()?.growthScope)
+
+        // 1. addHomework(.once) omits planKind/weekdays/weeklyCount
+        _ = try await client.addHomework(
+            id: "hw-once", title: "口算", subject: "数学", day: day, estimatedMinutes: 25, scope: scope
+        )
+        // 2. addHomework(.daily) includes planKind + weekdays
+        let dailyTask = try await client.addHomework(
+            id: "hw-daily", title: "口算", subject: "数学", day: day, estimatedMinutes: 25,
+            planKind: .daily, weekdays: [1, 2, 3, 4, 5], scope: scope
+        )
+        #expect(dailyTask.planKind == .daily)
+        // 3. addHomework(.weekly) includes planKind + weeklyCount
+        let weeklyTask = try await client.addHomework(
+            id: "hw-weekly", title: "口算", subject: "数学", day: day, estimatedMinutes: 25,
+            planKind: .weekly, weeklyCount: 3, scope: scope
+        )
+        #expect(weeklyTask.planKind == .weekly)
+        // 4. completeHomeworkWithBonus sends actualMinutes and parses bonusGranted
+        let completeResp = try await client.completeHomeworkWithBonus(
+            id: "hw-bonus", revision: 1, actualMinutes: 22, scope: scope
+        )
+        #expect(completeResp.task.actualMinutes == 22)
+        #expect(completeResp.bonusGranted?.totalBonusStars == 3)
+        // 5. recordHomeworkFocus sends action="record_focus" + sessionId + minutes
+        let focusResp = try await client.recordHomeworkFocus(
+            id: "hw-focus", sessionId: "sess-123", minutes: 15, scope: scope
+        )
+        #expect(focusResp.recorded == true)
+        #expect(focusResp.task.actualMinutes == 15)
+        // 6. deferHomework sends action="defer" + revision
+        let deferred = try await client.deferHomework(id: "hw-defer", revision: 3, scope: scope)
+        #expect(deferred.deferredFromDate == "2026-12-12")
+        #expect(deferred.deferCount == 1)
+
+        let bodies = await log.all()
+        #expect(bodies.count == 6)
+
+        #expect(bodies[0]["action"] == .string("add"))
+        #expect(bodies[0]["planKind"] == nil)
+        #expect(bodies[0]["weekdays"] == nil)
+        #expect(bodies[0]["weeklyCount"] == nil)
+
+        #expect(bodies[1]["planKind"] == .string("daily"))
+        #expect(bodies[1]["weekdays"] == .array([.number(1), .number(2), .number(3), .number(4), .number(5)]))
+        #expect(bodies[1]["weeklyCount"] == nil)
+
+        #expect(bodies[2]["planKind"] == .string("weekly"))
+        #expect(bodies[2]["weeklyCount"] == .number(3))
+        #expect(bodies[2]["weekdays"] == nil)
+
+        #expect(bodies[3]["action"] == .string("complete"))
+        #expect(bodies[3]["id"] == .string("hw-bonus"))
+        #expect(bodies[3]["revision"] == .number(1))
+        #expect(bodies[3]["actualMinutes"] == .number(22))
+
+        #expect(bodies[4]["action"] == .string("record_focus"))
+        #expect(bodies[4]["id"] == .string("hw-focus"))
+        #expect(bodies[4]["sessionId"] == .string("sess-123"))
+        #expect(bodies[4]["minutes"] == .number(15))
+
+        #expect(bodies[5]["action"] == .string("defer"))
+        #expect(bodies[5]["id"] == .string("hw-defer"))
+        #expect(bodies[5]["revision"] == .number(3))
+    }
+
     @Test("ChineseRecitationAnnotation decodes optional isTextbook flag with backward-compatible false default")
     func recitationAnnotationDecodesOptionalIsTextbook() throws {
         let legacy = try JSONDecoder().decode(

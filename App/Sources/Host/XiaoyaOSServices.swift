@@ -631,7 +631,8 @@ struct FocusSessionTotals: Equatable, Sendable {
     }
 }
 
-struct FocusSessionRecord: Equatable, Sendable {
+struct FocusSessionRecord: Identifiable, Equatable, Sendable {
+    let id: UUID
     let goal: String
     let targetMinutes: Int
     let timerMode: FocusTimerMode
@@ -639,16 +640,20 @@ struct FocusSessionRecord: Equatable, Sendable {
     let totals: FocusSessionTotals
     let energyCells: Int
     let earnedStars: Int
+    let homeworkTaskId: String?
 
     init(
+        id: UUID = UUID(),
         goal: String,
         targetMinutes: Int,
         timerMode: FocusTimerMode = .countdown,
         segments: [FocusSessionSegment],
         totals: FocusSessionTotals,
         energyCells: Int,
-        earnedStars: Int
+        earnedStars: Int,
+        homeworkTaskId: String? = nil
     ) {
+        self.id = id
         self.goal = goal
         self.targetMinutes = targetMinutes
         self.timerMode = timerMode
@@ -656,6 +661,7 @@ struct FocusSessionRecord: Equatable, Sendable {
         self.totals = totals
         self.energyCells = energyCells
         self.earnedStars = earnedStars
+        self.homeworkTaskId = homeworkTaskId
     }
 }
 
@@ -719,6 +725,7 @@ final class FocusSessionService: ObservableObject {
     @Published var timerMode: FocusTimerMode = .countdown
     @Published var focusMinutes: Int = 25
     @Published var focusTag: String = "专注学习"
+    @Published var activeHomeworkTaskId: String? = nil
     @Published var soundEnabled: Bool = false
     @Published var currentState: FocusClockState = .focus
     @Published var closedSegments: [FocusSessionSegment] = []
@@ -753,6 +760,8 @@ final class FocusSessionService: ObservableObject {
 
     var onSessionCompleted: ((FocusSessionRecord) -> Void)?
     var onSessionFinished: ((FocusSessionRecord) -> Void)?
+    var onHomeworkFocusCompleted: ((String, String, Int) -> Void)?
+    var onMarkHomeworkCompleted: ((String) -> Void)?
     var onStateChanged: ((FocusClockState, String, Bool) -> Void)?
     var onRestPromptPresented: ((FocusSessionRecord) -> Void)?
     var onRestPromptDismissed: (() -> Void)?
@@ -884,9 +893,15 @@ final class FocusSessionService: ObservableObject {
         return result
     }
 
-    func start(goal: String? = nil, minutes: Int? = nil, mode: FocusTimerMode? = nil) {
+    func start(
+        goal: String? = nil,
+        minutes: Int? = nil,
+        mode: FocusTimerMode? = nil,
+        homeworkTaskId: String? = nil
+    ) {
         clearRestRuntimeState(notifyEnded: screen == .resting || screen == .restComplete)
         companion.stop()
+        activeHomeworkTaskId = homeworkTaskId
         if let mode {
             timerMode = (mode == .alarm) ? .countdown : mode
         } else if timerMode == .alarm {
@@ -955,6 +970,8 @@ final class FocusSessionService: ObservableObject {
         let energyCells = Self.computeEnergyCells(segments: finalSegments, totalMs: totals.totalMs)
         let focusMinutesEarned = max(1, Int(round(totals.focusMs / 60_000.0)))
         let earnedStars = totals.focusMs >= 30_000 ? (focusMinutesEarned >= 10 ? 2 : 1) : 0
+        let linkedHomeworkTaskId = activeHomeworkTaskId
+        activeHomeworkTaskId = nil
 
         let record = FocusSessionRecord(
             goal: focusTag,
@@ -963,7 +980,8 @@ final class FocusSessionService: ObservableObject {
             segments: finalSegments,
             totals: totals,
             energyCells: energyCells,
-            earnedStars: earnedStars
+            earnedStars: earnedStars,
+            homeworkTaskId: linkedHomeworkTaskId
         )
         lastRecord = record
         isImmersivePresented = false
@@ -978,6 +996,9 @@ final class FocusSessionService: ObservableObject {
         XiaoyaVoicePlayer.shared.isMutedForFocus = false
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
 
+        if let taskId = linkedHomeworkTaskId {
+            onHomeworkFocusCompleted?(taskId, record.id.uuidString, focusMinutesEarned)
+        }
         onSessionFinished?(record)
         if totals.focusMs >= 30_000 {
             onSessionCompleted?(record)
@@ -1082,6 +1103,7 @@ final class FocusSessionService: ObservableObject {
     func abort() {
         overtimeMonitorTask?.cancel()
         clearRestRuntimeState(notifyEnded: screen == .resting || screen == .restComplete)
+        activeHomeworkTaskId = nil
         XiaoyaVoicePlayer.shared.stop()
         XiaoyaVoicePlayer.shared.isMutedForFocus = false
         isImmersivePresented = false

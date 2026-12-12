@@ -13,10 +13,14 @@ struct HomeworkDraftItem: Identifiable, Equatable {
         case manual
     }
 
+    static let primarySubjects = ["数学", "语文", "英语", "其他"]
+
     let id: String
     var subject: String
     var title: String
     var estimatedMinutes: Int
+    var planKind: PlatformHomeworkPlanKind
+    var weeklyCount: Int
     let source: Source
 
     init(
@@ -24,12 +28,16 @@ struct HomeworkDraftItem: Identifiable, Equatable {
         subject: String,
         title: String,
         estimatedMinutes: Int = PlatformHomeworkTask.defaultEstimatedMinutes,
+        planKind: PlatformHomeworkPlanKind = .once,
+        weeklyCount: Int = 2,
         source: Source
     ) {
         self.id = id
-        self.subject = subject
+        self.subject = HomeworkSubjectGroup.group(for: subject).rawValue
         self.title = title
         self.estimatedMinutes = PlatformHomeworkTask.clampedEstimatedMinutes(estimatedMinutes)
+        self.planKind = planKind
+        self.weeklyCount = min(3, max(1, weeklyCount))
         self.source = source
     }
 }
@@ -76,8 +84,10 @@ private final class LiveHomeworkSegmenterBox: @unchecked Sendable {
 @MainActor
 final class HomeworkVoiceDraftController: ObservableObject {
     @Published var drafts: [HomeworkDraftItem] = []
-    @Published var preferredSubject: String = "语文"
+    @Published var preferredSubject: String = "数学"
     @Published var preferredMinutes: Int = PlatformHomeworkTask.defaultEstimatedMinutes
+    @Published var preferredPlanKind: PlatformHomeworkPlanKind = .once
+    @Published var preferredWeeklyCount: Int = 2
     @Published private(set) var isListening = false
     @Published private(set) var isSpeaking = false
     @Published private(set) var audioLevel: Double = 0
@@ -182,27 +192,40 @@ final class HomeworkVoiceDraftController: ObservableObject {
         inFlightCount = 0
     }
 
-    func addManualDraft(subject: String, rawTitle: String, estimatedMinutes: Int) {
+    func addManualDraft(
+        subject: String,
+        rawTitle: String,
+        estimatedMinutes: Int,
+        planKind: PlatformHomeworkPlanKind = .once,
+        weeklyCount: Int = 2
+    ) {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let safeTitle = String(trimmed.unicodeScalars.prefix(120))
+        let canonicalSubject = HomeworkSubjectGroup.group(for: subject).rawValue
+        let clampedWeekly = min(3, max(1, weeklyCount))
         drafts.append(
             HomeworkDraftItem(
-                subject: subject,
+                subject: canonicalSubject,
                 title: safeTitle,
                 estimatedMinutes: estimatedMinutes,
+                planKind: planKind,
+                weeklyCount: clampedWeekly,
                 source: .manual
             )
         )
-        preferredSubject = subject
+        preferredSubject = canonicalSubject
         preferredMinutes = PlatformHomeworkTask.clampedEstimatedMinutes(estimatedMinutes)
+        preferredPlanKind = planKind
+        preferredWeeklyCount = clampedWeekly
         errorMessage = nil
     }
 
     func updateDraftSubject(id: String, subject: String) {
         guard let idx = drafts.firstIndex(where: { $0.id == id }) else { return }
-        drafts[idx].subject = subject
-        preferredSubject = subject
+        let canonicalSubject = HomeworkSubjectGroup.group(for: subject).rawValue
+        drafts[idx].subject = canonicalSubject
+        preferredSubject = canonicalSubject
     }
 
     func updateDraftMinutes(id: String, minutes: Int) {
@@ -210,6 +233,16 @@ final class HomeworkVoiceDraftController: ObservableObject {
         let clamped = PlatformHomeworkTask.clampedEstimatedMinutes(minutes)
         drafts[idx].estimatedMinutes = clamped
         preferredMinutes = clamped
+    }
+
+    func updateDraftPlanKind(id: String, planKind: PlatformHomeworkPlanKind) {
+        guard let idx = drafts.firstIndex(where: { $0.id == id }) else { return }
+        drafts[idx].planKind = planKind
+    }
+
+    func updateDraftWeeklyCount(id: String, count: Int) {
+        guard let idx = drafts.firstIndex(where: { $0.id == id }) else { return }
+        drafts[idx].weeklyCount = min(3, max(1, count))
     }
 
     func updateDraftTitle(id: String, title: String) {
@@ -448,15 +481,18 @@ final class HomeworkVoiceDraftController: ObservableObject {
             let delivered = completedResults.removeValue(forKey: nextDeliverySequenceId) ?? nil
             nextDeliverySequenceId += 1
             if let item = delivered {
+                let canonicalSubject = HomeworkSubjectGroup.group(for: item.subject).rawValue
                 drafts.append(
                     HomeworkDraftItem(
-                        subject: item.subject,
+                        subject: canonicalSubject,
                         title: item.title,
                         estimatedMinutes: item.estimatedMinutes,
+                        planKind: preferredPlanKind,
+                        weeklyCount: preferredWeeklyCount,
                         source: .voice
                     )
                 )
-                preferredSubject = item.subject
+                preferredSubject = canonicalSubject
                 errorMessage = nil
                 HomeworkBlockSoundPlayer.shared.play(.drop)
                 if isListening {
@@ -508,7 +544,7 @@ struct NativeHomeworkComposer: View {
             footerActions
         }
         .padding(22)
-        .frame(width: 540)
+        .frame(width: 580)
         .background(Color(red: 0.99, green: 0.98, blue: 0.96))
         .interactiveDismissDisabled(saving)
         .onDisappear {
@@ -730,11 +766,22 @@ struct NativeHomeworkComposer: View {
         }
     }
 
+    private func draftPlanLabel(for item: HomeworkDraftItem) -> String {
+        switch item.planKind {
+        case .once:
+            return "仅今天"
+        case .daily:
+            return "每日"
+        case .weekly:
+            return "每周\(item.weeklyCount)次"
+        }
+    }
+
     private func stagedDraftRow(_ item: HomeworkDraftItem) -> some View {
         let palette = HomeworkSubjectStyle.woodPalette(for: item.subject)
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Menu {
-                ForEach(PlatformHomeworkTask.subjects, id: \.self) { subj in
+                ForEach(HomeworkDraftItem.primarySubjects, id: \.self) { subj in
                     Button(subj) {
                         voice.updateDraftSubject(id: item.id, subject: subj)
                     }
@@ -781,6 +828,38 @@ struct NativeHomeworkComposer: View {
                     .foregroundStyle(palette.titleInk.opacity(0.62))
                     .help("语音识别录入")
             }
+
+            Menu {
+                Button("仅今天") {
+                    voice.updateDraftPlanKind(id: item.id, planKind: .once)
+                }
+                Button("每日（周五六休）") {
+                    voice.updateDraftPlanKind(id: item.id, planKind: .daily)
+                }
+                Divider()
+                ForEach([1, 2, 3], id: \.self) { count in
+                    Button("每周 \(count) 次") {
+                        voice.updateDraftPlanKind(id: item.id, planKind: .weekly)
+                        voice.updateDraftWeeklyCount(id: item.id, count: count)
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: item.planKind == .once ? "calendar" : "repeat")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(draftPlanLabel(for: item))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(palette.titleInk)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(Color.white.opacity(0.68), in: Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(saving)
+            .help("切换重复计划（仅今天 / 每日 / 每周）")
 
             Menu {
                 ForEach([10, 15, 20, 25, 30, 45, 60], id: \.self) { mins in
@@ -839,7 +918,7 @@ struct NativeHomeworkComposer: View {
     private var manualKeyboardBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(PlatformHomeworkTask.subjects, id: \.self) { subj in
+                ForEach(HomeworkDraftItem.primarySubjects, id: \.self) { subj in
                     let selected = voice.preferredSubject == subj
                     let palette = HomeworkSubjectStyle.woodPalette(for: subj)
                     Button {
@@ -870,7 +949,48 @@ struct NativeHomeworkComposer: View {
                     .xiaoyaPointerHover()
                     .disabled(saving)
                 }
+
+                Spacer(minLength: 4)
             }
+
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    planKindPillButton(title: "仅今天", kind: .once)
+                    planKindPillButton(title: "每日(周五六休)", kind: .daily)
+                    planKindPillButton(title: "每周", kind: .weekly)
+                }
+                .padding(3)
+                .background(Color.black.opacity(0.055), in: Capsule())
+
+                if voice.preferredPlanKind == .weekly {
+                    HStack(spacing: 3) {
+                        ForEach([1, 2, 3], id: \.self) { count in
+                            let selected = voice.preferredWeeklyCount == count
+                            Button {
+                                voice.preferredWeeklyCount = count
+                            } label: {
+                                Text("\(count)次")
+                                    .font(.system(size: 13.5, weight: selected ? .bold : .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(selected ? .white : inkColor.opacity(0.78))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4.5)
+                                    .background(
+                                        selected ? primaryAccent : Color.black.opacity(0.05),
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .disabled(saving)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+
+                Spacer(minLength: 0)
+            }
+            .animation(.easeOut(duration: 0.16), value: voice.preferredPlanKind)
 
             HStack(spacing: 8) {
                 TextField("也可以直接打字补一条（如：口算 20 题），回车加入…", text: $manualTitle)
@@ -1017,10 +1137,37 @@ struct NativeHomeworkComposer: View {
         return "全部摞上去（\(count) 块）"
     }
 
+    private func planKindPillButton(title: String, kind: PlatformHomeworkPlanKind) -> some View {
+        let selected = voice.preferredPlanKind == kind
+        return Button {
+            voice.preferredPlanKind = kind
+        } label: {
+            Text(title)
+                .font(.system(size: 13.5, weight: selected ? .bold : .semibold, design: .rounded))
+                .foregroundStyle(selected ? primaryAccent : inkColor.opacity(0.76))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(
+                    selected ? Color.white : Color.clear,
+                    in: Capsule()
+                )
+                .shadow(color: .black.opacity(selected ? 0.06 : 0), radius: 2, y: 1)
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+        .disabled(saving)
+    }
+
     private func stageManualInputIfNeeded() {
         let text = trimmedManualTitle
         guard !text.isEmpty else { return }
-        voice.addManualDraft(subject: voice.preferredSubject, rawTitle: text, estimatedMinutes: voice.preferredMinutes)
+        voice.addManualDraft(
+            subject: voice.preferredSubject,
+            rawTitle: text,
+            estimatedMinutes: voice.preferredMinutes,
+            planKind: voice.preferredPlanKind,
+            weeklyCount: voice.preferredWeeklyCount
+        )
         manualTitle = ""
         isManualInputFocused = true
     }
@@ -1033,13 +1180,16 @@ struct NativeHomeworkComposer: View {
         if !trimmedManualTitle.isEmpty {
             stageManualInputIfNeeded()
         }
-        let entries: [(id: String, title: String, subject: String, estimatedMinutes: Int)] = validDraftItems.map { item in
+        let entries: [HomeworkBatchEntry] = validDraftItems.map { item in
             let cleanTitle = String(item.title.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(120))
-            return (
+            return HomeworkBatchEntry(
                 id: item.id,
                 title: cleanTitle,
-                subject: item.subject,
-                estimatedMinutes: item.estimatedMinutes
+                subject: HomeworkSubjectGroup.group(for: item.subject).rawValue,
+                estimatedMinutes: item.estimatedMinutes,
+                planKind: item.planKind,
+                weekdays: item.planKind == .daily ? [0, 1, 2, 3, 6] : nil,
+                weeklyCount: item.planKind == .weekly ? item.weeklyCount : nil
             )
         }
         guard !entries.isEmpty else { return }
