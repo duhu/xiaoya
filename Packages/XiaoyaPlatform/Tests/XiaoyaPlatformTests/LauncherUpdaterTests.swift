@@ -485,4 +485,137 @@ struct LauncherUpdaterTests {
         // Verify EXIT trap deleted the temporary script itself
         #expect(!fm.fileExists(atPath: scriptURL.path))
     }
+
+    @Test("downloadAndStage auto-refreshes manifest and retries once when cached release returns HTTP 404")
+    func downloadAutoRefreshesOnStale404() async throws {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("xiaoya-updater-404-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let key = Curve25519.Signing.PrivateKey()
+        let pubB64 = key.publicKey.rawRepresentation.base64EncodedString()
+
+        // Create a valid v1.0.35-36 ZIP on disk
+        let appURL = work.appendingPathComponent("XiaoyaLauncher.app", isDirectory: true)
+        let macOSDir = appURL.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "cn.pang.xiaoya.launcher",
+            "CFBundleExecutable": "XiaoyaLauncher",
+            "CFBundleShortVersionString": "1.0.35",
+            "CFBundleVersion": "36",
+            "CFBundlePackageType": "APPL",
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: appURL.appendingPathComponent("Contents/Info.plist"))
+        let execURL = macOSDir.appendingPathComponent("XiaoyaLauncher")
+        try Data("#!/bin/sh\necho ok\n".utf8).write(to: execURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
+
+        let zipURL = work.appendingPathComponent("XiaoyaLauncher-1.0.35.zip")
+        let zipProc = Process()
+        zipProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        zipProc.arguments = ["-c", "-k", "--keepParent", appURL.path, zipURL.path]
+        try zipProc.run()
+        zipProc.waitUntilExit()
+        #expect(zipProc.terminationStatus == 0)
+
+        let zipData = try Data(contentsOf: zipURL)
+        let latestSHA = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+        let latestSize = Int64(zipData.count)
+        let latestSig = try key.signature(for: LauncherUpdateSignatureVerifier.canonicalPayload(
+            version: "1.0.35", build: 36, sha256: latestSHA, byteSize: latestSize
+        )).base64EncodedString()
+
+        let staleSHA = String(repeating: "a", count: 64)
+        let staleSig = try key.signature(for: LauncherUpdateSignatureVerifier.canonicalPayload(
+            version: "1.0.33", build: 34, sha256: staleSHA, byteSize: 1234
+        )).base64EncodedString()
+
+        let staleManifest = LauncherReleaseManifest(
+            version: "1.0.33",
+            build: 34,
+            sha256: staleSHA,
+            byteSize: 1234,
+            ed25519Signature: staleSig,
+            downloadPath: "launcher-release/1.0.33-34/package"
+        )
+        let latestManifest = LauncherReleaseManifest(
+            version: "1.0.35",
+            build: 36,
+            sha256: latestSHA,
+            byteSize: latestSize,
+            ed25519Signature: latestSig,
+            downloadPath: "launcher-release/1.0.35-36/package"
+        )
+
+        let persistence = UpdaterMemoryPairingStore()
+        let pairing = PlatformPairingClient(persistence: persistence) { request in
+            let body = #"{"deviceId":"dev_404","deviceName":"404重检测试","pairedAt":"2026-12-12T08:00:00Z"}"#
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (Data(body.utf8), resp)
+        }
+        _ = try await pairing.login(
+            address: "http://127.0.0.1:8087",
+            username: "parent",
+            password: "secret",
+            deviceName: "404重检测试",
+            launcherVersion: "1.0.26"
+        )
+
+        final class RefreshRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var refreshedVersions: [String] = []
+            var downloadPaths: [String] = []
+            func recordRefresh(_ v: String) { lock.lock(); refreshedVersions.append(v); lock.unlock() }
+            func recordDownload(_ p: String) { lock.lock(); downloadPaths.append(p); lock.unlock() }
+        }
+        let recorder = RefreshRecorder()
+        let latestJSON = try JSONEncoder().encode(latestManifest)
+
+        let client = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: work.appendingPathComponent("staging-404", isDirectory: true),
+            dataLoader: { req in
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (latestJSON, resp)
+            },
+            fileDownloader: { req, onProgress in
+                let path = req.url?.path ?? ""
+                recorder.recordDownload(path)
+                if path.contains("1.0.33-34") {
+                    let empty = work.appendingPathComponent("404-\(UUID().uuidString).tmp")
+                    try Data().write(to: empty)
+                    let resp = HTTPURLResponse(url: req.url!, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
+                    return (empty, resp)
+                }
+                let copy = work.appendingPathComponent("dl-\(UUID().uuidString).zip")
+                try FileManager.default.copyItem(at: zipURL, to: copy)
+                onProgress(1.0)
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (copy, resp)
+            },
+            codeSignValidator: { _, _ in }
+        )
+
+        let staged = try await client.downloadAndStage(
+            manifest: staleManifest,
+            expectedBundleIdentifier: "cn.pang.xiaoya.launcher",
+            currentVersion: "1.0.26",
+            currentBuild: 27,
+            pinnedPublicKeyBase64: pubB64,
+            onManifestRefreshed: { refreshed in
+                recorder.recordRefresh("\(refreshed.version)-\(refreshed.build)")
+            }
+        )
+
+        #expect(staged.manifest.version == "1.0.35")
+        #expect(staged.manifest.build == 36)
+        #expect(recorder.refreshedVersions == ["1.0.35-36"])
+        #expect(recorder.downloadPaths.count == 2)
+        #expect(recorder.downloadPaths[0].contains("1.0.33-34"))
+        #expect(recorder.downloadPaths[1].contains("1.0.35-36"))
+        #expect(fm.fileExists(atPath: staged.appBundleURL.path))
+    }
 }

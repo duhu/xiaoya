@@ -252,16 +252,20 @@ struct NativeGlassTimerWidget: View {
                 Spacer(minLength: 4)
                 modeSegmentedPill(compact: compact)
             }
+            .animation(.snappy(duration: 0.2), value: timerMode)
+            .animation(.snappy(duration: 0.18), value: focusTag)
 
             Spacer(minLength: 0)
 
             // Center Hero Stage (breathes directly on Liquid Glass)
             heroSetupStage(compact: compact, wide: wide)
+                .animation(.snappy(duration: 0.2), value: timerMode)
 
             Spacer(minLength: 0)
 
             // Bottom Action Row
             setupBottomBar(compact: compact, wide: wide)
+                .animation(.snappy(duration: 0.2), value: timerMode)
         }
         .padding(.horizontal, compact ? 12 : (wide ? 22 : 16))
         .padding(.vertical, compact ? 11 : 14)
@@ -277,9 +281,7 @@ struct NativeGlassTimerWidget: View {
                 .foregroundStyle(FocusClockPalette.ink)
                 .lineLimit(1)
             Button {
-                withAnimation(.snappy(duration: 0.18)) {
-                    focusService.focusTag = "专注学习"
-                }
+                focusService.focusTag = "专注学习"
                 persistPrefs()
             } label: {
                 Image(systemName: "xmark")
@@ -328,9 +330,7 @@ struct NativeGlassTimerWidget: View {
         if isEditingCustomMinutes {
             commitInlineCustomMinutes()
         }
-        withAnimation(.snappy(duration: 0.22)) {
-            focusService.timerMode = mode
-        }
+        focusService.timerMode = mode
         customMinutesInput = String(mode == .alarm ? focusService.restMinutes : focusService.focusMinutes)
         persistPrefs()
     }
@@ -606,23 +606,19 @@ struct NativeGlassTimerWidget: View {
 
     private func selectDuration(_ mins: Int) {
         let clamped = max(1, min(120, mins))
-        withAnimation(.snappy(duration: 0.2)) {
-            focusService.focusMinutes = clamped
-            customMinutesInput = String(clamped)
-            isEditingCustomMinutes = false
-            isCustomMinutesFocused = false
-        }
+        focusService.focusMinutes = clamped
+        customMinutesInput = String(clamped)
+        isEditingCustomMinutes = false
+        isCustomMinutesFocused = false
         persistPrefs()
     }
 
     private func selectAlarmDuration(_ mins: Int) {
         let clamped = FocusRestAlarmRules.clampedMinutes(mins)
-        withAnimation(.snappy(duration: 0.2)) {
-            focusService.restMinutes = clamped
-            customMinutesInput = String(clamped)
-            isEditingCustomMinutes = false
-            isCustomMinutesFocused = false
-        }
+        focusService.restMinutes = clamped
+        customMinutesInput = String(clamped)
+        isEditingCustomMinutes = false
+        isCustomMinutesFocused = false
         persistPrefs()
     }
 

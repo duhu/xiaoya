@@ -46,7 +46,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onOpenExamCrop: () -> Void
     let onSendCastImageToExamCrop: (NSImage) -> Void
     let onNativeDockCommand: (NativeDockCommand) -> Void
-    let onSaveLayout: (DesktopLayout) -> Void
+    let onSaveLayout: (DesktopLayout, Bool) -> Void
     let onSetEditing: (Bool) -> Void
     let onPickWallpaper: () async -> URL?
     let onToggleTask: (String, Bool) -> Void
@@ -131,7 +131,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     var activeCustomWallpaperImage: NSImage? {
         if let path = viewModel.themePrefs.localWallpaperPath,
-           let img = NSImage(contentsOfFile: path) {
+           let img = viewModel.cachedImage(atPath: path) {
             return img
         }
         return viewModel.customWallpaperImage()
@@ -492,10 +492,6 @@ struct LiquidGlassDesktopPrototypeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             wallpaperLayer
-                .blur(radius: isImmersiveFocusVisible ? 16 : 0)
-                .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
-        .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
-        .animation(.easeInOut(duration: 0.22), value: focusService.isRestAlarmActive)
         )
         .animation(.easeInOut(duration: 0.42), value: isImmersiveFocusVisible)
         .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
@@ -711,36 +707,18 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     @ViewBuilder
     var wallpaperLayer: some View {
-        GeometryReader { proxy in
-            if let customImage = activeCustomWallpaperImage {
-                let hasLocal = viewModel.themePrefs.localWallpaperPath != nil
-                let blur = hasLocal ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? 0)
-                let scrim = hasLocal ? viewModel.themePrefs.localScrimOpacity : (viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? 0.16)
-                Image(nsImage: customImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-                    .blur(radius: CGFloat(blur))
-                    .overlay(
-                        Color.black.opacity(scrim)
-                    )
-            } else {
-                MeshGradient(
-                    width: 3,
-                    height: 3,
-                    points: [
-                        [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
-                        [0.0, 0.5], [0.52, 0.48], [1.0, 0.5],
-                        [0.0, 1.0], [0.5, 1.0], [1.0, 1.0],
-                    ],
-                    colors: palette.colors
-                )
-                .animation(.easeInOut(duration: 0.45), value: palette.id)
-                .frame(width: proxy.size.width, height: proxy.size.height)
-            }
-        }
-        .ignoresSafeArea()
+        let hasLocal = viewModel.themePrefs.localWallpaperPath != nil
+        let blur = hasLocal ? viewModel.themePrefs.localBlurRadius : (viewModel.layout.wallpaperBackdrop?.blurRadius ?? 0)
+        let scrim = hasLocal ? viewModel.themePrefs.localScrimOpacity : (viewModel.layout.wallpaperBackdrop?.scrimOpacity ?? 0.16)
+        DesktopWallpaperView(
+            customImage: activeCustomWallpaperImage,
+            paletteId: palette.id,
+            paletteColors: palette.colors,
+            blurRadius: blur,
+            scrimOpacity: scrim,
+            isImmersiveBlurred: isImmersiveFocusVisible
+        )
+        .equatable()
     }
 
     private func schedulePreviewUndoDismiss(id: String) {
@@ -874,5 +852,54 @@ struct LiquidGlassDesktopPrototypeView: View {
         if idleSeconds >= threshold {
             focusService.presentStandbyClock()
         }
+    }
+}
+
+private struct DesktopWallpaperView: View, Equatable {
+    let customImage: NSImage?
+    let paletteId: String
+    let paletteColors: [Color]
+    let blurRadius: Double
+    let scrimOpacity: Double
+    let isImmersiveBlurred: Bool
+
+    nonisolated static func == (lhs: DesktopWallpaperView, rhs: DesktopWallpaperView) -> Bool {
+        lhs.customImage === rhs.customImage
+            && lhs.paletteId == rhs.paletteId
+            && lhs.blurRadius == rhs.blurRadius
+            && lhs.scrimOpacity == rhs.scrimOpacity
+            && lhs.isImmersiveBlurred == rhs.isImmersiveBlurred
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let customImage {
+                Image(nsImage: customImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+                    .blur(radius: CGFloat(blurRadius))
+                    .overlay(
+                        Color.black.opacity(scrimOpacity)
+                    )
+            } else {
+                MeshGradient(
+                    width: 3,
+                    height: 3,
+                    points: [
+                        [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                        [0.0, 0.5], [0.52, 0.48], [1.0, 0.5],
+                        [0.0, 1.0], [0.5, 1.0], [1.0, 1.0],
+                    ],
+                    colors: paletteColors
+                )
+                .animation(.easeInOut(duration: 0.45), value: paletteId)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+        }
+        .blur(radius: isImmersiveBlurred ? 16 : 0)
+        .animation(.easeInOut(duration: 0.42), value: isImmersiveBlurred)
+        .ignoresSafeArea()
     }
 }

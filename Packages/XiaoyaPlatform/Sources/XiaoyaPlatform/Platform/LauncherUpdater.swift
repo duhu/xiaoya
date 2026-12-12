@@ -289,7 +289,32 @@ public actor LauncherUpdateClient {
         currentBuild: Int,
         requiredTeamIdentifier: String? = nil,
         pinnedPublicKeyBase64: String? = nil,
+        onManifestRefreshed: (@Sendable (LauncherReleaseManifest) -> Void)? = nil,
         onProgress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> StagedLauncherUpdate {
+        try await downloadAndStageInternal(
+            manifest: manifest,
+            expectedBundleIdentifier: expectedBundleIdentifier,
+            currentVersion: currentVersion,
+            currentBuild: currentBuild,
+            requiredTeamIdentifier: requiredTeamIdentifier,
+            pinnedPublicKeyBase64: pinnedPublicKeyBase64,
+            allowStaleRefresh: true,
+            onManifestRefreshed: onManifestRefreshed,
+            onProgress: onProgress
+        )
+    }
+
+    private func downloadAndStageInternal(
+        manifest: LauncherReleaseManifest,
+        expectedBundleIdentifier: String,
+        currentVersion: String,
+        currentBuild: Int,
+        requiredTeamIdentifier: String? = nil,
+        pinnedPublicKeyBase64: String? = nil,
+        allowStaleRefresh: Bool,
+        onManifestRefreshed: (@Sendable (LauncherReleaseManifest) -> Void)?,
+        onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> StagedLauncherUpdate {
         guard let binding = try await pairing.deviceBinding() else {
             throw LauncherUpdateError.notPaired
@@ -318,6 +343,36 @@ public actor LauncherUpdateClient {
         if response.statusCode == 401 {
             try? await pairing.invalidateBinding(binding)
             throw LauncherUpdateError.notPaired
+        }
+        if response.statusCode == 404, allowStaleRefresh {
+            let refreshed = try await checkForUpdate(
+                currentVersion: currentVersion,
+                currentBuild: currentBuild,
+                pinnedPublicKeyBase64: pinnedPublicKeyBase64
+            )
+            switch refreshed {
+            case let .available(latestManifest, _):
+                if latestManifest.version != manifest.version
+                    || latestManifest.build != manifest.build
+                    || latestManifest.downloadPath != manifest.downloadPath {
+                    onManifestRefreshed?(latestManifest)
+                    return try await downloadAndStageInternal(
+                        manifest: latestManifest,
+                        expectedBundleIdentifier: expectedBundleIdentifier,
+                        currentVersion: currentVersion,
+                        currentBuild: currentBuild,
+                        requiredTeamIdentifier: requiredTeamIdentifier,
+                        pinnedPublicKeyBase64: pinnedPublicKeyBase64,
+                        allowStaleRefresh: false,
+                        onManifestRefreshed: onManifestRefreshed,
+                        onProgress: onProgress
+                    )
+                }
+            case .notPaired:
+                throw LauncherUpdateError.notPaired
+            case .upToDate:
+                throw LauncherUpdateError.downloadFailed("服务器上的旧更新包已过期，当前已是最新版本。")
+            }
         }
         guard (200...299).contains(response.statusCode) else {
             throw LauncherUpdateError.downloadFailed("HTTP \(response.statusCode)")

@@ -181,18 +181,27 @@ final class LauncherUpdateController: ObservableObject {
                     currentBuild: self.currentBuild,
                     requiredTeamIdentifier: self.requiredTeamIdentifier,
                     pinnedPublicKeyBase64: self.pinnedPublicKeyBase64,
+                    onManifestRefreshed: { [weak self] refreshed in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.lastManifest = refreshed
+                            self.state = .downloading(refreshed, progress: 0)
+                        }
+                    },
                     onProgress: { [weak self] progress in
                         Task { @MainActor [weak self] in
                             guard let self else { return }
+                            let activeManifest = self.lastManifest ?? manifest
                             if progress >= 0.995 {
-                                self.state = .verifying(manifest)
+                                self.state = .verifying(activeManifest)
                             } else {
-                                self.state = .downloading(manifest, progress: progress)
+                                self.state = .downloading(activeManifest, progress: progress)
                             }
                         }
                     }
                 )
-                self.state = .installing(manifest)
+                self.lastManifest = staged.manifest
+                self.state = .installing(staged.manifest)
                 pausedSupervision = await onPauseSupervision?() ?? false
                 try LauncherUpdateInstaller.installAndRelaunch(
                     staged: staged,

@@ -73,6 +73,13 @@ final class NativeDesktopViewModel: ObservableObject {
     let wallpapersDirectory: URL?
     let stagedWallpapersDirectory: URL?
 
+    private struct CachedImageEntry {
+        let modDate: Date?
+        let fileSize: Int64
+        let image: NSImage
+    }
+
+    private var imageCache: [String: CachedImageEntry] = [:]
     private var noticeDismissTask: Task<Void, Never>?
 
     init(
@@ -206,18 +213,41 @@ final class NativeDesktopViewModel: ObservableObject {
         return DeclarativeCardDocument.sampleLearningShowcase(appName: appName)
     }
 
+    func cachedImage(atPath path: String) -> NSImage? {
+        cachedImage(at: URL(fileURLWithPath: path))
+    }
+
+    func cachedImage(at url: URL) -> NSImage? {
+        let key = url.standardizedFileURL.path
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let modDate = values?.contentModificationDate
+        let fileSize = Int64(values?.fileSize ?? -1)
+        if let hit = imageCache[key], hit.modDate == modDate, hit.fileSize == fileSize {
+            return hit.image
+        }
+        guard let loaded = NSImage(contentsOf: url) else {
+            imageCache.removeValue(forKey: key)
+            return nil
+        }
+        if imageCache.count >= 48 {
+            imageCache.removeAll(keepingCapacity: true)
+        }
+        imageCache[key] = CachedImageEntry(modDate: modDate, fileSize: fileSize, image: loaded)
+        return loaded
+    }
+
     func customWallpaperImage() -> NSImage? {
         guard case let .custom(assetId, ext, _) = layout.wallpaper else { return nil }
         let fileName = "\(assetId).\(ext.lowercased())"
         if let dir = wallpapersDirectory {
             let committedURL = dir.appendingPathComponent(fileName)
-            if let img = NSImage(contentsOf: committedURL) {
+            if let img = cachedImage(at: committedURL) {
                 return img
             }
         }
         if let stagedDir = stagedWallpapersDirectory {
             let stagedURL = stagedDir.appendingPathComponent(fileName)
-            if let img = NSImage(contentsOf: stagedURL) {
+            if let img = cachedImage(at: stagedURL) {
                 return img
             }
         }

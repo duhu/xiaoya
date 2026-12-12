@@ -365,7 +365,8 @@ extension LiquidGlassDesktopPrototypeView {
                             "shortBreakMinutes": .number(Double(shortBreak)),
                             "longBreakMinutes": .number(Double(longBreak)),
                             "focusTag": .string(tag),
-                        ]
+                        ],
+                        silent: true
                     )
                 },
                 onOpenLittleForest: {
@@ -737,7 +738,7 @@ extension LiquidGlassDesktopPrototypeView {
         Button(action: action) {
             HStack(spacing: 10) {
                 Group {
-                    if let iconURL, let img = NSImage(contentsOf: iconURL) {
+                    if let iconURL, let img = viewModel.cachedImage(at: iconURL) {
                         Image(nsImage: img)
                             .resizable()
                             .scaledToFit()

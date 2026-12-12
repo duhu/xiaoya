@@ -134,7 +134,7 @@ extension HostWindowController {
                     }
                 }
             },
-            onSaveLayout: { [weak self] layout in
+            onSaveLayout: { [weak self] layout, silent in
                 guard let self else { return }
                 Task { @MainActor [weak self] in
                     guard let self, let vm = self.glassDesktopViewModel else { return }
@@ -144,12 +144,17 @@ extension HostWindowController {
                         let result = try await self.bridgeService.saveDesktop(layout: layout, dock: dock, baseETag: etag)
                         if let savedJSON = result.objectValue?["layout"],
                            let savedLayout = DesktopLayout.from(json: savedJSON) {
-                            vm.layout = NativeDesktopViewModel.ensureGridLayout(savedLayout)
+                            let normalized = NativeDesktopViewModel.ensureGridLayout(savedLayout)
+                            if vm.layout != normalized {
+                                vm.layout = normalized
+                            }
                         }
-                        if case let .bool(queued)? = result.objectValue?["queued"], queued {
-                            vm.showNotice("桌面布局已排队同步")
-                        } else {
-                            vm.showNotice("桌面布局已保存")
+                        if !silent {
+                            if case let .bool(queued)? = result.objectValue?["queued"], queued {
+                                vm.showNotice("桌面布局已排队同步")
+                            } else {
+                                vm.showNotice("桌面布局已保存")
+                            }
                         }
                     } catch {
                         vm.showNotice("保存失败：\(error.localizedDescription)", isError: true)

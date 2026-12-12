@@ -115,7 +115,7 @@ extension LiquidGlassDesktopPrototypeView {
                         onOpenApp(app.id, nil)
                     }
                 } icon: {
-                    if let iconURL = app.iconFileURL, let img = NSImage(contentsOf: iconURL) {
+                    if let iconURL = app.iconFileURL, let img = viewModel.cachedImage(at: iconURL) {
                         Image(nsImage: img).resizable().scaledToFit().frame(width: 34, height: 34)
                     } else {
                         Image(systemName: "app.fill").font(.system(size: 26))
@@ -353,13 +353,18 @@ extension LiquidGlassDesktopPrototypeView {
         persistLayout(updated)
     }
 
-    func updateWidgetSettings(widgetId: String, patch: [String: JSONValue]) {
+    func updateWidgetSettings(widgetId: String, patch: [String: JSONValue], silent: Bool = false) {
+        var didChange = false
         let nextWidgets = viewModel.layout.widgets.map { w -> DesktopWidgetInstance in
             guard w.id == widgetId else { return w }
             var merged = w.settings
             for (k, v) in patch {
-                merged[k] = v
+                if merged[k] != v {
+                    didChange = true
+                    merged[k] = v
+                }
             }
+            guard didChange else { return w }
             return DesktopWidgetInstance(
                 id: w.id,
                 type: w.type,
@@ -370,8 +375,9 @@ extension LiquidGlassDesktopPrototypeView {
                 settings: merged
             )
         }
+        guard didChange else { return }
         let updated = viewModel.preservingReferenceGrid(widgets: nextWidgets)
-        persistLayout(updated)
+        persistLayout(updated, silent: silent)
     }
 
     func commitWidgetMutation(widgetId: String, col: Int, row: Int, colSpan: Int, rowSpan: Int) {
@@ -531,11 +537,13 @@ extension LiquidGlassDesktopPrototypeView {
         viewModel.showNotice("桌面剩余空间不足以放入「\(app.manifest.name)」", isError: true)
     }
 
-    func persistLayout(_ candidate: DesktopLayout) {
+    func persistLayout(_ candidate: DesktopLayout, silent: Bool = false) {
         do {
             try DesktopLayoutValidator.validate(candidate)
-            viewModel.layout = candidate
-            onSaveLayout(candidate)
+            if viewModel.layout != candidate {
+                viewModel.layout = candidate
+            }
+            onSaveLayout(candidate, silent)
         } catch {
             viewModel.showNotice("布局校验未通过：\(error.localizedDescription)", isError: true)
         }
