@@ -496,7 +496,7 @@ struct QuickKeypadConfiguration: Codable, Equatable, Sendable {
         let legacyKeys: Set<QuickKeypadKeyCode> = [
             .enter, .tab, .key1, .key2, .key3, .key4, .key5, .key6, .key7, .key8, .key9,
         ]
-        let currentKeys = Set(bindings.map(\.key))
+        let currentKeys = Set(bindings.map(\.key).filter { !$0.isConsumerControl })
         return currentKeys == legacyKeys
     }
 }

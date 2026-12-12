@@ -268,4 +268,221 @@ struct LauncherUpdaterTests {
             return
         }
     }
+
+    @Test("LauncherUpdateClient retries transient URLErrors regardless of locale and wraps exhausted errors")
+    func transientURLErrorRetryLocaleIndependent() async throws {
+        // Direct locale-independent classification check (including non-English localizedDescription)
+        let zhConnectionLost = URLError(.networkConnectionLost, userInfo: [NSLocalizedDescriptionKey: "网络连接已中断"])
+        let zhTimedOut = URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey: "请求超时"])
+        let nonTransient = URLError(.badURL, userInfo: [NSLocalizedDescriptionKey: "无效链接"])
+        #expect(LauncherUpdateClient.isTransientDownloadError(zhConnectionLost))
+        #expect(LauncherUpdateClient.isTransientDownloadError(zhTimedOut))
+        #expect(!LauncherUpdateClient.isTransientDownloadError(nonTransient))
+
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("xiaoya-retry-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let mockApp = work.appendingPathComponent("src/XiaoyaLauncher.app", isDirectory: true)
+        let macOSDir = mockApp.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+        let execURL = macOSDir.appendingPathComponent("XiaoyaLauncher")
+        try Data("#!/bin/sh\necho ok\n".utf8).write(to: execURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
+
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "cn.pang.xiaoya.launcher",
+            "CFBundleExecutable": "XiaoyaLauncher",
+            "CFBundleShortVersionString": "1.0.5",
+            "CFBundleVersion": "6",
+            "CFBundlePackageType": "APPL",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: mockApp.appendingPathComponent("Contents/Info.plist"))
+
+        let zipURL = work.appendingPathComponent("XiaoyaLauncher-1.0.5.zip")
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-c", "-k", "--keepParent", mockApp.path, zipURL.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        #expect(ditto.terminationStatus == 0)
+
+        let zipData = try Data(contentsOf: zipURL)
+        let sha = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+        let manifest = LauncherReleaseManifest(
+            version: "1.0.5",
+            build: 6,
+            sha256: sha,
+            byteSize: Int64(zipData.count),
+            downloadPath: "launcher-release/1.0.5-6/package"
+        )
+
+        let persistence = UpdaterMemoryPairingStore()
+        let pairing = PlatformPairingClient(persistence: persistence) { request in
+            let body = #"{"deviceId":"dev_retry","deviceName":"重试测试","pairedAt":"2026-12-07T03:00:00Z"}"#
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (Data(body.utf8), resp)
+        }
+        _ = try await pairing.login(
+            address: "http://127.0.0.1:8087",
+            username: "parent",
+            password: "secret",
+            deviceName: "重试测试",
+            launcherVersion: "1.0.4"
+        )
+
+        final class AttemptCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int {
+                lock.withLock {
+                    value += 1
+                    return value
+                }
+            }
+            var count: Int { lock.withLock { value } }
+        }
+
+        // 1) Fails once with Chinese-locale URLError(.networkConnectionLost), once with URLError(.timedOut), succeeds on attempt 3
+        let counter = AttemptCounter()
+        let retryClient = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: work.appendingPathComponent("staging-ok", isDirectory: true),
+            dataLoader: { _ in fatalError("unused") },
+            fileDownloader: { req, onProgress in
+                let attempt = counter.next()
+                if attempt == 1 {
+                    throw URLError(.networkConnectionLost, userInfo: [NSLocalizedDescriptionKey: "网络连接已中断"])
+                }
+                if attempt == 2 {
+                    throw URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey: "请求超时"])
+                }
+                let copy = work.appendingPathComponent("dl-\(UUID().uuidString).zip")
+                try FileManager.default.copyItem(at: zipURL, to: copy)
+                onProgress(1.0)
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (copy, resp)
+            },
+            codeSignValidator: { _, _ in }
+        )
+
+        let staged = try await retryClient.downloadAndStage(
+            manifest: manifest,
+            expectedBundleIdentifier: "cn.pang.xiaoya.launcher",
+            currentVersion: "1.0.4",
+            currentBuild: 5
+        )
+        #expect(counter.count == 3)
+        #expect(fm.fileExists(atPath: staged.appBundleURL.path))
+
+        // 2) Non-transient URLError does not retry and wraps into LauncherUpdateError.downloadFailed
+        let nonTransientCounter = AttemptCounter()
+        let failClient = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: work.appendingPathComponent("staging-fail", isDirectory: true),
+            dataLoader: { _ in fatalError("unused") },
+            fileDownloader: { _, _ in
+                _ = nonTransientCounter.next()
+                throw URLError(.badURL, userInfo: [NSLocalizedDescriptionKey: "无效链接"])
+            },
+            codeSignValidator: { _, _ in }
+        )
+
+        do {
+            _ = try await failClient.downloadAndStage(
+                manifest: manifest,
+                expectedBundleIdentifier: "cn.pang.xiaoya.launcher",
+                currentVersion: "1.0.4",
+                currentBuild: 5
+            )
+            Issue.record("Expected downloadFailed error for non-transient URLError")
+        } catch let error as LauncherUpdateError {
+            guard case .downloadFailed = error else {
+                Issue.record("Expected .downloadFailed, got \(error)")
+                return
+            }
+        }
+        #expect(nonTransientCounter.count == 1)
+    }
+
+    @Test("LauncherUpdateInstaller swap script cleans up via EXIT trap and tolerates non-fatal legacy/staging cleanup errors")
+    func swapScriptTrapAndNonFatalCleanup() throws {
+        let script = LauncherUpdateInstaller.makeSwapScript(
+            pid: 999999,
+            stagedAppPath: "/tmp/stage/XiaoyaLauncher.app",
+            targetAppPath: "/Applications/XiaoyaLauncher.app",
+            backupAppPath: "/Users/test/Library/Application Support/XiaoyaLauncher/Backups/XiaoyaLauncher.previous.app",
+            stagingDirPath: "/tmp/stage",
+            launchUID: 501,
+            relaunchArguments: ["--post-update-resume-supervision"]
+        )
+
+        #expect(script.contains("trap 'rm -f \"$0\"' EXIT"))
+        #expect(script.contains("rm -rf \"$LEGACY_BACKUP\" 2>/dev/null || true"))
+        #expect(script.contains("rm -rf \"$STAGE_DIR\" 2>/dev/null || true"))
+
+        // Verify POSIX shell syntax and real execution resilience when LEGACY_BACKUP cannot be removed
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("xiaoya-swap-test-\(UUID().uuidString)", isDirectory: true)
+        let appsDir = work.appendingPathComponent("Apps", isDirectory: true)
+        let stageDir = work.appendingPathComponent("stage", isDirectory: true)
+        let backupDir = work.appendingPathComponent("Backups", isDirectory: true)
+        try fm.createDirectory(at: appsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        defer {
+            // Restore permissions before teardown
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: appsDir.appendingPathComponent("XiaoyaLauncher.previous.app").path)
+            try? fm.removeItem(at: work)
+        }
+
+        let targetApp = appsDir.appendingPathComponent("XiaoyaLauncher.app", isDirectory: true)
+        let stagedApp = stageDir.appendingPathComponent("XiaoyaLauncher.app", isDirectory: true)
+        let backupApp = backupDir.appendingPathComponent("XiaoyaLauncher.previous.app", isDirectory: true)
+        let legacyBackup = appsDir.appendingPathComponent("XiaoyaLauncher.previous.app", isDirectory: true)
+
+        try fm.createDirectory(at: targetApp, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: targetApp.appendingPathComponent("marker.txt"))
+        try fm.createDirectory(at: stagedApp, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: stagedApp.appendingPathComponent("marker.txt"))
+        try fm.createDirectory(at: legacyBackup, withIntermediateDirectories: true)
+        try Data("legacy".utf8).write(to: legacyBackup.appendingPathComponent("locked.txt"))
+
+        // Make legacy backup unremovable by removing write permission on the directory itself (its child cannot be unlinked)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: legacyBackup.path)
+
+        let relaunchMarker = work.appendingPathComponent("relaunched.txt")
+        let generated = LauncherUpdateInstaller.makeSwapScript(
+            pid: 999999,
+            stagedAppPath: stagedApp.path,
+            targetAppPath: targetApp.path,
+            backupAppPath: backupApp.path,
+            stagingDirPath: stageDir.path,
+            launchUID: getuid()
+        )
+        // Stub `/usr/bin/open -n "$TARGET"` so the test verifies execution reaches relaunch without launching GUI apps
+        let testableScript = generated.replacingOccurrences(
+            of: "/usr/bin/open -n \"$TARGET\"",
+            with: "printf ok > '\(relaunchMarker.path)'"
+        )
+
+        let scriptURL = work.appendingPathComponent("swap.sh")
+        try testableScript.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [scriptURL.path]
+        try proc.run()
+        proc.waitUntilExit()
+
+        #expect(proc.terminationStatus == 0)
+        #expect(try String(contentsOf: targetApp.appendingPathComponent("marker.txt"), encoding: .utf8) == "new")
+        #expect(try String(contentsOf: backupApp.appendingPathComponent("marker.txt"), encoding: .utf8) == "old")
+        #expect(try String(contentsOf: relaunchMarker, encoding: .utf8) == "ok")
+        // Verify EXIT trap deleted the temporary script itself
+        #expect(!fm.fileExists(atPath: scriptURL.path))
+    }
 }

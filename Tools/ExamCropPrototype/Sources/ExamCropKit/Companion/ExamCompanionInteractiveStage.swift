@@ -66,9 +66,14 @@ public enum ExamInteractiveStageBuilder {
     public static func sanitizeFragment(_ raw: String) -> String {
         var s = raw
 
-        // Remove external scripts and stylesheets (strictly offline sandbox).
+        // Remove external scripts (both paired and unclosed) and stylesheets (strictly offline sandbox).
         s = s.replacingOccurrences(
-            of: #"<script\b[^>]*\bsrc\s*=[^>]*>[\s\S]*?</script>"#,
+            of: #"<script\b[^>]*\bsrc\s*=[^>]*>[\s\S]*?</script\s*>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        s = s.replacingOccurrences(
+            of: #"<script\b[^>]*\bsrc\s*=[^>]*>"#,
             with: "",
             options: [.regularExpression, .caseInsensitive]
         )
@@ -85,7 +90,53 @@ public enum ExamInteractiveStageBuilder {
         s = s.replacingOccurrences(of: #"<title[^>]*>[\s\S]*?</title>"#, with: "", options: [.regularExpression, .caseInsensitive])
         s = s.replacingOccurrences(of: #"<meta\b[^>]*>"#, with: "", options: [.regularExpression, .caseInsensitive])
 
+        // Strip any truncated trailing `<script...` without closing `>`.
+        s = s.replacingOccurrences(of: #"<script\b[^>]*$"#, with: "", options: [.regularExpression, .caseInsensitive])
+
+        // Balance `<script>` / `</script>` tags so an unclosed `<script>` in model.htmlBody
+        // can never swallow the trailing ResizeObserver script.
+        s = balanceScriptTags(in: s)
+
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func balanceScriptTags(in html: String) -> String {
+        guard let tagRegex = try? NSRegularExpression(
+            pattern: #"<script\b[^>]*>|</script\s*>"#,
+            options: [.caseInsensitive]
+        ) else {
+            return html
+        }
+        let ns = html as NSString
+        let matches = tagRegex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return html }
+
+        var inScript = false
+        var strayCloseRanges: [NSRange] = []
+        for match in matches {
+            let token = ns.substring(with: match.range).lowercased()
+            if token.hasPrefix("</script") {
+                if inScript {
+                    inScript = false
+                } else {
+                    strayCloseRanges.append(match.range)
+                }
+            } else {
+                if !inScript {
+                    inScript = true
+                }
+            }
+        }
+
+        let mutable = NSMutableString(string: html)
+        for range in strayCloseRanges.reversed() {
+            mutable.deleteCharacters(in: range)
+        }
+        var balanced = mutable as String
+        if inScript {
+            balanced += "\n</script>"
+        }
+        return balanced
     }
 
     /// Wraps the fragment in a strict offline CSP HTML5 document styled with Xiaoya's Morning Paper & Dark Mode palette.
@@ -166,7 +217,7 @@ public enum ExamInteractiveStageBuilder {
           border: 1px solid var(--xy-border);
           background: var(--xy-soft);
           color: var(--xy-ink);
-          font: 600 12px/1 -apple-system, "PingFang SC", sans-serif;
+          font: 600 13.5px/1 -apple-system, "PingFang SC", sans-serif;
           padding: 7px 12px;
           border-radius: 999px;
           cursor: pointer;
@@ -201,12 +252,34 @@ public enum ExamInteractiveStageBuilder {
           align-items: center;
           padding: 3px 9px;
           border-radius: 999px;
-          font-size: 11.5px;
+          font-size: 13.5px;
           font-weight: 600;
           background: var(--xy-green-soft);
           color: var(--xy-green);
         }
         </style>
+        <script>
+        (function() {
+          function post(payload) {
+            try {
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.xiaoyaStage) {
+                window.webkit.messageHandlers.xiaoyaStage.postMessage(payload);
+              }
+            } catch (e) {}
+          }
+          window.xiaoya = {
+            speak: function(text) { post({ type: "speak", text: String(text || "") }); },
+            step: function(index, text) { post({ type: "step", index: Number(index || 0), text: String(text || "") }); }
+          };
+          window.addEventListener("error", function(ev) {
+            post({ type: "error", message: String(ev && ev.message ? ev.message : "脚本运行异常") });
+          });
+          window.addEventListener("unhandledrejection", function(ev) {
+            var reason = ev && ev.reason ? String(ev.reason) : "异步脚本异常";
+            post({ type: "error", message: reason });
+          });
+        })();
+        </script>
         </head>
         <body>
         <div id="xy-root">
@@ -221,10 +294,6 @@ public enum ExamInteractiveStageBuilder {
               }
             } catch (e) {}
           }
-          window.xiaoya = {
-            speak: function(text) { post({ type: "speak", text: String(text || "") }); },
-            step: function(index, text) { post({ type: "step", index: Number(index || 0), text: String(text || "") }); }
-          };
           var lastHeight = 0;
           function reportHeight() {
             var root = document.getElementById("xy-root");
@@ -235,13 +304,6 @@ public enum ExamInteractiveStageBuilder {
               post({ type: "resize", height: h });
             }
           }
-          window.addEventListener("error", function(ev) {
-            post({ type: "error", message: String(ev && ev.message ? ev.message : "脚本运行异常") });
-          });
-          window.addEventListener("unhandledrejection", function(ev) {
-            var reason = ev && ev.reason ? String(ev.reason) : "异步脚本异常";
-            post({ type: "error", message: reason });
-          });
           if (typeof ResizeObserver !== "undefined") {
             var ro = new ResizeObserver(function() { reportHeight(); });
             ro.observe(document.getElementById("xy-root"));
@@ -280,18 +342,18 @@ struct ExamInteractiveStageCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(XiaoyaStudioPalette.forestAccent)
                 Text(model.title)
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text("互动演示")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(XiaoyaStudioPalette.forestDeep)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
                     .background(XiaoyaStudioPalette.forestLight, in: Capsule())
 
                 Button {
@@ -299,9 +361,9 @@ struct ExamInteractiveStageCardView: View {
                     reloadNonce &+= 1
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 26, height: 26)
                         .background(XiaoyaStudioPalette.cardSoftSurface, in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -311,9 +373,9 @@ struct ExamInteractiveStageCardView: View {
                     showExpandedSheet = true
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 26, height: 26)
                         .background(XiaoyaStudioPalette.cardSoftSurface, in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -323,10 +385,10 @@ struct ExamInteractiveStageCardView: View {
             if let runtimeError {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 13))
                         .foregroundStyle(XiaoyaStudioPalette.warmAmber)
                     Text("互动演示运行遇到小问题：\(runtimeError)")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                         .lineLimit(2)
                 }

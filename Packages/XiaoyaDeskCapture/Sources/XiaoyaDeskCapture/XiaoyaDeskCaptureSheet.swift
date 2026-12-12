@@ -29,9 +29,17 @@ public enum XiaoyaDeskCaptureSourceTab: String, CaseIterable, Identifiable, Send
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .camera: return "📷 书桌摄像头"
-        case .phoneCast: return "📱 手机扫码 / USB"
-        case .localFile: return "🖼 选本机图片"
+        case .camera: return "书桌摄像头"
+        case .phoneCast: return "手机扫码 / USB"
+        case .localFile: return "选本机图片"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .camera: return "camera.fill"
+        case .phoneCast: return "iphone.radiowaves.left.and.right"
+        case .localFile: return "photo.on.rectangle.angled"
         }
     }
 }
@@ -93,7 +101,7 @@ public struct XiaoyaDeskCaptureSheet: View {
 
             if let errorHint, !errorHint.isEmpty {
                 Text(errorHint)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -110,6 +118,9 @@ public struct XiaoyaDeskCaptureSheet: View {
             wireCastCallbacks()
             castSession.configureRelay(relayConfiguration)
             cameraEngine.startIfAuthorized()
+        }
+        .onChange(of: relayConfiguration) { _, next in
+            castSession.configureRelay(next)
         }
         .onDisappear {
             cameraEngine.stop()
@@ -140,7 +151,7 @@ public struct XiaoyaDeskCaptureSheet: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(ink)
                 Text(subtitle)
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(muted)
             }
             Spacer()
@@ -150,7 +161,7 @@ public struct XiaoyaDeskCaptureSheet: View {
                 onCancel()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(muted)
                     .frame(width: 30, height: 30)
                     .background(Color.primary.opacity(0.08), in: Circle())
@@ -165,8 +176,8 @@ public struct XiaoyaDeskCaptureSheet: View {
                 Button {
                     activeTab = tab
                 } label: {
-                    Text(tab.title)
-                        .font(.system(size: 12.5, weight: .bold))
+                    Label(tab.title, systemImage: tab.systemImage)
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(activeTab == tab ? .white : ink)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
@@ -214,7 +225,7 @@ public struct XiaoyaDeskCaptureSheet: View {
                 Spacer()
 
                 Text(cameraEngine.statusMessage)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(muted)
                     .lineLimit(1)
             }
@@ -245,7 +256,7 @@ public struct XiaoyaDeskCaptureSheet: View {
 
             HStack {
                 Text("将作业本或默写纸平放于镜头下方，确保字迹清晰无反光")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(muted)
                 Spacer()
                 Button {
@@ -279,17 +290,17 @@ public struct XiaoyaDeskCaptureSheet: View {
                         .frame(width: 210, height: 210)
                 }
                 Text("手机微信或浏览器扫码拍一页，自动传回这里")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(ink)
                     .multilineTextAlignment(.center)
                 if !castSession.lanURLString.isEmpty {
                     Text(castSession.lanURLString)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 13, design: .monospaced))
                         .foregroundStyle(muted)
                         .textSelection(.enabled)
                 }
                 Text(castSession.statusText)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 13))
                     .foregroundStyle(greenDeep)
             }
             .frame(width: 280)
@@ -316,7 +327,7 @@ public struct XiaoyaDeskCaptureSheet: View {
                                 .font(.system(size: 34))
                                 .foregroundStyle(.white.opacity(0.6))
                             Text("支持手机扫码直传，或 USB 机位访问 \(castSession.usbDeskURLString)")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(.white.opacity(0.8))
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 20)
@@ -328,7 +339,7 @@ public struct XiaoyaDeskCaptureSheet: View {
                 if castSession.isUSBDeskActive {
                     HStack {
                         Text("已连接手机机位：\(castSession.connectedDeviceName ?? "USB")")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(greenDeep)
                         Spacer()
                         Button("遥控拍高清照片") {
@@ -339,16 +350,18 @@ public struct XiaoyaDeskCaptureSheet: View {
                 } else if castSession.livePreviewImage != nil {
                     HStack {
                         Text("实时展台预览：\(castSession.connectedDeviceName ?? "手机")")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(greenDeep)
                         Spacer()
-                        Button("📸 定格并采用当前画面") {
+                        Button {
                             if let data = castSession.captureLiveFrameData(),
                                let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
                                 stageCapturedImage(cg, source: "手机实时展台(\(castSession.connectedDeviceName ?? "手机"))")
                             } else {
                                 errorHint = "实时画面尚未就绪，请稍候一秒再点定格。"
                             }
+                        } label: {
+                            Label("定格并采用当前画面", systemImage: "camera.viewfinder")
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -387,7 +400,7 @@ public struct XiaoyaDeskCaptureSheet: View {
         VStack(spacing: 10) {
             HStack {
                 Text(allowROICrop ? "可直接在图上拖框圈选需要识别的词语区域（不框选则识别整页）" : "请确认照片清晰可读")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(ink)
                 Spacer()
                 if allowROICrop && roiNormRect != nil {

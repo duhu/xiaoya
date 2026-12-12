@@ -740,14 +740,14 @@ struct NativeImmersiveFocusOverlay: View {
                     let endX = size.width * CGFloat(min(1.0, seg.endMs / denom))
                     guard endX > startX + 0.3 else { continue }
 
-                    if !isCountUpTrajectory && seg.endMs > targetMs && seg.startMs < targetMs {
+                    if !isCountUpTrajectory && seg.state == .focus && seg.endMs > targetMs && seg.startMs < targetMs {
                         let splitX = size.width * CGFloat(targetMs / denom)
                         let preRect = CGRect(x: startX, y: y, width: max(0, splitX - startX), height: trackH)
                         let postRect = CGRect(x: splitX, y: y, width: max(0, endX - splitX), height: trackH)
                         layerCtx.fill(Path(preRect), with: .color(seg.state.immersiveProgressColor))
                         layerCtx.fill(Path(postRect), with: .color(FocusClockPalette.immersiveOvertimeProgress))
                     } else {
-                        let segColor = (!isCountUpTrajectory && seg.startMs >= targetMs)
+                        let segColor = (!isCountUpTrajectory && seg.state == .focus && seg.startMs >= targetMs)
                             ? FocusClockPalette.immersiveOvertimeProgress
                             : seg.state.immersiveProgressColor
                         let rect = CGRect(x: startX, y: y, width: endX - startX, height: trackH)
@@ -1214,7 +1214,7 @@ struct NativeImmersiveFocusOverlay: View {
 
             if !companion.status.isEmpty {
                 Text(companion.status)
-                    .font(.caption)
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

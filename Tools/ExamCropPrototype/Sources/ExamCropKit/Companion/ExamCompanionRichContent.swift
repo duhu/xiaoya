@@ -970,7 +970,7 @@ struct ExamCompanionRichTextView: View {
             HStack(spacing: 9) {
                 ProgressView().controlSize(.small)
                 Text("小芽正在搭建动态互动演示…")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(XiaoyaStudioPalette.forestDeep)
                 Spacer()
             }

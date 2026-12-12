@@ -2024,9 +2024,9 @@
         const clock = overtime ? '+' + fmtClock(-remaining) : fmtClock(Math.ceil(remaining / 1000) * 1000);
         dockPill.hidden = false;
         clockEl.textContent = clock;
-        clockEl.style.color = overtime ? '#a64625' : 'var(--ink)';
+        clockEl.style.color = overtime ? '#047857' : 'var(--ink)';
         dockPill.textContent = clock;
-        dockPill.style.background = overtime ? '#a64625' : '#087b58';
+        dockPill.style.background = overtime ? '#059669' : '#087b58';
         otEl.hidden = !overtime;
         hintEl.hidden = overtime;
         if (!overtime) {
@@ -2072,10 +2072,10 @@
         ringCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const cx = rw / 2, cy = rw / 2, r = rw * 0.428;
         const colors = ['#10b981', '#f59e0b', '#0ea5e9'];
-        const tint = overtime ? '#d6642e' : (colors[session.state] || '#10b981');
+        const tint = (overtime && session.state === 0) ? '#059669' : (colors[session.state] || '#10b981');
         ringCtx.clearRect(0, 0, rw, rw);
         const bgGrad = ringCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
-        bgGrad.addColorStop(0, overtime ? 'rgba(214, 100, 46, 0.13)' : session.state === 1 ? 'rgba(245, 158, 11, 0.13)' : session.state === 2 ? 'rgba(14, 165, 233, 0.13)' : 'rgba(16, 185, 129, 0.13)');
+        bgGrad.addColorStop(0, (overtime && session.state === 0) ? 'rgba(5, 150, 105, 0.14)' : session.state === 1 ? 'rgba(245, 158, 11, 0.13)' : session.state === 2 ? 'rgba(14, 165, 233, 0.13)' : 'rgba(16, 185, 129, 0.13)');
         bgGrad.addColorStop(1, 'rgba(255, 255, 255, 0.02)');
         ringCtx.fillStyle = bgGrad;
         ringCtx.beginPath();
@@ -2083,7 +2083,7 @@
         ringCtx.fill();
 
         ringCtx.lineWidth = rw * 0.041;
-        ringCtx.strokeStyle = remaining <= 0 ? 'rgba(217, 119, 6, 0.18)' : 'rgba(20, 53, 45, 0.09)';
+        ringCtx.strokeStyle = remaining <= 0 ? 'rgba(16, 185, 129, 0.18)' : 'rgba(20, 53, 45, 0.09)';
         ringCtx.beginPath();
         ringCtx.arc(cx, cy, r, 0, Math.PI * 2);
         ringCtx.stroke();
@@ -2106,7 +2106,7 @@
         segs.forEach((seg) => {
           const span = Math.min(Math.PI * 2, (seg.d / denom) * Math.PI * 2);
           if (span <= 0.001) return;
-          ringCtx.strokeStyle = overtime ? '#d6642e' : colors[seg.s] || '#10b981';
+          ringCtx.strokeStyle = (overtime && seg.s === 0) ? '#059669' : colors[seg.s] || '#10b981';
           ringCtx.beginPath();
           ringCtx.arc(cx, cy, r, angle, angle + span);
           ringCtx.stroke();
@@ -2144,7 +2144,7 @@
           segs.forEach((seg) => {
             const segW = (seg.d / denom) * pw;
             if (segW <= 0.2) return;
-            activeProgCtx.fillStyle = overtime ? '#d6642e' : (colors[seg.s] || '#10b981');
+            activeProgCtx.fillStyle = (overtime && seg.s === 0) ? '#059669' : (colors[seg.s] || '#10b981');
             activeProgCtx.fillRect(px, 0, Math.max(1.5, segW), ph);
             px += segW;
           });

@@ -1318,6 +1318,19 @@ public struct ExamCastRelayConfiguration: Equatable, Sendable {
     }
 }
 
+private final class ScanRelayNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        // Never follow HTTP 3xx redirects when carrying Bearer device credentials.
+        completionHandler(nil)
+    }
+}
+
 @MainActor
 public final class ExamCastSession: ObservableObject {
     @Published public private(set) var isRunning = false
@@ -1340,9 +1353,11 @@ public final class ExamCastSession: ObservableObject {
 
     private let server = ExamCastLANServer()
     private var lanAddress = "127.0.0.1"
+    private var isLANServerRunning = false
     private var latestLiveFrameData: Data?
     private var relayConfig: ExamCastRelayConfiguration?
     private var relayTask: Task<Void, Never>?
+    private var relayTaskID: UUID?
     private var activeRelayToken: String?
     private var activeRelayURL: String?
 
@@ -1357,14 +1372,16 @@ public final class ExamCastSession: ObservableObject {
 
     public func configureRelay(_ config: ExamCastRelayConfiguration?) {
         guard relayConfig != config else { return }
+        let previousConfig = self.relayConfig
         relayConfig = config
         if isRunning || relayTask != nil {
-            stopRelayLoop(notifyServer: true)
+            stopRelayLoop(notifyServer: true, using: previousConfig)
             if let config {
                 startRelayLoop(with: config)
             } else {
                 isUsingRelay = false
                 activeRelayURL = nil
+                isRunning = isLANServerRunning
                 updateEndpointUI(port: server.listenPort)
             }
         }
@@ -1375,8 +1392,9 @@ public final class ExamCastSession: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.listenPort = port
+                self.isLANServerRunning = running
                 self.usbDeskURLString = "http://127.0.0.1:\(port)/desk"
-                if !self.isUsingRelay {
+                if !self.isUsingRelay && self.relayTask == nil {
                     self.isRunning = running
                     self.statusText = message
                     self.updateEndpointUI(port: port)
@@ -1479,6 +1497,7 @@ public final class ExamCastSession: ObservableObject {
     public func refresh() {
         stopRelayLoop(notifyServer: true)
         server.stop()
+        isLANServerRunning = false
         isRunning = false
         isUsingRelay = false
         activeRelayURL = nil
@@ -1494,6 +1513,7 @@ public final class ExamCastSession: ObservableObject {
     public func stop() {
         stopRelayLoop(notifyServer: true)
         server.stop()
+        isLANServerRunning = false
         isRunning = false
         isUsingRelay = false
         activeRelayURL = nil
@@ -1503,10 +1523,14 @@ public final class ExamCastSession: ObservableObject {
     }
 
     private func stopRelayLoop(notifyServer: Bool) {
+        stopRelayLoop(notifyServer: notifyServer, using: relayConfig)
+    }
+
+    private func stopRelayLoop(notifyServer: Bool, using configToClose: ExamCastRelayConfiguration?) {
         relayTask?.cancel()
         relayTask = nil
+        relayTaskID = nil
         let tokenToClose = activeRelayToken
-        let configToClose = relayConfig
         activeRelayToken = nil
         if notifyServer, let tokenToClose, let configToClose {
             Task.detached(priority: .utility) {
@@ -1518,20 +1542,37 @@ public final class ExamCastSession: ObservableObject {
     private func startRelayLoop(with config: ExamCastRelayConfiguration) {
         stopRelayLoop(notifyServer: false)
         statusText = "正在连接小芽后台扫码通道…"
+        let taskID = UUID()
+        relayTaskID = taskID
         relayTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer {
+                if self.relayTaskID == taskID {
+                    self.relayTask = nil
+                    self.relayTaskID = nil
+                }
+            }
             let sessionConfig = URLSessionConfiguration.ephemeral
+            sessionConfig.httpShouldSetCookies = false
+            sessionConfig.urlCache = nil
             sessionConfig.timeoutIntervalForRequest = 35
             sessionConfig.timeoutIntervalForResource = 45
-            let urlSession = URLSession(configuration: sessionConfig)
+            let urlSession = URLSession(
+                configuration: sessionConfig,
+                delegate: ScanRelayNoRedirectDelegate(),
+                delegateQueue: nil
+            )
             defer { urlSession.invalidateAndCancel() }
 
             var consecutiveFailures = 0
+            var consecutiveExpired = 0
+            let maxExpiredRetries = 3
             while !Task.isCancelled {
                 do {
                     let created = try await Self.createRelaySession(config: config, session: urlSession)
                     guard !Task.isCancelled else { return }
                     consecutiveFailures = 0
+                    let sessionCreatedAt = Date()
                     self.activeRelayToken = created.token
                     let scanURL = Self.joinURL(base: config.baseURL, path: created.scanPath)
                     self.activeRelayURL = scanURL
@@ -1552,10 +1593,25 @@ public final class ExamCastSession: ObservableObject {
                             guard !Task.isCancelled else { return }
                             switch polled {
                             case .noContent:
+                                consecutiveFailures = 0
                                 continue pollLoop
                             case .expired:
+                                consecutiveFailures = 0
+                                if Date().timeIntervalSince(sessionCreatedAt) >= 30 {
+                                    consecutiveExpired = 0
+                                }
+                                consecutiveExpired += 1
+                                if consecutiveExpired > maxExpiredRetries {
+                                    self.fallbackToLocalLAN("后台扫码会话频繁失效，已切回局域网直连")
+                                    return
+                                }
+                                let backoffMs = min(6_000, 1_500 * (1 << (consecutiveExpired - 1)))
+                                try? await Task.sleep(for: .milliseconds(backoffMs))
+                                guard !Task.isCancelled else { return }
                                 break pollLoop
                             case let .frame(seq, data, deviceName):
+                                consecutiveFailures = 0
+                                consecutiveExpired = 0
                                 lastSeq = max(lastSeq, seq)
                                 self.connectedDeviceName = deviceName
                                 self.receivedCount += 1
@@ -1587,6 +1643,7 @@ public final class ExamCastSession: ObservableObject {
         isUsingRelay = false
         activeRelayToken = nil
         activeRelayURL = nil
+        isRunning = isLANServerRunning
         statusText = note
         updateEndpointUI(port: server.listenPort)
     }
@@ -1666,7 +1723,16 @@ public final class ExamCastSession: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
-        let session = URLSession(configuration: .ephemeral)
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.httpShouldSetCookies = false
+        sessionConfig.urlCache = nil
+        sessionConfig.timeoutIntervalForRequest = 5
+        sessionConfig.timeoutIntervalForResource = 5
+        let session = URLSession(
+            configuration: sessionConfig,
+            delegate: ScanRelayNoRedirectDelegate(),
+            delegateQueue: nil
+        )
         defer { session.invalidateAndCancel() }
         _ = try? await session.data(for: request)
     }

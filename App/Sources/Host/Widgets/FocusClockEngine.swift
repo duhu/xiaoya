@@ -141,20 +141,20 @@ enum FocusClockPalette {
     static let chipActiveText = Color(red: 0.043, green: 0.431, blue: 0.310) // #0B6E4F
     static let inputBorder = Color(red: 0.604, green: 0.749, blue: 0.659) // #9ABFA8
     static let inputInvalid = Color(red: 0.671, green: 0.349, blue: 0.251) // #AB5940
-    static let overtimeArc = Color(red: 0.839, green: 0.392, blue: 0.180) // #D6642E
-    static let overtimeText = Color(red: 0.651, green: 0.275, blue: 0.145) // #A64625
-    static let overtimeTrack = Color(red: 0.851, green: 0.467, blue: 0.024, opacity: 0.18)
-    static let overtimeNoteBg = Color(red: 0.992, green: 0.941, blue: 0.847) // #FDF0D8
-    static let overtimeNoteText = Color(red: 0.706, green: 0.325, blue: 0.035) // #B45309
+    static let overtimeArc = Color(red: 0.020, green: 0.588, blue: 0.412)    // #059669
+    static let overtimeText = Color(red: 0.016, green: 0.471, blue: 0.341)   // #047857
+    static let overtimeTrack = Color(red: 0.063, green: 0.725, blue: 0.506, opacity: 0.18)
+    static let overtimeNoteBg = Color(red: 0.863, green: 0.969, blue: 0.914) // #DCF7E9
+    static let overtimeNoteText = Color(red: 0.024, green: 0.451, blue: 0.322) // #067352
 
     // Immersive dark-field overtime tokens
     static let immersiveBackdrop = Color(red: 0.022, green: 0.026, blue: 0.031)
-    static let immersiveOvertimeDigit = Color(red: 0.93, green: 0.72, blue: 0.56).opacity(0.84)
-    static let immersiveOvertimeDot = Color(red: 0.92, green: 0.58, blue: 0.38)
-    static let immersiveOvertimeGlow = Color(red: 0.56, green: 0.27, blue: 0.14).opacity(0.38)
-    static let immersiveOvertimeProgress = Color(red: 0.92, green: 0.58, blue: 0.38).opacity(0.42)
+    static let immersiveOvertimeDigit = Color(red: 0.52, green: 0.91, blue: 0.72).opacity(0.90)
+    static let immersiveOvertimeDot = Color(red: 0.30, green: 0.85, blue: 0.60)
+    static let immersiveOvertimeGlow = Color(red: 0.08, green: 0.46, blue: 0.30).opacity(0.42)
+    static let immersiveOvertimeProgress = Color(red: 0.30, green: 0.85, blue: 0.60).opacity(0.50)
 
-    // Rest mode tokens (calm mist-sky teal, clearly distinct from focus green and overtime amber)
+    // Rest mode tokens (calm mist-sky teal, clearly distinct from focus/overtime green and distracted amber)
     static let restAccent = Color(red: 0.145, green: 0.525, blue: 0.655)       // #2586A7
     static let restText = Color(red: 0.075, green: 0.365, blue: 0.475)         // #135D79
     static let restPillBg = Color(red: 0.894, green: 0.957, blue: 0.976)       // #E4F4F9

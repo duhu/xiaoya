@@ -379,12 +379,31 @@ extension HostWindowController {
                 }
 
             case .showParentAuthSheet:
-                dismissActiveSheet()
-                let grant = makeImmediateParentGrant()
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    let res = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
-                    self.apply(effects: res)
+                if requiresAdminParentPin {
+                    presentParentPinSheet(
+                        onAuthenticated: { [weak self] grant in
+                            guard let self else { return }
+                            Task { @MainActor in
+                                let res = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
+                                self.apply(effects: res)
+                            }
+                        },
+                        onCancel: { [weak self] in
+                            guard let self else { return }
+                            Task { @MainActor in
+                                let res = await self.coordinator.handle(.parentAuthCancelledOrFailed)
+                                self.apply(effects: res)
+                            }
+                        }
+                    )
+                } else {
+                    dismissActiveSheet()
+                    let grant = makeImmediateParentGrant()
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let res = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
+                        self.apply(effects: res)
+                    }
                 }
 
             case let .showParentConsole(grant):
@@ -624,6 +643,35 @@ extension HostWindowController {
         }
     }
 
+    private var requiresAdminParentPin: Bool {
+        adminStore.hasAdminPolicyFile || adminStore.loadParentAuthState().source == .admin
+    }
+
+    private func presentParentPinSheet(
+        onAuthenticated: @escaping @MainActor (ParentAuthGrant) -> Void,
+        onCancel: @escaping @MainActor () -> Void
+    ) {
+        dismissActiveSheet()
+        let record = adminStore.loadParentAuthRecord()
+        let vc = ParentPinSheetController(
+            verifier: pinVerifier,
+            authRecord: record,
+            allowDevFallback: isDevFeaturesEnabled,
+            onAuthenticated: { [weak self] in
+                guard let self else { return }
+                self.dismissActiveSheet()
+                let grant = self.makeImmediateParentGrant()
+                onAuthenticated(grant)
+            },
+            onCancel: { [weak self] in
+                guard let self else { return }
+                self.dismissActiveSheet()
+                onCancel()
+            }
+        )
+        presentSheet(vc)
+    }
+
     func makeImmediateParentGrant() -> ParentAuthGrant {
         let now = Date()
         let ttlSeconds = TimeInterval(effectivePolicy.parentGrantTtlSeconds)
@@ -677,16 +725,62 @@ extension HostWindowController {
         Task { @MainActor [weak self] in
             guard let self else { return }
             let currentState = await self.coordinator.state
-            if case .enteringMaintenance = currentState {
+            switch currentState {
+            case .enteringMaintenance:
+                return
+            case .parentConsole:
+                let opId = UUID()
+                let exitEffects = await self.coordinator.handle(.parentExitToDesktopRequested(operationId: opId))
+                if !exitEffects.isEmpty {
+                    self.apply(effects: exitEffects)
+                }
+                return
+            default:
+                break
+            }
+
+            let unlockEffects = await self.coordinator.handle(.parentUnlockRequested)
+            let nonAuthEffects = unlockEffects.filter { effect in
+                if case .showParentAuthSheet = effect { return false }
+                return true
+            }
+            if !nonAuthEffects.isEmpty {
+                self.apply(effects: nonAuthEffects)
+            }
+
+            guard case .parentAuthenticating = await self.coordinator.state else {
                 return
             }
-            _ = await self.coordinator.handle(.parentUnlockRequested)
-            let grant = self.makeImmediateParentGrant()
-            _ = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
-            let opId = UUID()
-            let exitEffects = await self.coordinator.handle(.parentExitToDesktopRequested(operationId: opId))
-            if !exitEffects.isEmpty {
-                self.apply(effects: exitEffects)
+
+            if self.requiresAdminParentPin {
+                self.presentParentPinSheet(
+                    onAuthenticated: { [weak self] grant in
+                        guard let self else { return }
+                        Task { @MainActor in
+                            _ = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
+                            let opId = UUID()
+                            let exitEffects = await self.coordinator.handle(.parentExitToDesktopRequested(operationId: opId))
+                            if !exitEffects.isEmpty {
+                                self.apply(effects: exitEffects)
+                            }
+                        }
+                    },
+                    onCancel: { [weak self] in
+                        guard let self else { return }
+                        Task { @MainActor in
+                            let res = await self.coordinator.handle(.parentAuthCancelledOrFailed)
+                            self.apply(effects: res)
+                        }
+                    }
+                )
+            } else {
+                let grant = self.makeImmediateParentGrant()
+                _ = await self.coordinator.handle(.parentAuthSucceeded(grant: grant))
+                let opId = UUID()
+                let exitEffects = await self.coordinator.handle(.parentExitToDesktopRequested(operationId: opId))
+                if !exitEffects.isEmpty {
+                    self.apply(effects: exitEffects)
+                }
             }
         }
     }

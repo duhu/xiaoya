@@ -381,7 +381,7 @@ extension LiquidGlassDesktopPrototypeView {
                         cornerRadius: 13
                     )
                 )
-                .disabled(updateBusy)
+                .disabled(updateBusy || !canAutoUpdate)
                 .help(canAutoUpdate ? "检查并安装小芽学习桌面在线更新" : "开发版已隔离关闭正式在线更新")
 
                 // Right: Exit Learning Mode Tile (with 3s inline double-tap guard)

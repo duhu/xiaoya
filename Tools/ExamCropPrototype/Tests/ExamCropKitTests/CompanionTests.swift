@@ -820,3 +820,34 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
     #expect(spoken.contains("这家人一共去了几个人呀"))
     #expect(!spoken.contains("买票花啦"))
 }
+
+@Test func companionInteractiveStageRegistersBridgeBeforeBodyAndBalancesUnclosedScript() throws {
+    let rawWithUnclosedScript = """
+    <!-- title: 互动桥接顺序测试 -->
+    <div id="demo">hello</div>
+    <script>
+      window.xiaoya.step(1, "第一步");
+    """
+    let model = try #require(ExamInteractiveStageBuilder.parse(rawWithUnclosedScript))
+    #expect(model.htmlBody.contains("</script>"))
+
+    let doc = ExamInteractiveStageBuilder.buildSandboxedDocument(for: model, isDarkMode: false)
+    let bridgeRange = try #require(doc.range(of: "window.xiaoya ="))
+    let errorListenerRange = try #require(doc.range(of: #"window.addEventListener("error""#))
+    let rejectionListenerRange = try #require(doc.range(of: #"window.addEventListener("unhandledrejection""#))
+    let headCloseRange = try #require(doc.range(of: "</head>"))
+    let bodyRange = try #require(doc.range(of: #"<div id="demo">hello</div>"#))
+    let resizeObserverRange = try #require(doc.range(of: "ResizeObserver"))
+
+    // Bridge and global error handlers MUST be defined in <head> before <body> / model.htmlBody
+    #expect(bridgeRange.lowerBound < headCloseRange.lowerBound)
+    #expect(errorListenerRange.lowerBound < headCloseRange.lowerBound)
+    #expect(rejectionListenerRange.lowerBound < headCloseRange.lowerBound)
+    #expect(headCloseRange.upperBound < bodyRange.lowerBound)
+    // ResizeObserver stays after the body container and is not swallowed by unclosed <script>
+    #expect(bodyRange.upperBound < resizeObserverRange.lowerBound)
+    let afterBody = String(doc[bodyRange.upperBound...])
+    let closeBeforeResize = try #require(afterBody.range(of: "</script>"))
+    let resizeInAfter = try #require(afterBody.range(of: "ResizeObserver"))
+    #expect(closeBeforeResize.upperBound < resizeInAfter.lowerBound)
+}

@@ -427,4 +427,107 @@ struct PlatformPairingTests {
         )
         #expect(textbook.isTextbook == true)
     }
+
+    @Test("streamExtractChineseStudyWords POSTs to extract-from-image?stream=1 and parses SSE events including EOF flush")
+    func streamExtractChineseStudyWordsEndpointAndSSE() async throws {
+        final class MockChineseAIStreamProtocol: URLProtocol, @unchecked Sendable {
+            private static let lock = NSLock()
+            nonisolated(unsafe) private static var handler: ((URLRequest) -> (Int, [String: String], Data))?
+
+            static func setHandler(_ fn: @escaping @Sendable (URLRequest) -> (Int, [String: String], Data)) {
+                lock.withLock { handler = fn }
+            }
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let fn = Self.lock.withLock { Self.handler }
+                guard let fn, let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let (status, headers, body) = fn(request)
+                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                if !body.isEmpty {
+                    client?.urlProtocol(self, didLoad: body)
+                }
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        let persistence = MemoryPairingStore()
+        let address = "http://127.0.0.1:8087"
+        let client = PlatformPairingClient(persistence: persistence) { request in
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+            let body = #"{"deviceId":"dev_extract","deviceName":"识词桌面","pairedAt":"2026-12-12T00:00:00Z","studyScope":"study_extract"}"#
+            return (Data(body.utf8), response)
+        }
+        _ = try await client.login(
+            address: address, username: "parent", password: "test-only",
+            deviceName: "识词桌面", launcherVersion: "1.0"
+        )
+
+        actor EventRecorder {
+            var events: [ChineseStudyAIStreamEvent] = []
+            func append(_ event: ChineseStudyAIStreamEvent) { events.append(event) }
+            func all() -> [ChineseStudyAIStreamEvent] { events }
+        }
+        final class RequestRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var captured: URLRequest?
+            func set(_ req: URLRequest) { lock.withLock { captured = req } }
+            func get() -> URLRequest? { lock.withLock { captured } }
+        }
+
+        let reqRecorder = RequestRecorder()
+        let eventRecorder = EventRecorder()
+        PlatformPairingClient.setChineseAIStreamProtocolClassesForTesting([MockChineseAIStreamProtocol.self])
+        defer { PlatformPairingClient.setChineseAIStreamProtocolClassesForTesting(nil) }
+
+        // Deliberately omit trailing newline after the final `data:` line to verify SSE EOF lineBuffer flush!
+        let ssePayload =
+            "event: stage\n" +
+            #"data: {"stage":"vision","label":"正在定位词语","progress":0.45}"# + "\n\n" +
+            "event: item\n" +
+            #"data: {"kind":"candidate","text":"暴风雨","pinyin":"bào fēng yǔ"}"# + "\n\n" +
+            "event: result\n" +
+            #"data: {"candidates":[{"text":"暴风雨","pinyin":"bào fēng yǔ"},{"text":"蜡烛","pinyin":"là zhú"}]}"#
+
+        MockChineseAIStreamProtocol.setHandler { req in
+            reqRecorder.set(req)
+            return (200, ["Content-Type": "text/event-stream"], Data(ssePayload.utf8))
+        }
+
+        let candidates = try await client.streamExtractChineseStudyWords(
+            imageData: Data([0xFF, 0xD8, 0xFF, 0xD9]),
+            mimeType: "image/jpeg",
+            onEvent: { event in
+                await eventRecorder.append(event)
+            }
+        )
+
+        let captured = try #require(reqRecorder.get())
+        let capturedURL = try #require(captured.url)
+        #expect(captured.httpMethod == "POST")
+        #expect(capturedURL.path == "/api/v1/device/chinese-study/words/extract-from-image")
+        #expect(capturedURL.query == "stream=1")
+        #expect(captured.value(forHTTPHeaderField: "Content-Type") == "image/jpeg")
+        #expect(captured.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+        #expect(captured.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
+
+        #expect(candidates.map(\.text) == ["暴风雨", "蜡烛"])
+        let events = await eventRecorder.all()
+        #expect(events.contains(.stage(stage: "vision", label: "正在定位词语", progress: 0.45)))
+        #expect(events.contains {
+            if case let .wordCandidate(cand) = $0 {
+                return cand.text == "暴风雨" && cand.pinyin == "bào fēng yǔ"
+            }
+            return false
+        })
+    }
 }

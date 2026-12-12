@@ -90,12 +90,17 @@ final class HomeworkVoiceDraftController: ObservableObject {
     private var segmenter: LiveHomeworkSegmenterBox?
     private var audioLockToken: UUID?
     private var loopId = UUID()
+    private var isDismissed = false
+    private var isRequestingPermission = false
+    private var permissionRequestToken = UUID()
     private var pipelineEpoch: Int = 0
     private var nextSequenceId: Int = 1
     private var nextDeliverySequenceId: Int = 1
     private var pendingSegments: [(seq: Int, segment: VoiceWordSegment)] = []
     private var activeTasks: [Int: Task<Void, Never>] = [:]
     private var completedResults: [Int: (subject: String, title: String, estimatedMinutes: Int)?] = [:]
+    private var smoothedAudioLevel: Double = 0
+    private var lastMeterPublishAt: TimeInterval = 0
 
     func toggleVoiceListening() {
         if isListening {
@@ -106,7 +111,7 @@ final class HomeworkVoiceDraftController: ObservableObject {
     }
 
     func startListening() {
-        guard !isListening else { return }
+        guard !isListening, !isDismissed, !isRequestingPermission else { return }
         errorMessage = nil
 
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -114,10 +119,15 @@ final class HomeworkVoiceDraftController: ObservableObject {
         case .authorized:
             beginAudioEngineCapture()
         case .notDetermined:
+            isRequestingPermission = true
+            let token = UUID()
+            permissionRequestToken = token
             statusHint = "正在请求麦克风权限…"
             Self.requestMicrophoneAccessNonisolated { [weak self] granted in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.isRequestingPermission = false
+                    guard !self.isDismissed, self.permissionRequestToken == token else { return }
                     if granted {
                         self.beginAudioEngineCapture()
                     } else {
@@ -135,11 +145,14 @@ final class HomeworkVoiceDraftController: ObservableObject {
     }
 
     func stopListening(flushFinal: Bool) {
-        let finalSegment = flushFinal ? segmenter?.flushFinalIfNeeded() : nil
+        let activeSegmenter = segmenter
         teardownAudioEngineOnly()
+        let finalSegment = flushFinal ? activeSegmenter?.flushFinalIfNeeded() : nil
         releaseAudioLock()
         isListening = false
         isSpeaking = false
+        smoothedAudioLevel = 0
+        lastMeterPublishAt = 0
         audioLevel = 0
         pauseProgress = 0
         loopId = UUID()
@@ -155,6 +168,9 @@ final class HomeworkVoiceDraftController: ObservableObject {
     }
 
     func cleanupOnDismiss() {
+        isDismissed = true
+        isRequestingPermission = false
+        permissionRequestToken = UUID()
         stopListening(flushFinal: false)
         pipelineEpoch &+= 1
         for task in activeTasks.values {
@@ -212,12 +228,14 @@ final class HomeworkVoiceDraftController: ObservableObject {
     // MARK: - AVAudioEngine Capture (Strictly Nonisolated Tap per AGENTS.md §6.5)
 
     private func beginAudioEngineCapture() {
+        guard !isDismissed else { return }
         guard let token = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .homework) else {
             errorMessage = "麦克风正被大饼或其他语音功能使用，请稍后再试。"
             statusHint = "麦克风忙碌中，可稍等片刻或直接键盘输入"
             return
         }
         audioLockToken = token
+        XiaoyaVoicePlayer.shared.stop()
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
@@ -236,6 +254,8 @@ final class HomeworkVoiceDraftController: ObservableObject {
         self.audioEngine = engine
         self.isListening = true
         self.isSpeaking = false
+        self.smoothedAudioLevel = 0
+        self.lastMeterPublishAt = 0
         self.audioLevel = 0
         self.pauseProgress = 0
         self.statusHint = drafts.isEmpty
@@ -249,19 +269,44 @@ final class HomeworkVoiceDraftController: ObservableObject {
             onTick: { [weak self] tick in
                 Task { @MainActor [weak self] in
                     guard let self, self.isListening, self.loopId == sessionLoopId else { return }
-                    self.audioLevel = self.audioLevel * 0.45 + tick.level * 0.55
-                    self.pauseProgress = tick.pauseProgress
+                    let nextLevel = self.smoothedAudioLevel * 0.45 + tick.level * 0.55
+                    self.smoothedAudioLevel = nextLevel
+                    let clampedLevel = nextLevel < 0.005 ? 0 : nextLevel
+                    let nextPause = tick.emittedSegment != nil ? 0 : tick.pauseProgress
+
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let levelDelta = abs(clampedLevel - self.audioLevel)
+                    let pauseDelta = abs(nextPause - self.pauseProgress)
+                    let hasSignificantChange = levelDelta > 0.015
+                        || pauseDelta > 0.015
+                        || (clampedLevel == 0 && self.audioLevel != 0)
+                        || (nextPause == 0 && self.pauseProgress != 0)
+                    if hasSignificantChange && (now - self.lastMeterPublishAt >= 0.05 || clampedLevel == 0 || nextPause == 0) {
+                        self.lastMeterPublishAt = now
+                        if self.audioLevel != clampedLevel {
+                            self.audioLevel = clampedLevel
+                        }
+                        if self.pauseProgress != nextPause {
+                            self.pauseProgress = nextPause
+                        }
+                    }
+
                     if self.isSpeaking != tick.isSpeaking {
                         self.isSpeaking = tick.isSpeaking
                         if tick.isSpeaking {
                             self.statusHint = "听到了！说完这一条稍微停顿一下…"
                         }
                     } else if tick.pauseProgress > 0.22 {
-                        self.statusHint = "正在停顿切条，马上记下这一条…"
+                        let pausingHint = "正在停顿切条，马上记下这一条…"
+                        if self.statusHint != pausingHint {
+                            self.statusHint = pausingHint
+                        }
                     }
 
                     if let segment = tick.emittedSegment {
-                        self.pauseProgress = 0
+                        if self.pauseProgress != 0 {
+                            self.pauseProgress = 0
+                        }
                         self.statusHint = "已听到一条！可继续说下一条，或点停止…"
                         self.enqueueSegment(segment)
                     }
@@ -879,7 +924,7 @@ struct NativeHomeworkComposer: View {
                 } label: {
                     Text("加入列表")
                         .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(inkColor.opacity(trimmedManualTitle.isEmpty ? 0.35 : 0.85))
+                        .foregroundStyle(inkColor.opacity(trimmedManualTitle.isEmpty ? 0.55 : 0.85))
                         .padding(.horizontal, 13)
                         .padding(.vertical, 9)
                         .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -1005,10 +1050,16 @@ struct NativeHomeworkComposer: View {
         Task {
             defer { saving = false }
             do {
-                _ = try await homework.addBatch(entries) {
-                    voice.cleanupOnDismiss()
-                    dismiss()
-                }
+                _ = try await homework.addBatch(
+                    entries,
+                    onItemSaved: { savedId in
+                        voice.removeDrafts(ids: [savedId])
+                    },
+                    onAllSaved: {
+                        voice.cleanupOnDismiss()
+                        dismiss()
+                    }
+                )
             } catch {
                 voice.errorMessage = error.localizedDescription
             }

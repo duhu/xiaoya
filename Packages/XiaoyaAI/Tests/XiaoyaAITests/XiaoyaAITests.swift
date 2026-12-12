@@ -537,4 +537,87 @@ struct XiaoyaAITests {
             #expect(abs(player.duration - item.expectedDuration) < 0.02)
         }
     }
+
+    @Test("Reasoning stream filter strips multi-line Chinese CoT, same-line Chinese CoT, and bare </think> without stripping normal Chinese")
+    func reasoningStreamFilterHardening() {
+        // 1. Multi-line Chinese CoT with numbered/bulleted & meta-lines waits for explicit answer marker or ---
+        var multiLine = XiaoyaAIReasoningStreamFilter()
+        let multiChunks = [
+            "思考过程：\n",
+            "1. 先看题目要求：一共有 24 个苹果。\n",
+            "2. 分析每人分几个，计算 24 ÷ 6 = 4。\n",
+            "- 检查单位是否一致。\n",
+            "• 验证 4 × 6 = 24。\n",
+            "所以答案是 4 个。\n",
+            "最终回复：每个小朋友可以分到 4 个苹果哦！"
+        ]
+        var multiOut = ""
+        for chunk in multiChunks { multiOut += multiLine.push(chunk) }
+        multiOut += multiLine.flush()
+        #expect(multiOut == "每个小朋友可以分到 4 个苹果哦！")
+        #expect(multiLine.didStripReasoning)
+
+        // 2. Same-line punctuated Chinese thinking header (思考过程： / 推理过程： / 【思考过程】)
+        let sameLine1 = "思考过程：先看题目里的已知条件，注意别算错。\n---\n我们先把 12 和 8 加起来，一共是 20！"
+        #expect(XiaoyaAIReasoningStreamFilter.sanitize(sameLine1) == "我们先把 12 和 8 加起来，一共是 20！")
+
+        var sameLineStream = XiaoyaAIReasoningStreamFilter()
+        let sameLineChunks = [
+            "推理过程：先看图中的长方形，",
+            "计算周长 (5 + 3) × 2 = 16。\n",
+            "步骤如下：检查一下没有遗漏边。\n",
+            "---\n",
+            "这个长方形的周长是 16 厘米哦！"
+        ]
+        var sameLineOut = ""
+        for chunk in sameLineChunks { sameLineOut += sameLineStream.push(chunk) }
+        sameLineOut += sameLineStream.flush()
+        #expect(sameLineOut == "这个长方形的周长是 16 厘米哦！")
+        #expect(sameLineStream.didStripReasoning)
+
+        let bracketedSameLine = "【思考过程】先分析一下题干，验证答案。\n回答：这里应该填「因为……所以……」。"
+        #expect(XiaoyaAIReasoningStreamFilter.sanitize(bracketedSameLine) == "这里应该填「因为……所以……」。")
+
+        // Pure Chinese CoT with no answer marker or --- must return empty on EOF
+        let pureChineseCoT = """
+        思考过程：
+        1. 先看题目要求
+        2. 计算 3 × 7 = 21
+        所以结果是 21
+        """
+        #expect(XiaoyaAIReasoningStreamFilter.sanitize(pureChineseCoT).isEmpty)
+
+        // 3. Bare `</think>` (prefilled `<think>` without opening tag) in sanitize and streaming
+        let bareSanitized = XiaoyaAIReasoningStreamFilter.sanitize(
+            "这是一段很长的预填充思考过程，模型直接从推理开始输出，没有开头的 think 标签。\n计算 9 + 6 = 15。\n</think>\n答案是 15，真棒！"
+        )
+        #expect(bareSanitized == "答案是 15，真棒！")
+
+        // Streaming bare `</think>` in probingStart (short prefill)
+        var shortBare = XiaoyaAIReasoningStreamFilter()
+        let shortOut = shortBare.push("</th") + shortBare.push("ink>\n小朋友，我们一起数一数！") + shortBare.flush()
+        #expect(shortOut == "小朋友，我们一起数一数！")
+        #expect(shortBare.didStripReasoning)
+
+        // Streaming bare `</think>` in passThrough (tag split across chunks after >36 chars)
+        var longBare = XiaoyaAIReasoningStreamFilter()
+        let p1 = longBare.push("这是一段比较长的前置文本，已经超过三十六个字符进入了直通模式，接着出现闭合标签</th")
+        let p2 = longBare.push("ink>\n最终给出的回答在这里。")
+        let p3 = longBare.flush()
+        let longCombined = p1 + p2 + p3
+        #expect(!longCombined.contains("</think>"))
+        #expect(longCombined.hasSuffix("最终给出的回答在这里。"))
+        #expect(longBare.didStripReasoning)
+
+        // 4. Normal Chinese replies (even starting with "思考过程很重要" or numbered steps) are NOT stripped
+        var normal1 = XiaoyaAIReasoningStreamFilter()
+        let n1 = normal1.push("思考过程很重要，我们先一步一步来看这道题！") + normal1.flush()
+        #expect(n1 == "思考过程很重要，我们先一步一步来看这道题！")
+        #expect(!normal1.didStripReasoning)
+
+        var normal2 = XiaoyaAIReasoningStreamFilter()
+        let n2 = normal2.push("1. 先看个位，5 + 7 = 12。\n2. 再看十位，加上进位 1。") + normal2.flush()
+        #expect(n2 == "1. 先看个位，5 + 7 = 12。\n2. 再看十位，加上进位 1。")
+        #expect(!normal2.didStripReasoning)
+    }
 }

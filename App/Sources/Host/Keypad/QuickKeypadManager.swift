@@ -45,6 +45,7 @@ final class QuickKeypadManager: ObservableObject {
     @Published private(set) var seizeErrorMessage: String?
     @Published private(set) var lastPressedKey: QuickKeypadKeyCode?
     @Published private(set) var isCapturingKey = false
+    @Published private(set) var keyCaptureHint: String?
 
     /// When true (e.g. Parent Control Center open), normal desktop actions are suppressed,
     /// while key capture inside the shortcut configuration sheet still works cleanly.
@@ -187,6 +188,7 @@ final class QuickKeypadManager: ObservableObject {
 
     func beginKeyCapture(onCaptured: @escaping (QuickKeypadKeyCode) -> Void) {
         cancelKeyCapture()
+        keyCaptureHint = nil
         keyCaptureHandler = onCaptured
         isCapturingKey = true
         installLocalCaptureMonitor()
@@ -194,8 +196,25 @@ final class QuickKeypadManager: ObservableObject {
 
     func cancelKeyCapture() {
         keyCaptureHandler = nil
+        keyCaptureHint = nil
         isCapturingKey = false
         removeLocalCaptureMonitor()
+    }
+
+    static func reservedSystemShortcutReason(for key: QuickKeypadKeyCode) -> String? {
+        guard key.usagePage == 7, key.modifierFlags == .command else { return nil }
+        switch key.usage {
+        case 0x14, // ⌘Q
+             0x1A, // ⌘W
+             0x06, // ⌘C
+             0x19, // ⌘V
+             0x1B, // ⌘X
+             0x04, // ⌘A
+             0x1D: // ⌘Z
+            return "「\(key.displayLabel)」为系统保留快捷键，无法绑定，请改按其他按键或组合键。"
+        default:
+            return nil
+        }
     }
 
     func reconfigureSeizeManager() {
@@ -455,6 +474,11 @@ final class QuickKeypadManager: ObservableObject {
             }
             guard let key = self.shortcutKey(from: event) else { return nil }
             self.lastPressedKey = key
+            if let rejectedReason = Self.reservedSystemShortcutReason(for: key) {
+                self.keyCaptureHint = rejectedReason
+                return nil
+            }
+            self.keyCaptureHint = nil
             if let handler = self.keyCaptureHandler {
                 self.cancelKeyCapture()
                 handler(key)
@@ -499,8 +523,23 @@ final class QuickKeypadManager: ObservableObject {
     private func shouldIgnoreForActiveTextInput(key: QuickKeypadKeyCode) -> Bool {
         guard captureMode != .exclusiveSeized else { return false }
         guard key.isBareTypingKey else { return false }
+        if captureMode == .sharedListen && !NSApp.isActive {
+            return true
+        }
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-        return responder is NSTextView || responder is NSTextField
+        if responder is NSTextView || responder is NSTextField {
+            return true
+        }
+        if let webViewClass: AnyClass = NSClassFromString("WKWebView") {
+            var current: NSResponder? = responder
+            while let node = current {
+                if node.isKind(of: webViewClass) {
+                    return true
+                }
+                current = node.nextResponder
+            }
+        }
+        return false
     }
 
     // MARK: - HID Event Dispatch
@@ -536,6 +575,15 @@ final class QuickKeypadManager: ObservableObject {
 
             if let capture = keyCaptureHandler {
                 lastHIDCaptureTime = ProcessInfo.processInfo.systemUptime
+                if usagePage == UInt32(kHIDPage_KeyboardOrKeypad) && usage == 0x29 && mods.isEmpty {
+                    cancelKeyCapture()
+                    return
+                }
+                if let rejectedReason = Self.reservedSystemShortcutReason(for: key) {
+                    keyCaptureHint = rejectedReason
+                    return
+                }
+                keyCaptureHint = nil
                 cancelKeyCapture()
                 capture(key)
                 return

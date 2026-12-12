@@ -39,22 +39,22 @@ struct ParentShortcutsTabView: View {
                         VStack(alignment: .leading, spacing: 2.5) {
                             HStack(spacing: 7) {
                                 Text("启用键盘快捷键")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(ink)
                                 HStack(spacing: 4) {
                                     Circle()
                                         .fill(statusDotColor)
                                         .frame(width: 6, height: 6)
                                     Text(statusBadgeText)
-                                        .font(.system(size: 10, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(statusDotColor)
                                 }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
                                 .background(statusDotColor.opacity(0.11), in: Capsule())
                             }
                             Text("支持 Mac 内置键盘、蓝牙键盘与 USB 外接键盘，打字时自动避让不冲突")
-                                .font(.system(size: 11))
+                                .font(.system(size: 13))
                                 .foregroundStyle(muted)
                         }
                         Spacer()
@@ -76,10 +76,10 @@ struct ParentShortcutsTabView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("生效键盘范围")
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(ink)
                             Text(scopeSubtitle)
-                                .font(.system(size: 11))
+                                .font(.system(size: 13))
                                 .foregroundStyle(muted)
                         }
                         Spacer()
@@ -110,10 +110,10 @@ struct ParentShortcutsTabView: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("接管外接小键盘滚轮 / 媒体键")
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .font(.system(size: 13.5, weight: .medium))
                                     .foregroundStyle(ink)
                                 Text("关闭时保留系统音量调节；开启后可映射为专注时长 ±5 分钟")
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 13))
                                     .foregroundStyle(muted)
                             }
                             Spacer()
@@ -133,27 +133,27 @@ struct ParentShortcutsTabView: View {
                     if manager.config.enabled && !manager.permissionStatus.isGranted {
                         Divider().opacity(0.5).padding(.leading, 16)
                         HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 1.5) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 5) {
                                     Image(systemName: "hand.raised.fill")
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(.orange)
                                     Text("当前仅在小芽窗口内生效")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(ink)
                                 }
                                 Text("授权「输入监控」后，切到其他应用时也能全局响应快捷键。")
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 13))
                                     .foregroundStyle(muted)
                             }
                             Spacer(minLength: 6)
                             Button("请求授权") {
                                 manager.requestInputMonitoringPermission()
                             }
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(ink)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
                             .background(Color.white.opacity(0.84), in: Capsule())
                             .overlay(Capsule().strokeBorder(border, lineWidth: 0.85))
                             .buttonStyle(.plain)
@@ -162,10 +162,10 @@ struct ParentShortcutsTabView: View {
                             Button("系统设置") {
                                 manager.openInputMonitoringSettings()
                             }
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
                             .background(accent.opacity(0.13), in: Capsule())
                             .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.85))
                             .buttonStyle(.plain)
@@ -178,10 +178,10 @@ struct ParentShortcutsTabView: View {
                         Divider().opacity(0.5).padding(.leading, 16)
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 13))
                                 .foregroundStyle(.orange)
                             Text(error)
-                                .font(.system(size: 11))
+                                .font(.system(size: 13))
                                 .foregroundStyle(.orange)
                             Spacer()
                             Button("重试") {
@@ -205,10 +205,10 @@ struct ParentShortcutsTabView: View {
                             cancelCapture()
                             manager.resetToDefaultUniversalBindings()
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(muted)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
                         .background(Color.white.opacity(0.75), in: Capsule())
                         .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
                         .buttonStyle(.plain)
@@ -219,13 +219,13 @@ struct ParentShortcutsTabView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "plus")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.system(size: 13, weight: .bold))
                                 Text(capturingNewBinding ? "等待按键…" : "新增快捷键")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 13, weight: .semibold))
                             }
                             .foregroundStyle(capturingNewBinding ? .blue : accent)
-                            .padding(.horizontal, 9.5)
-                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, 10.5)
+                            .padding(.vertical, 4.5)
                             .background((capturingNewBinding ? Color.blue : accent).opacity(0.12), in: Capsule())
                             .overlay(Capsule().strokeBorder((capturingNewBinding ? Color.blue : accent).opacity(0.28), lineWidth: 0.8))
                         }
@@ -236,23 +236,35 @@ struct ParentShortcutsTabView: View {
             ) {
                 VStack(spacing: 0) {
                     if manager.isCapturingKey {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.mini)
-                            Text("请按下任意快捷键（支持单键如 F5 / KP 1 或组合键如 ⌥1 / ⌘⇧F，按 ESC 取消）…")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.blue)
-                            Spacer()
-                            Button("取消") {
-                                cancelCapture()
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.mini)
+                                Text("请按下任意快捷键（支持单键如 F5 / KP 1 或组合键如 ⌥1 / ⌘⇧F，按 ESC 取消）…")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(.blue)
+                                Spacer()
+                                Button("取消") {
+                                    cancelCapture()
+                                }
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(Color.white.opacity(0.85), in: Capsule())
+                                .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
                             }
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(ink)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(Color.white.opacity(0.85), in: Capsule())
-                            .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
+                            if let hint = manager.keyCaptureHint {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.orange)
+                                    Text(hint)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.orange)
+                                }
+                            }
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
@@ -262,7 +274,7 @@ struct ParentShortcutsTabView: View {
 
                     if manager.config.bindings.isEmpty {
                         Text("暂无自定义快捷键，点击右上角「新增快捷键」或「恢复推荐」快速配置。")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 16)
@@ -275,11 +287,11 @@ struct ParentShortcutsTabView: View {
                                     startCaptureForExisting(item)
                                 } label: {
                                     Text(isRebinding ? "请按键…" : item.key.displayLabel)
-                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
                                         .foregroundStyle(isRebinding ? .white : ink)
-                                        .frame(minWidth: 90)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
+                                        .frame(minWidth: 96)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5.5)
                                         .background(
                                             isRebinding ? Color.blue : accent.opacity(0.11),
                                             in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
@@ -294,7 +306,7 @@ struct ParentShortcutsTabView: View {
                                 .help("点击后在任意已连接键盘按下目标键或组合键")
 
                                 Image(systemName: "arrow.right")
-                                    .font(.system(size: 10.5))
+                                    .font(.system(size: 13))
                                     .foregroundStyle(muted.opacity(0.65))
 
                                 Picker("", selection: Binding(
@@ -326,9 +338,9 @@ struct ParentShortcutsTabView: View {
                                     manager.removeBinding(id: item.id)
                                 } label: {
                                     Image(systemName: "trash")
-                                        .font(.system(size: 11.5))
+                                        .font(.system(size: 13))
                                         .foregroundStyle(muted.opacity(0.75))
-                                        .frame(width: 24, height: 24)
+                                        .frame(width: 26, height: 26)
                                 }
                                 .buttonStyle(.plain)
                                 .xiaoyaPointerHover()
@@ -359,6 +371,12 @@ struct ParentShortcutsTabView: View {
         }
         .onAppear {
             manager.refreshPermissionStatus()
+        }
+        .onChange(of: manager.isCapturingKey) { _, capturing in
+            if !capturing {
+                capturingTargetId = nil
+                capturingNewBinding = false
+            }
         }
         .onDisappear {
             cancelCapture()
@@ -402,13 +420,13 @@ struct ParentShortcutsTabView: View {
     private func builtInShortcutChip(key: String, label: String) -> some View {
         HStack(spacing: 5) {
             Text(key)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(size: 13, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
                 .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 13))
                 .foregroundStyle(muted)
                 .lineLimit(1)
         }
@@ -457,7 +475,7 @@ struct ParentShortcutsTabView: View {
         VStack(alignment: .leading, spacing: 5.5) {
             HStack {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(muted)
                     .padding(.leading, 16)
                 Spacer()
@@ -489,22 +507,22 @@ struct ParentPopMouseSectionView: View {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 7) {
                         Text(statusTitle)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ink)
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(statusDotColor)
                                 .frame(width: 6, height: 6)
                             Text(statusBadgeText)
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(statusDotColor)
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
                         .background(statusDotColor.opacity(0.11), in: Capsule())
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -552,10 +570,10 @@ struct ParentPopMouseSectionView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("启用顶部语音键按住说话")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(ink)
                     Text("蓝牙连接 Logi POP Mouse 后自动识别，无需安装 Logi Options+")
-                        .font(.system(size: 11))
+                        .font(.system(size: 13))
                         .foregroundStyle(muted)
                 }
                 Spacer()
@@ -576,9 +594,9 @@ struct ParentPopMouseSectionView: View {
                 Divider().opacity(0.5).padding(.leading, 16)
                 HStack(spacing: 8) {
                     Image(systemName: monitor.isTopButtonPressed ? "mic.fill" : (monitor.lastTestPressedAt != nil ? "checkmark.circle.fill" : "computermouse.fill"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(monitor.isTopButtonPressed ? Color.white : accent)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 26, height: 26)
                         .background(
                             monitor.isTopButtonPressed ? accent : accent.opacity(0.12),
                             in: Circle()
@@ -587,7 +605,7 @@ struct ParentPopMouseSectionView: View {
                         .animation(.easeOut(duration: 0.14), value: monitor.isTopButtonPressed)
 
                     Text(liveTestText)
-                        .font(.system(size: 11.5, weight: monitor.isTopButtonPressed ? .semibold : .regular))
+                        .font(.system(size: 13, weight: monitor.isTopButtonPressed ? .semibold : .regular))
                         .foregroundStyle(monitor.isTopButtonPressed ? accent : muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()

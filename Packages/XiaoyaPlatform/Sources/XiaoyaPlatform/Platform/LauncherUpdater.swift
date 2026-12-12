@@ -544,28 +544,47 @@ public actor LauncherUpdateClient {
             } catch {
                 lastError = error
                 guard attempt < maxAttempts, Self.isTransientDownloadError(error) else {
-                    throw error
+                    throw Self.wrapDownloadError(error)
                 }
                 onProgress(0)
                 try await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
             }
         }
-        throw lastError ?? LauncherUpdateError.downloadFailed("下载中断")
+        throw Self.wrapDownloadError(lastError ?? LauncherUpdateError.downloadFailed("下载中断"))
     }
 
-    private static func isTransientDownloadError(_ error: Error) -> Bool {
-        if let urlError = error as? URLError {
-            return urlError.code == .networkConnectionLost
-                || urlError.code == .timedOut
-                || urlError.code == .cannotConnectToHost
-                || urlError.code == .notConnectedToInternet
+    private static func wrapDownloadError(_ error: Error) -> Error {
+        if error is LauncherUpdateError || error is CancellationError {
+            return error
         }
-        if case let LauncherUpdateError.downloadFailed(msg) = error {
-            let lower = msg.lowercased()
-            return lower.contains("network connection was lost")
-                || lower.contains("timed out")
-                || lower.contains("connection reset")
-                || lower.contains("broken pipe")
+        return LauncherUpdateError.downloadFailed(error.localizedDescription)
+    }
+
+    internal static func isTransientDownloadError(_ error: Error) -> Bool {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .networkConnectionLost,
+                 .timedOut,
+                 .cannotConnectToHost,
+                 .notConnectedToInternet,
+                 .cannotFindHost,
+                 .dnsLookupFailed,
+                 .internationalRoamingOff,
+                 .dataNotAllowed:
+                return true
+            default:
+                return false
+            }
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            let code = URLError.Code(rawValue: nsError.code)
+            return code == .networkConnectionLost
+                || code == .timedOut
+                || code == .cannotConnectToHost
+                || code == .notConnectedToInternet
+                || code == .cannotFindHost
+                || code == .dnsLookupFailed
         }
         return false
     }
@@ -637,13 +656,13 @@ public actor LauncherUpdateClient {
                     onProgress(1.0)
                     finish(.success((copyURL, http)))
                 } catch {
-                    finish(.failure(LauncherUpdateError.downloadFailed(error.localizedDescription)))
+                    finish(.failure(error))
                 }
             }
 
             func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
                 if let error {
-                    finish(.failure(LauncherUpdateError.downloadFailed(error.localizedDescription)))
+                    finish(.failure(error))
                 }
             }
         }
@@ -713,6 +732,7 @@ public enum LauncherUpdateInstaller {
         return """
         #!/bin/sh
         set -eu
+        trap 'rm -f "$0"' EXIT
         PID=\(pid)
         LAUNCH_UID=\(launchUID)
         STAGED=\(shQuote(stagedAppPath))
@@ -741,16 +761,15 @@ public enum LauncherUpdateInstaller {
           exit 1
         fi
         if [ "$LEGACY_BACKUP" != "$TARGET" ] && [ "$LEGACY_BACKUP" != "$BACKUP" ] && [ -d "$LEGACY_BACKUP" ]; then
-          rm -rf "$LEGACY_BACKUP"
+          rm -rf "$LEGACY_BACKUP" 2>/dev/null || true
         fi
-        rm -rf "$STAGE_DIR"
+        rm -rf "$STAGE_DIR" 2>/dev/null || true
         if [ "$(id -u)" -eq 0 ] && [ "$LAUNCH_UID" -ne 0 ]; then
           chown -R "$LAUNCH_UID" "$(dirname "$BACKUP")" 2>/dev/null || true
           /bin/launchctl asuser "$LAUNCH_UID" /usr/bin/open -n "$TARGET"\(openArgsSuffix)
         else
           /usr/bin/open -n "$TARGET"\(openArgsSuffix)
         fi
-        rm -f "$0"
         """
     }
 

@@ -758,6 +758,7 @@ final class FocusSessionService: ObservableObject {
     var onRestPromptDismissed: (() -> Void)?
     var onRestStarted: ((Int) -> Void)?
     var onRestAlarmTriggered: ((Int) -> Void)?
+    var onRestAlarmMuted: (() -> Void)?
     var onRestEnded: (() -> Void)?
     var onShouldDeferRestAlarmRound: (() -> Bool)?
 
@@ -1073,6 +1074,7 @@ final class FocusSessionService: ObservableObject {
         restAlarmReminderTask = nil
         FocusRestChimePlayer.shared.stop()
         XiaoyaVoicePlayer.shared.stop()
+        onRestAlarmMuted?()
     }
 
     func abort() {
@@ -1393,7 +1395,14 @@ final class XiaoyaOSKernel: ObservableObject {
         }
 
         focus.onShouldDeferRestAlarmRound = { [weak self] in
-            self?.dabingVoice.isFollowUpListeningOrRecognizing == true
+            guard let self else { return false }
+            return self.dabingVoice.isFollowUpListeningOrRecognizing
+                || self.dabingVoice.followUpState == .awaitingSpeechEnd
+                || self.dabingVoice.state.isBusy
+        }
+
+        focus.onRestAlarmMuted = { [weak self] in
+            self?.dabingVoice.stopProactiveIfSpeaking()
         }
 
         focus.onRestAlarmTriggered = { [weak self] round in
@@ -1420,7 +1429,7 @@ final class XiaoyaOSKernel: ObservableObject {
                     context: .restAlarmWakeUp,
                     shouldStillApply: { [weak self] in
                         guard let self else { return false }
-                        return self.focus.isRestAlarmActive
+                        return self.focus.isRestAlarmActive && !self.focus.restAlarmMuted
                     },
                     onCommand: { [weak self] cmd in
                         self?.handleFocusVoiceReply(cmd, context: .restAlarmWakeUp)
@@ -1742,7 +1751,7 @@ final class XiaoyaOSKernel: ObservableObject {
             do {
                 if let resp = try await sync.redeemGrowthGift(giftId: gift.id, idempotencyKey: idemKey, scope: scope) {
                     _ = growth.hydrateFromPlatform(resp.snapshot, scope: scope)
-                    growth.showToast("已向爸妈申请兑换「\(gift.emoji) \(gift.title)」，等爸妈在后台确认兑现哦！")
+                    growth.showToast("已向爸妈申请兑换「\(XiaoyaTextSanitizer.clean(gift.title))」，等爸妈在后台确认兑现哦！")
                     return
                 }
             } catch let error as PlatformPairingError {
@@ -1909,8 +1918,9 @@ struct NativeGlassMyTreeWidget: View {
 
             if showBadge {
                 HStack(spacing: 5) {
-                    Text(tree.species.emoji)
-                        .font(.system(size: 14))
+                    Image(systemName: "tree.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(greenDeep)
                     Text("Lv.\(tree.stage) \(tree.stageName)")
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(ink)
@@ -1988,7 +1998,9 @@ struct NativeGlassMyTreeWidget: View {
                     Circle()
                         .fill(Color(red: 0.886, green: 0.961, blue: 0.918))
                         .frame(width: 34, height: 34)
-                    Text(tree.species.emoji).font(.system(size: 18))
+                    Image(systemName: "tree.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(greenDeep)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {

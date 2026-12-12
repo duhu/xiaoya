@@ -83,22 +83,22 @@ struct ParentAirPlaySectionView: View {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 7) {
                         Text(statusTitle)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ink)
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(statusDotColor)
                                 .frame(width: 6, height: 6)
                             Text(statusBadgeText)
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(statusDotColor)
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
                         .background(statusDotColor.opacity(0.11), in: Capsule())
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -109,9 +109,9 @@ struct ParentAirPlaySectionView: View {
                         castManager.disconnectAirPlayStream()
                     } label: {
                         Text("断开投屏")
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
                             .background(Color.red.opacity(0.12), in: Capsule())
                             .foregroundStyle(.red)
                     }
@@ -123,9 +123,9 @@ struct ParentAirPlaySectionView: View {
                         castManager.restartAirPlayAlwaysOn()
                     } label: {
                         Text("重新启动")
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
                             .background(accent, in: Capsule())
                             .foregroundStyle(.white)
                     }
@@ -135,9 +135,9 @@ struct ParentAirPlaySectionView: View {
                         castManager.refreshAvailability()
                     } label: {
                         Text("重新检测")
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
                             .background(Color.white.opacity(0.78), in: Capsule())
                             .overlay(Capsule().stroke(Color.black.opacity(0.10)))
                             .foregroundStyle(ink)
@@ -153,10 +153,10 @@ struct ParentAirPlaySectionView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("后台常驻接收（自动广播）")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(castManager.airPlayAvailability.isInstalled ? ink : muted)
                     Text("启动小芽即持续广播「\(castManager.airPlayReceiverName)」，休眠唤醒后自动恢复")
-                        .font(.system(size: 11))
+                        .font(.system(size: 13))
                         .foregroundStyle(muted)
                 }
                 Spacer()

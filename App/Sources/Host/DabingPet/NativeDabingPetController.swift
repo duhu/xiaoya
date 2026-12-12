@@ -1759,14 +1759,14 @@ final class NativeDabingPetController: ObservableObject {
             dropAccum = 0
             modeUntil = Date().addingTimeInterval(4.4)
             spawnParticles(.drop, count: 4, x: 54, y: 122)
-            say("💧 已经学习好一会儿啦，和大饼一起喝口温水吧！", duration: 4.5, interactive: true)
+            say("已经学习好一会儿啦，和大饼一起喝口温水吧！", duration: 4.5, interactive: true)
         } else {
             nextReminderIsWater = true
             mode = .stretch
             actionElapsed = 0
             modeUntil = Date().addingTimeInterval(2.2)
             spawnParticles(.star, count: 5)
-            say("👀 眼睛休息 20 秒看看远处，顺便和大饼伸个大懒腰吧！", duration: 4.5, interactive: true)
+            say("眼睛休息 20 秒看看远处，顺便和大饼伸个大懒腰吧！", duration: 4.5, interactive: true)
         }
     }
 

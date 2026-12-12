@@ -378,6 +378,7 @@ final class ChineseStudyController: ObservableObject {
     private var recitationSpeakTask: Task<Void, Never>?
     private var recitationPeekTask: Task<Void, Never>?
     private var activeAITask: Task<Void, Never>?
+    private var activeAITaskId: UUID?
     private var voiceCapture: HanziAudioCapture?
     private var audioLockToken: UUID?
     private var voiceTargetCompletion: ((String) -> Void)?
@@ -415,6 +416,12 @@ final class ChineseStudyController: ObservableObject {
         guard scope != newScope else { return }
         cancelActiveAITask()
         scope = newScope
+        recitationItems = []
+        dueRecitationIds = []
+        completedRecitationTodayIds = []
+        selectedRecitationId = nil
+        activeTomorrowGoal = nil
+        handwritingWeeklyComparison = nil
         Task { await loadAndRefresh() }
     }
 
@@ -865,6 +872,7 @@ final class ChineseStudyController: ObservableObject {
     func cancelActiveAITask() {
         activeAITask?.cancel()
         activeAITask = nil
+        activeAITaskId = nil
         isRunningAI = false
         aiStatusText = ""
         aiGradingVisual = nil
@@ -909,8 +917,12 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    private func applyAIStreamEvent(_ event: ChineseStudyAIStreamEvent, expectedScope: PlatformGrowthScope?) {
-        guard scope == expectedScope, var state = aiGradingVisual else { return }
+    private func applyAIStreamEvent(
+        _ event: ChineseStudyAIStreamEvent,
+        expectedScope: PlatformGrowthScope?,
+        taskId: UUID
+    ) {
+        guard activeAITaskId == taskId, scope == expectedScope, var state = aiGradingVisual else { return }
         switch event {
         case let .stage(_, label, progress):
             state.stageLabel = label
@@ -978,6 +990,8 @@ final class ChineseStudyController: ObservableObject {
     func handleCapturedPhoto(_ photo: XiaoyaDeskCapturedPhoto, mode: ChineseStudyCaptureMode) {
         activeCaptureMode = nil
         activeAITask?.cancel()
+        let taskId = UUID()
+        activeAITaskId = taskId
         let expectedScope = scope
         isRunningAI = true
         aiGradingVisual = .initial(mode: mode, imageData: photo.jpegData, paperType: mode == .scoreHandwriting ? selectedPaperType : "")
@@ -987,9 +1001,10 @@ final class ChineseStudyController: ObservableObject {
             activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
-                    if self.scope == expectedScope {
+                    if self.activeAITaskId == taskId {
                         self.isRunningAI = false
                         self.activeAITask = nil
+                        self.activeAITaskId = nil
                     }
                 }
                 do {
@@ -998,11 +1013,11 @@ final class ChineseStudyController: ObservableObject {
                         mimeType: photo.mimeType,
                         onEvent: { [weak self] event in
                             await MainActor.run {
-                                self?.applyAIStreamEvent(event, expectedScope: expectedScope)
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
                             }
                         }
                     )
-                    guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                     self.extractedWordCandidates = candidates
                     self.selectedExtractedWords = Set(candidates.map(\.text))
                     self.appendPhotoExtractedWordsToStage(candidates)
@@ -1020,7 +1035,7 @@ final class ChineseStudyController: ObservableObject {
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                     if var state = self.aiGradingVisual {
                         state.isScanning = false
                         state.isComplete = false
@@ -1040,9 +1055,10 @@ final class ChineseStudyController: ObservableObject {
             activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
-                    if self.scope == expectedScope {
+                    if self.activeAITaskId == taskId {
                         self.isRunningAI = false
                         self.activeAITask = nil
+                        self.activeAITaskId = nil
                     }
                 }
                 do {
@@ -1051,11 +1067,11 @@ final class ChineseStudyController: ObservableObject {
                         targetWords: targets,
                         onEvent: { [weak self] event in
                             await MainActor.run {
-                                self?.applyAIStreamEvent(event, expectedScope: expectedScope)
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
                             }
                         }
                     )
-                    guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                     self.aiDictationGrade = graded
                     let wrongSet = Set(graded.items.filter(\.isWrong).map(\.text))
                     self.wrongSelections = wrongSet
@@ -1076,7 +1092,7 @@ final class ChineseStudyController: ObservableObject {
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                     if var state = self.aiGradingVisual {
                         state.isScanning = false
                         state.isComplete = false
@@ -1095,9 +1111,10 @@ final class ChineseStudyController: ObservableObject {
             activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
-                    if self.scope == expectedScope {
+                    if self.activeAITaskId == taskId {
                         self.isRunningAI = false
                         self.activeAITask = nil
+                        self.activeAITaskId = nil
                     }
                 }
                 do {
@@ -1105,7 +1122,7 @@ final class ChineseStudyController: ObservableObject {
                     if let uploadedURL = try? await self.pairing.uploadChineseHandwritingPhoto(
                         checkId: checkId, day: day, imageData: photo.jpegData, mimeType: photo.mimeType
                     ) {
-                        guard !Task.isCancelled, self.scope == expectedScope else { return }
+                        guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                         if !self.snapshot.todayHandwriting.photoURLs.contains(uploadedURL) {
                             self.snapshot.todayHandwriting.photoURLs.append(uploadedURL)
                         }
@@ -1118,11 +1135,11 @@ final class ChineseStudyController: ObservableObject {
                         paperType: chosenPaper,
                         onEvent: { [weak self] event in
                             await MainActor.run {
-                                self?.applyAIStreamEvent(event, expectedScope: expectedScope)
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
                             }
                         }
                     )
-                    guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                     let resolvedPaper = !scored.paperType.isEmpty ? scored.paperType : chosenPaper
                     self.snapshot.todayHandwriting.paperType = resolvedPaper
                     self.snapshot.todayHandwriting.aiScores = scored.aiScores
@@ -1212,7 +1229,7 @@ final class ChineseStudyController: ObservableObject {
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard !Task.isCancelled, self.scope == expectedScope else { return }
+                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                     if var state = self.aiGradingVisual {
                         state.isScanning = false
                         state.isComplete = false
@@ -2124,8 +2141,11 @@ final class ChineseStudyController: ObservableObject {
         }
 
         // Flush a final segment if the child stopped right after finishing a word.
-        if let segmenter, let finalSegment = segmenter.flushFinalIfNeeded() {
-            enqueueLiveWordSegment(finalSegment)
+        if let segmenter {
+            if let finalSegment = segmenter.flushFinalIfNeeded() {
+                enqueueLiveWordSegment(finalSegment)
+            }
+            nextVoiceSequenceId = max(nextVoiceSequenceId, segmenter.currentNextSequenceId())
         }
         releaseVoiceWordLoopLock()
         voiceWordHint = stagedEntryWords.isEmpty
@@ -2148,7 +2168,11 @@ final class ChineseStudyController: ObservableObject {
             return
         }
 
-        let segmenter = LiveVoiceWordSegmenterBox(sampleRate: format.sampleRate)
+        let epoch = voiceEntryEpoch
+        let segmenter = LiveVoiceWordSegmenterBox(
+            sampleRate: format.sampleRate,
+            initialSequenceId: nextVoiceSequenceId
+        )
         self.liveWordSegmenter = segmenter
         self.liveWordAudioEngine = engine
 
@@ -2156,25 +2180,9 @@ final class ChineseStudyController: ObservableObject {
             on: inputNode,
             format: format,
             segmenter: segmenter,
-            onTick: { [weak self] update in
-                Task { @MainActor [weak self] in
-                    guard let self, self.isVoiceWordLoopActive, self.voiceWordLoopId == loopId else { return }
-                    self.voiceAudioLevel = self.voiceAudioLevel * 0.45 + update.level * 0.55
-                    if self.isVoiceWordSpeakingNow != update.isSpeaking {
-                        self.isVoiceWordSpeakingNow = update.isSpeaking
-                        if update.isSpeaking {
-                            self.voiceWordHint = "听到了！继续念下一个词…"
-                        }
-                    }
-                    if let segment = update.emittedSegment {
-                        self.enqueueLiveWordSegment(segment)
-                    }
-                    if update.didIdleTimeout {
-                        self.stopVoiceWordLoop(cancelPendingFinal: false)
-                        self.voiceWordHint = "好一会儿没说话，已自动暂停，点麦克风可继续"
-                    }
-                }
-            }
+            controller: self,
+            loopId: loopId,
+            epoch: epoch
         )
 
         do {
@@ -2190,20 +2198,48 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
+    private func handleLiveWordTick(_ update: VoiceWordSegmenterTick, loopId: UUID, epoch: Int) {
+        // Gate emitted segments by voiceEntryEpoch so stopVoiceWordLoop(cancelPendingFinal: false)
+        // never drops an already-emitted tail segment, while cancelPendingFinal: true advances epoch to drop it.
+        guard voiceEntryEpoch == epoch, showWordEntrySheet else { return }
+        if let segment = update.emittedSegment {
+            enqueueLiveWordSegment(segment)
+        }
+        guard isVoiceWordLoopActive, voiceWordLoopId == loopId else { return }
+        voiceAudioLevel = voiceAudioLevel * 0.45 + update.level * 0.55
+        if isVoiceWordSpeakingNow != update.isSpeaking {
+            isVoiceWordSpeakingNow = update.isSpeaking
+            if update.isSpeaking {
+                voiceWordHint = "听到了！继续念下一个词…"
+            }
+        }
+        if update.didIdleTimeout {
+            stopVoiceWordLoop(cancelPendingFinal: false)
+            voiceWordHint = "好一会儿没说话，已自动暂停，点麦克风可继续"
+        }
+    }
+
     /// Strictly `nonisolated` CoreAudio tap creator per AGENTS.md §6.5 (no `@MainActor` closure capture on audio thread).
+    /// Delivers ticks to MainActor via `DispatchQueue.main.async` to preserve strict FIFO ordering.
     private nonisolated static func installLiveWordPCMStreamTap(
         on inputNode: AVAudioInputNode,
         format: AVAudioFormat,
         segmenter: LiveVoiceWordSegmenterBox,
-        onTick: @escaping @Sendable (VoiceWordSegmenterTick) -> Void
+        controller: ChineseStudyController,
+        loopId: UUID,
+        epoch: Int
     ) {
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak controller] buffer, _ in
             guard let ch0 = buffer.floatChannelData?[0] else { return }
             let count = Int(buffer.frameLength)
             guard count > 0 else { return }
             let update = segmenter.ingest(pointer: ch0, count: count)
-            onTick(update)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    controller?.handleLiveWordTick(update, loopId: loopId, epoch: epoch)
+                }
+            }
         }
     }
 
@@ -2240,9 +2276,15 @@ final class ChineseStudyController: ObservableObject {
     /// Dispatches isolated pause-cut speech segments with up to 2 concurrent local ASR calls
     /// while delivering recognized cards strictly in spoken order (zero merging across pauses).
     private func enqueueLiveWordSegment(_ segment: VoiceWordSegment) {
-        let seq = nextVoiceSequenceId
-        nextVoiceSequenceId += 1
+        let seq = segment.sequenceId
+        nextVoiceSequenceId = max(nextVoiceSequenceId, seq + 1)
+        guard activeVoiceTasks[seq] == nil,
+              completedVoiceResults[seq] == nil,
+              !pendingVoiceSegments.contains(where: { $0.seq == seq }) else {
+            return
+        }
         pendingVoiceSegments.append((seq: seq, segment: segment))
+        pendingVoiceSegments.sort { $0.seq < $1.seq }
         updateInFlightVoiceWordCount()
         pumpVoiceSegmentWorkers()
     }
@@ -3168,10 +3210,18 @@ final class ChineseStudyController: ObservableObject {
 // MARK: - Lock-Protected Wrapper around XiaoyaCore's VoiceWordPauseSegmenter
 
 private final class LiveVoiceWordSegmenterBox: @unchecked Sendable {
-    private let lock: OSAllocatedUnfairLock<VoiceWordPauseSegmenter>
+    private struct State {
+        var segmenter: VoiceWordPauseSegmenter
+        var nextSequenceId: Int
+    }
 
-    init(sampleRate: Double) {
-        self.lock = OSAllocatedUnfairLock(initialState: VoiceWordPauseSegmenter(sampleRate: sampleRate))
+    private let lock: OSAllocatedUnfairLock<State>
+
+    init(sampleRate: Double, initialSequenceId: Int = 1) {
+        self.lock = OSAllocatedUnfairLock(initialState: State(
+            segmenter: VoiceWordPauseSegmenter(sampleRate: sampleRate, initialSequenceId: initialSequenceId),
+            nextSequenceId: initialSequenceId
+        ))
     }
 
     func ingest(pointer: UnsafePointer<Float>, count: Int) -> VoiceWordSegmenterTick {
@@ -3179,10 +3229,26 @@ private final class LiveVoiceWordSegmenterBox: @unchecked Sendable {
             return VoiceWordSegmenterTick(level: 0, isSpeaking: false, emittedSegment: nil, didIdleTimeout: false)
         }
         let samples = Array(UnsafeBufferPointer(start: pointer, count: count))
-        return lock.withLock { $0.ingest(samples: samples) }
+        return lock.withLock { state in
+            let tick = state.segmenter.ingest(samples: samples)
+            if let emitted = tick.emittedSegment {
+                state.nextSequenceId = max(state.nextSequenceId, emitted.sequenceId + 1)
+            }
+            return tick
+        }
     }
 
     func flushFinalIfNeeded() -> VoiceWordSegment? {
-        lock.withLock { $0.flushFinalIfNeeded() }
+        lock.withLock { state in
+            let segment = state.segmenter.flushFinalIfNeeded()
+            if let segment {
+                state.nextSequenceId = max(state.nextSequenceId, segment.sequenceId + 1)
+            }
+            return segment
+        }
+    }
+
+    func currentNextSequenceId() -> Int {
+        lock.withLock { $0.nextSequenceId }
     }
 }

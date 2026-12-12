@@ -26,6 +26,8 @@ final class NativeHomeworkController: ObservableObject {
     private var mutationVersion = 0
     private var refreshVersion = 0
     private var revealTask: Task<Void, Never>?
+    private var revealGeneration = 0
+    private var pendingRevealQueue: [PlatformHomeworkTask] = []
     private var isStagedRevealing = false
 
     init(pairing: PlatformPairingClient) {
@@ -49,9 +51,7 @@ final class NativeHomeworkController: ObservableObject {
     func setScope(_ scope: PlatformGrowthScope?) {
         guard self.scope != scope else { return }
         polling?.cancel()
-        revealTask?.cancel()
-        revealTask = nil
-        isStagedRevealing = false
+        resetStagedReveal()
         cancelAllDeferredCompletions()
         self.scope = scope
         isAvailable = false
@@ -141,6 +141,7 @@ final class NativeHomeworkController: ObservableObject {
     /// Returns the IDs that were saved successfully (if a later item fails, caller can keep unsaved ones).
     func addBatch(
         _ entries: [(id: String, title: String, subject: String, estimatedMinutes: Int)],
+        onItemSaved: (@MainActor (String) -> Void)? = nil,
         onAllSaved: @escaping @MainActor () -> Void
     ) async throws -> Set<String> {
         guard let scope else {
@@ -166,6 +167,7 @@ final class NativeHomeworkController: ObservableObject {
                 guard self.scope == scope else { throw CancellationError() }
                 savedTasks.append(saved)
                 savedIDs.insert(entry.id)
+                onItemSaved?(entry.id)
             } catch {
                 firstError = error
                 break
@@ -176,6 +178,7 @@ final class NativeHomeworkController: ObservableObject {
             mutationVersion += 1
             let currentDay = PlatformHomeworkTask.localDay()
             if day != currentDay {
+                resetStagedReveal()
                 cancelAllDeferredCompletions()
                 day = currentDay
                 items = []
@@ -198,29 +201,50 @@ final class NativeHomeworkController: ObservableObject {
         return savedIDs
     }
 
+    private func resetStagedReveal() {
+        revealGeneration &+= 1
+        revealTask?.cancel()
+        revealTask = nil
+        pendingRevealQueue.removeAll()
+        isStagedRevealing = false
+    }
+
     private func stageDropReveal(
         _ tasks: [PlatformHomeworkTask],
         for scope: PlatformGrowthScope,
         targetDay: String
     ) {
-        revealTask?.cancel()
+        for task in tasks {
+            pendingRevealQueue.removeAll { $0.id == task.id }
+            pendingRevealQueue.append(task)
+        }
+        guard revealTask == nil else { return }
+
+        revealGeneration &+= 1
+        let gen = revealGeneration
         isStagedRevealing = true
         revealTask = Task { @MainActor [weak self] in
             defer {
-                self?.isStagedRevealing = false
-                self?.revealTask = nil
+                if let self, self.revealGeneration == gen {
+                    self.isStagedRevealing = false
+                    self.revealTask = nil
+                }
             }
             // Brief initial pause so the composer sheet finishes dismissing before blocks rain in.
             try? await Task.sleep(for: .milliseconds(220))
-            for (index, saved) in tasks.enumerated() {
-                guard !Task.isCancelled, let self, self.scope == scope, self.day == targetDay else { return }
+            while !Task.isCancelled, let self, self.scope == scope, self.day == targetDay {
+                guard !self.pendingRevealQueue.isEmpty else { break }
+                let saved = self.pendingRevealQueue.removeFirst()
                 self.mutationVersion += 1
                 self.items.removeAll { $0.id == saved.id }
                 self.items.insert(saved, at: 0)
                 self.latestInsertedID = saved.id
-                if index < tasks.count - 1 {
+                if !self.pendingRevealQueue.isEmpty {
                     try? await Task.sleep(for: .milliseconds(190))
                 }
+            }
+            if let self, self.scope != scope || self.day != targetDay {
+                self.pendingRevealQueue.removeAll()
             }
         }
     }

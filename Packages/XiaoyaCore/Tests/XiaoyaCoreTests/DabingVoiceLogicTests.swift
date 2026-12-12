@@ -220,4 +220,41 @@ final class DabingVoiceLogicTests: XCTestCase {
         XCTAssertNil(DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("嗯，没了。"))
         XCTAssertNil(DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("说完了"))
     }
+
+    func testParseSpokenHomeworkEntryIgnoresScoresAndParsesCompoundDurations() {
+        let mathScore = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("数学 100 分试卷订正")
+        XCTAssertEqual(mathScore?.subject, "数学")
+        XCTAssertEqual(mathScore?.title, "100 分试卷订正")
+        XCTAssertEqual(mathScore?.estimatedMinutes, 20)
+
+        let chineseScore = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("语文 95 分卷子改错", defaultMinutes: 25)
+        XCTAssertEqual(chineseScore?.subject, "语文")
+        XCTAssertEqual(chineseScore?.title, "95 分卷子改错")
+        XCTAssertEqual(chineseScore?.estimatedMinutes, 25)
+
+        let oneAndHalfHour = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("语文写作文，一个半小时")
+        XCTAssertEqual(oneAndHalfHour?.subject, "语文")
+        XCTAssertEqual(oneAndHalfHour?.title, "写作文")
+        XCTAssertEqual(oneAndHalfHour?.estimatedMinutes, 90)
+
+        let twoAndHalfHour = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("阅读课外书 2个半小时")
+        XCTAssertEqual(twoAndHalfHour?.subject, "阅读")
+        XCTAssertEqual(twoAndHalfHour?.title, "课外书")
+        XCTAssertEqual(twoAndHalfHour?.estimatedMinutes, 150)
+
+        let oneHourTwenty = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("数学复习一小时二十分钟")
+        XCTAssertEqual(oneHourTwenty?.subject, "数学")
+        XCTAssertEqual(oneHourTwenty?.title, "复习")
+        XCTAssertEqual(oneHourTwenty?.estimatedMinutes, 80)
+
+        let arabicCompound = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("数学练习 1小时20分")
+        XCTAssertEqual(arabicCompound?.subject, "数学")
+        XCTAssertEqual(arabicCompound?.title, "练习")
+        XCTAssertEqual(arabicCompound?.estimatedMinutes, 80)
+
+        let bareWithCue = DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("数学口算20题大概15分")
+        XCTAssertEqual(bareWithCue?.subject, "数学")
+        XCTAssertEqual(bareWithCue?.title, "口算20题")
+        XCTAssertEqual(bareWithCue?.estimatedMinutes, 15)
+    }
 }

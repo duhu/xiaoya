@@ -395,24 +395,27 @@ final class DabingVoiceController: ObservableObject {
                     },
                     completion: { [weak self] result in
                         guard let self else { return }
+                        let isCurrentSession = (self.followUpToken == token)
                         if self.followUpCapture === audioCapture {
                             self.followUpCapture = nil
                         }
-                        if let activeLock = self.followUpAudioLockToken {
-                            self.followUpAudioLockToken = nil
-                            XiaoyaAudioCaptureCoordinator.shared.release(token: activeLock)
-                        }
-                        self.followUpTimerTask?.cancel()
-                        self.followUpTimerTask = nil
-                        if self.holdToken == nil && self.capture == nil {
-                            self.micLevel = 0
-                            if self.state == .idle {
-                                self.dabing.setVoiceVisual(state: .none, level: 0)
+                        XiaoyaAudioCaptureCoordinator.shared.release(token: lockToken)
+                        if isCurrentSession {
+                            if self.followUpAudioLockToken == lockToken {
+                                self.followUpAudioLockToken = nil
+                            }
+                            self.followUpTimerTask?.cancel()
+                            self.followUpTimerTask = nil
+                            if self.holdToken == nil && self.capture == nil {
+                                self.micLevel = 0
+                                if self.state == .idle {
+                                    self.dabing.setVoiceVisual(state: .none, level: 0)
+                                }
                             }
                         }
 
-                        guard self.followUpToken == token, !discardOnStop, shouldStillApply() else {
-                            if self.followUpToken == token {
+                        guard isCurrentSession, !discardOnStop, shouldStillApply() else {
+                            if isCurrentSession {
                                 self.followUpToken = nil
                                 self.followUpState = .idle
                             }
@@ -529,7 +532,20 @@ final class DabingVoiceController: ObservableObject {
         }
 
         guard let lockToken = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .dabing) else {
-            dabing.say("麦克风正在被问生字使用中，等一下下再和大饼说话哦～", duration: 2.4, interactive: true, forceDisplay: true)
+            let ownerLabel: String
+            switch XiaoyaAudioCaptureCoordinator.shared.activeOwner {
+            case .hanzi:
+                ownerLabel = "问生字"
+            case .chineseStudy:
+                ownerLabel = "语文学习"
+            case .homework:
+                ownerLabel = "语音记作业"
+            case .dabing:
+                ownerLabel = "大饼语音"
+            case nil:
+                ownerLabel = "其他语音功能"
+            }
+            dabing.say("麦克风正在被\(ownerLabel)使用中，等一下下再和大饼说话哦～", duration: 2.4, interactive: true, forceDisplay: true)
             return
         }
         audioLockToken = lockToken

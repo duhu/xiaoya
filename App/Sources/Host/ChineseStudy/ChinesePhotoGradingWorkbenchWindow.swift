@@ -106,6 +106,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @State private var selectedDimKey: String? = nil
     @State private var highlightedPinId: String? = nil
     @State private var showRawReasoning: Bool = false
+    @State private var castSetupTask: Task<Void, Never>? = nil
 
     private let canvasBG = Color(red: 0.957, green: 0.953, blue: 0.933)
     private let ink = Color(red: 0.08, green: 0.21, blue: 0.18)
@@ -147,12 +148,16 @@ struct ChinesePhotoGradingWorkbenchView: View {
             }
         }
         .onDisappear {
+            castSetupTask?.cancel()
+            castSetupTask = nil
             cameraEngine.stop()
             castSession.stop()
             usbLiveImage = nil
         }
         .onChange(of: isShowingGrading) { _, grading in
             if grading {
+                castSetupTask?.cancel()
+                castSetupTask = nil
                 cameraEngine.stop()
                 castSession.stop()
             } else {
@@ -622,7 +627,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         stagedImage = nil
                         roiNormRect = nil
                         cameraEngine.startIfAuthorized()
-                        castSession.start()
+                        startCastSessionWithRelay()
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: .white))
                     Button("开始识别") {
@@ -846,6 +851,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
         castSession.onUSBDeskHighResCaptured = { data, name in
             Task { @MainActor in
+                guard stagedImage == nil, !isShowingGrading else { return }
                 guard let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else { return }
                 handleIncomingImage(cg, source: "USB 机位(\(name))")
             }
@@ -909,6 +915,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                       let imgData = try? Data(contentsOf: resolvedURL),
                       let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: imgData) else { return }
                 Task { @MainActor in
+                    guard self.stagedImage == nil, !self.isShowingGrading else { return }
                     self.handleIncomingImage(cg, source: resolvedURL.lastPathComponent)
                 }
             }
@@ -919,6 +926,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 guard let data,
                       let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else { return }
                 Task { @MainActor in
+                    guard self.stagedImage == nil, !self.isShowingGrading else { return }
                     self.handleIncomingImage(cg, source: "拖入图片")
                 }
             }
@@ -929,6 +937,8 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private func handleIncomingImage(_ cg: CGImage, source: String) {
         captureErrorHint = nil
+        castSetupTask?.cancel()
+        castSetupTask = nil
         cameraEngine.stop()
         castSession.stop()
         if activeMode == .extractWords {
@@ -984,19 +994,22 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private func startCastSessionWithRelay() {
+        castSetupTask?.cancel()
         let title = modeTitle
-        Task { @MainActor in
+        castSetupTask = Task { @MainActor in
             let relay = await controller.scanRelayConfiguration(title: title)
-            guard !isShowingGrading else { return }
+            guard !Task.isCancelled, !isShowingGrading else { return }
             castSession.configureRelay(relay)
             castSession.start()
         }
     }
 
     private func refreshCastSessionWithRelay() {
+        castSetupTask?.cancel()
         let title = modeTitle
-        Task { @MainActor in
+        castSetupTask = Task { @MainActor in
             let relay = await controller.scanRelayConfiguration(title: title)
+            guard !Task.isCancelled, !isShowingGrading else { return }
             castSession.configureRelay(relay)
             castSession.refresh()
         }

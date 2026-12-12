@@ -246,12 +246,16 @@ struct NativeHomeworkMotionPreview: View {
 
     @State private var hoveredID: String?
     @State private var poppingIDs: Set<String> = []
+    @State private var completedPendingRemovalIDs: Set<String> = []
     @State private var squashingIDs: Set<String> = []
     @State private var bursts: [BurstEvent] = []
     @State private var stardustOrbs: [StardustOrbEvent] = []
     @State private var scrollTop: CGFloat = 0
+    @State private var liveSampleCount: Int
     @State private var showAllClearedBadge = false
     @State private var allClearedTask: Task<Void, Never>?
+    @State private var trayImpactTask: Task<Void, Never>?
+    @State private var crownBounceTask: Task<Void, Never>?
     @State private var crownBounce = false
     @State private var traySquash = false
 
@@ -279,6 +283,7 @@ struct NativeHomeworkMotionPreview: View {
         self.onUndo = onUndo
         self.onStartFocus = onStartFocus
         self.onAddHomework = onAddHomework
+        self._liveSampleCount = State(initialValue: samples.count)
     }
 
     var body: some View {
@@ -420,7 +425,16 @@ struct NativeHomeworkMotionPreview: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("今日作业积木塔")
         .accessibilityHidden(samples.isEmpty && pendingUndo == nil && !showAllClearedBadge)
+        .onAppear {
+            liveSampleCount = samples.count
+        }
+        .onChange(of: samples) { _, newSamples in
+            liveSampleCount = newSamples.count
+            let activeIDs = Set(newSamples.map(\.id))
+            completedPendingRemovalIDs.formIntersection(activeIDs)
+        }
         .onChange(of: samples.count) { oldCount, newCount in
+            liveSampleCount = newCount
             if newCount > oldCount {
                 triggerDropLandingFeedback()
             } else if newCount < oldCount {
@@ -436,6 +450,9 @@ struct NativeHomeworkMotionPreview: View {
         }
         .onDisappear {
             allClearedTask?.cancel()
+            trayImpactTask?.cancel()
+            crownBounceTask?.cancel()
+            completedPendingRemovalIDs.removeAll()
         }
     }
 
@@ -623,10 +640,9 @@ struct NativeHomeworkMotionPreview: View {
         stepHeight: CGFloat,
         visibleHeight: CGFloat
     ) {
-        guard !poppingIDs.contains(sample.id) else { return }
+        guard !poppingIDs.contains(sample.id), !completedPendingRemovalIDs.contains(sample.id) else { return }
 
         let currentIndex = samples.firstIndex(of: sample)
-        let isLastBlock = samples.count <= 1
         let aboveIDs: [String] = {
             guard let idx = currentIndex, idx > 0 else { return [] }
             // Ordered from bottom-most above block upward so gravity landing ripples up the tower.
@@ -641,9 +657,11 @@ struct NativeHomeworkMotionPreview: View {
         }()
 
         if reduceMotion {
-            HomeworkBlockSoundPlayer.shared.play(isLastBlock ? .allCleared : .clear)
+            completedPendingRemovalIDs.insert(sample.id)
+            let isLastBlockNow = (liveSampleCount - completedPendingRemovalIDs.count) <= 0 || liveSampleCount <= 1
+            HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            emitDabingReaction(for: sample, isLastBlock: isLastBlock)
+            emitDabingReaction(for: sample, isLastBlock: isLastBlockNow)
             onComplete(sample)
             return
         }
@@ -655,9 +673,10 @@ struct NativeHomeworkMotionPreview: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(110))
             poppingIDs.remove(sample.id)
+            completedPendingRemovalIDs.insert(sample.id)
 
             // Re-evaluate live count so rapid double-taps on the final two blocks still trigger the grand finale.
-            let isLastBlockNow = samples.count <= 1
+            let isLastBlockNow = (liveSampleCount - completedPendingRemovalIDs.count) <= 0 || liveSampleCount <= 1
 
             // Stage 2 (110ms): Pop burst + stardust flight + crisp match-3 sound + Dabing cheer
             HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
@@ -711,7 +730,7 @@ struct NativeHomeworkMotionPreview: View {
         if isLastBlock {
             DabingPetEventBus.shared.emit(
                 PetCompanionEvent(
-                    sourceAppId: "native-homework",
+                    sourceAppId: "native.homework",
                     event: .milestoneAchieved,
                     message: "哇塞！今日作业积木塔全部清空啦！",
                     rewardXp: 12,
@@ -721,7 +740,7 @@ struct NativeHomeworkMotionPreview: View {
         } else {
             DabingPetEventBus.shared.emit(
                 PetCompanionEvent(
-                    sourceAppId: "native-homework",
+                    sourceAppId: "native.homework",
                     event: .taskCompleted,
                     message: "太棒啦！消掉一块「\(sample.subject)」作业积木！",
                     rewardXp: 4,
@@ -740,19 +759,24 @@ struct NativeHomeworkMotionPreview: View {
     }
 
     private func triggerTrayImpact(afterMilliseconds delayMs: Int) {
-        Task { @MainActor in
+        trayImpactTask?.cancel()
+        trayImpactTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled else { return }
             traySquash = true
             try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
             traySquash = false
         }
     }
 
     private func triggerCrownBounce() {
         guard !reduceMotion else { return }
+        crownBounceTask?.cancel()
         crownBounce = true
-        Task { @MainActor in
+        crownBounceTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(260))
+            guard !Task.isCancelled else { return }
             crownBounce = false
         }
     }
@@ -1047,6 +1071,26 @@ private struct HomeworkWoodenBlockRow: View {
 // MARK: - Match-3 Multi-Particle Pop Burst & Shockwave Ring
 
 private struct HomeworkBlockPopBurst: View {
+    let palette: HomeworkSubjectStyle.WoodPalette
+    let isGrandFinale: Bool
+
+    @State private var phase: CGFloat = 0
+
+    var body: some View {
+        HomeworkBlockPopBurstContent(
+            palette: palette,
+            isGrandFinale: isGrandFinale,
+            phase: phase
+        )
+        .onAppear {
+            withAnimation(.easeOut(duration: isGrandFinale ? 0.95 : 0.68)) {
+                phase = 1.0
+            }
+        }
+    }
+}
+
+private struct HomeworkBlockPopBurstContent: View, @preconcurrency Animatable {
     private struct ParticleSpec: Identifiable {
         let id: Int
         let dx: CGFloat
@@ -1060,8 +1104,12 @@ private struct HomeworkBlockPopBurst: View {
 
     let palette: HomeworkSubjectStyle.WoodPalette
     let isGrandFinale: Bool
+    var phase: CGFloat
 
-    @State private var phase: CGFloat = 0
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
 
     private var particles: [ParticleSpec] {
         let count = isGrandFinale ? 26 : 18
@@ -1138,11 +1186,6 @@ private struct HomeworkBlockPopBurst: View {
                 .offset(x: x, y: y)
             }
         }
-        .onAppear {
-            withAnimation(.easeOut(duration: isGrandFinale ? 0.95 : 0.68)) {
-                phase = 1.0
-            }
-        }
     }
 }
 
@@ -1151,6 +1194,25 @@ private struct HomeworkBlockPopBurst: View {
 private struct FlyingStardustOrb: View {
     let color: Color
     @State private var progress: CGFloat = 0
+
+    var body: some View {
+        FlyingStardustOrbContent(color: color, progress: progress)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.68)) {
+                    progress = 1.0
+                }
+            }
+    }
+}
+
+private struct FlyingStardustOrbContent: View, @preconcurrency Animatable {
+    let color: Color
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
 
     var body: some View {
         let x: CGFloat = -230 * progress
@@ -1169,10 +1231,5 @@ private struct FlyingStardustOrb: View {
         .scaleEffect(0.75 + 0.45 * sin(progress * .pi))
         .opacity(alpha)
         .offset(x: x, y: arcY)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.68)) {
-                progress = 1.0
-            }
-        }
     }
 }

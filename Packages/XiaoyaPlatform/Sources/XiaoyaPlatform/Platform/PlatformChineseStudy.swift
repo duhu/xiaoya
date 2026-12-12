@@ -675,13 +675,27 @@ private struct ChineseAIItemKindDTO: Decodable, Sendable { let kind: String }
 private struct ChineseAIDimensionDTO: Decodable, Sendable { let dimension: String; let score: Int; let tag: String?; let checks: [Bool]?; let comment: String }
 private struct ChineseAIParentTipDTO: Decodable, Sendable { let text: String }
 
+private enum ChineseAIStreamSessionHook {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var protocolClasses: [AnyClass]? = nil
+}
+
 extension PlatformPairingClient {
+    static func setChineseAIStreamProtocolClassesForTesting(_ classes: [AnyClass]?) {
+        ChineseAIStreamSessionHook.lock.withLock {
+            ChineseAIStreamSessionHook.protocolClasses = classes
+        }
+    }
+
     private static func makeChineseAIStreamSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 110
         config.httpShouldSetCookies = false
         config.urlCache = nil
+        if let custom = ChineseAIStreamSessionHook.lock.withLock({ ChineseAIStreamSessionHook.protocolClasses }) {
+            config.protocolClasses = custom + (config.protocolClasses ?? [])
+        }
         return URLSession(configuration: config, delegate: ChineseAIStreamNoRedirectDelegate(), delegateQueue: nil)
     }
 
@@ -693,7 +707,7 @@ extension PlatformPairingClient {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
-        var req = binding.request(path: "chinese-study/words/extract")
+        var req = binding.request(path: "chinese-study/words/extract-from-image")
         if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
             comps.queryItems = [URLQueryItem(name: "stream", value: "1")]
             req.url = comps.url
@@ -832,6 +846,18 @@ extension PlatformPairingClient {
                 currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
                 dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
+            }
+        }
+        if !lineBuffer.isEmpty {
+            if lineBuffer.last == 0x0D { lineBuffer.removeLast() }
+            let line = String(data: lineBuffer, encoding: .utf8) ?? ""
+            lineBuffer.removeAll(keepingCapacity: true)
+            if !line.hasPrefix(":") {
+                if line.hasPrefix("event:") {
+                    currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("data:") {
+                    dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
+                }
             }
         }
         if let decoded: Result = try await Self.dispatchChineseAIFrame(

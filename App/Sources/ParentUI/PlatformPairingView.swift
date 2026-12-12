@@ -36,14 +36,14 @@ struct PlatformPairingView: View {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 7) {
                         Text(statusTitle)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ink)
                         Circle()
                             .fill(statusDotColor)
                             .frame(width: 6.5, height: 6.5)
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(muted)
                 }
                 Spacer()
@@ -56,10 +56,10 @@ struct PlatformPairingView: View {
                                 ProgressView().controlSize(.small)
                             }
                             Text(working ? "检查中…" : "刷新状态")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 13.5, weight: .medium))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 6.5)
                         .background(Color.white.opacity(0.75), in: Capsule())
                         .overlay(Capsule().stroke(border))
                         .foregroundStyle(ink)
@@ -128,7 +128,7 @@ struct PlatformPairingView: View {
                             ? "验证新后台并登录成功后才会替换当前连接；取消或失败不影响原有登录。"
                             : "支持公网 HTTPS 地址，或局域网 IP（如 http://192.168.x.x:8087）。"
                     )
-                    .font(.system(size: 11))
+                    .font(.system(size: 13))
                     .foregroundStyle(muted)
                     .padding(.leading, 84)
                 }
@@ -142,12 +142,12 @@ struct PlatformPairingView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text("打开小芽管理后台")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 13.5, weight: .semibold))
                                 Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 10.5, weight: .bold))
+                                    .font(.system(size: 13, weight: .bold))
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
                             .background(accent.opacity(0.14), in: Capsule())
                             .foregroundStyle(accent)
                         }
@@ -160,9 +160,9 @@ struct PlatformPairingView: View {
                         errorText = nil
                     } label: {
                         Text("切换后台")
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
                             .background(Color.white.opacity(0.75), in: Capsule())
                             .overlay(Capsule().stroke(border))
                             .foregroundStyle(ink)
@@ -174,7 +174,7 @@ struct PlatformPairingView: View {
                         Task { await logout() }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(Color.red.opacity(0.85))
                     .disabled(working)
                 }
@@ -186,10 +186,10 @@ struct PlatformPairingView: View {
                 Divider().opacity(0.55).padding(.leading, 16)
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.red)
                     Text(errorText)
-                        .font(.system(size: 12))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.red)
                 }
                 .padding(.horizontal, 16)
@@ -215,7 +215,7 @@ struct PlatformPairingView: View {
 
     private func fieldLabel(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: 13.5, weight: .medium))
             .foregroundStyle(muted)
             .frame(width: 72, alignment: .leading)
     }

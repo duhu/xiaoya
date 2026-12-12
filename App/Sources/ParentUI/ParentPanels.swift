@@ -55,7 +55,7 @@ private struct ParentPinSheetView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(ParentTheme.ink)
                     Text(hintText)
-                        .font(.system(size: 12))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(ParentTheme.muted)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -63,7 +63,7 @@ private struct ParentPinSheetView: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: "key.fill")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(ParentTheme.muted)
                     SecureField("输入家长 PIN", text: $pinText)
                         .textFieldStyle(.plain)
@@ -78,7 +78,7 @@ private struct ParentPinSheetView: View {
 
                 if !errorMessage.isEmpty {
                     Text(errorMessage)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(isVerifying ? ParentTheme.muted : .red)
                         .multilineTextAlignment(.center)
                         .transition(.opacity)
@@ -126,7 +126,7 @@ private struct ParentPinSheetView: View {
             }
             .padding(24)
         }
-        .frame(width: 390, height: 278)
+        .frame(width: 400, height: 294)
         .onAppear {
             isPinFocused = true
         }
@@ -217,7 +217,7 @@ final class ParentPinSheetController: NSViewController {
             )
         )
         addChild(hosting)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 390, height: 278)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 400, height: 294)
         self.view = hosting.view
     }
 }
@@ -452,7 +452,7 @@ private struct ParentCenterView: View {
                 footerActionBar
             }
         }
-        .frame(width: 700, height: 616)
+        .frame(width: 740, height: 636)
     }
 
     @ViewBuilder
@@ -506,15 +506,15 @@ private struct ParentCenterView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("当前监督状态")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(ParentTheme.ink)
                         Text("由 macOS 登录项守护进程保障学习桌面自启")
-                            .font(.system(size: 11))
+                            .font(.system(size: 13))
                             .foregroundStyle(ParentTheme.muted)
                     }
                     Spacer()
                     Text(vm.diagnostics.launchAgentStatusText)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(ParentTheme.ink)
                 }
                 .padding(.horizontal, 16)
@@ -524,15 +524,15 @@ private struct ParentCenterView: View {
 
                 HStack(spacing: 10) {
                     Text("守护操作")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(ParentTheme.muted)
                     Spacer()
                     secondaryCapsuleButton("系统登录项设置", action: vm.onOpenLoginSettings)
                     Button(action: vm.onRegisterLaunchAgent) {
                         Text(XiaoyaAppEnvironment.allowsSupervisorIntegration ? "注册登录监督" : "开发版已禁用")
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6.5)
                             .background(XiaoyaAppEnvironment.allowsSupervisorIntegration ? ParentTheme.accent : Color.gray.opacity(0.4), in: Capsule())
                             .foregroundStyle(.white)
                     }
@@ -550,17 +550,17 @@ private struct ParentCenterView: View {
 
     private var unifiedInputMonitoringBanner: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2.5) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.orange)
                     Text("外设全局响应需要「输入监控」权限")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(ParentTheme.ink)
                 }
                 Text("在「隐私与安全性 → 输入监控」勾选小芽后，全局键盘快捷键与语音鼠标按键即可自动生效。")
-                    .font(.system(size: 11))
+                    .font(.system(size: 13))
                     .foregroundStyle(ParentTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -572,10 +572,10 @@ private struct ParentCenterView: View {
                     vm.quickKeypadManager.requestInputMonitoringPermission()
                     vm.logiPopMouseMonitor.refreshStatus()
                 }
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(ParentTheme.ink)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5.5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .background(Color.white.opacity(0.84), in: Capsule())
                 .overlay(Capsule().strokeBorder(ParentTheme.border, lineWidth: 0.85))
                 .buttonStyle(.plain)
@@ -584,10 +584,10 @@ private struct ParentCenterView: View {
                 Button("系统设置") {
                     vm.quickKeypadManager.openInputMonitoringSettings()
                 }
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(ParentTheme.accent)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5.5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .background(ParentTheme.accent.opacity(0.13), in: Capsule())
                 .overlay(Capsule().strokeBorder(ParentTheme.accent.opacity(0.28), lineWidth: 0.85))
                 .buttonStyle(.plain)
@@ -614,14 +614,15 @@ private struct ParentCenterView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ParentTheme.accent)
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text("小芽设备中心")
-                        .font(.system(size: 14.5, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(ParentTheme.ink)
                     Text("已同步 \(vm.syncedAppsCount) 个应用 · v\(vm.updateController.currentVersion)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(ParentTheme.muted)
                         .monospacedDigit()
+                        .lineLimit(1)
                 }
             }
 
@@ -638,9 +639,9 @@ private struct ParentCenterView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                             Text(tab.title)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                         }
                         .foregroundStyle(isSelected ? ParentTheme.accent : ParentTheme.muted)
                         .padding(.horizontal, 11)
@@ -662,9 +663,9 @@ private struct ParentCenterView: View {
 
             Button(action: vm.onResumeLearning) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ParentTheme.muted)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
                     .background(Color.white.opacity(0.76), in: Circle())
                     .overlay(Circle().strokeBorder(ParentTheme.border, lineWidth: 0.85))
             }
@@ -679,10 +680,10 @@ private struct ParentCenterView: View {
     private func noticeBannerView(_ notice: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: vm.noticeIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 12.5))
+                .font(.system(size: 13.5))
                 .foregroundStyle(vm.noticeIsError ? Color.orange : ParentTheme.accent)
             Text(notice)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(ParentTheme.ink)
                 .lineLimit(2)
             Spacer()
@@ -690,7 +691,7 @@ private struct ParentCenterView: View {
                 vm.noticeBanner = nil
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ParentTheme.muted)
             }
             .buttonStyle(.plain)
@@ -717,22 +718,22 @@ private struct ParentCenterView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(allNotes.isEmpty ? ParentTheme.muted : Color.orange)
                     Text(vm.showDevControls ? "运行诊断与开发联调" : "运行诊断信息")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ParentTheme.ink)
                     if !allNotes.isEmpty {
                         Text("\(allNotes.count) 项告警")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
+                            .font(.system(size: 13, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
                             .background(Color.orange.opacity(0.16), in: Capsule())
                             .foregroundStyle(.orange)
                     }
                     Spacer()
                     Image(systemName: showDiagnostics ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ParentTheme.muted)
                 }
                 .padding(.horizontal, 16)
@@ -750,7 +751,7 @@ private struct ParentCenterView: View {
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(ParentTheme.accent)
                             Text("应用注册、策略与桌面布局均正常。")
-                                .font(.system(size: 12.5))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(ParentTheme.ink)
                             Spacer()
                         }
@@ -760,7 +761,7 @@ private struct ParentCenterView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(allNotes, id: \.self) { note in
                                 Text("• \(note)")
-                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .font(.system(size: 13, design: .monospaced))
                                     .foregroundStyle(.orange)
                             }
                         }
@@ -799,12 +800,12 @@ private struct ParentCenterView: View {
             Button(action: vm.onExitToDesktop) {
                 HStack(spacing: 5) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text("退出学习模式")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                 }
                 .foregroundStyle(Color(red: 0.78, green: 0.25, blue: 0.22))
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 13)
                 .padding(.vertical, 7)
                 .background(Color.white.opacity(0.68), in: Capsule())
                 .overlay(Capsule().strokeBorder(Color(red: 0.78, green: 0.25, blue: 0.22).opacity(0.24), lineWidth: 0.85))
@@ -817,7 +818,7 @@ private struct ParentCenterView: View {
             Button(action: vm.onResumeLearning) {
                 HStack(spacing: 6) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text("返回学习桌面")
                 }
             }
@@ -835,7 +836,7 @@ private struct ParentCenterView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 5.5) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(ParentTheme.muted)
                 .padding(.leading, 16)
 
@@ -846,7 +847,7 @@ private struct ParentCenterView: View {
 
             if let footer {
                 Text(footer)
-                    .font(.system(size: 11))
+                    .font(.system(size: 13))
                     .foregroundStyle(ParentTheme.muted.opacity(0.85))
                     .padding(.leading, 16)
             }
@@ -856,11 +857,11 @@ private struct ParentCenterView: View {
     private func groupedKeyValueRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13.5))
                 .foregroundStyle(ParentTheme.muted)
             Spacer()
             Text(value)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(ParentTheme.ink)
         }
         .padding(.horizontal, 16)
@@ -870,9 +871,9 @@ private struct ParentCenterView: View {
     private func secondaryCapsuleButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .font(.system(size: 13.5, weight: .medium))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6.5)
                 .background(Color.white.opacity(0.75), in: Capsule())
                 .overlay(Capsule().stroke(ParentTheme.border))
                 .foregroundStyle(ParentTheme.ink)
@@ -900,7 +901,7 @@ final class ParentConsoleSheetController: NSViewController {
     override func loadView() {
         let hosting = NSHostingController(rootView: ParentCenterView(vm: viewModel))
         addChild(hosting)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 700, height: 616)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 740, height: 636)
         self.view = hosting.view
     }
 }

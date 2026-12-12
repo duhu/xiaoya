@@ -385,8 +385,9 @@ private struct HandwritingScoreOverviewWidget: View {
 
     private func tianzigeModeLabel(_ raw: String) -> String {
         switch raw {
-        case "centered": return "居中占格"
-        case "baseline": return "底线对齐"
+        case "center", "centered": return "居中占格"
+        case "bottom", "baseline": return "贴底对齐"
+        case "mixed": return "对齐不统一"
         default: return raw
         }
     }
@@ -690,8 +691,8 @@ private struct HandwritingTianzigeFixWidget: View {
 
     var body: some View {
         let firstChar = String(fix.char.prefix(1))
-        let vectorGlyph: HanziRenderedGlyph? = HanziStrokeDatabase.shared.getCharData(firstChar).map(HanziRenderedGlyph.init)
-        let vectorAnalysis: HanziStructureAnalysis? = vectorGlyph.map(HanziVisualEngine.analyze)
+        let vectorGlyph: HanziRenderedGlyph? = HanziGlyphRenderCache.shared.glyph(forChar: firstChar)
+        let vectorAnalysis: HanziStructureAnalysis? = vectorGlyph.map { HanziGlyphRenderCache.shared.structureAnalysis(for: $0) }
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
@@ -746,7 +747,7 @@ private struct HandwritingTianzigeFixWidget: View {
                             .minimumScaleFactor(0.82)
                             .frame(width: 140)
                     } else {
-                        TianzigeGuideCanvas(char: fix.char, guideType: guideType, brandGreen: brandGreen, ink: ink)
+                        TianzigeGuideCanvas(char: firstChar, guideType: guideType, brandGreen: brandGreen, ink: ink)
                             .frame(width: 132, height: 132)
                         Text(guideLegend)
                             .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -879,7 +880,7 @@ private struct TianzigeGuideCanvas: View {
                 }
             }
 
-            Text(char)
+            Text(String(char.prefix(1)))
                 .font(.system(size: 72, weight: .medium, design: .serif))
                 .foregroundStyle(ink.opacity(0.88))
         }
@@ -1546,7 +1547,9 @@ private struct ExtractedWordsGenerativeWidget: View {
             }
             if state.extractedCandidates.isEmpty {
                 HStack(spacing: 10) {
-                    ProgressView().controlSize(.small).tint(brandGreen)
+                    if state.isScanning {
+                        ProgressView().controlSize(.small).tint(brandGreen)
+                    }
                     Text(state.isScanning ? "正在从课本画面中提取重点词语…" : "未识别到明显词语")
                         .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)

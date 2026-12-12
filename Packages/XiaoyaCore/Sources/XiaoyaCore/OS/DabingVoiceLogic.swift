@@ -907,43 +907,117 @@ public enum DabingVoiceFastPathMatcher {
         from text: String,
         sepChars: CharacterSet
     ) -> (cleanedTitle: String, minutes: Int?) {
-        let patterns: [(regex: String, multiplier: Int, fixedMinutes: Int?)] = [
-            (#"(?:大概|大约|预计|预估|需要|用时|约)?\s*半(?:个)?小时"#, 1, 30),
-            (#"(?:大概|大约|预计|预估|需要|用时|约)?\s*([0-9]{1,2}|[一二两三])\s*(?:个)?小时"#, 60, nil),
-            (#"(?:大概|大约|预计|预估|需要|用时|约)?\s*([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*(?:分钟|分种|分)"#, 1, nil),
-        ]
+        let cuePrefix = #"(?:(?:大概|大约|预计|预估|需要|用时|约|花|耗时)\s*)?"#
         let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        for item in patterns {
-            guard let regex = try? NSRegularExpression(pattern: item.regex),
-                  let match = regex.firstMatch(in: text, range: nsRange),
-                  let fullRange = Range(match.range, in: text) else { continue }
 
-            let rawMinutes: Int?
-            if let fixed = item.fixedMinutes {
-                rawMinutes = fixed
-            } else if match.numberOfRanges > 1,
-                      let numRange = Range(match.range(at: 1), in: text) {
-                let token = String(text[numRange])
-                if let arabic = Int(token) {
-                    rawMinutes = arabic * item.multiplier
-                } else if let zh = parseChineseNumber(token) {
-                    rawMinutes = zh * item.multiplier
-                } else {
-                    rawMinutes = nil
-                }
-            } else {
-                rawMinutes = nil
-            }
+        func parseToken(_ token: String) -> Int? {
+            if let arabic = Int(token) { return arabic }
+            return parseChineseNumber(token)
+        }
 
-            guard let rawMinutes, (5...180).contains(rawMinutes) else { continue }
+        func stripDurationMatch(_ fullRange: Range<String.Index>, minutes: Int) -> (cleanedTitle: String, minutes: Int)? {
+            guard (5...180).contains(minutes) else { return nil }
             var candidate = text
             candidate.replaceSubrange(fullRange, with: "")
             candidate = candidate.trimmingCharacters(in: sepChars)
-            if candidate.hasSuffix("大概") || candidate.hasSuffix("大约") || candidate.hasSuffix("预计") || candidate.hasSuffix("需要") || candidate.hasSuffix("用时") {
-                candidate = String(candidate.dropLast(2)).trimmingCharacters(in: sepChars)
+            for trailingCue in ["大概", "大约", "预计", "预估", "需要", "用时", "耗时"] {
+                if candidate.hasSuffix(trailingCue) {
+                    candidate = String(candidate.dropLast(trailingCue.count)).trimmingCharacters(in: sepChars)
+                }
             }
-            return (candidate.count >= 2 ? candidate : text, rawMinutes)
+            return (candidate.count >= 2 ? candidate : text, minutes)
         }
+
+        // 1. Compound hours + minutes: "一小时二十分钟", "1小时20分", "大概1个小时15分"
+        let compoundHourMinPattern = cuePrefix + #"([0-9]{1,2}|[一二两三])\s*(?:个)?小时\s*(?:零|过)?\s*([0-9]{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:分钟|分种|分)"#
+        if let regex = try? NSRegularExpression(pattern: compoundHourMinPattern) {
+            for match in regex.matches(in: text, range: nsRange) {
+                guard let fullRange = Range(match.range, in: text),
+                      let hRange = Range(match.range(at: 1), in: text),
+                      let mRange = Range(match.range(at: 2), in: text),
+                      let hours = parseToken(String(text[hRange])),
+                      let mins = parseToken(String(text[mRange])),
+                      hours > 0, (1..<60).contains(mins),
+                      let result = stripDurationMatch(fullRange, minutes: hours * 60 + mins) else { continue }
+                return result
+            }
+        }
+
+        // 2. Half-increment hours: "一个半小时", "1个半小时", "两个半小时", "一小时半"
+        let halfIncrementHourPattern = cuePrefix + #"([0-9]{1,2}|[一二两三])\s*(?:个半小时|小时半)"#
+        if let regex = try? NSRegularExpression(pattern: halfIncrementHourPattern) {
+            for match in regex.matches(in: text, range: nsRange) {
+                guard let fullRange = Range(match.range, in: text),
+                      let hRange = Range(match.range(at: 1), in: text),
+                      let hours = parseToken(String(text[hRange])),
+                      hours > 0,
+                      let result = stripDurationMatch(fullRange, minutes: hours * 60 + 30) else { continue }
+                return result
+            }
+        }
+
+        // 3. Standalone half hour: "半小时", "半个小时"
+        let halfHourPattern = cuePrefix + #"半(?:个)?小时"#
+        if let regex = try? NSRegularExpression(pattern: halfHourPattern),
+           let match = regex.firstMatch(in: text, range: nsRange),
+           let fullRange = Range(match.range, in: text),
+           let result = stripDurationMatch(fullRange, minutes: 30) {
+            return result
+        }
+
+        // 4. Whole hours: "一小时", "1个小时", "两小时"
+        let wholeHourPattern = cuePrefix + #"([0-9]{1,2}|[一二两三])\s*(?:个)?小时"#
+        if let regex = try? NSRegularExpression(pattern: wholeHourPattern) {
+            for match in regex.matches(in: text, range: nsRange) {
+                guard let fullRange = Range(match.range, in: text),
+                      let hRange = Range(match.range(at: 1), in: text),
+                      let hours = parseToken(String(text[hRange])),
+                      let result = stripDurationMatch(fullRange, minutes: hours * 60) else { continue }
+                return result
+            }
+        }
+
+        // 5. Explicit minutes ("分钟" / "分种") always match.
+        let explicitMinPattern = cuePrefix + #"([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*(?:分钟|分种)"#
+        if let regex = try? NSRegularExpression(pattern: explicitMinPattern) {
+            for match in regex.matches(in: text, range: nsRange) {
+                guard let fullRange = Range(match.range, in: text),
+                      let mRange = Range(match.range(at: 1), in: text),
+                      let mins = parseToken(String(text[mRange])),
+                      let result = stripDurationMatch(fullRange, minutes: mins) else { continue }
+                return result
+            }
+        }
+
+        // 6. Bare "分": reject exam score phrases (e.g. "100 分试卷订正", "95 分卷子改错")
+        //    and require either an explicit duration cue or end-of-utterance position.
+        let bareMinPattern = #"((?:大概|大约|预计|预估|需要|用时|约|花|耗时)\s*)?([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*分(?!钟|种)"#
+        let scoreSuffixes = ["试卷", "卷子", "卷", "题", "考", "成绩", "满分", "以上", "以下", "以内"]
+        if let regex = try? NSRegularExpression(pattern: bareMinPattern) {
+            for match in regex.matches(in: text, range: nsRange) {
+                guard let fullRange = Range(match.range, in: text),
+                      let mRange = Range(match.range(at: 2), in: text),
+                      let mins = parseToken(String(text[mRange])) else { continue }
+
+                let afterMatch = String(text[fullRange.upperBound...])
+                let afterTrimmedSpaces = afterMatch.trimmingCharacters(in: .whitespaces)
+                let afterNoDe = afterTrimmedSpaces.hasPrefix("的")
+                    ? String(afterTrimmedSpaces.dropFirst()).trimmingCharacters(in: .whitespaces)
+                    : afterTrimmedSpaces
+                if scoreSuffixes.contains(where: { afterTrimmedSpaces.hasPrefix($0) || afterNoDe.hasPrefix($0) }) {
+                    continue
+                }
+
+                let hasDurationCue = match.range(at: 1).location != NSNotFound
+                let isAtEndOfUtterance = afterMatch.trimmingCharacters(in: sepChars).isEmpty
+                guard hasDurationCue || isAtEndOfUtterance else { continue }
+
+                if let result = stripDurationMatch(fullRange, minutes: mins) {
+                    return result
+                }
+            }
+        }
+
         return (text, nil)
     }
 

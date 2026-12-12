@@ -1018,7 +1018,9 @@ extension HanziRenderedGlyph {
                     height: comp.normalizedBounds.height * contentSide + pad * 2
                 )
                 let clamped = rawRect.intersection(CGRect(x: inset * 0.6, y: inset * 0.6, width: side - inset * 1.2, height: side - inset * 1.2))
-                let regionPath = Path(roundedRect: clamped, cornerRadius: max(6, side * 0.025))
+                guard !clamped.isNull, clamped.width > 1, clamped.height > 1 else { continue }
+                let cornerRadius = min(max(4, side * 0.025), min(clamped.width, clamped.height) * 0.45)
+                let regionPath = Path(roundedRect: clamped, cornerRadius: cornerRadius)
                 let fillTint = comp.role == .radical ? radicalColor.opacity(0.11) : secondaryTint.opacity(0.09)
                 context.fill(regionPath, with: .color(fillTint))
             }
@@ -1072,6 +1074,7 @@ struct HanziVisualDiagramView: View {
     var body: some View {
         Canvas { context, size in
             let side = min(size.width, size.height)
+            guard side > 4 else { return }
             let inset = side * 0.03
             let far = side - inset
             let center = side * 0.5

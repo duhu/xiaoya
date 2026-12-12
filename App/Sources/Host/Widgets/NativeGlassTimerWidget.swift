@@ -741,7 +741,7 @@ struct NativeGlassTimerWidget: View {
                         let frac = max(0, seg.durationMs / denom)
                         let segW = geo.size.width * frac
                         if segW > 0.4 {
-                            let color = (!isCountUp && seg.startMs >= targetMs)
+                            let color = (!isCountUp && seg.state == .focus && seg.startMs >= targetMs)
                                 ? FocusClockPalette.overtimeArc
                                 : seg.state.arcColor.opacity(0.82)
                             Rectangle()

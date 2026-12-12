@@ -18,14 +18,14 @@ struct ParentUpdateSectionView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("当前版本")
-                            .font(.system(size: 13))
+                            .font(.system(size: 14))
                             .foregroundStyle(muted)
                         Text("v\(updateController.currentVersion) (Build \(updateController.currentBuild))")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
                             .foregroundStyle(ink)
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(statusColor)
                 }
                 Spacer()
@@ -37,10 +37,10 @@ struct ParentUpdateSectionView: View {
                             ProgressView().controlSize(.mini)
                         }
                         Text(XiaoyaAppEnvironment.allowsProductionAutoUpdate ? "检查更新" : "开发版已关闭更新")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 6.5)
                     .background(Color.black.opacity(0.05), in: Capsule())
                     .foregroundStyle(XiaoyaAppEnvironment.allowsProductionAutoUpdate ? ink : muted)
                 }
@@ -56,18 +56,18 @@ struct ParentUpdateSectionView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Text("新版本 v\(manifest.version) (Build \(manifest.build))")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ink)
                         trustBadge
                         Spacer()
                         Text(ByteCountFormatter.string(fromByteCount: manifest.byteSize, countStyle: .file))
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(muted)
                     }
 
                     if let notes = manifest.releaseNotes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(notes)
-                            .font(.system(size: 12))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -77,21 +77,21 @@ struct ParentUpdateSectionView: View {
                             ProgressView(value: progress)
                                 .tint(accent)
                             Text("正在下载更新包… \(Int((progress * 100).rounded()))%")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 13))
                                 .foregroundStyle(muted)
                         }
                     } else if case .verifying = updateController.state {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("正在校验 SHA-256、Ed25519 签名与代码签名…")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(muted)
                         }
                     } else if case .installing = updateController.state {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("正在安装更新并重启小芽学习桌面…")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(accent)
                         }
                     } else {
@@ -105,9 +105,9 @@ struct ParentUpdateSectionView: View {
                                 )
                             } label: {
                                 Text("下载并重启更新")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .padding(.horizontal, 15)
+                                    .padding(.vertical, 7.5)
                                     .background(accent, in: Capsule())
                                     .foregroundStyle(.white)
                             }
@@ -173,9 +173,9 @@ struct ParentUpdateSectionView: View {
         let trust = updateController.lastTrustLevel
         let isSigned = trust == .ed25519Verified
         Text(isSigned ? "Ed25519 + SHA-256" : "SHA-256 校验")
-            .font(.system(size: 10.5, weight: .semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(
                 (isSigned ? accent : Color.orange).opacity(0.14),
                 in: Capsule()
@@ -204,10 +204,10 @@ struct ParentPinAndModeSectionView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("默认全屏学习模式（Kiosk）")
-                        .font(.system(size: 13))
+                        .font(.system(size: 14))
                         .foregroundStyle(ink)
                     Text(isAdminPolicyLocked ? "由 /Library 管理员策略锁定" : "切换后立即生效并记住偏好")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(muted)
                 }
                 Spacer()
@@ -235,7 +235,7 @@ struct ParentPinAndModeSectionView: View {
                 Divider().opacity(0.5).padding(.leading, 16)
                 HStack {
                     Text(feedback)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(feedbackIsError ? .red : accent)
                     Spacer()
                 }

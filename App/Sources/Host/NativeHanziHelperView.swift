@@ -2,6 +2,90 @@ import AppKit
 import SwiftUI
 import XiaoyaCore
 
+// MARK: - Bounded @MainActor Render & Structure Cache
+
+@MainActor
+final class HanziGlyphRenderCache {
+    static let shared = HanziGlyphRenderCache()
+
+    private let maxEntries = 128
+    private var glyphByChar: [String: HanziRenderedGlyph] = [:]
+    private var glyphOrder: [String] = []
+    private var missingChars: Set<String> = []
+    private var analysisByChar: [String: HanziStructureAnalysis] = [:]
+    private var analysisOrder: [String] = []
+
+    private init() {}
+
+    func glyph(for data: HanziCharData) -> HanziRenderedGlyph {
+        let key = data.char
+        if let cached = glyphByChar[key],
+           cached.data.strokes == data.strokes,
+           cached.data.medians.count == data.medians.count {
+            return cached
+        }
+        let rendered = HanziRenderedGlyph(data)
+        storeGlyph(rendered, forKey: key)
+        return rendered
+    }
+
+    func glyph(forChar char: String) -> HanziRenderedGlyph? {
+        guard !char.isEmpty else { return nil }
+        if let cached = glyphByChar[char] {
+            return cached
+        }
+        if missingChars.contains(char) {
+            return nil
+        }
+        guard let data = HanziStrokeDatabase.shared.getCharData(char) else {
+            if missingChars.count >= maxEntries {
+                missingChars.removeAll(keepingCapacity: true)
+            }
+            missingChars.insert(char)
+            return nil
+        }
+        let rendered = HanziRenderedGlyph(data)
+        storeGlyph(rendered, forKey: char)
+        return rendered
+    }
+
+    func structureAnalysis(for glyph: HanziRenderedGlyph) -> HanziStructureAnalysis {
+        let key = glyph.data.char
+        if let cached = analysisByChar[key] {
+            return cached
+        }
+        let analysis = HanziVisualEngine.analyze(glyph)
+        storeAnalysis(analysis, forKey: key)
+        return analysis
+    }
+
+    private func storeGlyph(_ glyph: HanziRenderedGlyph, forKey key: String) {
+        missingChars.remove(key)
+        if glyphByChar[key] != nil {
+            analysisByChar.removeValue(forKey: key)
+            analysisOrder.removeAll { $0 == key }
+        } else {
+            if glyphOrder.count >= maxEntries {
+                let evicted = glyphOrder.removeFirst()
+                glyphByChar.removeValue(forKey: evicted)
+            }
+            glyphOrder.append(key)
+        }
+        glyphByChar[key] = glyph
+    }
+
+    private func storeAnalysis(_ analysis: HanziStructureAnalysis, forKey key: String) {
+        if analysisByChar[key] == nil {
+            if analysisOrder.count >= maxEntries {
+                let evicted = analysisOrder.removeFirst()
+                analysisByChar.removeValue(forKey: evicted)
+            }
+            analysisOrder.append(key)
+        }
+        analysisByChar[key] = analysis
+    }
+}
+
 // MARK: - Vector 米字格 & Textbook Step-by-Step Grid Views
 
 struct HanziWritingMatView: View {
@@ -228,11 +312,11 @@ struct NativeHanziOverlay: View {
     private var brandAccent: Color { accent }
 
     private var activeGlyph: HanziRenderedGlyph? {
-        controller.currentChar.map(HanziRenderedGlyph.init)
+        controller.currentChar.map { HanziGlyphRenderCache.shared.glyph(for: $0) }
     }
 
     private var activeStructure: HanziStructureAnalysis? {
-        activeGlyph.map(HanziVisualEngine.analyze)
+        activeGlyph.map { HanziGlyphRenderCache.shared.structureAnalysis(for: $0) }
     }
 
     var body: some View {
@@ -718,7 +802,7 @@ struct NativeGlassHanziWidget: View {
     private var greenDeep: Color { accent }
 
     private var activeGlyph: HanziRenderedGlyph? {
-        controller.currentChar.map(HanziRenderedGlyph.init)
+        controller.currentChar.map { HanziGlyphRenderCache.shared.glyph(for: $0) }
     }
 
     var body: some View {

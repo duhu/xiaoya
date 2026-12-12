@@ -200,7 +200,18 @@ def resolve_code_signing(cfg: dict[str, Any]) -> tuple[str | None, str | None]:
         ["security", "find-identity", "-v", "-p", "codesigning"],
         capture=True,
     ).stdout
-    if identity not in out:
+    quoted_identity = f'"{identity}"'
+    is_sha1 = bool(re.fullmatch(r"[0-9A-Fa-f]{40}", identity))
+    identity_line_re = re.compile(r"^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+")
+    matched = False
+    for line in out.splitlines():
+        m = identity_line_re.match(line)
+        if not m:
+            continue
+        if quoted_identity in line or (is_sha1 and m.group(1).upper() == identity.upper()):
+            matched = True
+            break
+    if not matched:
         raise FlowError(
             f"钥匙串中未找到配置的代码签名证书：{identity!r}\n"
             "请运行 `security find-identity -v -p codesigning` 核对 ~/.xiaoya/deploy-targets.json 中的 codeSignIdentity。"

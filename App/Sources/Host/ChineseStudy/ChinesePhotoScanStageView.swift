@@ -26,7 +26,7 @@ struct ChinesePhotoCalloutPin: Identifiable, Equatable {
     let rect: CGRect // normalized 0...1 (x, y, width, height)
 
     static func normalizedRect(from bbox: [Double]?) -> CGRect? {
-        guard let b = bbox, b.count == 4 else { return nil }
+        guard let b = bbox, b.count == 4, b.allSatisfy(\.isFinite) else { return nil }
         let x = max(0, min(1, b[0]))
         let y = max(0, min(1, b[1]))
         let w = max(0, min(1 - x, b[2]))
@@ -57,6 +57,7 @@ struct ChinesePhotoScanStageView: View {
     @State private var isDragging: Bool = false
     @State private var showDeductionPins: Bool = true
     @State private var showAllPins: Bool = false
+    @State private var cachedImage: NSImage? = nil
 
     private var deductionPins: [ChinesePhotoCalloutPin] {
         calloutPins.filter { $0.kind == .deduction }
@@ -143,7 +144,7 @@ struct ChinesePhotoScanStageView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
 
-                if let data = state.imageData, let nsImage = NSImage(data: data) {
+                if let nsImage = cachedImage {
                     GeometryReader { geo in
                         let fitted = aspectFitRect(imageSize: nsImage.size, in: geo.size)
                         ZStack(alignment: .topLeading) {
@@ -186,13 +187,13 @@ struct ChinesePhotoScanStageView: View {
                                             )
                                             .frame(width: box.width, height: box.height)
                                         Text(pin.label)
-                                            .font(.system(size: max(8, (isDeduction ? 10.0 : 9.5) / max(1, effectiveZoom * 0.6)), weight: .bold, design: .rounded))
+                                            .font(.system(size: max(13, (isDeduction ? 14.0 : 13.5) / max(1, effectiveZoom * 0.6)), weight: .bold, design: .rounded))
                                             .foregroundStyle(.white)
-                                            .padding(.horizontal, isDeduction ? 5 : 4.5)
-                                            .padding(.vertical, 1.5)
+                                            .padding(.horizontal, isDeduction ? 6 : 5.5)
+                                            .padding(.vertical, 2)
                                             .background(color.opacity(isFocused ? 0.98 : 0.90), in: Capsule())
                                             .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
-                                            .offset(x: isDeduction ? -4 : 6, y: isDeduction ? -11 : 11)
+                                            .offset(x: isDeduction ? -4 : 6, y: isDeduction ? -14 : 14)
                                     }
                                     .position(x: box.midX, y: box.midY)
                                     .onTapGesture {
@@ -458,6 +459,12 @@ struct ChinesePhotoScanStageView: View {
                 }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
+        }
+        .onAppear {
+            cachedImage = state.imageData.flatMap(NSImage.init(data:))
+        }
+        .onChange(of: state.imageData) { _, newData in
+            cachedImage = newData.flatMap(NSImage.init(data:))
         }
     }
 
