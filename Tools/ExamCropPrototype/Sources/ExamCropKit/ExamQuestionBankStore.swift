@@ -1198,11 +1198,13 @@ public actor ExamQuestionBankStore {
 
     public func updateMistakeReason(questionId: String, reason: String?) throws {
         _ = try ensureOpen()
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (trimmed?.isEmpty == true) ? nil : trimmed
         try runStatement("""
         UPDATE exam_questions SET mistake_reason = ?, revision = revision + 1, updated_at = ?
         WHERE id = ?;
         """) { stmt in
-            bindOptionalText(stmt, 1, reason)
+            bindOptionalText(stmt, 1, normalized)
             bindText(stmt, 2, Self.isoString(Date()))
             bindText(stmt, 3, questionId)
         }

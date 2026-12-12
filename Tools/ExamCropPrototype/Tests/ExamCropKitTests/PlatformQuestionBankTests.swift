@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import XiaoyaAI
@@ -317,4 +318,75 @@ func editingMistakeReasonSendsOnlyMetadataToDedicatedEndpoint() throws {
         let body = try JSONDecoder().decode([String: String].self, from: request.body)
         #expect(body == ["mistakeReason": reason ?? ""])
     }
+}
+
+@Test
+func updateMistakeReasonNormalizesWhitespaceToNilWhilePreservingAssetsAndStructuredFields() async throws {
+    let bankDir = FileManager.default.temporaryDirectory
+        .appending(path: "exam-bank-reason-test-\(UUID())", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: bankDir) }
+    let store = ExamQuestionBankStore(baseDirectory: bankDir)
+
+    let ctx = try #require(CGContext(
+        data: nil,
+        width: 200,
+        height: 200,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    ctx.setFillColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+    ctx.setFillColor(red: 0.2, green: 0.4, blue: 0.7, alpha: 1)
+    ctx.fill(CGRect(x: 20, y: 20, width: 80, height: 80))
+    let page = ExamCropPage(image: try #require(ctx.makeImage()), regions: [], elapsed: 0.1)
+
+    let region = ExamRegion(number: 1, bounds: CGRect(x: 0.05, y: 0.05, width: 0.90, height: 0.80))
+    let doc = ExamExtractedDocument(
+        modelName: "测试切题",
+        modelId: "TestCut",
+        durationMs: 500,
+        passages: [],
+        questions: [
+            ExamExtractedQuestion(
+                id: "q_reason_1",
+                number: "1",
+                type: "计算题",
+                stem: "12 + 8 = ____",
+                questionBox: ExamNormalizedBox(rect: region.bounds),
+                figureBoxes: [ExamNormalizedBox(x1: 0.10, y1: 0.10, x2: 0.50, y2: 0.50)],
+                handwrittenText: "19",
+                ocrRawJSON: "{\"page_text\":\"1. 12 + 8 = 19\"}"
+            ),
+        ],
+        subjectName: "数学",
+        departmentName: "小学",
+        estimatedCostYuan: 0.05
+    )
+
+    let saved = try await store.saveScannedSheet(
+        sheetId: "sheet-reason-1",
+        title: "错因测试卷",
+        page: page,
+        regions: [region],
+        document: doc
+    )
+    let questionId = try #require(saved.questionIdBySourceId["q_reason_1"])
+    let before = try #require(try await store.queryQuestions().first(where: { $0.id == questionId }))
+    #expect(before.rawCropAssetPath != nil)
+    #expect(before.figures.isEmpty == false)
+    #expect(before.structured != nil)
+
+    try await store.updateMistakeReason(questionId: questionId, reason: "  计算粗心 \n")
+    let afterSet = try #require(try await store.queryQuestions().first(where: { $0.id == questionId }))
+    #expect(afterSet.mistakeReason == "计算粗心")
+
+    try await store.updateMistakeReason(questionId: questionId, reason: "   \n\t ")
+    let afterClear = try #require(try await store.queryQuestions().first(where: { $0.id == questionId }))
+    #expect(afterClear.mistakeReason == nil)
+    #expect(afterClear.rawCropAssetPath == before.rawCropAssetPath)
+    #expect(afterClear.figures == before.figures)
+    #expect(afterClear.structured == before.structured)
+    #expect(afterClear.stem == before.stem)
 }

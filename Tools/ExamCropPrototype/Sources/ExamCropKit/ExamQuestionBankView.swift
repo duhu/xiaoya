@@ -1391,7 +1391,7 @@ struct ExamQuestionBankView: View {
                     updated.updatedAt = remoteUpdated.updatedAt
                 }
                 if let localId = q.localQuestionId {
-                    try await store.updateMistakeReason(questionId: localId, reason: reason)
+                    try await store.updateMistakeReason(questionId: localId, reason: updated.mistakeReason)
                 }
                 replaceMergedQuestion(updated)
             } catch {
