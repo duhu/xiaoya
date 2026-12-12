@@ -3,6 +3,7 @@ import Foundation
 public extension Notification.Name {
     /// Posted by the helper app delegate when macOS delivers external image file URLs (e.g. from host Cast handoff).
     static let examCropDidReceiveExternalFiles = Notification.Name("cn.pang.xiaoya.exam-crop.didReceiveExternalFiles")
+    static let examCropOwnerDidExit = Notification.Name("cn.pang.xiaoya.exam-crop.ownerDidExit")
 }
 
 /// Buffers incoming external file URLs so cold-launch `application(_:open:)` calls before SwiftUI subscribes are never lost.

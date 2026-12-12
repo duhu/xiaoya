@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+// Keep workbench density unchanged while the reader uses the desktop type scale.
+private protocol ExamReadingStyle {
+    var reading: Bool { get }
+}
+
+extension ExamStructuredStemView: ExamReadingStyle {}
+extension ExamStructuredSolutionView: ExamReadingStyle {}
+
+private extension ExamReadingStyle {
+    var captionFont: Font { reading ? XiaoyaType.system(XiaoyaType.subhead) : .caption2 }
+    var detailFont: Font { reading ? XiaoyaType.system(XiaoyaType.body) : .caption }
+    func pointSize(_ workbench: CGFloat) -> CGFloat { reading ? XiaoyaType.body : workbench }
+    func tintColor(_ workbench: Color) -> Color { reading ? .accentColor : workbench }
+    func displayText(_ value: String) -> String { reading ? ExamBankText.content(value) : value }
+}
+
 // MARK: - Unified Polished Screen Views for `ExamStructuredQuestion` (Schema v1)
 // Shared across `ExamCropView` (Workbench cards) and `ExamQuestionBankView` (Bank detail inspector).
 
@@ -8,31 +24,35 @@ public struct ExamStructuredStemView: View {
     public let structured: ExamStructuredQuestion
     public let figureImages: [NSImage]
     public let compact: Bool
+    fileprivate let reading: Bool
 
     @State private var zoomedFigureIndex: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         structured: ExamStructuredQuestion,
         figureImages: [NSImage] = [],
-        compact: Bool = false
+        compact: Bool = false,
+        reading: Bool = false
     ) {
         self.structured = structured
         self.figureImages = figureImages
         self.compact = compact
+        self.reading = reading
     }
 
-    private var bodyFontSize: CGFloat { compact ? 12.5 : 13.5 }
-    private var subFontSize: CGFloat { compact ? 12.0 : 13.0 }
+    private var bodyFontSize: CGFloat { reading ? XiaoyaType.pageTitle : (compact ? 12.5 : 13.5) }
+    private var subFontSize: CGFloat { reading ? 18 : (compact ? 12.0 : 13.0) }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 11) {
             if let sec = structured.sectionLabel, !sec.isEmpty {
-                Text(sec)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.teal)
+                Text(displayText(sec))
+                    .font(captionFont.weight(.semibold))
+                    .foregroundStyle(tintColor(.teal))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Color.teal.opacity(0.10), in: Capsule())
+                    .background(tintColor(.teal).opacity(0.10), in: Capsule())
             }
 
             // 1. Shared Materials (Reading Prose, Annotations, Word Bank, Tables)
@@ -41,7 +61,7 @@ public struct ExamStructuredStemView: View {
             }
 
             // 2. Main Stem Body + Adaptive Side-Right Figure
-            if structured.figureLayout == .sideRight && figureImages.count == 1 {
+            if !reading && structured.figureLayout == .sideRight && figureImages.count == 1 {
                 HStack(alignment: .top, spacing: 12) {
                     mainBodyStack
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,9 +81,9 @@ public struct ExamStructuredStemView: View {
     private var mainBodyStack: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 9) {
             if let leadIn = structured.leadIn, !leadIn.isEmpty {
-                Text(leadIn)
+                Text(displayText(leadIn))
                     .font(.system(size: bodyFontSize, weight: .medium))
-                    .lineSpacing(3.5)
+                    .lineSpacing(reading ? 8 : 3.5)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -72,9 +92,9 @@ public struct ExamStructuredStemView: View {
             if !structured.stemParagraphs.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(structured.stemParagraphs.enumerated()), id: \.offset) { _, para in
-                        Text(para)
+                        Text(displayText(para))
                             .font(.system(size: bodyFontSize))
-                            .lineSpacing(4)
+                            .lineSpacing(reading ? 8 : 4)
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -109,14 +129,14 @@ public struct ExamStructuredStemView: View {
         case .prose:
             VStack(alignment: .leading, spacing: 6) {
                 if let title = material.title, !title.isEmpty {
-                    Text(title)
+                    Text(displayText(title))
                         .font(.system(size: bodyFontSize + 0.5, weight: .bold))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
                 ForEach(Array(material.paragraphs.enumerated()), id: \.offset) { _, para in
-                    Text(para)
-                        .font(.system(size: compact ? 12.0 : 13.0))
+                    Text(displayText(para))
+                        .font(.system(size: pointSize(compact ? 12.0 : 13.0)))
                         .lineSpacing(4.5)
                         .foregroundStyle(.primary.opacity(0.90))
                         .textSelection(.enabled)
@@ -126,10 +146,10 @@ public struct ExamStructuredStemView: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.teal.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(tintColor(.teal).opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.teal.opacity(0.55))
+                    .fill(tintColor(.teal).opacity(0.55))
                     .frame(width: 3)
                     .padding(.vertical, 6)
                     .padding(.leading, 3)
@@ -137,12 +157,12 @@ public struct ExamStructuredStemView: View {
 
         case .annotations:
             VStack(alignment: .leading, spacing: 4) {
-                Text(material.title ?? "注释")
-                    .font(.caption2.weight(.bold))
+                Text(displayText(material.title ?? "注释"))
+                    .font(captionFont.weight(.bold))
                     .foregroundStyle(.secondary)
                 ForEach(Array(material.items.enumerated()), id: \.offset) { _, item in
-                    Text(item)
-                        .font(.system(size: compact ? 11.2 : 12.0))
+                    Text(displayText(item))
+                        .font(.system(size: pointSize(compact ? 11.2 : 12.0)))
                         .foregroundStyle(.secondary)
                         .lineSpacing(2.5)
                         .textSelection(.enabled)
@@ -157,14 +177,14 @@ public struct ExamStructuredStemView: View {
         case .wordBank:
             VStack(alignment: .leading, spacing: 5) {
                 if let title = material.title, !title.isEmpty {
-                    Text(title)
-                        .font(.caption2.weight(.semibold))
+                    Text(displayText(title))
+                        .font(captionFont.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach(Array(material.items.enumerated()), id: \.offset) { _, word in
-                        Text(word)
-                            .font(.system(size: 12, weight: .medium))
+                        Text(displayText(word))
+                            .font(.system(size: pointSize(12), weight: .medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
@@ -173,22 +193,22 @@ public struct ExamStructuredStemView: View {
                 }
             }
             .padding(8)
-            .background(Color.blue.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(style: StrokeStyle(lineWidth: 0.9, dash: [4, 3])).foregroundStyle(Color.blue.opacity(0.30)))
+            .background(tintColor(.blue).opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(style: StrokeStyle(lineWidth: 0.9, dash: [4, 3])).foregroundStyle(tintColor(.blue).opacity(0.30)))
 
         case .table:
             VStack(alignment: .leading, spacing: 0) {
                 if let title = material.title, !title.isEmpty {
-                    Text(title)
-                        .font(.caption2.weight(.semibold))
+                    Text(displayText(title))
+                        .font(captionFont.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 4)
                 }
                 ForEach(Array(material.tableRows.enumerated()), id: \.offset) { rIdx, row in
                     HStack(spacing: 0) {
                         ForEach(Array(row.enumerated()), id: \.offset) { cIdx, cell in
-                            Text(cell)
-                                .font(.system(size: 11.5, weight: rIdx == 0 ? .semibold : .regular))
+                            Text(displayText(cell))
+                                .font(.system(size: pointSize(11.5), weight: rIdx == 0 ? .semibold : .regular))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 4)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -214,6 +234,7 @@ public struct ExamStructuredStemView: View {
     private func calcGridView(_ items: [ExamStructuredCalcItem]) -> some View {
         let style = items.first?.style ?? .box
         let cols: Int = {
+            if reading { return min(items.count, 2) }
             if compact {
                 return style == .circle ? 2 : (items.count <= 4 ? 2 : 2)
             }
@@ -232,11 +253,11 @@ public struct ExamStructuredStemView: View {
             ForEach(items) { item in
                 HStack(spacing: 5) {
                     if item.starred {
-                        Text("★")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.orange)
+                        Image(systemName: "star.fill")
+                            .font(.system(size: pointSize(11), weight: .bold))
+                            .foregroundStyle(tintColor(.orange))
                     }
-                    Text(item.expression)
+                    Text(displayText(item.expression))
                         .font(.system(size: bodyFontSize, weight: .medium, design: .rounded))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
@@ -247,7 +268,7 @@ public struct ExamStructuredStemView: View {
                             .frame(width: 28, height: 17)
                     } else if item.style == .verticalArea {
                         Text("竖式")
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(.system(size: pointSize(9.5), weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
@@ -288,7 +309,7 @@ public struct ExamStructuredStemView: View {
     }
 
     private func optionChip(_ raw: String) -> some View {
-        Text(raw)
+        Text(displayText(raw))
             .font(.system(size: subFontSize))
             .foregroundStyle(.primary.opacity(0.88))
             .padding(.horizontal, 8)
@@ -302,19 +323,19 @@ public struct ExamStructuredStemView: View {
     private func subQuestionView(_ sq: ExamStructuredSubQuestion) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(sq.label)
+                Text(displayText(sq.label))
                     .font(.system(size: subFontSize, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.accentColor)
                 if !sq.prompt.isEmpty {
-                    Text(sq.prompt)
+                    Text(displayText(sq.prompt))
                         .font(.system(size: subFontSize))
-                        .lineSpacing(3.5)
+                        .lineSpacing(reading ? 8 : 3.5)
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("选出最佳答案")
-                        .font(.caption)
+                        .font(detailFont)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
@@ -322,12 +343,12 @@ public struct ExamStructuredStemView: View {
                     switch status {
                     case .correct:
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.green)
+                            .font(detailFont)
+                            .foregroundStyle(tintColor(.green))
                     case .wrong:
                         Image(systemName: "xmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                            .font(detailFont)
+                            .foregroundStyle(reading ? XiaoyaPalette.statusCoral : Color.red)
                     default:
                         EmptyView()
                     }
@@ -353,7 +374,13 @@ public struct ExamStructuredStemView: View {
 
     @ViewBuilder
     private var figuresGalleryView: some View {
-        if structured.figureLayout == .inlineRow && figureImages.count >= 2 {
+        if reading {
+            VStack(spacing: 10) {
+                ForEach(Array(figureImages.enumerated()), id: \.offset) { index, image in
+                    figureCard(image: image, index: index, maxHeight: 200)
+                }
+            }.padding(.top, 10)
+        } else if structured.figureLayout == .inlineRow && figureImages.count >= 2 {
             let cols = min(max(2, structured.figureColumns), compact ? 3 : 5)
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: cols),
@@ -374,6 +401,12 @@ public struct ExamStructuredStemView: View {
         }
     }
 
+    private func toggleZoom(_ index: Int) {
+        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+            zoomedFigureIndex = zoomedFigureIndex == index ? nil : index
+        }
+    }
+
     private func figureCard(image: NSImage, index: Int, maxHeight: CGFloat) -> some View {
         let isZoomed = (zoomedFigureIndex == index)
         return Image(nsImage: image)
@@ -388,11 +421,10 @@ public struct ExamStructuredStemView: View {
                     .stroke(isZoomed ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: isZoomed ? 1.2 : 0.8)
             )
             .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    zoomedFigureIndex = isZoomed ? nil : index
-                }
-            }
+            .onTapGesture { toggleZoom(index) }
+            .accessibilityAction { toggleZoom(index) }
+            .xiaoyaPointerHover()
+            .accessibilityLabel("题目配图 \(index + 1)")
             .help("点击放大/还原配图")
     }
 }
@@ -403,15 +435,18 @@ public struct ExamStructuredSolutionView: View {
     public let solution: ExamStructuredSolution
     public let showConciseAnswer: Bool
     public let compact: Bool
+    fileprivate let reading: Bool
 
     public init(
         solution: ExamStructuredSolution,
         showConciseAnswer: Bool = true,
-        compact: Bool = false
+        compact: Bool = false,
+        reading: Bool = false
     ) {
         self.solution = solution
         self.showConciseAnswer = showConciseAnswer
         self.compact = compact
+        self.reading = reading
     }
 
     public var body: some View {
@@ -419,13 +454,13 @@ public struct ExamStructuredSolutionView: View {
             if showConciseAnswer, let ans = solution.conciseAnswer, !ans.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text("参考答案")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.indigo)
+                        .font(captionFont.weight(.bold))
+                        .foregroundStyle(tintColor(.indigo))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.indigo.opacity(0.14), in: Capsule())
-                    Text(ans)
-                        .font(.system(size: compact ? 12.2 : 13.0, weight: .semibold))
+                        .background(tintColor(.indigo).opacity(0.14), in: Capsule())
+                    Text(displayText(ans))
+                        .font(.system(size: pointSize(compact ? 12.2 : 13.0), weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineSpacing(3)
                         .textSelection(.enabled)
@@ -434,7 +469,7 @@ public struct ExamStructuredSolutionView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(tintColor(.indigo).opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             // Group consecutive `.verticalMath` blocks into a clean horizontal card shelf!
@@ -457,28 +492,31 @@ public struct ExamStructuredSolutionView: View {
             if let tip = solution.keyTip, !tip.isEmpty {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "sparkles")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                        .font(detailFont)
+                        .foregroundStyle(tintColor(.orange))
                         .padding(.top, 1)
-                    Text(tip)
-                        .font(.system(size: 12))
+                    Text(displayText(tip))
+                        .font(.system(size: pointSize(12)))
                         .foregroundStyle(.primary.opacity(0.88))
                         .textSelection(.enabled)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(tintColor(.orange).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            if !solution.knowledgePoints.isEmpty {
+            if !solution.knowledgePoints.isEmpty, reading {
+                Text(displayText(solution.knowledgePoints.joined(separator: " · ")))
+                    .font(captionFont).foregroundStyle(.secondary)
+            } else if !solution.knowledgePoints.isEmpty {
                 HStack(spacing: 5) {
                     ForEach(solution.knowledgePoints, id: \.self) { kp in
                         Text("# \(kp)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.teal)
+                            .font(captionFont.weight(.medium))
+                            .foregroundStyle(tintColor(.teal))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.teal.opacity(0.10), in: Capsule())
+                            .background(tintColor(.teal).opacity(0.10), in: Capsule())
                     }
                 }
             }
@@ -513,12 +551,12 @@ public struct ExamStructuredSolutionView: View {
     private func verticalMathCard(_ block: ExamSolutionBlock) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let title = block.title, !title.isEmpty {
-                Text(title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.indigo)
+                Text(displayText(title))
+                    .font(captionFont.weight(.semibold))
+                    .foregroundStyle(tintColor(.indigo))
             }
-            Text(block.content ?? "")
-                .font(.system(size: compact ? 11.5 : 12.5, weight: .medium, design: .monospaced))
+            Text(displayText(block.content ?? ""))
+                .font(.system(size: pointSize(compact ? 11.5 : 12.5), weight: .medium, design: .monospaced))
                 .lineSpacing(2)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
@@ -528,7 +566,7 @@ public struct ExamStructuredSolutionView: View {
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Color.indigo.opacity(0.18), lineWidth: 0.9)
+                .stroke(tintColor(.indigo).opacity(0.18), lineWidth: 0.9)
         )
     }
 
@@ -539,12 +577,12 @@ public struct ExamStructuredSolutionView: View {
             verticalMathCard(block)
 
         case .equation:
-            Text(block.content ?? "")
-                .font(.system(size: compact ? 12.2 : 13.0, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.indigo)
+            Text(displayText(block.content ?? ""))
+                .font(.system(size: pointSize(compact ? 12.2 : 13.0), weight: .semibold, design: .monospaced))
+                .foregroundStyle(tintColor(.indigo))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Color.indigo.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(tintColor(.indigo).opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .textSelection(.enabled)
 
         case .bulletList:
@@ -552,12 +590,12 @@ public struct ExamStructuredSolutionView: View {
                 ForEach(Array(block.items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Circle()
-                            .fill(Color.indigo.opacity(0.65))
+                            .fill(tintColor(.indigo).opacity(0.65))
                             .frame(width: 4.5, height: 4.5)
                             .offset(y: -2)
-                        Text(item)
-                            .font(.system(size: compact ? 12.0 : 12.5))
-                            .lineSpacing(3.5)
+                        Text(displayText(item))
+                            .font(.system(size: pointSize(compact ? 12.0 : 12.5)))
+                            .lineSpacing(reading ? 8 : 3.5)
                             .foregroundStyle(.primary.opacity(0.88))
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -566,30 +604,30 @@ public struct ExamStructuredSolutionView: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.indigo.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(tintColor(.indigo).opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
         case .subAnswer:
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if let label = block.label, !label.isEmpty {
-                        Text(label)
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.indigo)
+                        Text(displayText(label))
+                            .font(detailFont.weight(.bold))
+                            .foregroundStyle(tintColor(.indigo))
                     }
                     if let ans = block.answer, !ans.isEmpty {
-                        Text(ans)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.teal)
+                        Text(displayText(ans))
+                            .font(detailFont.weight(.semibold))
+                            .foregroundStyle(tintColor(.teal))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Color.teal.opacity(0.10), in: Capsule())
+                            .background(tintColor(.teal).opacity(0.10), in: Capsule())
                             .textSelection(.enabled)
                     }
                 }
                 if let exp = block.content, !exp.isEmpty {
-                    Text(exp)
-                        .font(.system(size: compact ? 12.0 : 12.5))
-                        .lineSpacing(3.5)
+                    Text(displayText(exp))
+                        .font(.system(size: pointSize(compact ? 12.0 : 12.5)))
+                        .lineSpacing(reading ? 8 : 3.5)
                         .foregroundStyle(.primary.opacity(0.86))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -597,7 +635,7 @@ public struct ExamStructuredSolutionView: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.indigo.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(tintColor(.indigo).opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
         case .figure:
             VStack(alignment: .leading, spacing: 5) {
@@ -611,20 +649,20 @@ public struct ExamStructuredSolutionView: View {
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color.indigo.opacity(0.18), lineWidth: 0.8)
+                                .stroke(tintColor(.indigo).opacity(0.18), lineWidth: 0.8)
                         )
                 }
                 if let caption = block.label ?? block.content, !caption.isEmpty {
-                    Text(caption)
-                        .font(.caption2)
+                    Text(displayText(caption))
+                        .font(captionFont)
                         .foregroundStyle(.secondary)
                 }
             }
 
         case .text:
-            Text(block.content ?? "")
-                .font(.system(size: compact ? 12.0 : 12.5))
-                .lineSpacing(3.5)
+            Text(displayText(block.content ?? ""))
+                .font(.system(size: pointSize(compact ? 12.0 : 12.5)))
+                .lineSpacing(reading ? 8 : 3.5)
                 .foregroundStyle(.primary.opacity(0.88))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

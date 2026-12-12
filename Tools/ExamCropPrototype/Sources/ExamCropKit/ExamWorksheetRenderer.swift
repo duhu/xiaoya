@@ -148,7 +148,7 @@ public enum ExamWorksheetRenderer {
         sheets: [ExamDocumentExporter.ExportSheetInput],
         options: ExamWorksheetOptions = ExamWorksheetOptions()
     ) throws -> Data {
-        let prepared = prepareQuestions(from: sheets, options: options)
+        let prepared = try prepareQuestions(from: sheets, options: options)
         // Pass 1: measure total pages accurately
         let totalPages = try renderPass(prepared: prepared, options: options, knownTotalPages: nil).pageCount
         // Pass 2: draw final PDF with "第 X 页 / 共 Y 页"
@@ -192,13 +192,12 @@ public enum ExamWorksheetRenderer {
     private static func prepareQuestions(
         from sheets: [ExamDocumentExporter.ExportSheetInput],
         options: ExamWorksheetOptions
-    ) -> [PreparedQuestion] {
+    ) throws -> [PreparedQuestion] {
         struct RawEntry {
             let sheetIndex: Int
             let orderIndex: Int
             let question: ExamExtractedQuestion
             let passage: ExamExtractedPassage?
-            let page: ExamCropPage
             let groupName: String
         }
 
@@ -217,7 +216,6 @@ public enum ExamWorksheetRenderer {
                     orderIndex: orderCounter,
                     question: q,
                     passage: passage,
-                    page: sheet.page,
                     groupName: group
                 ))
                 orderCounter += 1
@@ -254,33 +252,10 @@ public enum ExamWorksheetRenderer {
                 groupTitle = nil
             }
 
-            let cleanedFigs: [CGImage]
-            if !entry.question.figureAssetPaths.isEmpty {
-                cleanedFigs = entry.question.figureAssetPaths.compactMap { relPath in
-                    guard let nsImg = ExamQuestionBankStore.shared.loadNSImage(relativePath: relPath) else {
-                        return nil
-                    }
-                    var rect = CGRect(origin: .zero, size: nsImg.size)
-                    return nsImg.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-                }
-            } else if entry.question.figureBoxes.isEmpty {
-                cleanedFigs = []
-            } else {
-                let sourceImage: CGImage
-                if let cached = decodedSheetImages[entry.sheetIndex] {
-                    sourceImage = cached
-                } else {
-                    let decoded = entry.page.image
-                    decodedSheetImages[entry.sheetIndex] = decoded
-                    sourceImage = decoded
-                }
-                cleanedFigs = entry.question.figureBoxes.compactMap { box in
-                    autoreleasepool {
-                        guard let cropped = ExamDocumentExporter.cropFigure(box, from: sourceImage) else { return nil }
-                        return ExamFigureCleaner.clean(cropped, options: options.figureOptions)
-                    }
-                }
-            }
+            let cleanedFigs = try sheets[entry.sheetIndex].figures(
+                for: entry.question, options: options.figureOptions,
+                decodedPage: &decodedSheetImages[entry.sheetIndex]
+            )
 
             // Keep shared external `entry.passage` deduplicated via `emittedPassageIds` in `renderPass`,
             // while inline composite materials (e.g. Chinese reading / English word banks) live in `structured.materials`.
@@ -292,7 +267,7 @@ public enum ExamWorksheetRenderer {
                 question: entry.question,
                 structured: resolvedStructured,
                 passage: entry.passage,
-                passageKey: entry.passage.map { "s\(entry.sheetIndex)_\($0.id)" },
+                passageKey: entry.passage.map { sheets[entry.sheetIndex].passageKey($0.id, sheetIndex: entry.sheetIndex) },
                 cleanedFigures: cleanedFigs
             ))
         }

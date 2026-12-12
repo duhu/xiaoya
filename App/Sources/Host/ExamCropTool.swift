@@ -15,6 +15,23 @@ final class ExamCropTool: ObservableObject {
     private var terminationObserver: NSObjectProtocol?
     private var isLaunching = false
     private var isShuttingDown = false
+    private var closeChannel: Notification.Name?
+    private var closeOnLaunch = false
+
+    /// Only the bank follows the desktop accent. Updating it must not restart a running worksheet.
+    var bankAccentHex: String? {
+        didSet {
+            guard oldValue != bankAccentHex, let bankAccentHex, let application, !application.isTerminated else { return }
+            sendBankAccent(bankAccentHex, to: application)
+        }
+    }
+
+    private func sendBankAccent(_ hex: String, to app: NSRunningApplication) {
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("cn.pang.xiaoya.bank.accent.\(app.processIdentifier)"),
+            object: hex, userInfo: nil, deliverImmediately: true
+        )
+    }
 
     /// Returns true if XiaoyaExamCrop (小芽作业台) is currently running.
     var isRunning: Bool {
@@ -60,9 +77,9 @@ final class ExamCropTool: ObservableObject {
                 return
             }
             // Family account or device token changed since launch -> restart helper cleanly so stale tokens are never reused.
-            application.terminate()
+            requestClose(application)
         }
-        clearApplication()
+        if application?.isTerminated == true { clearApplication() }
 
         guard let tool = Bundle(url: url), tool.bundleIdentifier == bundleIdentifier,
               let executable = tool.executableURL, FileManager.default.isExecutableFile(atPath: executable.path) else {
@@ -77,6 +94,9 @@ final class ExamCropTool: ObservableObject {
         configuration.arguments = ["--xiaoya-host-pid=\(ProcessInfo.processInfo.processIdentifier)"]
         if inKiosk { configuration.arguments.append("--xiaoya-kiosk") }
         var helperEnv: [String: String] = [:]
+        let channel = Notification.Name("cn.pang.xiaoya.exam-crop.close.\(UUID().uuidString)")
+        helperEnv["XIAOYA_EXAM_CLOSE_CHANNEL"] = channel.rawValue
+        helperEnv["XIAOYA_BANK_ACCENT"] = bankAccentHex
         if let creds = examExtractCredentials {
             helperEnv["XIAOYA_EXAM_EXTRACT_URL"] = creds.url.absoluteString
             helperEnv["XIAOYA_EXAM_EXTRACT_AUTH"] = creds.authorization
@@ -109,13 +129,17 @@ final class ExamCropTool: ObservableObject {
         }
         isLaunching = true
         Task { [self] in
-            defer { isLaunching = false }
+            defer {
+                isLaunching = false
+                closeOnLaunch = false
+            }
             let closedPrevious = await closePreviousInstances(at: url)
             guard !isShuttingDown else { return }
             guard closedPrevious else {
                 onFailure("上一个小芽作业台窗口还在退出，请稍后重试。")
                 return
             }
+            clearApplication()
             do {
                 let opened: NSRunningApplication
                 if let initialFile {
@@ -128,6 +152,8 @@ final class ExamCropTool: ObservableObject {
                     return
                 }
                 application = opened
+                closeChannel = channel
+                if let bankAccentHex { sendBankAccent(bankAccentHex, to: opened) }
                 isToolRunning = !opened.isTerminated
                 launchedCredentialsFingerprint = incomingFingerprint
                 let workspace = NSWorkspace.shared.notificationCenter
@@ -146,6 +172,8 @@ final class ExamCropTool: ObservableObject {
                     clearApplication()
                     if inKiosk { NSApp.activate() }
                     onFailure("小芽作业台已退出，可以重新打开。")
+                } else if closeOnLaunch {
+                    opened.terminate()
                 }
             } catch {
                 logger.error("Unable to launch exam crop: \(error.localizedDescription, privacy: .public)")
@@ -189,14 +217,25 @@ final class ExamCropTool: ObservableObject {
     }
 
     func closeWindow() {
-        application?.terminate()
-        clearApplication()
+        if isLaunching { closeOnLaunch = true }
+        if let application { requestClose(application) }
+    }
+
+    private func requestClose(_ app: NSRunningApplication) {
+        // The system quit event can be ignored while a SwiftUI sheet is attached.
+        // Let the owning studio dismiss it and keep tracking the process until it exits.
+        if let closeChannel, app == application, app.isFinishedLaunching {
+            DistributedNotificationCenter.default().postNotificationName(
+                closeChannel, object: nil, userInfo: nil, deliverImmediately: true
+            )
+        } else {
+            app.terminate()
+        }
     }
 
     func stop() {
         isShuttingDown = true
-        application?.terminate()
-        clearApplication()
+        closeWindow()
         Self.pruneStaleHandoffFiles(in: Self.handoffDirectory(), keepNewest: 0, maxAge: 60)
     }
 
@@ -232,7 +271,7 @@ final class ExamCropTool: ObservableObject {
         let previous = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).filter {
             !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath() == installedURL
         }
-        for app in previous { app.terminate() }
+        for app in previous where app != application { app.terminate() }
 
         let deadline = ContinuousClock.now + .seconds(3)
         while previous.contains(where: { !$0.isTerminated }) {
@@ -268,6 +307,7 @@ final class ExamCropTool: ObservableObject {
             self.terminationObserver = nil
         }
         application = nil
+        closeChannel = nil
         isToolRunning = false
         launchedCredentialsFingerprint = nil
     }

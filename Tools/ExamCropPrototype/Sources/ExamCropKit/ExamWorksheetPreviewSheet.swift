@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct ExamWorksheetPreviewSheet: View {
     let sheets: [ExamDocumentExporter.ExportSheetInput]
+    let bankAccent: Color?
     let revealExportsInFinder: Bool
     let onExportComplete: (String) -> Void
     let onDismiss: () -> Void
@@ -21,10 +22,12 @@ struct ExamWorksheetPreviewSheet: View {
     init(
         sheets: [ExamDocumentExporter.ExportSheetInput],
         defaultTitle: String,
+        bankAccent: Color? = nil,
         revealExportsInFinder: Bool,
         onExportComplete: @escaping (String) -> Void,
         onDismiss: @escaping () -> Void
     ) {
+        self.bankAccent = bankAccent
         self.sheets = sheets
         self.revealExportsInFinder = revealExportsInFinder
         self.onExportComplete = onExportComplete
@@ -45,6 +48,138 @@ struct ExamWorksheetPreviewSheet: View {
     }
 
     var body: some View {
+        Group {
+            if let bankAccent {
+                bankPreview(accent: bankAccent)
+                    .examBankPaper(accent: bankAccent)
+                    .frame(width: 980, height: 660)
+            } else {
+                studioPreview
+            }
+        }
+        .onAppear { scheduleRender(immediate: true) }
+        .onChange(of: options) { _, _ in scheduleRender(immediate: false) }
+        .onDisappear { renderTask?.cancel() }
+    }
+
+    // Reuse the renderer and output actions. The standalone grading workbench keeps its own chrome.
+    private func bankPreview(accent: Color) -> some View {
+        XiaoyaOverlayShell(
+            title: "A4 试卷预览", symbol: "doc.richtext", accent: accent,
+            maxWidth: .infinity, maxHeight: .infinity, isFullscreen: true, stagePadding: 0,
+            onClose: onDismiss
+        ) {
+            Text(isRendering ? "正在排版…" : "\(totalQuestionCount) 道题 · \(totalFigureCount) 张配图 · \(pageCount) 页")
+                .font(XiaoyaType.system(XiaoyaType.subhead)).foregroundStyle(XiaoyaPalette.secondaryInk)
+        } trailing: {
+            EmptyView()
+        } content: {
+            HStack(spacing: 0) {
+                ZStack {
+                    XiaoyaPalette.subtleSurface
+                    if let data = renderedPDFData {
+                        WorksheetPDFKitView(data: data, paper: true)
+                    } else if errorMessage == nil {
+                        Text("正在生成试卷…").foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                }
+                XiaoyaHairlineDivider(vertical: true)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 13) {
+                            Text("试卷抬头").font(XiaoyaType.system(XiaoyaType.sectionTitle, weight: .semibold))
+                            TextField("练习卷标题", text: $options.title)
+                                .textFieldStyle(.plain).padding(9)
+                                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(XiaoyaPalette.strongHairline))
+                            bankCheck("显示姓名、日期、用时和星级", $options.showHeaderInfoLine, accent)
+                            XiaoyaHairlineDivider()
+                            Text("版式与题号").font(XiaoyaType.system(XiaoyaType.sectionTitle, weight: .semibold))
+                            bankChoice("书写留白", $options.density)
+                            bankChoice("题目顺序", $options.grouping)
+                            bankCheck("自动重编题号", $options.renumberSequentially, accent)
+                            if options.renumberSequentially {
+                                bankCheck("保留原卷题号", $options.showOriginalNumberBadge, accent)
+                            }
+                            if totalFigureCount > 0 {
+                                XiaoyaHairlineDivider()
+                                Text("配图").font(XiaoyaType.system(XiaoyaType.sectionTitle, weight: .semibold))
+                                bankChoice("处理方式", $options.figureOptions.mode)
+                                bankCheck("过滤红笔批改痕迹", $options.figureOptions.removeRedInk, accent)
+                                bankCheck("裁去多余白边", $options.figureOptions.autoTrimWhiteMargins, accent)
+                                    .disabled(options.figureOptions.mode == .original)
+                            }
+                        }
+                        .padding(18)
+                    }
+                    XiaoyaHairlineDivider()
+                    VStack(spacing: 10) {
+                        if let errorMessage {
+                            Text(XiaoyaTextSanitizer.clean(errorMessage))
+                                .font(XiaoyaType.system(XiaoyaType.caption)).foregroundStyle(XiaoyaPalette.statusCoral)
+                        }
+                        HStack(spacing: 10) {
+                            Button("保存 PDF", action: savePDFToDisk)
+                                .disabled(renderedPDFData == nil || isRendering)
+                            Button("导出 Markdown", action: exportMarkdownBundle)
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        Button(action: printCurrentPDF) {
+                            Label("打印试卷", systemImage: "printer").frame(maxWidth: .infinity)
+                        }
+                        .keyboardShortcut("p", modifiers: .command)
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                        .disabled(renderedPDFData == nil || isRendering)
+                    }
+                    .padding(14)
+                }
+                .frame(width: 326)
+                .background(XiaoyaPalette.cardSurface.opacity(0.76))
+            }
+        } overlayLayer: {
+            EmptyView()
+        }
+    }
+
+    private func bankChoice<Choice>(_ label: String, _ selection: Binding<Choice>) -> some View
+    where Choice: CaseIterable & Hashable & RawRepresentable, Choice.RawValue == String {
+        HStack {
+            Text(label).foregroundStyle(XiaoyaPalette.secondaryInk)
+            Spacer()
+            Menu {
+                ForEach(Array(Choice.allCases), id: \.self) { item in
+                    Button {
+                        selection.wrappedValue = item
+                    } label: {
+                        if item == selection.wrappedValue { Label(item.rawValue, systemImage: "checkmark") }
+                        else { Text(item.rawValue) }
+                    }
+                }
+            } label: {
+                Text(selection.wrappedValue.rawValue).font(XiaoyaType.system(XiaoyaType.body))
+            }
+            .menuStyle(.borderlessButton).fixedSize().xiaoyaPointerHover()
+            .accessibilityLabel("\(label)，\(selection.wrappedValue.rawValue)")
+        }
+    }
+
+    private func bankCheck(_ label: String, _ value: Binding<Bool>, _ accent: Color) -> some View {
+        Button {
+            value.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: value.wrappedValue ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(value.wrappedValue ? accent : XiaoyaPalette.secondaryInk)
+                Text(label)
+                Spacer()
+            }.padding(.vertical, 3)
+        }
+        .accessibilityValue(value.wrappedValue ? "已选择" : "未选择")
+        .buttonStyle(XiaoyaMenuRowButtonStyle(accent: accent, baseFillOpacity: 0))
+    }
+
+
+    private var studioPreview: some View {
         VStack(spacing: 0) {
             // Top bar
             HStack(spacing: 10) {
@@ -223,8 +358,6 @@ struct ExamWorksheetPreviewSheet: View {
             }
         }
         .frame(width: 960, height: 700)
-        .onAppear { scheduleRender(immediate: true) }
-        .onChange(of: options) { _, _ in scheduleRender(immediate: false) }
     }
 
     // MARK: - Live Asynchronous Rendering
@@ -251,6 +384,8 @@ struct ExamWorksheetPreviewSheet: View {
                 isRendering = false
             } catch {
                 guard !Task.isCancelled else { return }
+                renderedPDFData = nil
+                pageCount = 0
                 errorMessage = error.localizedDescription
                 isRendering = false
             }
@@ -281,6 +416,7 @@ struct ExamWorksheetPreviewSheet: View {
     private func savePDFToDisk() {
         guard let data = renderedPDFData else { return }
         let panel = NSSavePanel()
+        if bankAccent != nil { panel.appearance = NSAppearance(named: .aqua) }
         panel.allowedContentTypes = [.pdf]
         let base = options.title.trimmingCharacters(in: .whitespacesAndNewlines)
         panel.nameFieldStringValue = "\(base.isEmpty ? "错题重做练习卷" : base).pdf"
@@ -304,6 +440,7 @@ struct ExamWorksheetPreviewSheet: View {
 
     private func exportMarkdownBundle() {
         let panel = NSOpenPanel()
+        if bankAccent != nil { panel.appearance = NSAppearance(named: .aqua) }
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -341,13 +478,14 @@ struct ExamWorksheetPreviewSheet: View {
 
 private struct WorksheetPDFKitView: NSViewRepresentable {
     let data: Data
+    var paper = false
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
-        view.backgroundColor = NSColor.underPageBackgroundColor
+        view.backgroundColor = paper ? NSColor(XiaoyaPalette.stagePaperBottom) : .underPageBackgroundColor
         view.document = PDFDocument(data: data)
         return view
     }
