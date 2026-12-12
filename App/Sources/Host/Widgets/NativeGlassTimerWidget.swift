@@ -68,23 +68,40 @@ struct NativeGlassTimerWidget: View {
         self.height = height
         self.onPersistPreferences = onPersistPreferences
         self.onOpenLittleForest = onOpenLittleForest
-        _customMinutesInput = State(initialValue: String(focusService.screen == .setup ? clamped : focusService.focusMinutes))
+        let resolvedInitialMode = FocusTimerMode(persistedMode: initialMode)
+        let seedMinutes = resolvedInitialMode == .alarm
+            ? focusService.restMinutes
+            : (focusService.screen == .setup ? clamped : focusService.focusMinutes)
+        _customMinutesInput = State(initialValue: String(seedMinutes))
         _selectedRestMinutes = State(initialValue: focusService.restMinutes)
     }
 
     private var timerMode: FocusTimerMode { focusService.timerMode }
     private var focusMinutes: Int { focusService.focusMinutes }
+    private var restMinutes: Int { focusService.restMinutes }
     private var focusTag: String { focusService.focusTag }
     private var currentState: FocusClockState { focusService.currentState }
     private var lastRecord: FocusSessionRecord? { focusService.lastRecord }
     private var todayStats: (rounds: Int, energy: Int) { (focusService.todayRounds, focusService.todayEnergy) }
     private var targetMs: Double { focusService.targetMs }
 
+    private var activeSetupMinMinutes: Int {
+        timerMode == .alarm ? FocusRestAlarmRules.minMinutes : 1
+    }
+
+    private var activeSetupMaxMinutes: Int {
+        timerMode == .alarm ? FocusRestAlarmRules.maxMinutes : 120
+    }
+
+    private var activeSetupMinutes: Int {
+        timerMode == .alarm ? restMinutes : focusMinutes
+    }
+
     private var isCustomMinutesInvalid: Bool {
-        guard timerMode == .countdown else { return false }
+        guard timerMode == .countdown || timerMode == .alarm else { return false }
         let trimmed = customMinutesInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let parsed = Int(trimmed) else { return true }
-        return parsed < 1 || parsed > 120
+        return parsed < activeSetupMinMinutes || parsed > activeSetupMaxMinutes
     }
 
     var body: some View {
@@ -128,11 +145,30 @@ struct NativeGlassTimerWidget: View {
                     focusService.focusMinutes = initialMinutes
                     focusService.focusTag = initialFocusTag.isEmpty ? "专注学习" : initialFocusTag
                 }
-                customMinutesInput = String(focusService.focusMinutes)
+                customMinutesInput = String(focusService.timerMode == .alarm ? focusService.restMinutes : focusService.focusMinutes)
             }
         }
         .onChange(of: focusService.focusMinutes) { _, newMins in
+            guard focusService.timerMode != .alarm else { return }
             let nextText = String(newMins)
+            if customMinutesInput != nextText {
+                customMinutesInput = nextText
+            }
+        }
+        .onChange(of: focusService.restMinutes) { _, newMins in
+            guard focusService.timerMode == .alarm else { return }
+            let nextText = String(newMins)
+            if customMinutesInput != nextText {
+                customMinutesInput = nextText
+            }
+        }
+        .onChange(of: focusService.timerMode) { _, newMode in
+            if isEditingCustomMinutes {
+                isEditingCustomMinutes = false
+                isCustomMinutesFocused = false
+            }
+            let synced = newMode == .alarm ? focusService.restMinutes : focusService.focusMinutes
+            let nextText = String(synced)
             if customMinutesInput != nextText {
                 customMinutesInput = nextText
             }
@@ -202,9 +238,9 @@ struct NativeGlassTimerWidget: View {
         VStack(spacing: compact ? 6 : 10) {
             // Top Whisper Row: clean mode toggle + optional implicit goal badge or today rounds
             HStack(spacing: 8) {
-                if hasExplicitCustomGoal {
+                if hasExplicitCustomGoal && timerMode != .alarm {
                     implicitGoalBadge(compact: compact)
-                } else if todayStats.rounds > 0 && (wide || width >= 250) {
+                } else if todayStats.rounds > 0 && (wide || width >= 310) {
                     todayWhisperBadge
                 }
                 Spacer(minLength: 4)
@@ -254,23 +290,20 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func modeSegmentedPill(compact: Bool) -> some View {
-        HStack(spacing: 2) {
+        let tight = compact || width < 310
+        return HStack(spacing: tight ? 1.5 : 2) {
             ForEach(FocusTimerMode.allCases, id: \.self) { mode in
                 let selected = (timerMode == mode)
                 Button {
-                    if isEditingCustomMinutes {
-                        commitInlineCustomMinutes()
-                    }
-                    withAnimation(.snappy(duration: 0.22)) {
-                        focusService.timerMode = mode
-                    }
-                    persistPrefs()
+                    switchTimerMode(to: mode)
                 } label: {
                     Text(mode.label)
-                        .font(.system(size: compact ? 13.5 : 14.5, weight: selected ? .bold : .semibold, design: .rounded))
+                        .font(.system(size: tight ? 13 : 14, weight: selected ? .bold : .semibold, design: .rounded))
                         .foregroundStyle(selected ? FocusClockPalette.ink : FocusClockPalette.inkSoft.opacity(0.76))
-                        .padding(.horizontal, compact ? 11 : 14)
-                        .padding(.vertical, compact ? 5 : 6.5)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, tight ? 8.5 : 11)
+                        .padding(.vertical, compact ? 4.5 : 6)
                         .background(
                             selected ? Color.white.opacity(0.88) : Color.clear,
                             in: Capsule()
@@ -282,6 +315,18 @@ struct NativeGlassTimerWidget: View {
         }
         .padding(3)
         .background(FocusClockPalette.ink.opacity(0.07), in: Capsule())
+    }
+
+    private func switchTimerMode(to mode: FocusTimerMode) {
+        guard mode != focusService.timerMode else { return }
+        if isEditingCustomMinutes {
+            commitInlineCustomMinutes()
+        }
+        withAnimation(.snappy(duration: 0.22)) {
+            focusService.timerMode = mode
+        }
+        customMinutesInput = String(mode == .alarm ? focusService.restMinutes : focusService.focusMinutes)
+        persistPrefs()
     }
 
     private var todayWhisperBadge: some View {
@@ -299,7 +344,11 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func heroSetupStage(compact: Bool, wide: Bool) -> some View {
-        let presets = compact ? [10, 20, 30, 45] : durationPresets
+        let isAlarmMode = (timerMode == .alarm)
+        let presets = isAlarmMode
+            ? FocusRestAlarmRules.presetMinutes
+            : (compact ? [10, 20, 30, 45] : durationPresets)
+        let displayedMinutes = activeSetupMinutes
         let digitSize: CGFloat = {
             if compact { return 42 }
             if wide { return min(68, max(52, height * 0.27)) }
@@ -307,10 +356,14 @@ struct NativeGlassTimerWidget: View {
         }()
 
         return VStack(spacing: compact ? 8 : 14) {
-            if timerMode == .countdown {
+            if timerMode == .countdown || timerMode == .alarm {
                 HStack(spacing: compact ? 10 : 16) {
-                    durationStepButton(systemName: "minus", disabled: focusMinutes <= 1, compact: compact) {
-                        adjustFocusMinutes(by: -5)
+                    durationStepButton(
+                        systemName: "minus",
+                        disabled: displayedMinutes <= activeSetupMinMinutes,
+                        compact: compact
+                    ) {
+                        adjustActiveSetupMinutes(by: -5)
                     }
                     .help("减少 5 分钟")
 
@@ -318,7 +371,7 @@ struct NativeGlassTimerWidget: View {
                         inlineCustomMinutesEditor(compact: compact)
                     } else {
                         Button {
-                            customMinutesInput = String(focusMinutes)
+                            customMinutesInput = String(displayedMinutes)
                             withAnimation(.snappy(duration: 0.18)) {
                                 isEditingCustomMinutes = true
                             }
@@ -326,13 +379,13 @@ struct NativeGlassTimerWidget: View {
                                 isCustomMinutesFocused = true
                             }
                         } label: {
-                            Text(String(format: "%02d:00", focusMinutes))
+                            Text(String(format: "%02d:00", displayedMinutes))
                                 .font(.system(size: digitSize, weight: .light, design: .rounded))
                                 .monospacedDigit()
                                 .tracking(-digitSize * 0.02)
                                 .foregroundStyle(FocusClockPalette.ink)
                                 .contentTransition(.numericText())
-                                .animation(.snappy(duration: 0.22), value: focusMinutes)
+                                .animation(.snappy(duration: 0.22), value: displayedMinutes)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                                 .padding(.horizontal, 10)
@@ -354,26 +407,34 @@ struct NativeGlassTimerWidget: View {
                         }
                         .buttonStyle(.plain)
                         .xiaoyaPointerHover { isSetupDigitsHovered = $0 }
-                        .help("点击自定义分钟数 (1–120)")
+                        .help(isAlarmMode ? "点击自定义分钟数 (1–60)" : "点击自定义分钟数 (1–120)")
                     }
 
-                    durationStepButton(systemName: "plus", disabled: focusMinutes >= 120, compact: compact) {
-                        adjustFocusMinutes(by: 5)
+                    durationStepButton(
+                        systemName: "plus",
+                        disabled: displayedMinutes >= activeSetupMaxMinutes,
+                        compact: compact
+                    ) {
+                        adjustActiveSetupMinutes(by: 5)
                     }
                     .help("增加 5 分钟")
                 }
 
                 if isEditingCustomMinutes && isCustomMinutesInvalid {
-                    Text("请输入 1–120 之间的分钟数")
+                    Text(isAlarmMode ? "请输入 1–60 之间的分钟数" : "请输入 1–120 之间的分钟数")
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(FocusClockPalette.inputInvalid)
                 } else if height >= 165 {
                     // Crisp, effortless 60cm-readable duration preset pills
                     HStack(spacing: compact ? 5 : 8) {
                         ForEach(presets, id: \.self) { mins in
-                            let selected = (focusMinutes == mins && !isCustomMinutesInvalid)
+                            let selected = (displayedMinutes == mins && !isCustomMinutesInvalid)
                             Button {
-                                selectDuration(mins)
+                                if isAlarmMode {
+                                    selectAlarmDuration(mins)
+                                } else {
+                                    selectDuration(mins)
+                                }
                             } label: {
                                 Text("\(mins)分")
                                     .font(.system(size: compact ? 14 : 15.5, weight: selected ? .bold : .semibold, design: .rounded))
@@ -411,8 +472,9 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func inlineCustomMinutesEditor(compact: Bool) -> some View {
-        HStack(spacing: 5) {
-            TextField("25", text: $customMinutesInput)
+        let isAlarmMode = (timerMode == .alarm)
+        return HStack(spacing: 5) {
+            TextField(isAlarmMode ? "5" : "25", text: $customMinutesInput)
                 .textFieldStyle(.plain)
                 .focused($isCustomMinutesFocused)
                 .font(.system(size: compact ? 20 : 26, weight: .regular, design: .rounded))
@@ -430,13 +492,18 @@ struct NativeGlassTimerWidget: View {
                         )
                 )
                 .onChange(of: customMinutesInput) { _, newValue in
-                    let filtered = String(newValue.filter(\.isNumber).prefix(3))
+                    let maxDigits = isAlarmMode ? 2 : 3
+                    let filtered = String(newValue.filter(\.isNumber).prefix(maxDigits))
                     if filtered != newValue {
                         customMinutesInput = filtered
                         return
                     }
-                    if let parsed = Int(filtered), parsed >= 1, parsed <= 120 {
-                        focusService.focusMinutes = parsed
+                    if let parsed = Int(filtered), parsed >= activeSetupMinMinutes, parsed <= activeSetupMaxMinutes {
+                        if isAlarmMode {
+                            focusService.restMinutes = parsed
+                        } else {
+                            focusService.focusMinutes = parsed
+                        }
                         persistPrefs()
                     }
                 }
@@ -492,21 +559,31 @@ struct NativeGlassTimerWidget: View {
     }
 
     private func startFocusCTAButton(compact: Bool, wide: Bool) -> some View {
+        let iconName: String = (timerMode == .alarm) ? "bell.fill" : "moon.stars.fill"
         let title: String = {
-            if timerMode == .countUp {
+            switch timerMode {
+            case .alarm:
+                return "启动闹钟"
+            case .countUp:
                 return compact ? "开始正计时" : "沉浸正计时"
+            case .countdown:
+                return compact ? "开始专注" : "进入沉浸专注"
             }
-            return compact ? "开始专注" : "进入沉浸专注"
         }()
 
         return Button {
             if isEditingCustomMinutes {
                 commitInlineCustomMinutes()
             }
-            startSession()
+            if timerMode == .alarm {
+                guard !isCustomMinutesInvalid else { return }
+                focusService.startRest(minutes: focusService.restMinutes, persistPreference: true)
+            } else {
+                startSession()
+            }
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: "moon.stars.fill")
+                Image(systemName: iconName)
                     .font(.system(size: compact ? 14 : 15.5, weight: .semibold))
                 Text(title)
                     .font(.system(size: compact ? 15 : 16.5, weight: .bold, design: .rounded))
@@ -532,11 +609,22 @@ struct NativeGlassTimerWidget: View {
         persistPrefs()
     }
 
-    private func adjustFocusMinutes(by delta: Int) {
+    private func selectAlarmDuration(_ mins: Int) {
+        let clamped = FocusRestAlarmRules.clampedMinutes(mins)
+        withAnimation(.snappy(duration: 0.2)) {
+            focusService.restMinutes = clamped
+            customMinutesInput = String(clamped)
+            isEditingCustomMinutes = false
+            isCustomMinutesFocused = false
+        }
+        persistPrefs()
+    }
+
+    private func adjustActiveSetupMinutes(by delta: Int) {
         if isEditingCustomMinutes {
             commitInlineCustomMinutes()
         }
-        let current = focusMinutes
+        let current = activeSetupMinutes
         let next: Int
         if delta > 0 {
             let remainder = current % 5
@@ -545,17 +633,25 @@ struct NativeGlassTimerWidget: View {
             let remainder = current % 5
             next = remainder == 0 ? current - 5 : current - remainder
         }
-        selectDuration(max(1, min(120, next)))
+        if timerMode == .alarm {
+            selectAlarmDuration(FocusRestAlarmRules.clampedMinutes(next))
+        } else {
+            selectDuration(max(1, min(120, next)))
+        }
     }
 
     private func commitInlineCustomMinutes() {
         let trimmed = customMinutesInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let parsed = Int(trimmed), parsed >= 1, parsed <= 120 {
-            focusService.focusMinutes = parsed
+        if let parsed = Int(trimmed), parsed >= activeSetupMinMinutes, parsed <= activeSetupMaxMinutes {
+            if timerMode == .alarm {
+                focusService.restMinutes = parsed
+            } else {
+                focusService.focusMinutes = parsed
+            }
             customMinutesInput = String(parsed)
             persistPrefs()
         } else {
-            customMinutesInput = String(focusMinutes)
+            customMinutesInput = String(activeSetupMinutes)
         }
         withAnimation(.snappy(duration: 0.18)) {
             isEditingCustomMinutes = false
@@ -1435,9 +1531,9 @@ struct NativeGlassTimerWidget: View {
 
     private func restControlDock(compact: Bool) -> some View {
         let spacing: CGFloat = compact ? 5 : 7
-        let fontSize: CGFloat = compact ? 10.5 : 11.5
+        let fontSize: CGFloat = compact ? 13 : 13.5
         let padV: CGFloat = compact ? 5 : 6.5
-        let cancelSize: CGFloat = compact ? 25 : 27
+        let cancelSize: CGFloat = compact ? 28 : 30
         let snoozeMins = FocusRestAlarmRules.snoozeMinutes
 
         return HStack(spacing: spacing) {
@@ -1446,6 +1542,7 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 Text("+\(snoozeMins) 分")
                     .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
                     .padding(.horizontal, compact ? 2 : 4)
             }
             .buttonStyle(FocusLiquidGlassSecondaryStyle(accent: FocusClockPalette.restAccent, compact: true))
@@ -1456,6 +1553,7 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 Text(width < 260 ? "继续学" : "提前回来学习")
                     .font(.system(size: fontSize, weight: .semibold))
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, compact ? 8 : 11)
                     .padding(.vertical, padV)

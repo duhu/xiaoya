@@ -86,6 +86,7 @@ final class DabingVoiceController: ObservableObject {
     private var audioLockToken: UUID?
     private var activeTurnToken: UUID?
     private var turnTask: Task<Void, Never>?
+    private var isProactiveTurn: Bool = false
 
     // Hands-free follow-up listening state (e.g. 10s voice reply after Dabing asks a question)
     private var followUpToken: UUID?
@@ -129,6 +130,7 @@ final class DabingVoiceController: ObservableObject {
         cancelFollowUpListening()
 
         if state == .speaking || turnTask != nil {
+            isProactiveTurn = false
             activeTurnToken = nil
             turnTask?.cancel()
             turnTask = nil
@@ -141,6 +143,7 @@ final class DabingVoiceController: ObservableObject {
         }
 
         let token = UUID()
+        isProactiveTurn = true
         activeTurnToken = token
         turnTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -152,6 +155,7 @@ final class DabingVoiceController: ObservableObject {
                 turnToken: token
             )
             if self.activeTurnToken == token {
+                self.isProactiveTurn = false
                 self.activeTurnToken = nil
                 self.turnTask = nil
                 if self.state == .speaking {
@@ -183,6 +187,7 @@ final class DabingVoiceController: ObservableObject {
         cancelFollowUpListening()
 
         if state == .speaking || turnTask != nil {
+            isProactiveTurn = false
             activeTurnToken = nil
             turnTask?.cancel()
             turnTask = nil
@@ -195,6 +200,7 @@ final class DabingVoiceController: ObservableObject {
         }
 
         let token = UUID()
+        isProactiveTurn = true
         activeTurnToken = token
         followUpState = .awaitingSpeechEnd
         turnTask = Task { @MainActor [weak self] in
@@ -209,6 +215,7 @@ final class DabingVoiceController: ObservableObject {
                 )
             }
             guard !Task.isCancelled, self.activeTurnToken == token else { return }
+            self.isProactiveTurn = false
             self.activeTurnToken = nil
             self.turnTask = nil
             if self.state == .speaking {
@@ -254,7 +261,8 @@ final class DabingVoiceController: ObservableObject {
     func stopProactiveIfSpeaking() {
         cancelFollowUpListening()
         guard holdToken == nil, capture == nil else { return }
-        guard state == .speaking || turnTask != nil else { return }
+        guard isProactiveTurn, state == .speaking || turnTask != nil else { return }
+        isProactiveTurn = false
         activeTurnToken = nil
         turnTask?.cancel()
         turnTask = nil
@@ -523,6 +531,7 @@ final class DabingVoiceController: ObservableObject {
 
         // Interrupt any ongoing TTS or thinking turn immediately when the child starts speaking again.
         if state == .speaking || state == .thinking || state == .transcribing || turnTask != nil {
+            isProactiveTurn = false
             activeTurnToken = nil
             turnTask?.cancel()
             turnTask = nil
@@ -630,6 +639,7 @@ final class DabingVoiceController: ObservableObject {
 
     func cancelActiveInteraction() {
         endHoldToTalk(forceCancel: true)
+        isProactiveTurn = false
         activeTurnToken = nil
         turnTask?.cancel()
         turnTask = nil
@@ -644,6 +654,7 @@ final class DabingVoiceController: ObservableObject {
         guard !transcript.isEmpty else { return }
         lastTranscript = transcript
         let turnToken = UUID()
+        isProactiveTurn = false
         activeTurnToken = turnToken
         turnTask?.cancel()
         voicePlayer.stop()
@@ -657,6 +668,7 @@ final class DabingVoiceController: ObservableObject {
     /// so developers can visually verify audio-driven speaking motion before Phase 2 platform TTS is deployed.
     func debugPreviewSpeakingWithBundledVoice() {
         let turnToken = UUID()
+        isProactiveTurn = false
         activeTurnToken = turnToken
         turnTask?.cancel()
         voicePlayer.stop()
@@ -746,6 +758,7 @@ final class DabingVoiceController: ObservableObject {
 
     private func submitVoiceAudio(_ wavData: Data) {
         let turnToken = UUID()
+        isProactiveTurn = false
         activeTurnToken = turnToken
         turnTask?.cancel()
         voicePlayer.stop()
@@ -824,7 +837,18 @@ final class DabingVoiceController: ObservableObject {
         applyEmotionReaction(decision.emotion, isFocusActive: isFocusActive)
         let bubbleDuration = max(3.0, min(6.5, Double(finalReply.count) * 0.14 + 1.8))
 
-        guard decision.speak, !finalReply.isEmpty else {
+        let canSpeakReply: Bool = {
+            guard decision.speak, !finalReply.isEmpty else { return false }
+            if focus.screen == .active {
+                switch decision.action {
+                case .focusStart, .focusFinish: return true
+                default: return false
+                }
+            }
+            return true
+        }()
+
+        guard canSpeakReply else {
             dabing.say(finalReply, duration: bubbleDuration, interactive: true, forceDisplay: true)
             if activeTurnToken == turnToken {
                 state = .idle
@@ -949,6 +973,14 @@ final class DabingVoiceController: ObservableObject {
                 _ = focus.finishAndReview()
             }
             return defaultReply
+
+        case let .setAlarm(minutes):
+            if focus.screen == .active {
+                return "正在专注计时哦，先结束本轮专注再定闹钟吧～"
+            }
+            let chosen = FocusRestAlarmRules.clampedMinutes(minutes ?? focus.restMinutes)
+            focus.startRest(minutes: chosen, persistPreference: true)
+            return "好哒，\(chosen) 分钟的闹钟定好啦，时间到我会叫你！"
 
         case let .queryGrowth(metric):
             let snap = growth.snapshot

@@ -41,6 +41,7 @@ public enum DabingVoiceAction: Equatable, Sendable {
     case focusPause
     case focusResume
     case focusFinish
+    case setAlarm(minutes: Int?)
     case queryGrowth(metric: DabingGrowthMetric)
     case openApp(appId: String?, keyword: String?)
     case toggleForest(open: Bool)
@@ -60,6 +61,7 @@ public enum DabingVoiceAction: Equatable, Sendable {
         case .focusPause: return "focus_pause"
         case .focusResume: return "focus_resume"
         case .focusFinish: return "focus_finish"
+        case .setAlarm: return "set_alarm"
         case .queryGrowth: return "query_growth"
         case .openApp: return "open_app"
         case .toggleForest: return "toggle_forest"
@@ -78,7 +80,7 @@ public enum DabingVoiceAction: Equatable, Sendable {
             return true
         case .petPlay(let kind):
             return kind == .sleep
-        case .openApp, .focusStart, .toggleForest, .petCare, .petStyle, .chatOnly:
+        case .openApp, .focusStart, .setAlarm, .toggleForest, .petCare, .petStyle, .chatOnly:
             return false
         }
     }
@@ -141,6 +143,9 @@ extension DabingVoiceAction: Codable {
             self = .focusResume
         case "focus_finish":
             self = .focusFinish
+        case "set_alarm":
+            let minutes = params?.minutes.map { FocusRestAlarmRules.clampedMinutes($0) }
+            self = .setAlarm(minutes: minutes)
         case "query_growth":
             let metric = params?.metric.flatMap(DabingGrowthMetric.init(rawValue:)) ?? .today
             self = .queryGrowth(metric: metric)
@@ -206,6 +211,8 @@ extension DabingVoiceAction: Codable {
             params.goal = goal
         case .focusPause, .focusResume, .focusFinish, .chatOnly:
             break
+        case .setAlarm(let minutes):
+            params.minutes = minutes.map { FocusRestAlarmRules.clampedMinutes($0) }
         case .queryGrowth(let metric):
             params.metric = metric.rawValue
         case .openApp(let appId, let keyword):
@@ -407,6 +414,34 @@ public enum DabingVoiceFastPathMatcher {
                     route: .localFastPath
                 ),
                 focusActive: focusActive
+            )
+        }
+
+        // 2.5 Alarm / reminder countdown setup (checked before focus/chat; never interrupts active focus)
+        if let alarm = extractSetAlarm(from: text) {
+            if focusActive {
+                return DabingVoiceDecision(
+                    replyText: "正在专注计时哦，先结束本轮专注再定闹钟吧～",
+                    emotion: .calm,
+                    action: .chatOnly,
+                    speak: false,
+                    cacheable: true,
+                    route: .focusGuard
+                )
+            }
+            let replyText: String
+            if let mins = alarm.minutes {
+                replyText = "好哒，\(mins) 分钟的闹钟定好啦，时间到我会叫你！"
+            } else {
+                replyText = "好哒，闹钟定好啦，时间到我会叫你！"
+            }
+            return DabingVoiceDecision(
+                replyText: replyText,
+                emotion: .happy,
+                action: .setAlarm(minutes: alarm.minutes),
+                speak: true,
+                cacheable: true,
+                route: .localFastPath
             )
         }
 
@@ -695,6 +730,16 @@ public enum DabingVoiceFastPathMatcher {
                 speak: allowSpeech,
                 cacheable: decision.cacheable,
                 route: decision.route
+            )
+        }
+        if case .setAlarm = decision.action {
+            return DabingVoiceDecision(
+                replyText: "正在专注计时哦，先结束本轮专注再定闹钟吧～",
+                emotion: .calm,
+                action: .chatOnly,
+                speak: false,
+                cacheable: true,
+                route: .focusGuard
             )
         }
         return DabingVoiceDecision(
@@ -1197,6 +1242,54 @@ public enum DabingVoiceFastPathMatcher {
         return cleaned.isEmpty ? text : cleaned
     }
 
+    private struct AlarmMatch {
+        let minutes: Int?
+    }
+
+    private static func extractSetAlarm(from text: String) -> AlarmMatch? {
+        // Never hijack active focus commands, questions, or cancel/stop utterances.
+        if containsAny(text, [
+            "专注", "番茄钟", "作业", "默写", "听写",
+            "取消", "关闭", "关掉", "停掉", "停止",
+            "怎么", "为什么", "什么", "哪里", "几点", "多久", "几分钟了", "还有几分", "剩几分", "响了",
+        ]) {
+            return nil
+        }
+
+        let parsedMinutes = parseMinutes(from: text).map { FocusRestAlarmRules.clampedMinutes($0) }
+
+        // 1. Explicit "闹钟" with duration or setup verb ("帮我设置一个5分钟的闹钟", "帮我定个闹钟", "来个20分钟的闹钟")
+        if text.contains("闹钟") {
+            let setupVerbs = ["定", "设", "来个", "来一", "开个", "开一", "加个", "加一", "启动", "开启", "帮我", "给我", "我要", "想"]
+            if parsedMinutes != nil || containsAny(text, setupVerbs) {
+                return AlarmMatch(minutes: parsedMinutes)
+            }
+            return nil
+        }
+
+        // 2. Explicit "定时" with duration or setup verb ("帮我定时5分钟", "设个10分钟定时", "定个定时")
+        if text.contains("定时") && !text.contains("定时关机") {
+            let setupVerbs = ["设", "定个", "定一", "来个", "来一", "开个", "开一", "启动", "开启"]
+            if parsedMinutes != nil || containsAny(text, setupVerbs) {
+                return AlarmMatch(minutes: parsedMinutes)
+            }
+            return nil
+        }
+
+        // 3. Explicit duration + reminder/call-me cue ("5分钟后叫我", "十分钟后提醒我", "定个5分钟的提醒")
+        if let mins = parsedMinutes {
+            if containsAny(text, ["叫我", "喊我", "叫一下我"]) {
+                return AlarmMatch(minutes: mins)
+            }
+            if text.contains("提醒"),
+               containsAny(text, ["提醒我", "的提醒", "定个", "定一", "设个", "设一", "设置", "后提醒", "来个"]) {
+                return AlarmMatch(minutes: mins)
+            }
+        }
+
+        return nil
+    }
+
     private static func extractFocusStart(from text: String) -> (minutes: Int?, goal: String?)? {
         guard containsAny(text, ["开始专注", "陪我专注", "专注计时", "计时", "写作业", "番茄钟"]) ||
             (text.contains("专注") && parseMinutes(from: text) != nil) else {
@@ -1230,10 +1323,16 @@ public enum DabingVoiceFastPathMatcher {
                 return value
             }
         }
+        if text.contains("一刻钟") {
+            return 15
+        }
+        if text.contains("三刻钟") {
+            return 45
+        }
         if text.contains("半小时") || text.contains("半个小时") {
             return 30
         }
-        if text.contains("一小时") || text.contains("一个小时") {
+        if text.contains("一小时") || text.contains("一个小时") || text.contains("1小时") || text.contains("1个小时") {
             return 60
         }
         return nil

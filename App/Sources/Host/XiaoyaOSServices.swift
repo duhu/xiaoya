@@ -888,7 +888,9 @@ final class FocusSessionService: ObservableObject {
         clearRestRuntimeState(notifyEnded: screen == .resting || screen == .restComplete)
         companion.stop()
         if let mode {
-            timerMode = mode
+            timerMode = (mode == .alarm) ? .countdown : mode
+        } else if timerMode == .alarm {
+            timerMode = .countdown
         }
         if let goal {
             let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)

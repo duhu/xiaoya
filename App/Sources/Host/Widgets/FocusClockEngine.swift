@@ -5,11 +5,13 @@ import SwiftUI
 enum FocusTimerMode: String, CaseIterable, Codable, Equatable, Sendable {
     case countdown = "countdown"
     case countUp = "countUp"
+    case alarm = "alarm"
 
     var label: String {
         switch self {
         case .countdown: return "倒计时"
         case .countUp: return "正计时"
+        case .alarm: return "闹钟"
         }
     }
 
@@ -17,6 +19,8 @@ enum FocusTimerMode: String, CaseIterable, Codable, Equatable, Sendable {
         switch persistedMode.lowercased() {
         case "countup", "stopwatch", "up":
             self = .countUp
+        case "alarm":
+            self = .alarm
         default:
             self = .countdown
         }

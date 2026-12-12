@@ -475,7 +475,7 @@ enum ForestTreeRenderer {
     }
 
     private static func drawChristmasPineTree(in rawCtx: GraphicsContext, stage: Int, energy: Int, timeSec: Double, wind: Double) {
-        var ctx = rawCtx
+        let ctx = rawCtx
         let growth = min(1.0, max(0.28, Double(energy + 45) / 345.0))
         let sway = CGFloat(wind * 4.0)
 

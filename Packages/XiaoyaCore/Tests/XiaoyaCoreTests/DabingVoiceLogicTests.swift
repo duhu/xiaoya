@@ -257,4 +257,119 @@ final class DabingVoiceLogicTests: XCTestCase {
         XCTAssertEqual(bareWithCue?.title, "口算20题")
         XCTAssertEqual(bareWithCue?.estimatedMinutes, 15)
     }
+
+    func testSetAlarmCodableRoundTripAndClamping() throws {
+        let withMinutesJSON = #"{"type":"set_alarm","params":{"minutes":15}}"#
+        let decoded = try JSONDecoder().decode(DabingVoiceAction.self, from: Data(withMinutesJSON.utf8))
+        XCTAssertEqual(decoded, .setAlarm(minutes: 15))
+        XCTAssertEqual(decoded.typeIdentifier, "set_alarm")
+        XCTAssertFalse(decoded.isAllowedDuringFocus)
+
+        let reencoded = try JSONEncoder().encode(decoded)
+        let roundTrip = try JSONDecoder().decode(DabingVoiceAction.self, from: reencoded)
+        XCTAssertEqual(roundTrip, decoded)
+
+        let nilMinutesJSON = #"{"type":"set_alarm","params":{}}"#
+        let decodedNil = try JSONDecoder().decode(DabingVoiceAction.self, from: Data(nilMinutesJSON.utf8))
+        XCTAssertEqual(decodedNil, .setAlarm(minutes: nil))
+        let roundTripNil = try JSONDecoder().decode(DabingVoiceAction.self, from: try JSONEncoder().encode(decodedNil))
+        XCTAssertEqual(roundTripNil, .setAlarm(minutes: nil))
+
+        let clampedHighJSON = #"{"type":"set_alarm","params":{"minutes":95}}"#
+        XCTAssertEqual(
+            try JSONDecoder().decode(DabingVoiceAction.self, from: Data(clampedHighJSON.utf8)),
+            .setAlarm(minutes: 60)
+        )
+
+        let clampedLowJSON = #"{"type":"set_alarm","params":{"minutes":0}}"#
+        XCTAssertEqual(
+            try JSONDecoder().decode(DabingVoiceAction.self, from: Data(clampedLowJSON.utf8)),
+            .setAlarm(minutes: 1)
+        )
+    }
+
+    func testFastPathMatchesSetAlarmChineseArabicAndDefaultUtterances() {
+        let arabic = DabingVoiceFastPathMatcher.match(transcript: "帮我设置一个 5 分钟的闹钟", focusActive: false)
+        XCTAssertEqual(arabic?.action, .setAlarm(minutes: 5))
+        XCTAssertEqual(arabic?.speak, true)
+        XCTAssertEqual(arabic?.route, .localFastPath)
+        XCTAssertEqual(arabic?.replyText, "好哒，5 分钟的闹钟定好啦，时间到我会叫你！")
+
+        let chineseTen = DabingVoiceFastPathMatcher.match(transcript: "定个十分钟闹钟", focusActive: false)
+        XCTAssertEqual(chineseTen?.action, .setAlarm(minutes: 10))
+        XCTAssertEqual(chineseTen?.speak, true)
+
+        let callMe = DabingVoiceFastPathMatcher.match(transcript: "15分钟后叫我", focusActive: false)
+        XCTAssertEqual(callMe?.action, .setAlarm(minutes: 15))
+        XCTAssertEqual(callMe?.speak, true)
+
+        let remindMe = DabingVoiceFastPathMatcher.match(transcript: "十分钟后提醒我", focusActive: false)
+        XCTAssertEqual(remindMe?.action, .setAlarm(minutes: 10))
+
+        let reminderSetup = DabingVoiceFastPathMatcher.match(transcript: "定个5分钟的提醒", focusActive: false)
+        XCTAssertEqual(reminderSetup?.action, .setAlarm(minutes: 5))
+
+        let quarterHour = DabingVoiceFastPathMatcher.match(transcript: "一刻钟后叫我", focusActive: false)
+        XCTAssertEqual(quarterHour?.action, .setAlarm(minutes: 15))
+
+        let halfHour = DabingVoiceFastPathMatcher.match(transcript: "帮我定个半小时的闹钟", focusActive: false)
+        XCTAssertEqual(halfHour?.action, .setAlarm(minutes: 30))
+
+        let twentyMins = DabingVoiceFastPathMatcher.match(transcript: "来个20分钟的闹钟", focusActive: false)
+        XCTAssertEqual(twentyMins?.action, .setAlarm(minutes: 20))
+
+        let defaultAlarm = DabingVoiceFastPathMatcher.match(transcript: "帮我定个闹钟", focusActive: false)
+        XCTAssertEqual(defaultAlarm?.action, .setAlarm(minutes: nil))
+        XCTAssertEqual(defaultAlarm?.speak, true)
+        XCTAssertEqual(defaultAlarm?.replyText, "好哒，闹钟定好啦，时间到我会叫你！")
+
+        // Clamped above 60 minutes -> 60
+        let clamped = DabingVoiceFastPathMatcher.match(transcript: "设个90分钟的闹钟", focusActive: false)
+        XCTAssertEqual(clamped?.action, .setAlarm(minutes: 60))
+    }
+
+    func testFastPathSetAlarmDoesNotCollideWithFocusHomeworkDictationOrLookup() {
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "开始专注 25 分钟", focusActive: false)?.action,
+            .focusStart(minutes: 25, goal: nil)
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "记一条数学作业，口算 20 题", focusActive: false)?.action,
+            .addHomework(subject: "数学", title: "口算 20 题")
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "把蝴蝶、奶酪加入默写", focusActive: false)?.action,
+            .addDictationWords(words: ["蝴蝶", "奶酪"])
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "查一下温暖的温怎么写", focusActive: false)?.action,
+            .lookupHanzi(query: "温暖的温")
+        )
+        XCTAssertNil(DabingVoiceFastPathMatcher.match(transcript: "关闭闹钟", focusActive: false))
+        XCTAssertNil(DabingVoiceFastPathMatcher.match(transcript: "爸爸叫我吃饭", focusActive: false))
+    }
+
+    func testSetAlarmBlockedSilentlyDuringActiveFocusInFastPathAndGuardrail() {
+        let fastDuringFocus = DabingVoiceFastPathMatcher.match(transcript: "帮我设置一个 5 分钟的闹钟", focusActive: true)
+        XCTAssertEqual(fastDuringFocus?.action, .chatOnly)
+        XCTAssertEqual(fastDuringFocus?.speak, false)
+        XCTAssertEqual(fastDuringFocus?.emotion, .calm)
+        XCTAssertEqual(fastDuringFocus?.route, .focusGuard)
+        XCTAssertEqual(fastDuringFocus?.replyText, "正在专注计时哦，先结束本轮专注再定闹钟吧～")
+
+        let remoteAlarm = DabingVoiceDecision(
+            replyText: "好哒，10 分钟闹钟定好啦！",
+            emotion: .happy,
+            action: .setAlarm(minutes: 10),
+            speak: true,
+            cacheable: true,
+            route: .cloudFast
+        )
+        let guarded = DabingVoiceFastPathMatcher.enforceFocusGuardrail(remoteAlarm, focusActive: true)
+        XCTAssertEqual(guarded.action, .chatOnly)
+        XCTAssertEqual(guarded.speak, false)
+        XCTAssertEqual(guarded.emotion, .calm)
+        XCTAssertEqual(guarded.route, .focusGuard)
+        XCTAssertEqual(guarded.replyText, "正在专注计时哦，先结束本轮专注再定闹钟吧～")
+    }
 }
