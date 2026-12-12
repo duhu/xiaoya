@@ -508,7 +508,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                     } label: {
                         Text(showAllComments ? "仅看扣分项" : "展开全部 5 项")
                             .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(brandGreen)
+                            .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(brandGreen.opacity(0.1), in: Capsule())
@@ -522,6 +522,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                 ForEach(dimensions) { dim in
                     let isWeak = (dim.score ?? 5) <= 3
                     let accent: Color = dim.score == nil ? muted : (isWeak ? Color.orange : brandGreen)
+                    let foreground = dim.score == nil || isWeak ? accent : XiaoyaAccentContrast(brandGreen).onPaper
                     let isSelected = selectedDimKey == dim.key
 
                     Button {
@@ -534,7 +535,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                             HStack(spacing: 5) {
                                 Image(systemName: iconFor(dim.key))
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(accent)
+                                    .foregroundStyle(foreground)
                                 Text(dim.label)
                                     .font(.system(size: 14, weight: .bold, design: .rounded))
                                     .foregroundStyle(ink)
@@ -543,7 +544,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                             if let score = dim.score {
                                 Text("\(score)/5")
                                     .font(.system(size: 18, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(accent)
+                                    .foregroundStyle(foreground)
                             } else {
                                 Text(isScanning ? "…" : "—")
                                     .font(.system(size: 17, weight: .bold, design: .monospaced))
@@ -561,7 +562,7 @@ private struct HandwritingDimensionMatrixWidget: View {
                             let chip = !dim.tag.isEmpty ? dim.tag : (dim.score == nil ? (isScanning ? "核查中" : "待评") : (isWeak ? "待加强" : "达标"))
                             Text(XiaoyaTextSanitizer.clean(chip))
                                 .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .foregroundStyle(accent)
+                                .foregroundStyle(foreground)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                                 .padding(.horizontal, 7)
@@ -932,7 +933,7 @@ private struct HandwritingBestCharsWidget: View {
                                 HStack(spacing: 8) {
                                     Text(XiaoyaTextSanitizer.clean(best.tag))
                                         .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundStyle(brandGreen)
+                                        .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 2.5)
                                         .background(brandGreen.opacity(0.11), in: Capsule())
@@ -1265,7 +1266,7 @@ private struct HandwritingTomorrowGoalPickerWidget: View {
                         HStack(alignment: .top, spacing: 11) {
                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(isSelected ? brandGreen : muted.opacity(0.6))
+                                .foregroundStyle(isSelected ? XiaoyaAccentContrast(brandGreen).onPaper : muted.opacity(0.6))
                                 .padding(.top, 1)
 
                             VStack(alignment: .leading, spacing: 4) {
@@ -1273,7 +1274,7 @@ private struct HandwritingTomorrowGoalPickerWidget: View {
                                     if !option.dimensionName.isEmpty {
                                         Text(XiaoyaTextSanitizer.clean(option.dimensionName))
                                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                            .foregroundStyle(brandGreen)
+                                            .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 2)
                                             .background(brandGreen.opacity(0.12), in: Capsule())
@@ -1463,6 +1464,7 @@ private struct DictationGenerativeBoardWidget: View {
                 ForEach(state.gradedWords) { item in
                     let isUnmatched = item.errorType == "unmatched"
                     let accent: Color = item.isWrong ? Color.red.opacity(0.85) : (isUnmatched ? Color.orange : brandGreen)
+                    let foreground = item.isWrong || isUnmatched ? accent : XiaoyaAccentContrast(brandGreen).onPaper
                     Button {
                         onSelectPin("word-\(item.text)")
                     } label: {
@@ -1470,14 +1472,14 @@ private struct DictationGenerativeBoardWidget: View {
                             HStack(spacing: 7) {
                                 Image(systemName: item.isWrong ? "xmark.circle.fill" : (isUnmatched ? "questionmark.circle.fill" : "checkmark.circle.fill"))
                                     .font(.system(size: 15))
-                                    .foregroundStyle(accent)
+                                    .foregroundStyle(foreground)
                                 Text(item.text)
                                     .font(.system(size: 16.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(ink)
                                 Spacer()
                                 Text(errorBadge(item.errorType, isWrong: item.isWrong))
                                     .font(.system(size: 14, weight: .bold, design: .rounded))
-                                    .foregroundStyle(accent)
+                                    .foregroundStyle(foreground)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2.5)
                                     .background(accent.opacity(0.11), in: Capsule())

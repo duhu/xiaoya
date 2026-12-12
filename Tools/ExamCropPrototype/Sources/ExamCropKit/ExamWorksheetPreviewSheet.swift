@@ -169,7 +169,7 @@ struct ExamWorksheetPreviewSheet: View {
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: value.wrappedValue ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(value.wrappedValue ? accent : XiaoyaPalette.secondaryInk)
+                    .foregroundStyle(value.wrappedValue ? Color.accentColor : XiaoyaPalette.secondaryInk)
                 Text(label)
                 Spacer()
             }.padding(.vertical, 3)

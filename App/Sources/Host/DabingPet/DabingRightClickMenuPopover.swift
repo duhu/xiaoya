@@ -299,7 +299,7 @@ struct DabingRightClickMenuPopover: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                 }
 
                 #if DEBUG
@@ -368,7 +368,7 @@ struct DabingRightClickMenuPopover: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                 }
                 .buttonStyle(.plain)
             }

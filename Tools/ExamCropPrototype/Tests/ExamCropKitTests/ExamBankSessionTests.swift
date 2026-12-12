@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import PDFKit
+import SwiftUI
 import Testing
 @testable import ExamCropKit
 
@@ -317,4 +318,21 @@ func bankAccentUsesOnlyValidDesktopHexValues() {
     for invalid in ["", "#123", "ffffff", "#zzzzzz", "#FF000000"] {
         #expect(ExamBankAppearance.color(from: invalid) == fallback)
     }
+}
+
+@Test(arguments: ["#FFFFFF", "#FEFDF8", "#F1FFF5", "#FFFF00", "#00FF00"])
+func paleDesktopAccentKeepsButtonLabelsAndPaperControlsVisible(_ hex: String) {
+    let contrast = XiaoyaAccentContrast(ExamBankAppearance.color(from: hex))
+    #expect(contrast.onFill == XiaoyaPalette.ink)
+    #expect(contrast.onPaper == XiaoyaPalette.ink)
+    #expect(contrast.onMaterial == Color.primary)
+}
+
+@Test(arguments: ["#1F7A5C", "#2563EB", "#C26D1F", "#7C3AED", "#DC4C3E", "#0000FF", "#000000"])
+func existingDesktopAccentsAndDarkColorsRetainTheirForegrounds(_ hex: String) {
+    let accent = ExamBankAppearance.color(from: hex)
+    let contrast = XiaoyaAccentContrast(accent)
+    #expect(contrast.onFill == Color.white)
+    #expect(contrast.onPaper == accent)
+    #expect(contrast.onMaterial == accent)
 }

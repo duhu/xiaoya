@@ -119,7 +119,7 @@ private struct FocusVoiceReplyPillStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(isHovered ? accent : XiaoyaPalette.secondaryInk)
+                .foregroundStyle(isHovered ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
                 .padding(.horizontal, 10.5)
                 .padding(.vertical, 5)
                 .contentShape(Capsule())
@@ -538,7 +538,7 @@ struct NativeFocusRestPromptOverlay: View {
                             .font(.system(size: 13, weight: isSelected ? .bold : .medium, design: .rounded))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .foregroundStyle(isSelected ? accent : XiaoyaPalette.ink)
+                            .foregroundStyle(isSelected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8.5)
                             .background(
@@ -578,7 +578,7 @@ struct NativeFocusRestPromptOverlay: View {
                             .lineLimit(1)
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(isEditingCustom ? accent : XiaoyaPalette.secondaryInk)
+                    .foregroundStyle(isEditingCustom ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8.5)
                     .background(

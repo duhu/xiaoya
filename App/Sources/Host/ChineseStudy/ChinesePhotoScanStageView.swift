@@ -356,7 +356,7 @@ struct ChinesePhotoScanStageView: View {
                             } label: {
                                 Label(showAllPins ? "隐藏全部标框" : "全部标框（\(calloutPins.count)）", systemImage: showAllPins ? "eye.slash" : "viewfinder")
                                     .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(showAllPins ? XiaoyaAccentContrast(brandGreen).onFill : .white)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5.5)
                                     .background(showAllPins ? brandGreen.opacity(0.88) : Color.black.opacity(0.62), in: Capsule())

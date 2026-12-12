@@ -52,6 +52,7 @@ struct NativeGlassTodayTasksWidget: View {
 
     let tasks: [NativeTaskItem]
     let accent: Color
+    private var buttonContrast: XiaoyaAccentContrast { XiaoyaAccentContrast(accent) }
     let onToggleTask: (String, Bool) -> Void
     let onLocalTaskCompleted: ((String) -> Void)?
     let onAllTasksCompleted: (() -> Void)?
@@ -163,7 +164,7 @@ struct NativeGlassTodayTasksWidget: View {
                 } label: {
                     Image(systemName: isAddingLocalTask ? "xmark" : "plus")
                         .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(isAddingLocalTask ? .secondary : accent)
+                        .foregroundStyle(isAddingLocalTask ? .secondary : buttonContrast.onMaterial)
                         .frame(width: 28, height: 28)
                         .background((isAddingLocalTask ? Color.primary : accent).opacity(0.14), in: Circle())
                 }
@@ -188,7 +189,7 @@ struct NativeGlassTodayTasksWidget: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(buttonContrast.onFill)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(
@@ -210,7 +211,7 @@ struct NativeGlassTodayTasksWidget: View {
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
                             .background(active ? col.opacity(0.22) : Color.primary.opacity(0.06), in: Capsule())
-                            .foregroundStyle(active ? col : .secondary)
+                            .foregroundStyle(active ? subjectColor(subj, foreground: true) : .secondary)
                         }
                     }
                 }
@@ -249,7 +250,7 @@ struct NativeGlassTodayTasksWidget: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 5)
                             .background(accent.opacity(0.16), in: Capsule())
-                            .foregroundStyle(accent)
+                            .foregroundStyle(buttonContrast.onMaterial)
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
@@ -308,7 +309,7 @@ struct NativeGlassTodayTasksWidget: View {
             .padding(.horizontal, 8.5)
             .padding(.vertical, 4)
             .background(active ? tint.opacity(0.20) : Color.primary.opacity(0.06), in: Capsule())
-            .foregroundStyle(active ? tint : .secondary)
+            .foregroundStyle(active ? subjectColor(title, foreground: true) : .secondary)
         }
         .buttonStyle(.plain)
     }
@@ -323,7 +324,7 @@ struct NativeGlassTodayTasksWidget: View {
             } label: {
                 Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16.5, weight: .semibold))
-                    .foregroundStyle(task.completed ? Color.green : subjColor.opacity(0.75))
+                    .foregroundStyle(task.completed ? Color.green : subjectColor(task.subject, foreground: true).opacity(0.75))
             }
             .buttonStyle(.plain)
 
@@ -356,7 +357,7 @@ struct NativeGlassTodayTasksWidget: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .frame(width: 24, height: 24)
                                 .background(accent.opacity(0.14), in: Circle())
-                                .foregroundStyle(accent)
+                                .foregroundStyle(buttonContrast.onMaterial)
                         }
                         .buttonStyle(.plain)
                         .help("用桌面番茄钟专注这项任务")
@@ -370,7 +371,7 @@ struct NativeGlassTodayTasksWidget: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.18), in: Capsule())
-                            .foregroundStyle(accent)
+                            .foregroundStyle(buttonContrast.onMaterial)
                     }
                     .buttonStyle(.plain)
                 } else if let onStartFocusForTask {
@@ -382,7 +383,7 @@ struct NativeGlassTodayTasksWidget: View {
                             .padding(.horizontal, 8.5)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.16), in: Capsule())
-                            .foregroundStyle(accent)
+                            .foregroundStyle(buttonContrast.onMaterial)
                     }
                     .buttonStyle(.plain)
                     .help("用桌面番茄钟开始这项任务")
@@ -460,13 +461,13 @@ struct NativeGlassTodayTasksWidget: View {
         DailyLocalTasksStore.save(localTasks)
     }
 
-    private func subjectColor(_ subject: String) -> Color {
+    private func subjectColor(_ subject: String, foreground: Bool = false) -> Color {
         switch subject {
         case "语文": return Color(red: 0.85, green: 0.36, blue: 0.26)
         case "数学": return Color(red: 0.14, green: 0.48, blue: 0.84)
         case "英语": return Color(red: 0.52, green: 0.34, blue: 0.82)
         case "阅读": return Color(red: 0.10, green: 0.62, blue: 0.45)
-        default: return accent
+        default: return foreground ? buttonContrast.onMaterial : accent
         }
     }
 }

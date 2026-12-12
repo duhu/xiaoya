@@ -424,7 +424,7 @@ struct ExamQuestionBankView: View {
             }
             .font(XiaoyaType.system(XiaoyaType.body, weight: active ? .semibold : .regular))
             .padding(.horizontal, 9).padding(.vertical, 8)
-            .background(active ? accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .background(active ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 11))
         }
         .help(clean(text))
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -642,7 +642,7 @@ struct ExamQuestionBankView: View {
                     focus = .list
                 } label: {
                     Image(systemName: checked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 16)).foregroundStyle(checked ? accent : secondary)
+                        .font(.system(size: 16)).foregroundStyle(checked ? Color.accentColor : secondary)
                         .frame(width: 24, height: 32)
                 }
                 .padding(.top, 5).buttonStyle(rowStyle)
@@ -671,11 +671,11 @@ struct ExamQuestionBankView: View {
             .buttonStyle(rowStyle)
         }
         .padding(.horizontal, 5)
-        .background(active ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+        .background(active ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
         .overlay {
             if active && focus == .list {
                 RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(accent.opacity(0.5), lineWidth: 1.5)
+                    .strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }

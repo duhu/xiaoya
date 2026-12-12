@@ -205,11 +205,13 @@ enum ExamBankAppearance {
 extension View {
     /// Confine the desktop's warm paper appearance to the bank presentation, including child panels.
     func examBankPaper(accent: Color) -> some View {
-        self
+        // Menus, checkmarks and focus rings draw directly on paper. Filled buttons keep the desktop RGB.
+        let tint = XiaoyaAccentContrast(accent).onPaper
+        return self
             .font(XiaoyaType.system(XiaoyaType.body))
             .foregroundStyle(XiaoyaPalette.ink)
-            .tint(accent)
-            .accentColor(accent)
+            .tint(tint)
+            .accentColor(tint)
             .background(XiaoyaPalette.stagePaper)
             .environment(\.colorScheme, .light)
             .preferredColorScheme(.light)

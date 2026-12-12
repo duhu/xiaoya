@@ -461,7 +461,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         } label: {
                             Label("遥控手机拍照", systemImage: "camera.fill")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(XiaoyaAccentContrast(brandGreen).onFill)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
                                 .background(brandGreen, in: Capsule())
@@ -477,7 +477,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         } label: {
                             Label("定格并打分", systemImage: "camera.fill")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(XiaoyaAccentContrast(brandGreen).onFill)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
                                 .background(brandGreen, in: Capsule())
@@ -490,7 +490,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         } label: {
                             Label("摄像头拍照", systemImage: "camera.fill")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(cameraEngine.previewImage == nil ? .white : XiaoyaAccentContrast(brandGreen).onFill)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
                                 .background(cameraEngine.previewImage != nil ? brandGreen : Color.white.opacity(0.18), in: Capsule())
@@ -545,7 +545,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(active ? XiaoyaAccentContrast(brandGreen).onFill : .white)
                 .frame(width: 28, height: 28)
                 .background(active ? brandGreen.opacity(0.88) : Color.black.opacity(0.58), in: Circle())
         }
@@ -788,7 +788,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     } label: {
                         Text(item.title)
                             .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(isSelected ? .white : ink.opacity(0.84))
+                            .foregroundStyle(isSelected ? XiaoyaAccentContrast(brandGreen).onFill : ink.opacity(0.84))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6.5)
                             .background(isSelected ? brandGreen : canvasBG.opacity(0.9), in: Capsule())

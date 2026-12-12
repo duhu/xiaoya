@@ -1820,7 +1820,7 @@ private struct FocusLiquidGlassPrimaryCTAStyle: ButtonStyle {
         var body: some View {
             let content = configuration.label
                 .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(XiaoyaAccentContrast(tint).onFill)
                 .padding(.horizontal, customPadding ? 0 : (compact ? 13 : 16))
                 .padding(.vertical, customPadding ? 0 : (compact ? 6.5 : 8.5))
                 .contentShape(Capsule())
@@ -2061,7 +2061,7 @@ private struct FocusSelectableCapsuleStyle: ButtonStyle {
             Group {
                 if selected || isHovered {
                     configuration.label
-                        .foregroundStyle(selected ? accent : FocusClockPalette.ink)
+                        .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onPaper : FocusClockPalette.ink)
                         .contentShape(Capsule())
                         .xiaoyaLiquidGlass(
                             in: Capsule(),
@@ -2125,7 +2125,7 @@ private struct FocusRestDurationChipStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(selected ? accent : (isHovered ? FocusClockPalette.ink : FocusClockPalette.inkSoft))
+                .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onPaper : (isHovered ? FocusClockPalette.ink : FocusClockPalette.inkSoft))
                 .contentShape(chipShape)
                 .xiaoyaLiquidGlass(in: chipShape, tint: glassTint, interactive: true)
                 .overlay(

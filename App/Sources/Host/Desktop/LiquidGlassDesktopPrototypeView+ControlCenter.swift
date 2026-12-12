@@ -5,6 +5,8 @@ import XiaoyaCore
 import XiaoyaPlatform
 
 extension LiquidGlassDesktopPrototypeView {
+    var menuAccent: XiaoyaAccentContrast { XiaoyaAccentContrast(effectiveAccent) }
+
     @ViewBuilder
     var controlCenterPopoverContent: some View {
         switch controlCenterPage {
@@ -38,7 +40,7 @@ extension LiquidGlassDesktopPrototypeView {
                     Text("控制中心")
                         .font(.system(size: 14, weight: .semibold))
                 }
-                .foregroundStyle(effectiveAccent)
+                .foregroundStyle(menuAccent.onMaterial)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
             }
@@ -169,7 +171,7 @@ extension LiquidGlassDesktopPrototypeView {
                     HStack(spacing: 10) {
                         Image(systemName: "plus.app.fill")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(effectiveAccent)
+                            .foregroundStyle(menuAccent.onMaterial)
                             .frame(width: 30, height: 30)
                             .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 1) {
@@ -199,7 +201,7 @@ extension LiquidGlassDesktopPrototypeView {
                     HStack(spacing: 8) {
                         Image(systemName: "paintpalette.fill")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(effectiveAccent)
+                            .foregroundStyle(menuAccent.onMaterial)
                         Text("主题与壁纸")
                             .font(.system(size: 15, weight: .semibold))
                         Spacer()
@@ -239,7 +241,7 @@ extension LiquidGlassDesktopPrototypeView {
                                     .overlay(Circle().stroke(isSelected ? effectiveAccent : Color.white.opacity(0.75), lineWidth: isSelected ? 2.2 : 1))
                                 Text(item.title)
                                     .font(.system(size: 13, weight: isSelected ? .bold : .medium))
-                                    .foregroundStyle(isSelected ? effectiveAccent : .secondary)
+                                    .foregroundStyle(isSelected ? menuAccent.onMaterial : .secondary)
                                     .lineLimit(1)
                             }
                             .padding(.vertical, 4)
@@ -265,7 +267,7 @@ extension LiquidGlassDesktopPrototypeView {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.stars.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(effectiveAccent)
+                        .foregroundStyle(menuAccent.onMaterial)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("暗场待机时钟")
                             .font(.system(size: 15, weight: .semibold))
@@ -281,7 +283,7 @@ extension LiquidGlassDesktopPrototypeView {
                     } label: {
                         Text("立即进入")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(effectiveAccent)
+                            .foregroundStyle(menuAccent.onMaterial)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(effectiveAccent.opacity(0.13), in: Capsule())
@@ -307,7 +309,7 @@ extension LiquidGlassDesktopPrototypeView {
                             } label: {
                                 Text("\(mins) 分钟")
                                     .font(.system(size: 13.5, weight: selected ? .bold : .medium))
-                                    .foregroundStyle(selected ? effectiveAccent : .secondary)
+                                    .foregroundStyle(selected ? menuAccent.onMaterial : .secondary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 4.5)
                                     .background(
@@ -352,11 +354,11 @@ extension LiquidGlassDesktopPrototypeView {
                             if updateBusy {
                                 ProgressView()
                                     .controlSize(.mini)
-                                    .tint(hasUpdate ? .white : effectiveAccent)
+                                    .tint(hasUpdate ? menuAccent.onFill : menuAccent.onMaterial)
                             } else {
                                 Image(systemName: hasUpdate ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
                                     .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundStyle(hasUpdate ? .white : effectiveAccent)
+                                    .foregroundStyle(hasUpdate ? menuAccent.onFill : menuAccent.onMaterial)
                             }
                         }
 
@@ -366,7 +368,7 @@ extension LiquidGlassDesktopPrototypeView {
                                 .lineLimit(1)
                             Text(controlCenterUpdateSubtitle)
                                 .font(.system(size: 13.5))
-                                .foregroundStyle(hasUpdate ? effectiveAccent : .secondary)
+                                .foregroundStyle(hasUpdate ? menuAccent.onMaterial : .secondary)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -627,7 +629,7 @@ extension LiquidGlassDesktopPrototypeView {
             HStack(spacing: 9) {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(active ? .white : effectiveAccent)
+                    .foregroundStyle(active ? menuAccent.onFill : menuAccent.onMaterial)
                     .frame(width: 30, height: 30)
                     .background(active ? effectiveAccent : effectiveAccent.opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
@@ -654,11 +656,12 @@ extension LiquidGlassDesktopPrototypeView {
         trailingBadge: String?,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let foreground = tint == effectiveAccent ? menuAccent.onMaterial : tint
+        return Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(foreground)
                     .frame(width: 30, height: 30)
                     .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
@@ -676,7 +679,7 @@ extension LiquidGlassDesktopPrototypeView {
                 if let badge = trailingBadge {
                     Text(badge)
                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(tint)
+                        .foregroundStyle(foreground)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(tint.opacity(0.14), in: Capsule())
@@ -705,7 +708,7 @@ extension LiquidGlassDesktopPrototypeView {
                     } label: {
                         Text("恢复默认")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(effectiveAccent)
+                            .foregroundStyle(menuAccent.onMaterial)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                     }
