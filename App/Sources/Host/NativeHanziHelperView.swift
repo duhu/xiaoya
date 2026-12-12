@@ -202,10 +202,8 @@ struct HanziCompactStepStripView: View {
 struct HanziDetailCardView: View {
     let charData: HanziCharData?
     let glyph: HanziRenderedGlyph?
-    let step: Int
     let fallbackStatusText: String
     let isStatusError: Bool
-    let onSelectStep: (Int) -> Void
     var onSpeakWord: ((String) -> Void)? = nil
     var accent: Color = Color(red: 0.14, green: 0.48, blue: 0.35)
 
@@ -246,7 +244,7 @@ struct HanziDetailCardView: View {
                         )
                     )
                     .aspectRatio(1, contentMode: .fit)
-                    .frame(minWidth: 148, idealWidth: 162, maxWidth: 170, minHeight: 148, idealHeight: 162, maxHeight: 170)
+                    .frame(minWidth: 116, idealWidth: 162, maxWidth: 170, minHeight: 116, idealHeight: 162, maxHeight: 170)
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
@@ -264,17 +262,21 @@ struct HanziDetailCardView: View {
                         }
 
                         if !analysis.ratioBadges.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
-                                    Text(badge)
-                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(accent)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(accent.opacity(0.10), in: Capsule())
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
+                                        Text(badge)
+                                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(accent)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(accent.opacity(0.10), in: Capsule())
+                                    }
                                 }
                             }
+                            .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Text(analysis.teachingTip)
@@ -374,9 +376,9 @@ struct HanziDetailCardView: View {
             }
 
             Text(
-                (charData?.tip.isEmpty == false)
-                    ? charData!.tip
-                    : (isStatusError ? fallbackStatusText : "轻点左侧米字格或下方笔顺条，可反复观看任意一笔写法")
+                isStatusError
+                    ? fallbackStatusText
+                    : ((charData?.tip.isEmpty == false) ? charData!.tip : fallbackStatusText)
             )
             .font(.system(size: 14, weight: .regular))
             .foregroundStyle(isStatusError ? XiaoyaPalette.statusAmber : muted)
@@ -399,6 +401,7 @@ struct NativeHanziOverlay: View {
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce: Int = 0
     @State private var jumpStep: Int? = nil
+    @State private var presentationToken: UUID? = nil
     @FocusState private var searchFocused: Bool
 
     private var ink: Color { XiaoyaPalette.ink }
@@ -454,10 +457,15 @@ struct NativeHanziOverlay: View {
             replay(from: nil)
         }
         .onAppear {
-            controller.isOverlayPresented = true
+            if presentationToken == nil {
+                presentationToken = controller.registerPresentation()
+            }
         }
         .onDisappear {
-            controller.isOverlayPresented = false
+            if let token = presentationToken {
+                presentationToken = nil
+                controller.unregisterPresentation(token)
+            }
             controller.endHoldToTalk(forceCancel: true)
         }
     }
@@ -668,12 +676,8 @@ struct NativeHanziOverlay: View {
             HanziDetailCardView(
                 charData: controller.currentChar,
                 glyph: activeGlyph,
-                step: step,
-                fallbackStatusText: controller.statusText,
+                fallbackStatusText: controller.isStatusError ? controller.statusText : "轻点左侧米字格或下方笔顺条，可反复观看任意一笔写法",
                 isStatusError: controller.isStatusError,
-                onSelectStep: { idx in
-                    replay(from: idx)
-                },
                 accent: brandAccent
             )
 

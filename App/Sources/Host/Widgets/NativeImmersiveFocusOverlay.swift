@@ -16,8 +16,13 @@ private final class ImmersiveFocusKeyMonitor: ObservableObject {
             let mods = event.modifierFlags.intersection([.command, .control, .option])
             guard mods.isEmpty else { return event }
             if event.window?.attachedSheet != nil { return event }
-            if let responder = event.window?.firstResponder, responder is NSTextView, event.keyCode != 53 {
-                return event
+            if let responder = event.window?.firstResponder {
+                if let inputClient = responder as? NSTextInputClient, inputClient.hasMarkedText() {
+                    return event
+                }
+                if responder is NSTextView, event.keyCode != 53 {
+                    return event
+                }
             }
             if self.onKey?(event.keyCode) == true {
                 return nil
@@ -50,6 +55,7 @@ struct NativeImmersiveFocusOverlay: View {
     @ObservedObject var focusService: FocusSessionService
     @ObservedObject private var companion: FocusCompanion
     @ObservedObject var dabing: DabingCompanionService
+    @ObservedObject var dabingVoice: DabingVoiceController
     @Binding var showHanziHelper: Bool
     @ObservedObject var hanzi: HanziController
     @ObservedObject private var weatherService = DesktopWeatherService.shared
@@ -75,12 +81,14 @@ struct NativeImmersiveFocusOverlay: View {
     init(
         focusService: FocusSessionService,
         dabing: DabingCompanionService,
+        dabingVoice: DabingVoiceController,
         showHanziHelper: Binding<Bool>,
         hanzi: HanziController
     ) {
         self.focusService = focusService
         self.companion = focusService.companion
         self.dabing = dabing
+        self.dabingVoice = dabingVoice
         self._showHanziHelper = showHanziHelper
         self.hanzi = hanzi
     }
@@ -142,7 +150,7 @@ struct NativeImmersiveFocusOverlay: View {
                         let splitMaxWidth = min(max(760, geo.size.width - 72), 1260)
                         let splitSpacing: CGFloat = 28
                         let panelWidth = min(660, max(440, (splitMaxWidth - splitSpacing) * 0.58))
-                        let panelHeight = min(max(420, geo.size.height - 150), 580)
+                        let panelHeight = min(max(396, geo.size.height - 204), 564)
                         let clockColumnWidth = isImmersiveHanziOpen
                             ? max(260, splitMaxWidth - panelWidth - splitSpacing)
                             : geo.size.width
@@ -174,6 +182,7 @@ struct NativeImmersiveFocusOverlay: View {
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                             }
                         }
+                        .offset(y: isImmersiveHanziOpen ? (geo.size.height < 780 ? -16 : -6) : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.34), value: isImmersiveHanziOpen)
                     } else if isRestRunning {
@@ -192,7 +201,7 @@ struct NativeImmersiveFocusOverlay: View {
                         )
                     }
 
-                    // 3.5. Ghosted weak "问生字" trigger (always reachable in focus mode, barely visible when silent)
+                    // 3.5. Ghosted weak "问生字" trigger + subtle Dabing voice feedback whisper pill
                     if isFocusRunning && !showHanziHelper {
                         VStack {
                             Spacer(minLength: 0)
@@ -201,6 +210,8 @@ struct NativeImmersiveFocusOverlay: View {
                         }
                         .transition(.opacity)
                         .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.28), value: showHanziHelper)
+
+                        immersiveDabingVoiceWhisperOverlay(nowSec: nowSec)
                     }
 
                     // 4. Auto-hiding whisper HUD (top bar + bottom minimal dock)
@@ -288,6 +299,9 @@ struct NativeImmersiveFocusOverlay: View {
             refreshHanziAutoHideTimer()
         }
         .onChange(of: hanzi.selectedIndex) { _, _ in
+            refreshHanziAutoHideTimer()
+        }
+        .onChange(of: hanzi.isCapturePendingOrActive) { _, _ in
             refreshHanziAutoHideTimer()
         }
         .onChange(of: hanzi.isRecording) { _, _ in
@@ -1371,6 +1385,106 @@ struct NativeImmersiveFocusOverlay: View {
         .help("沉浸暗场查生字笔顺与结构（快捷键 H）")
     }
 
+    // MARK: - 3.6. Low-Luminance Immersive Dabing Voice Whisper Feedback
+
+    private var sanitizedDabingWhisperSpeech: String? {
+        guard let raw = dabing.speechText else { return nil }
+        let cleaned = XiaoyaTextSanitizer.clean(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    @ViewBuilder
+    private func immersiveDabingVoiceWhisperOverlay(nowSec: Double) -> some View {
+        let isListening = dabingVoice.state == .preparing || dabingVoice.state == .listening
+        let isThinking = dabingVoice.state == .transcribing || dabingVoice.state == .thinking
+        let speechText = (!isListening && !isThinking) ? sanitizedDabingWhisperSpeech : nil
+        let isVisible = isListening || isThinking || speechText != nil
+
+        if isVisible {
+            let mintDot = FocusClockState.focus.immersiveDotColor
+            let pulseWave = reduceMotion ? 0.78 : (0.48 + 0.50 * (0.5 + 0.5 * sin(nowSec * (2.0 * .pi / 1.4))))
+            let bottomOffset = shouldShowDimDabingSilhouette
+                ? max(124, dabing.effectiveCanvasHeight * 0.72 + 24)
+                : 112
+
+            VStack {
+                Spacer(minLength: 0)
+                HStack {
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 8) {
+                        if isListening {
+                            Circle()
+                                .fill(mintDot.opacity(pulseWave))
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: mintDot.opacity(pulseWave * 0.65), radius: 5)
+
+                            Text("正在听你说…")
+                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.84))
+
+                            HStack(spacing: 2.5) {
+                                ForEach(0..<3, id: \.self) { idx in
+                                    let base = CGFloat(idx == 1 ? 1.0 : 0.72)
+                                    let level = min(1, max(0.12, dabingVoice.micLevel * base))
+                                    Capsule()
+                                        .fill(mintDot.opacity(0.75))
+                                        .frame(width: 2.5, height: 4 + 9 * level)
+                                }
+                            }
+                            .frame(height: 14)
+
+                            Text("松手发送")
+                                .font(.system(size: 13, weight: .regular, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.58))
+                        } else if isThinking {
+                            Circle()
+                                .fill(mintDot.opacity(pulseWave))
+                                .frame(width: 6, height: 6)
+
+                            Text("大饼正在理解…")
+                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.82))
+                        } else if let speech = speechText {
+                            Circle()
+                                .fill(Color.white.opacity(0.58))
+                                .frame(width: 5.5, height: 5.5)
+
+                            Text(speech)
+                                .font(.system(size: 13.5, weight: .regular, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.78))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(
+                        Color(red: 0.08, green: 0.10, blue: 0.10).opacity(0.88),
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(
+                                isListening ? mintDot.opacity(0.28) : Color.white.opacity(0.12),
+                                lineWidth: 0.85
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(0.32), radius: 12, y: 6)
+                    .frame(maxWidth: 300, alignment: .trailing)
+                    .padding(.trailing, 28)
+                    .padding(.bottom, bottomOffset)
+                }
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity.combined(with: .offset(y: 4)))
+            .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.22), value: dabingVoice.state)
+            .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.22), value: speechText)
+        }
+    }
+
     private func closeImmersiveHanzi() {
         NSApp.keyWindow?.makeFirstResponder(nil)
         isHanziSearchFocused = false
@@ -1383,11 +1497,12 @@ struct NativeImmersiveFocusOverlay: View {
         hanziAutoHideTask?.cancel()
         hanziAutoHideTask = nil
         guard isImmersiveHanziOpen else { return }
-        guard !hanzi.isRecording && !hanzi.isBusy && !isHanziSearchFocused else { return }
+        guard !hanzi.isCapturePendingOrActive && !hanzi.isRecording && !hanzi.isBusy && !isHanziSearchFocused else { return }
         hanziAutoHideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(45))
             guard !Task.isCancelled else { return }
             guard isImmersiveHanziOpen,
+                  !hanzi.isCapturePendingOrActive,
                   !hanzi.isRecording,
                   !hanzi.isBusy,
                   !isHanziSearchFocused else { return }
@@ -1467,6 +1582,11 @@ struct NativeImmersiveFocusOverlay: View {
             switch keyCode {
             case 53: // Esc
                 if showHanziHelper {
+                    if isHanziSearchFocused || isTypingInTextField {
+                        isHanziSearchFocused = false
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        return true
+                    }
                     closeImmersiveHanzi()
                 } else if showCompanionPopover {
                     showCompanionPopover = false
@@ -1522,6 +1642,7 @@ private struct ImmersiveDarkHanziPanel: View {
     @State private var playbackNonce: Int = 0
     @State private var jumpStep: Int? = nil
     @State private var highlightMainStroke: Bool = false
+    @State private var presentationToken: UUID? = nil
     @FocusState private var searchFieldFocused: Bool
 
     private let panelFill = Color(red: 0.075, green: 0.090, blue: 0.096).opacity(0.92)
@@ -1559,6 +1680,10 @@ private struct ImmersiveDarkHanziPanel: View {
                     compactInfoRow(item: item)
                 }
 
+                if hanzi.isStatusError, !hanzi.statusText.isEmpty {
+                    darkStatusErrorStrip(hanzi.statusText)
+                }
+
                 bottomRow
             }
             .padding(16)
@@ -1590,12 +1715,23 @@ private struct ImmersiveDarkHanziPanel: View {
         .onChange(of: searchFieldFocused) { _, focused in
             isSearchFocused = focused
         }
+        .onChange(of: isSearchFocused) { _, focused in
+            if searchFieldFocused != focused {
+                searchFieldFocused = focused
+            }
+        }
         .onAppear {
-            hanzi.isOverlayPresented = true
+            if let existing = presentationToken {
+                hanzi.unregisterPresentation(existing)
+            }
+            presentationToken = hanzi.registerPresentation()
             onUserInteraction()
         }
         .onDisappear {
-            hanzi.isOverlayPresented = false
+            if let token = presentationToken {
+                presentationToken = nil
+                hanzi.unregisterPresentation(token)
+            }
             isSearchFocused = false
             hanzi.endHoldToTalk(forceCancel: true)
         }
@@ -1611,6 +1747,7 @@ private struct ImmersiveDarkHanziPanel: View {
                         ForEach(Array(chars.enumerated()), id: \.offset) { idx, item in
                             let active = idx == hanzi.selectedIndex
                             Button {
+                                resignSearchFocusIfNeeded()
                                 hanzi.selectedIndex = idx
                                 replay(from: nil)
                                 onUserInteraction()
@@ -1654,12 +1791,12 @@ private struct ImmersiveDarkHanziPanel: View {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.45))
+                    .foregroundStyle(Color.white.opacity(0.58))
 
                 TextField(
                     "",
                     text: $hanzi.queryInput,
-                    prompt: Text("输入字或拼音…").foregroundStyle(Color.white.opacity(0.36))
+                    prompt: Text("输入字或拼音…").foregroundStyle(Color.white.opacity(0.56))
                 )
                 .textFieldStyle(.plain)
                 .font(.system(size: 14.5, weight: .regular))
@@ -1669,7 +1806,7 @@ private struct ImmersiveDarkHanziPanel: View {
                     let q = hanzi.queryInput.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !q.isEmpty else { return }
                     hanzi.lookupText(q)
-                    searchFieldFocused = false
+                    resignSearchFocusIfNeeded()
                     onUserInteraction()
                 }
 
@@ -1680,7 +1817,7 @@ private struct ImmersiveDarkHanziPanel: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14.5))
-                            .foregroundStyle(Color.white.opacity(0.38))
+                            .foregroundStyle(Color.white.opacity(0.58))
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
@@ -1724,7 +1861,7 @@ private struct ImmersiveDarkHanziPanel: View {
             let spacing: CGFloat = 14
             let leftWidth = max(180, (coreGeo.size.width - spacing) * 0.55)
             let rightWidth = max(150, coreGeo.size.width - spacing - leftWidth)
-            let structureMatSide = min(rightWidth, max(112, min(186, coreGeo.size.height - 144)))
+            let structureMatSide = min(rightWidth, max(88, min(180, coreGeo.size.height - 152)))
 
             HStack(alignment: .top, spacing: spacing) {
                 // Left (~55%): Dynamic Stroke Order Mat + Compact Step Strip
@@ -1737,6 +1874,7 @@ private struct ImmersiveDarkHanziPanel: View {
                         Spacer(minLength: 4)
 
                         Button {
+                            resignSearchFocusIfNeeded()
                             replay(from: nil)
                             onUserInteraction()
                         } label: {
@@ -1762,6 +1900,7 @@ private struct ImmersiveDarkHanziPanel: View {
                                 help: "上一笔",
                                 disabled: currentIdx <= 0
                             ) {
+                                resignSearchFocusIfNeeded()
                                 replay(from: max(0, currentIdx - 1))
                                 onUserInteraction()
                             }
@@ -1771,6 +1910,7 @@ private struct ImmersiveDarkHanziPanel: View {
                                 help: "下一笔",
                                 disabled: currentIdx >= total - 1
                             ) {
+                                resignSearchFocusIfNeeded()
                                 replay(from: min(total - 1, currentIdx + 1))
                                 onUserInteraction()
                             }
@@ -1780,6 +1920,7 @@ private struct ImmersiveDarkHanziPanel: View {
                     GeometryReader { matArea in
                         let side = min(matArea.size.width, matArea.size.height)
                         Button {
+                            resignSearchFocusIfNeeded()
                             replay(from: nil)
                             onUserInteraction()
                         } label: {
@@ -1804,6 +1945,7 @@ private struct ImmersiveDarkHanziPanel: View {
                         active: step,
                         appearance: .darkImmersive
                     ) { idx in
+                        resignSearchFocusIfNeeded()
                         replay(from: idx)
                         onUserInteraction()
                     }
@@ -1843,15 +1985,17 @@ private struct ImmersiveDarkHanziPanel: View {
                     }
 
                     if !analysis.ratioBadges.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
-                                Text(badge)
-                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(mintAccent)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(mintAccent.opacity(0.14), in: Capsule())
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
+                                    Text(badge)
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(mintAccent)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(mintAccent.opacity(0.14), in: Capsule())
+                                }
                             }
                         }
                     }
@@ -1859,10 +2003,11 @@ private struct ImmersiveDarkHanziPanel: View {
                     Text(analysis.teachingTip)
                         .font(.system(size: 13.5, weight: .regular))
                         .foregroundStyle(Color.white.opacity(0.72))
-                        .lineLimit(2)
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Button {
+                        resignSearchFocusIfNeeded()
                         withAnimation(.easeInOut(duration: 0.14)) {
                             highlightMainStroke.toggle()
                         }
@@ -1896,6 +2041,7 @@ private struct ImmersiveDarkHanziPanel: View {
                 .frame(width: rightWidth, height: coreGeo.size.height, alignment: .topLeading)
             }
         }
+        .clipped()
     }
 
     private func darkStepNavButton(
@@ -1933,18 +2079,14 @@ private struct ImmersiveDarkHanziPanel: View {
                 .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.88))
 
-            Text("按住鼠标语音键直接问，或在上方输入汉字/拼音")
-                .font(.system(size: 14.5, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.54))
-                .multilineTextAlignment(.center)
-
-            if hanzi.isStatusError, !hanzi.statusText.isEmpty {
-                Text(hanzi.statusText)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color(red: 0.95, green: 0.72, blue: 0.42))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
+            Text(
+                hanzi.isMousePTTReady
+                    ? "按住鼠标语音键直接问，或在上方输入汉字/拼音"
+                    : "按住下方按钮说话，或在上方输入汉字/拼音"
+            )
+            .font(.system(size: 14.5, weight: .regular))
+            .foregroundStyle(Color.white.opacity(0.62))
+            .multilineTextAlignment(.center)
 
             HStack(spacing: 10) {
                 darkExamplePill("蝴蝶的蝶怎么写")
@@ -1957,6 +2099,7 @@ private struct ImmersiveDarkHanziPanel: View {
 
     private func darkExamplePill(_ text: String) -> some View {
         Button {
+            resignSearchFocusIfNeeded()
             hanzi.queryInput = text
             hanzi.lookupText(text)
             onUserInteraction()
@@ -1987,6 +2130,7 @@ private struct ImmersiveDarkHanziPanel: View {
                 .font(.system(size: 14, weight: .medium, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.65))
                 .lineLimit(1)
+                .layoutPriority(1)
 
             Spacer(minLength: 6)
 
@@ -2013,6 +2157,33 @@ private struct ImmersiveDarkHanziPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    // MARK: - Dark Amber Status Error Strip
+
+    private func darkStatusErrorStrip(_ message: String) -> some View {
+        let amber = Color(red: 0.96, green: 0.72, blue: 0.36)
+        return HStack(spacing: 7) {
+            Circle()
+                .fill(amber)
+                .frame(width: 6, height: 6)
+
+            Text(message)
+                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                .foregroundStyle(amber.opacity(0.95))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(amber.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(amber.opacity(0.26), lineWidth: 0.85)
+        )
+        .transition(.opacity)
     }
 
     // MARK: - Bottom Hold-to-Talk Row
@@ -2054,6 +2225,7 @@ private struct ImmersiveDarkHanziPanel: View {
                     .onChanged { value in
                         guard !hanzi.isBusy else { return }
                         if !hanzi.isRecording {
+                            resignSearchFocusIfNeeded()
                             hanzi.beginHoldToTalk()
                         }
                         hanzi.updateHoldCancelZone(value.translation.height < -80)
@@ -2066,7 +2238,7 @@ private struct ImmersiveDarkHanziPanel: View {
 
             Text("45 秒无操作自动收起")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.36))
+                .foregroundStyle(Color.white.opacity(0.56))
                 .fixedSize()
         }
     }
@@ -2120,7 +2292,14 @@ private struct ImmersiveDarkHanziPanel: View {
         }
     }
 
-    // MARK: - Stroke Animation Loop
+    // MARK: - Focus & Stroke Animation Loop
+
+    private func resignSearchFocusIfNeeded() {
+        if searchFieldFocused {
+            searchFieldFocused = false
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
+    }
 
     private func replay(from index: Int?) {
         jumpStep = index

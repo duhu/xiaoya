@@ -16,19 +16,25 @@ final class HanziController: ObservableObject {
     @Published var statusText: String = "按住下方按钮说话，或直接输入汉字/拼音查笔顺"
     @Published var isStatusError: Bool = false
     @Published var isBusy: Bool = false
-    @Published var isRecording: Bool = false
+    @Published var isRecording: Bool = false {
+        didSet { syncCapturePendingOrActive() }
+    }
     @Published var isCancelZone: Bool = false
     @Published var micLevel: CGFloat = 0
     @Published var recentChars: [String] = []
-    @Published var isOverlayPresented: Bool = false
+    @Published private(set) var isOverlayPresented: Bool = false
+    @Published private(set) var isCapturePendingOrActive: Bool = false
     @Published var isMousePTTReady: Bool = false
     @Published private var modelWords: (character: String, pinyin: String, words: [String])?
 
     private enum CaptureDisposition { case held, submit, cancel }
 
+    private var presentationTokens: Set<UUID> = []
     private var capture: HanziAudioCapture?
     private var captureDisposition: CaptureDisposition = .held
-    private var holdToken: UUID?
+    private var holdToken: UUID? {
+        didSet { syncCapturePendingOrActive() }
+    }
     private var audioLockToken: UUID?
     private var lookupTask: Task<Void, Never>?
     private var pairing: PlatformPairingClient?
@@ -39,6 +45,26 @@ final class HanziController: ObservableObject {
 
     func attachPairing(_ client: PlatformPairingClient) {
         pairing = client
+    }
+
+    @discardableResult
+    func registerPresentation() -> UUID {
+        let token = UUID()
+        presentationTokens.insert(token)
+        isOverlayPresented = !presentationTokens.isEmpty
+        return token
+    }
+
+    func unregisterPresentation(_ token: UUID) {
+        presentationTokens.remove(token)
+        isOverlayPresented = !presentationTokens.isEmpty
+    }
+
+    private func syncCapturePendingOrActive() {
+        let next = holdToken != nil || isRecording
+        if isCapturePendingOrActive != next {
+            isCapturePendingOrActive = next
+        }
     }
 
     var currentChar: HanziCharData? {
@@ -77,6 +103,9 @@ final class HanziController: ObservableObject {
     func lookupText(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if queryInput != trimmed {
+            queryInput = trimmed
+        }
         endHoldToTalk(forceCancel: true)
         lookupTask?.cancel()
         isBusy = false

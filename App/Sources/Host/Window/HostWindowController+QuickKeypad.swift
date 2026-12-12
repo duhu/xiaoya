@@ -270,6 +270,7 @@ extension HostWindowController {
     }
 
     func stopDabingVoiceHotkey() {
+        endVoiceHotkeyHold(forceCancel: true)
         for monitor in dabingHotkeyMonitors {
             NSEvent.removeMonitor(monitor)
         }
@@ -278,8 +279,6 @@ extension HostWindowController {
             NotificationCenter.default.removeObserver(observer)
             dabingResignObserver = nil
         }
-        isDabingHotkeyHeld = false
-        activeVoiceHotkeyTarget = nil
     }
 
     func availableKeypadAppOptions() -> [QuickKeypadAppOption] {

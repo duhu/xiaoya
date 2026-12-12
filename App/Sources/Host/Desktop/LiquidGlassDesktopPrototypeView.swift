@@ -62,6 +62,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showLittleForest = false
     @State var showFootprints = false
     @State var showHanziHelper = false
+    @State var hanziOpenedInImmersive = false
     @State var showChineseStudy = false
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
@@ -301,6 +302,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 NativeImmersiveFocusOverlay(
                     focusService: focusService,
                     dabing: dabingPet,
+                    dabingVoice: osKernel.dabingVoice,
                     showHanziHelper: $showHanziHelper,
                     hanzi: osKernel.hanzi
                 )
@@ -326,11 +328,12 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .zIndex(59)
             }
 
-            if showHanziHelper && !isImmersiveFocusVisible {
+            if showHanziHelper && !isImmersiveFocusVisible && !hanziOpenedInImmersive && !viewModel.isForegroundAppWindowVisible {
                 NativeHanziOverlay(
                     controller: osKernel.hanzi,
                     accent: effectiveAccent,
                     onClose: {
+                        hanziOpenedInImmersive = false
                         withAnimation(.easeInOut(duration: 0.2)) {
                             showHanziHelper = false
                         }
@@ -494,9 +497,21 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: isImmersiveFocusVisible) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
+        .onChange(of: showHanziHelper) { _, isOpen in
+            if isOpen {
+                if focusService.isImmersiveActive {
+                    hanziOpenedInImmersive = true
+                }
+            } else {
+                hanziOpenedInImmersive = false
+            }
+        }
         .onChange(of: focusService.isImmersiveActive) { wasActive, isActive in
-            if wasActive && !isActive && showHanziHelper {
-                showHanziHelper = false
+            if !isActive {
+                if wasActive && showHanziHelper {
+                    showHanziHelper = false
+                }
+                hanziOpenedInImmersive = false
             }
         }
         .onChange(of: focusService.isImmersivePresented) { _, presented in
@@ -554,37 +569,9 @@ struct LiquidGlassDesktopPrototypeView: View {
             guard let command = event?.command else { return }
             switch command {
             case .openHanziHelper:
-                if !focusService.isImmersiveActive {
-                    focusService.minimizeRestImmersive()
-                    focusService.dismissStandbyClock()
-                }
-                closeTopMenus()
-                if showLittleForest { closeLittleForest() }
-                showChineseStudy = false
-                showFootprints = false
-                showCastReceiver = false
-                withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.2)) {
-                    showHanziHelper = true
-                }
+                openHanziHelper()
             case .toggleHanziHelper:
-                if showHanziHelper {
-                    withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.2)) {
-                        showHanziHelper = false
-                    }
-                } else {
-                    if !focusService.isImmersiveActive {
-                        focusService.minimizeRestImmersive()
-                        focusService.dismissStandbyClock()
-                    }
-                    closeTopMenus()
-                    if showLittleForest { closeLittleForest() }
-                    showChineseStudy = false
-                    showFootprints = false
-                    showCastReceiver = false
-                    withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.24)) {
-                        showHanziHelper = true
-                    }
-                }
+                toggleHanziHelper()
             case .toggleChineseStudy:
                 if showChineseStudy {
                     withAnimation(.easeInOut(duration: 0.2)) { showChineseStudy = false }

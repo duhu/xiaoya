@@ -4397,29 +4397,55 @@ private struct ChineseStudyStrokeOverlay: View {
     }
 
     var body: some View {
+        let currentGlyph = activeGlyph
         HStack(alignment: .top, spacing: 18) {
-            // Left 50%: Status Pill + Full Responsive Square 米字格 Writing Mat (1:1 parity with NativeHanziOverlay)
+            // Left 50%: Status Pill + Full Responsive Square 米字格 Writing Mat + Step Strip (1:1 parity with NativeHanziOverlay)
             VStack(spacing: 12) {
                 let stepTitle: String = {
-                    guard let glyph = activeGlyph, !glyph.outlines.isEmpty else {
+                    guard let glyph = currentGlyph, !glyph.outlines.isEmpty else {
                         return "「\(wordText)」"
                     }
                     return "「\(glyph.data.char)」   第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔"
                 }()
 
-                Text(stepTitle)
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(greenDeep)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 42)
-                    .background(Color(red: 0.890, green: 0.957, blue: 0.910), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(greenDeep.opacity(0.16), lineWidth: 1))
+                HStack(spacing: 8) {
+                    Text(stepTitle)
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(greenDeep)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(Color(red: 0.890, green: 0.957, blue: 0.910), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(greenDeep.opacity(0.16), lineWidth: 1))
+
+                    if let glyph = currentGlyph, !glyph.outlines.isEmpty {
+                        let total = glyph.outlines.count
+                        let currentIdx = min(max(step, 0), total - 1)
+                        HStack(spacing: 4) {
+                            stepNavButton(
+                                systemImage: "chevron.left",
+                                help: "上一笔",
+                                disabled: currentIdx <= 0
+                            ) {
+                                replay(from: max(0, currentIdx - 1))
+                            }
+
+                            stepNavButton(
+                                systemImage: "chevron.right",
+                                help: "下一笔",
+                                disabled: currentIdx >= total - 1
+                            ) {
+                                replay(from: min(total - 1, currentIdx + 1))
+                            }
+                        }
+                    }
+                }
+                .frame(height: 42)
 
                 GeometryReader { area in
                     let side = min(area.size.width, area.size.height)
                     ZStack {
-                        if let glyph = activeGlyph {
+                        if let glyph = currentGlyph {
                             Button { replay(from: nil) } label: {
                                 TimelineView(.animation(paused: strokeStart == nil)) { tick in
                                     HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
@@ -4438,6 +4464,13 @@ private struct ChineseStudyStrokeOverlay: View {
                     }
                     .frame(width: side, height: side)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if let glyph = currentGlyph, !glyph.outlines.isEmpty {
+                    XiaoyaHairlineDivider()
+                    HanziCompactStepStripView(glyph: glyph, active: step) { idx in
+                        replay(from: idx)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -4489,11 +4522,9 @@ private struct ChineseStudyStrokeOverlay: View {
                 // Exact same shared OS textbook card as 「问生字 · 学笔顺」
                 HanziDetailCardView(
                     charData: activeChar,
-                    glyph: activeGlyph,
-                    step: step,
-                    fallbackStatusText: "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法",
+                    glyph: currentGlyph,
+                    fallbackStatusText: "轻点左侧米字格或下方笔顺条，可反复观看任意一笔写法",
                     isStatusError: false,
-                    onSelectStep: { idx in replay(from: idx) },
                     onSpeakWord: { rw in onSpeak(rw) }
                 )
 
@@ -4509,6 +4540,29 @@ private struct ChineseStudyStrokeOverlay: View {
         .task(id: playbackNonce) {
             await runStrokeAnimation()
         }
+    }
+
+    private func stepNavButton(
+        systemImage: String,
+        help: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(disabled ? XiaoyaPalette.tertiaryInk : ink)
+                .frame(width: 34, height: 34)
+                .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .xiaoyaPointerHover(enabled: !disabled)
+        .help(help)
     }
 
     private func replay(from index: Int?) {

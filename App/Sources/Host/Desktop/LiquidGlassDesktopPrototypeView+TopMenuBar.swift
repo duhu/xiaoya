@@ -294,19 +294,38 @@ extension LiquidGlassDesktopPrototypeView {
         }
     }
 
+    func openHanziHelper() {
+        let inImmersive = focusService.isImmersiveActive
+        if !inImmersive {
+            focusService.minimizeRestImmersive()
+            focusService.dismissStandbyClock()
+        }
+        closeTopMenus()
+        if showLittleForest { closeLittleForest() }
+        if showChineseStudy {
+            withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
+        }
+        if showFootprints {
+            withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
+        }
+        if showCastReceiver {
+            withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false }
+        }
+        hanziOpenedInImmersive = inImmersive
+        withAnimation(.easeInOut(duration: inImmersive ? 0.34 : 0.24)) {
+            showHanziHelper = true
+        }
+    }
+
     func toggleHanziHelper() {
         closeTopMenus()
         if showHanziHelper {
-            withAnimation(.easeInOut(duration: 0.2)) { showHanziHelper = false }
+            hanziOpenedInImmersive = false
+            withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.2)) {
+                showHanziHelper = false
+            }
         } else {
-            if showChineseStudy {
-                withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
-            }
-            if showFootprints {
-                withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
-            }
-            if showLittleForest { closeLittleForest() }
-            withAnimation(.easeOut(duration: 0.24)) { showHanziHelper = true }
+            openHanziHelper()
         }
     }
 
