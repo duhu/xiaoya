@@ -62,6 +62,7 @@ enum ChineseStudyCaptureMode: String, Identifiable, Equatable {
 }
 
 enum ChineseStudyDictationPhase: Equatable {
+    case ready
     case speak
     case grade
     case summary
@@ -475,6 +476,12 @@ final class ChineseStudyController: ObservableObject {
                 .map(\.id)
             selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
+        if screen == .dictation && dictationPhase == .ready && !isComebackSession {
+            dictationQueue = todayDictationItems
+            pinyinQueue = todayPinyinItems
+            polyphoneQueue = todayPolyphoneItems
+            dictationSection = availableDictationSections.first ?? .words
+        }
         hasCompletedInitialLoad = true
     }
 
@@ -517,6 +524,13 @@ final class ChineseStudyController: ObservableObject {
         snapshot.lessons
             .filter { $0.scheduledDay == snapshot.day && $0.mode == .checkinOnly && $0.status == .pending }
             .map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
+    }
+
+    var todayScheduledWordLessonTitles: [String] {
+        snapshot.lessons
+            .filter { $0.scheduledDay == snapshot.day && $0.status != .skipped }
+            .sorted { $0.lessonNo < $1.lessonNo }
+            .map(\.title)
     }
 
     var activeYesterdayFix: ChineseStudyYesterdayFixState? {
@@ -642,7 +656,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     private func dispatchQuickTodayDictationNow() {
-        if !todayDictationItems.isEmpty {
+        if !todayDictationItems.isEmpty || !todayPinyinItems.isEmpty || !todayPolyphoneItems.isEmpty {
             startDictation()
         } else if snapshot.todaySession.submitted && !todaySubmittedDictationItems.isEmpty {
             screen = .home
@@ -763,16 +777,9 @@ final class ChineseStudyController: ObservableObject {
         lastDictationReward = nil
         isComebackSession = false
         dictationSection = availableDictationSections.first ?? .words
-        dictationPhase = .speak
+        isAutoPlaying = false
+        dictationPhase = .ready
         screen = .dictation
-        if !availableDictationSections.isEmpty {
-            let isAuto = snapshot.rules.dictationAdvanceMode == .auto
-            isAutoPlaying = isAuto
-            presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
-            if !dictationQueue.isEmpty {
-                startDictationPrefetch(words: dictationQueue.map { spokenDictationPrompt(for: $0) })
-            }
-        }
     }
 
     func startComebackDictation(wrongWords: [String]) {
@@ -805,12 +812,21 @@ final class ChineseStudyController: ObservableObject {
         aiDictationGrade = nil
         lastDictationReward = nil
         isComebackSession = true
-        dictationPhase = .speak
+        isAutoPlaying = false
+        dictationPhase = .ready
         screen = .dictation
+    }
+
+    func beginDictationSpeaking() {
+        guard screen == .dictation else { return }
+        dictationPhase = .speak
+        guard !availableDictationSections.isEmpty else { return }
         let isAuto = snapshot.rules.dictationAdvanceMode == .auto
         isAutoPlaying = isAuto
         presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
-        startDictationPrefetch(words: dictationQueue.map { spokenDictationPrompt(for: $0) })
+        if !dictationQueue.isEmpty {
+            startDictationPrefetch(words: dictationQueue.map { spokenDictationPrompt(for: $0) })
+        }
     }
 
     /// Adds words from kid voice / photo extraction / manual input into local pool + platform backend.
@@ -1856,6 +1872,7 @@ final class ChineseStudyController: ObservableObject {
                     if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
                     }
+                    await self.homework?.refresh()
                 } catch {
                     self.enqueueOutbox(eventId: eventId, kind: .submitDictationSession, encodable: payload)
                 }

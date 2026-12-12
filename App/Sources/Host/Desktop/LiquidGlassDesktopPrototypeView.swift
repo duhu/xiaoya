@@ -294,12 +294,16 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homework.undoPendingComplete()
                     },
                     onStartFocus: { task in
-                        focusService.start(
-                            goal: task.focusGoalTitle,
-                            minutes: task.estimatedMinutes,
-                            mode: .countdown,
-                            homeworkTaskId: task.id
-                        )
+                        if task.isChineseDictation {
+                            openChineseStudyQuickDictation()
+                        } else {
+                            focusService.start(
+                                goal: task.focusGoalTitle,
+                                minutes: task.estimatedMinutes,
+                                mode: .countdown,
+                                homeworkTaskId: task.id
+                            )
+                        }
                     },
                     onAddHomework: {
                         openHomeworkComposer()

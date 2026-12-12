@@ -94,7 +94,8 @@ final class NativeHomeworkController: ObservableObject {
                 weekSlot: task.weekSlot,
                 weekTotalSlots: task.weekTotalSlots,
                 deferCount: task.deferCount,
-                canDefer: task.planKind != .weekly && canDeferToday
+                canDefer: task.planKind != .weekly && canDeferToday,
+                actionKind: task.actionKind
             )
             return (
                 order: HomeworkSubjectGroup.group(for: task.subject).sortOrder,

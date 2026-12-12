@@ -19,6 +19,7 @@ struct NativeChineseStudyOverlay: View {
     @State private var recitationCategoryFilter: ChineseRecitationCategory? = nil
     @State private var openTipDimension: HandwritingDimension? = nil
     @State private var showParentNotePopover: Bool = false
+    @State private var keyDownMonitor: Any? = nil
 
     private enum WordBankFilter: String, CaseIterable {
         case all = "全部"
@@ -183,33 +184,96 @@ struct NativeChineseStudyOverlay: View {
         .task {
             await controller.loadAndRefresh()
         }
+        .onAppear {
+            installKeyDownMonitor()
+        }
         .onDisappear {
+            removeKeyDownMonitor()
             controller.cleanupOnClose()
-        }
-        .onKeyPress(.space) {
-            guard controller.screen == .dictation, controller.dictationPhase == .speak else { return .ignored }
-            if controller.snapshot.rules.dictationAdvanceMode == .manual {
-                controller.moveToNextWord()
-            } else {
-                controller.togglePlayOrSpeakCurrent()
-            }
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "rR")) { _ in
-            guard controller.screen == .dictation, controller.dictationPhase == .speak else { return .ignored }
-            controller.presentCurrentWorkoutItem(autoAdvanceAfter: false)
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "vV")) { _ in
-            guard controller.screen == .dictation, controller.dictationPhase == .speak else { return .ignored }
-            controller.peekWordForThreeSeconds()
-            return .handled
         }
     }
 
     private func closeOverlay() {
+        removeKeyDownMonitor()
         controller.cleanupOnClose()
         onClose()
+    }
+
+    private func installKeyDownMonitor() {
+        removeKeyDownMonitor()
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let eventWindow = event.window
+            let keyCode = event.keyCode
+            let isRepeat = event.isARepeat
+            let modifierFlags = event.modifierFlags
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+            let consumed: Bool = MainActor.assumeIsolated {
+                guard NSApp.isActive,
+                      NSApp.modalWindow == nil,
+                      let keyWindow = NSApp.keyWindow,
+                      !(keyWindow is NSPanel),
+                      keyWindow.attachedSheet == nil,
+                      eventWindow == nil || eventWindow === keyWindow else {
+                    return false
+                }
+                guard controller.screen == .dictation else { return false }
+                guard controller.inspectingStrokeWord == nil,
+                      !controller.showWordEntrySheet,
+                      !controller.showTodayDictationReport,
+                      !controller.showWorksheetPrintSheet else { return false }
+                if keyWindow.firstResponder is NSTextView { return false }
+                let disallowedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
+                guard modifierFlags.intersection(disallowedModifiers).isEmpty else { return false }
+
+                let isSpace = keyCode == 49
+                let isReturn = keyCode == 36 || keyCode == 76
+
+                if controller.dictationPhase == .ready {
+                    if (isSpace || isReturn) && !controller.availableDictationSections.isEmpty {
+                        if !isRepeat {
+                            controller.beginDictationSpeaking()
+                        }
+                        return true
+                    }
+                    return false
+                }
+
+                if controller.dictationPhase == .speak {
+                    if isSpace {
+                        if !isRepeat {
+                            if controller.snapshot.rules.dictationAdvanceMode == .manual {
+                                controller.moveToNextWord()
+                            } else {
+                                controller.togglePlayOrSpeakCurrent()
+                            }
+                        }
+                        return true
+                    }
+                    if key == "r" {
+                        if !isRepeat {
+                            controller.presentCurrentWorkoutItem(autoAdvanceAfter: false)
+                        }
+                        return true
+                    }
+                    if key == "v" {
+                        if !isRepeat {
+                            controller.peekWordForThreeSeconds()
+                        }
+                        return true
+                    }
+                }
+                return false
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func removeKeyDownMonitor() {
+        if let monitor = keyDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyDownMonitor = nil
+        }
     }
 
     // MARK: - Unified Top Center Navigation
@@ -1167,6 +1231,8 @@ struct NativeChineseStudyOverlay: View {
     @ViewBuilder
     private var dictationStageView: some View {
         switch controller.dictationPhase {
+        case .ready:
+            dictationReadyStage
         case .speak:
             dictationSpeakStage
         case .grade:
@@ -1174,6 +1240,136 @@ struct NativeChineseStudyOverlay: View {
         case .summary:
             dictationSummaryStage
         }
+    }
+
+    private var dictationReadyStage: some View {
+        let wordCount = controller.dictationQueue.count
+        let pinyinCount = controller.pinyinQueue.count
+        let polyphoneCount = controller.polyphoneQueue.count
+        let lessonTitles = controller.isComebackSession ? [] : controller.todayScheduledWordLessonTitles
+        let isManual = controller.snapshot.rules.dictationAdvanceMode == .manual
+        let hasItems = !controller.availableDictationSections.isEmpty
+
+        return VStack(spacing: 24) {
+            Spacer(minLength: 10)
+
+            VStack(spacing: 22) {
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: controller.isComebackSession ? "flame.fill" : "book.closed.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(brandGreen)
+                            .frame(width: 28, height: 28)
+                            .background(brandGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text(controller.isComebackSession ? "错词翻盘默写准备" : "今日默写准备")
+                            .font(.system(size: 26, weight: .black, design: .rounded))
+                            .foregroundStyle(ink)
+                    }
+
+                    if !lessonTitles.isEmpty {
+                        Text("今日课次：\(lessonTitles.joined(separator: "、"))")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .foregroundStyle(brandGreen)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+
+                if hasItems {
+                    HStack(spacing: 10) {
+                        if wordCount > 0 {
+                            readyCountPill(symbol: "character.book.closed.fill", text: "听写词语 \(wordCount) 词", tint: brandGreen)
+                        }
+                        if pinyinCount > 0 {
+                            readyCountPill(symbol: "textformat.abc", text: "重点注音 \(pinyinCount) 词", tint: warmAmber)
+                        }
+                        if polyphoneCount > 0 {
+                            readyCountPill(symbol: "waveform", text: "多音字 \(polyphoneCount) 题", tint: coralRed)
+                        }
+                    }
+
+                    Text("请先拿好默写本和铅笔，准备好了再点击开始报词")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                        .multilineTextAlignment(.center)
+
+                    HStack(spacing: 10) {
+                        Text("报词节奏")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(muted)
+                        modeChip(title: "手动切词（推荐）", selected: isManual) {
+                            controller.setAdvanceMode(.manual)
+                        }
+                        modeChip(title: "自动倒计时", selected: !isManual) {
+                            controller.setAdvanceMode(.auto)
+                        }
+                    }
+                    .padding(.top, 2)
+
+                    Button {
+                        controller.beginDictationSpeaking()
+                    } label: {
+                        Label("准备好了，开始默写", systemImage: "play.fill")
+                            .font(.system(size: 19, weight: .black, design: .rounded))
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
+                    .xiaoyaPointerHover()
+                    .padding(.top, 4)
+
+                    HStack(spacing: 12) {
+                        keyCapHint("空格", label: "开始默写")
+                        keyCapHint("回车", label: "开始默写")
+                    }
+                    .padding(.top, 2)
+                } else {
+                    Text("今天暂时没有待默写的词语或练习")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+
+                    Button {
+                        controller.screen = .home
+                    } label: {
+                        Label("返回今日功课", systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 11)
+                    }
+                    .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
+                    .xiaoyaPointerHover()
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 34)
+            .frame(maxWidth: 600)
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(warmPaper)
+                    .shadow(color: Color.black.opacity(0.06), radius: 18, y: 8)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.black.opacity(0.06), lineWidth: 1)
+            )
+
+            Spacer(minLength: 10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func readyCountPill(symbol: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+            Text(text)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .monospacedDigit()
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(tint.opacity(0.11), in: Capsule())
+        .overlay(Capsule().stroke(tint.opacity(0.22), lineWidth: 1))
     }
 
     private var dictationSpeakStage: some View {

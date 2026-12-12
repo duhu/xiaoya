@@ -8,6 +8,11 @@ public enum PlatformHomeworkPlanKind: String, Codable, Equatable, Sendable {
     case once, daily, weekly
 }
 
+public enum PlatformHomeworkActionKind: String, Codable, Equatable, Sendable {
+    case focus
+    case chineseDictation = "chinese_dictation"
+}
+
 public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
     public typealias Status = PlatformHomeworkStatus
 
@@ -32,6 +37,7 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
     public let deferredFromDate: String?
     public let deferCount: Int
     public let missedAt: Int?
+    public let actionKind: PlatformHomeworkActionKind
 
     public init(
         id: String,
@@ -50,7 +56,8 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
         dueDate: String? = nil,
         deferredFromDate: String? = nil,
         deferCount: Int = 0,
-        missedAt: Int? = nil
+        missedAt: Int? = nil,
+        actionKind: PlatformHomeworkActionKind? = nil
     ) {
         self.id = id
         self.subject = subject
@@ -69,12 +76,13 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
         self.deferredFromDate = deferredFromDate
         self.deferCount = max(0, deferCount)
         self.missedAt = missedAt
+        self.actionKind = actionKind ?? (id.hasPrefix("dictation-plan-") ? .chineseDictation : .focus)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, subject, title, assignedDate, estimatedMinutes, status, revision
         case actualMinutes, planId, planKind, weekKey, weekSlot, weekTotalSlots
-        case dueDate, deferredFromDate, deferCount, missedAt
+        case dueDate, deferredFromDate, deferCount, missedAt, actionKind
     }
 
     public init(from decoder: Decoder) throws {
@@ -101,6 +109,12 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
         self.deferredFromDate = try container.decodeIfPresent(String.self, forKey: .deferredFromDate)
         self.deferCount = max(0, try container.decodeIfPresent(Int.self, forKey: .deferCount) ?? 0)
         self.missedAt = try container.decodeIfPresent(Int.self, forKey: .missedAt)
+        if let rawActionKind = try container.decodeIfPresent(String.self, forKey: .actionKind),
+           let parsed = PlatformHomeworkActionKind(rawValue: rawActionKind) {
+            self.actionKind = parsed
+        } else {
+            self.actionKind = self.id.hasPrefix("dictation-plan-") ? .chineseDictation : .focus
+        }
     }
 
     public static func clampedEstimatedMinutes(_ minutes: Int) -> Int {
