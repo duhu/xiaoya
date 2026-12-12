@@ -2,51 +2,6 @@ import AppKit
 import SwiftUI
 import XiaoyaCore
 
-// MARK: - Liquid Glass Environment & Modifier
-
-private struct XiaoyaGlassTintKey: EnvironmentKey {
-    static let defaultValue: Color = Color.white.opacity(0.22)
-}
-
-extension EnvironmentValues {
-    var xiaoyaGlassTint: Color {
-        get { self[XiaoyaGlassTintKey.self] }
-        set { self[XiaoyaGlassTintKey.self] = newValue }
-    }
-}
-
-private struct XiaoyaLiquidGlassModifier<S: Shape>: ViewModifier {
-    @Environment(\.xiaoyaGlassTint) private var envTint
-    let shape: S
-    let tint: Color?
-    let interactive: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            let resolvedTint = tint ?? envTint
-            let base = Glass.regular.tint(resolvedTint)
-            let style = interactive ? base.interactive() : base
-            content.glassEffect(style, in: shape)
-        } else {
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(.white.opacity(0.45), lineWidth: 1))
-        }
-    }
-}
-
-/// SwiftUI 统一液态玻璃修饰器：macOS 26+ 使用原生 Liquid Glass，macOS 15 自动平滑降级。
-extension View {
-    func xiaoyaLiquidGlass<S: Shape>(
-        in shape: S,
-        tint: Color? = nil,
-        interactive: Bool = false
-    ) -> some View {
-        modifier(XiaoyaLiquidGlassModifier(shape: shape, tint: tint, interactive: interactive))
-    }
-}
-
 // MARK: - Color Hex Helpers
 
 extension Color {
