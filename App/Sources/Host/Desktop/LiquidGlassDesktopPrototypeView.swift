@@ -54,7 +54,6 @@ struct LiquidGlassDesktopPrototypeView: View {
             && !showCastReceiver
             && !showLittleForest
             && !showFootprints
-            && !showHanziHelper
             && !showChineseStudy
     }
     enum ControlCenterPage { case main, wallpaper, addWidget }
@@ -301,7 +300,9 @@ struct LiquidGlassDesktopPrototypeView: View {
             if isImmersiveFocusVisible {
                 NativeImmersiveFocusOverlay(
                     focusService: focusService,
-                    dabing: dabingPet
+                    dabing: dabingPet,
+                    showHanziHelper: $showHanziHelper,
+                    hanzi: osKernel.hanzi
                 )
                 .transition(.opacity)
                 .zIndex(64)
@@ -325,7 +326,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     .zIndex(59)
             }
 
-            if showHanziHelper {
+            if showHanziHelper && !isImmersiveFocusVisible {
                 NativeHanziOverlay(
                     controller: osKernel.hanzi,
                     accent: effectiveAccent,
@@ -493,6 +494,11 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: isImmersiveFocusVisible) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
+        .onChange(of: focusService.isImmersiveActive) { wasActive, isActive in
+            if wasActive && !isActive && showHanziHelper {
+                showHanziHelper = false
+            }
+        }
         .onChange(of: focusService.isImmersivePresented) { _, presented in
             guard presented else { return }
             closeTopMenus()
@@ -548,29 +554,36 @@ struct LiquidGlassDesktopPrototypeView: View {
             guard let command = event?.command else { return }
             switch command {
             case .openHanziHelper:
-                focusService.minimizeImmersive()
-                focusService.dismissStandbyClock()
+                if !focusService.isImmersiveActive {
+                    focusService.minimizeRestImmersive()
+                    focusService.dismissStandbyClock()
+                }
                 closeTopMenus()
                 if showLittleForest { closeLittleForest() }
                 showChineseStudy = false
                 showFootprints = false
                 showCastReceiver = false
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.2)) {
                     showHanziHelper = true
                 }
             case .toggleHanziHelper:
                 if showHanziHelper {
-                    withAnimation(.easeInOut(duration: 0.2)) { showHanziHelper = false }
+                    withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.2)) {
+                        showHanziHelper = false
+                    }
                 } else {
-                    focusService.minimizeImmersive()
-                    focusService.minimizeRestImmersive()
-                    focusService.dismissStandbyClock()
+                    if !focusService.isImmersiveActive {
+                        focusService.minimizeRestImmersive()
+                        focusService.dismissStandbyClock()
+                    }
                     closeTopMenus()
                     if showLittleForest { closeLittleForest() }
                     showChineseStudy = false
                     showFootprints = false
                     showCastReceiver = false
-                    withAnimation(.easeOut(duration: 0.24)) { showHanziHelper = true }
+                    withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.24)) {
+                        showHanziHelper = true
+                    }
                 }
             case .toggleChineseStudy:
                 if showChineseStudy {

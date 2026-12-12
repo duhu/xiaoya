@@ -454,6 +454,11 @@ enum HanziQueryEngine {
 
 // MARK: - Vector Stroke Parser & Rendered Glyph
 
+enum HanziDiagramAppearance: Equatable, Sendable {
+    case light
+    case darkImmersive
+}
+
 struct HanziRenderedGlyph {
     let data: HanziCharData
     let outlines: [Path]
@@ -480,14 +485,33 @@ struct HanziRenderedGlyph {
         return CGAffineTransform(a: scale, b: 0, c: 0, d: -scale, tx: inset, ty: inset + 900.0 * scale)
     }
 
-    func paint(_ context: GraphicsContext, transform: CGAffineTransform, active: Int, progress: CGFloat) {
+    func paint(
+        _ context: GraphicsContext,
+        transform: CGAffineTransform,
+        active: Int,
+        progress: CGFloat,
+        appearance: HanziDiagramAppearance = .light
+    ) {
         let shapes = outlines.map { $0.applying(transform) }
         guard !shapes.isEmpty else { return }
         let current = min(max(active, 0), shapes.count - 1)
-        let ghostColor = Color(red: 0.882, green: 0.922, blue: 0.890)
-        let doneColor = Color(red: 0.090, green: 0.231, blue: 0.196)
-        let coral = Color(red: 0.878, green: 0.329, blue: 0.173)
-        let coralDeep = Color(red: 0.788, green: 0.259, blue: 0.114)
+
+        let ghostColor: Color
+        let doneColor: Color
+        let activeColor: Color
+        let activeDotColor: Color
+        switch appearance {
+        case .light:
+            ghostColor = Color(red: 0.882, green: 0.922, blue: 0.890)
+            doneColor = Color(red: 0.090, green: 0.231, blue: 0.196)
+            activeColor = Color(red: 0.878, green: 0.329, blue: 0.173)
+            activeDotColor = Color(red: 0.788, green: 0.259, blue: 0.114)
+        case .darkImmersive:
+            ghostColor = Color.white.opacity(0.15)
+            doneColor = Color(red: 0.90, green: 0.91, blue: 0.89).opacity(0.90)
+            activeColor = Color(red: 0.30, green: 0.85, blue: 0.60)
+            activeDotColor = Color(red: 0.45, green: 0.94, blue: 0.72)
+        }
 
         for shape in shapes { context.fill(shape, with: .color(ghostColor)) }
         for shape in shapes.prefix(current) { context.fill(shape, with: .color(doneColor)) }
@@ -498,23 +522,23 @@ struct HanziRenderedGlyph {
             clipped.clip(to: shapes[current])
             clipped.stroke(
                 segment,
-                with: .color(coral),
+                with: .color(activeColor),
                 style: StrokeStyle(lineWidth: 165 * transform.a, lineCap: .round, lineJoin: .round)
             )
             if let tip = segment.currentPoint {
                 let radius = 39 * transform.a
                 context.fill(
                     Path(ellipseIn: CGRect(x: tip.x - radius, y: tip.y - radius, width: 2 * radius, height: 2 * radius)),
-                    with: .color(coral.opacity(0.25))
+                    with: .color(activeColor.opacity(0.25))
                 )
                 let dot = radius * 0.48
                 context.fill(
                     Path(ellipseIn: CGRect(x: tip.x - dot, y: tip.y - dot, width: 2 * dot, height: 2 * dot)),
-                    with: .color(coralDeep)
+                    with: .color(activeDotColor)
                 )
             }
         } else {
-            context.fill(shapes[current], with: .color(coral))
+            context.fill(shapes[current], with: .color(activeColor))
         }
     }
 }
@@ -995,17 +1019,39 @@ extension HanziRenderedGlyph {
         analysis: HanziStructureAnalysis,
         showRegions: Bool = true,
         showGuides: Bool = true,
-        highlightMainStroke: Bool = false
+        highlightMainStroke: Bool = false,
+        appearance: HanziDiagramAppearance = .light
     ) {
         let contentSide = side - inset * 2
         let transform = Self.transform(side: side, inset: inset)
         let shapes = outlines.map { $0.applying(transform) }
         guard !shapes.isEmpty else { return }
 
-        let radicalColor = Color(red: 0.184, green: 0.569, blue: 0.424)   // Emerald green for radical / outer component
-        let secondaryColor = Color(red: 0.090, green: 0.231, blue: 0.196) // Deep ink for remaining strokes
-        let secondaryTint = Color(red: 0.345, green: 0.510, blue: 0.698)  // Soft slate-blue for secondary region
-        let mainStrokeColor = Color(red: 0.878, green: 0.329, blue: 0.173) // Warm coral for main stroke
+        let radicalColor: Color
+        let secondaryColor: Color
+        let radicalRegionFill: Color
+        let secondaryRegionFill: Color
+        let mainStrokeColor: Color
+        let splitGuideColor: Color
+        let axisGuideColor: Color
+        switch appearance {
+        case .light:
+            radicalColor = Color(red: 0.184, green: 0.569, blue: 0.424)   // Emerald green for radical / outer component
+            secondaryColor = Color(red: 0.090, green: 0.231, blue: 0.196) // Deep ink for remaining strokes
+            radicalRegionFill = radicalColor.opacity(0.11)
+            secondaryRegionFill = Color(red: 0.345, green: 0.510, blue: 0.698).opacity(0.09)
+            mainStrokeColor = Color(red: 0.878, green: 0.329, blue: 0.173) // Warm coral for main stroke
+            splitGuideColor = radicalColor.opacity(0.85)
+            axisGuideColor = mainStrokeColor.opacity(0.65)
+        case .darkImmersive:
+            radicalColor = Color(red: 0.34, green: 0.86, blue: 0.64)
+            secondaryColor = Color(red: 0.88, green: 0.90, blue: 0.88).opacity(0.86)
+            radicalRegionFill = radicalColor.opacity(0.15)
+            secondaryRegionFill = Color(red: 0.48, green: 0.68, blue: 0.88).opacity(0.12)
+            mainStrokeColor = Color(red: 0.95, green: 0.56, blue: 0.42)
+            splitGuideColor = radicalColor.opacity(0.82)
+            axisGuideColor = mainStrokeColor.opacity(0.70)
+        }
 
         // Layer 1: Component region tint overlays
         if showRegions {
@@ -1021,7 +1067,7 @@ extension HanziRenderedGlyph {
                 guard !clamped.isNull, clamped.width > 1, clamped.height > 1 else { continue }
                 let cornerRadius = min(max(4, side * 0.025), min(clamped.width, clamped.height) * 0.45)
                 let regionPath = Path(roundedRect: clamped, cornerRadius: cornerRadius)
-                let fillTint = comp.role == .radical ? radicalColor.opacity(0.11) : secondaryTint.opacity(0.09)
+                let fillTint = comp.role == .radical ? radicalRegionFill : secondaryRegionFill
                 context.fill(regionPath, with: .color(fillTint))
             }
         }
@@ -1049,7 +1095,7 @@ extension HanziRenderedGlyph {
                     p.move(to: p1)
                     p.addLine(to: p2)
                 }
-                let color = guide.role == .splitRatio ? radicalColor.opacity(0.85) : mainStrokeColor.opacity(0.65)
+                let color = guide.role == .splitRatio ? splitGuideColor : axisGuideColor
                 context.stroke(
                     line,
                     with: .color(color),
@@ -1070,6 +1116,7 @@ struct HanziVisualDiagramView: View {
     var glyph: HanziRenderedGlyph?
     var gridKind: HanziGridKind = .mi
     var mode: Mode = .strokeOrder(step: 0, progress: 1)
+    var appearance: HanziDiagramAppearance = .light
 
     var body: some View {
         Canvas { context, size in
@@ -1079,7 +1126,22 @@ struct HanziVisualDiagramView: View {
             let far = side - inset
             let center = side * 0.5
             let outline = Path(roundedRect: CGRect(x: 1, y: 1, width: side - 2, height: side - 2), cornerRadius: side * 0.065)
-            context.fill(outline, with: .color(Color(red: 0.992, green: 0.996, blue: 0.984)))
+
+            let matFill: Color
+            let guideColor: Color
+            let borderColor: Color
+            switch appearance {
+            case .light:
+                matFill = Color(red: 0.992, green: 0.996, blue: 0.984)
+                guideColor = Color(red: 0.824, green: 0.890, blue: 0.835)
+                borderColor = Color(red: 0.710, green: 0.808, blue: 0.725)
+            case .darkImmersive:
+                matFill = Color(red: 0.085, green: 0.102, blue: 0.108)
+                guideColor = Color.white.opacity(0.11)
+                borderColor = Color.white.opacity(0.18)
+            }
+
+            context.fill(outline, with: .color(matFill))
 
             let guides = Path { p in
                 if gridKind == .mi || gridKind == .tian {
@@ -1094,13 +1156,13 @@ struct HanziVisualDiagramView: View {
             if !guides.isEmpty {
                 context.stroke(
                     guides,
-                    with: .color(Color(red: 0.824, green: 0.890, blue: 0.835)),
+                    with: .color(guideColor),
                     style: StrokeStyle(lineWidth: max(1, side * 0.0045), dash: [side * 0.022, side * 0.018])
                 )
             }
             context.stroke(
                 outline,
-                with: .color(Color(red: 0.710, green: 0.808, blue: 0.725)),
+                with: .color(borderColor),
                 lineWidth: max(1.4, side * 0.006)
             )
 
@@ -1111,7 +1173,8 @@ struct HanziVisualDiagramView: View {
                     context,
                     transform: HanziRenderedGlyph.transform(side: side, inset: side * 0.08),
                     active: step,
-                    progress: progress
+                    progress: progress,
+                    appearance: appearance
                 )
             case let .structure(analysis, showRegions, showGuides, highlightMainStroke):
                 glyph.paintStructure(
@@ -1121,7 +1184,8 @@ struct HanziVisualDiagramView: View {
                     analysis: analysis,
                     showRegions: showRegions,
                     showGuides: showGuides,
-                    highlightMainStroke: highlightMainStroke
+                    highlightMainStroke: highlightMainStroke,
+                    appearance: appearance
                 )
             }
         }

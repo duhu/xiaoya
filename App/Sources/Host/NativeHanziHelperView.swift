@@ -86,99 +86,118 @@ final class HanziGlyphRenderCache {
     }
 }
 
-// MARK: - Vector 米字格 & Textbook Step-by-Step Grid Views
+// MARK: - Vector 米字格 & Compact Single-Row Stroke Strip
 
 struct HanziWritingMatView: View {
     var glyph: HanziRenderedGlyph?
     var step: Int = 0
     var progress: CGFloat = 1
+    var appearance: HanziDiagramAppearance = .light
 
     var body: some View {
         HanziVisualDiagramView(
             glyph: glyph,
             gridKind: .mi,
-            mode: .strokeOrder(step: step, progress: progress)
+            mode: .strokeOrder(step: step, progress: progress),
+            appearance: appearance
         )
     }
 }
 
-struct HanziStepGridView: View {
+struct HanziCompactStepStripView: View {
     let glyph: HanziRenderedGlyph
     let active: Int
+    var appearance: HanziDiagramAppearance = .light
     let onSelect: (Int) -> Void
 
-    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
+    private let cellSide: CGFloat = 40
 
     var body: some View {
-        GeometryReader { area in
-            let count = glyph.outlines.count
-            let gap = min(8.0, max(5.0, area.size.width * 0.015))
-            let layout = optimalGrid(count: count, size: area.size, gap: gap)
-            let rows = max(1, (count + layout.columns - 1) / max(1, layout.columns))
-            let totalW = layout.side * CGFloat(layout.columns) + gap * CGFloat(max(0, layout.columns - 1))
-            let totalH = layout.side * CGFloat(rows) + gap * CGFloat(max(0, rows - 1))
-
-            ZStack(alignment: .topLeading) {
-                ForEach(0..<count, id: \.self) { index in
-                    cell(index, side: layout.side)
-                        .position(
-                            x: CGFloat(index % layout.columns) * (layout.side + gap) + layout.side * 0.5,
-                            y: CGFloat(index / layout.columns) * (layout.side + gap) + layout.side * 0.5
-                        )
+        let count = glyph.outlines.count
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(0..<count, id: \.self) { index in
+                        stepCell(index)
+                            .id(index)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
+            }
+            .onChange(of: active) { _, newValue in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(newValue, anchor: .center)
                 }
             }
-            .frame(width: max(0, totalW), height: max(0, totalH))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: glyph.data.char) { _, _ in
+                proxy.scrollTo(0, anchor: .leading)
+            }
         }
+        .frame(height: 62)
     }
 
-    private func optimalGrid(count: Int, size: CGSize, gap: CGFloat) -> (columns: Int, side: CGFloat) {
-        guard count > 0 else { return (1, 0) }
-        let first = min(count, 4)
-        let last = min(max(count, 4), 9)
-        var best = (columns: first, side: CGFloat(0))
-        for cols in first...last {
-            let rows = (count + cols - 1) / cols
-            let side = min(
-                (size.width - gap * CGFloat(cols - 1)) / CGFloat(cols),
-                (size.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
-            )
-            if side > best.side { best = (cols, side) }
-        }
-        return (best.columns, min(92, max(24, best.side)))
-    }
-
-    private func cell(_ index: Int, side: CGFloat) -> some View {
+    private func stepCell(_ index: Int) -> some View {
         let isActive = index == active
-        let shape = RoundedRectangle(cornerRadius: max(6, side * 0.14), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+        let activeFill: Color
+        let inactiveFill: Color
+        let activeBorder: Color
+        let inactiveBorder: Color
+        let activeLabel: Color
+        let inactiveLabel: Color
+        switch appearance {
+        case .light:
+            activeFill = Color(red: 0.902, green: 0.965, blue: 0.925)
+            inactiveFill = Color(red: 0.973, green: 0.984, blue: 0.973)
+            activeBorder = Color(red: 0.043, green: 0.431, blue: 0.310)
+            inactiveBorder = Color(red: 0.812, green: 0.878, blue: 0.831)
+            activeLabel = Color(red: 0.043, green: 0.431, blue: 0.310)
+            inactiveLabel = XiaoyaPalette.secondaryInk
+        case .darkImmersive:
+            activeFill = Color(red: 0.13, green: 0.24, blue: 0.19)
+            inactiveFill = Color(red: 0.095, green: 0.115, blue: 0.122)
+            activeBorder = Color(red: 0.30, green: 0.85, blue: 0.60)
+            inactiveBorder = Color.white.opacity(0.16)
+            activeLabel = Color(red: 0.38, green: 0.90, blue: 0.66)
+            inactiveLabel = Color.white.opacity(0.68)
+        }
+
         return Button { onSelect(index) } label: {
-            Canvas { ctx, _ in
-                glyph.paint(
-                    ctx,
-                    transform: HanziRenderedGlyph.transform(side: side, inset: side * 0.14),
-                    active: index,
-                    progress: 1
+            VStack(spacing: 3) {
+                Canvas { ctx, _ in
+                    glyph.paint(
+                        ctx,
+                        transform: HanziRenderedGlyph.transform(side: cellSide, inset: cellSide * 0.12),
+                        active: index,
+                        progress: 1,
+                        appearance: appearance
+                    )
+                }
+                .frame(width: cellSide, height: cellSide)
+                .background(isActive ? activeFill : inactiveFill, in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        isActive ? activeBorder : inactiveBorder,
+                        lineWidth: isActive ? 1.8 : 1
+                    )
                 )
-            }
-            .overlay(alignment: .topLeading) {
+
                 Text("\(index + 1)")
-                    .font(.system(size: max(8, min(13, side * 0.18)), weight: .bold, design: .rounded))
-                    .foregroundStyle(isActive ? greenDeep : Color(red: 0.48, green: 0.59, blue: 0.53))
-                    .padding([.top, .leading], side * 0.08)
+                    .font(.system(size: 13, weight: isActive ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(isActive ? activeLabel : inactiveLabel)
+                    .lineLimit(1)
             }
-            .frame(width: side, height: side)
-            .background(
-                isActive ? Color(red: 0.902, green: 0.965, blue: 0.925) : Color(red: 0.973, green: 0.984, blue: 0.973),
-                in: shape
-            )
-            .overlay(shape.strokeBorder(isActive ? greenDeep : Color(red: 0.812, green: 0.878, blue: 0.831), lineWidth: isActive ? 1.8 : 1))
-            .contentShape(shape)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+        .help("查看第 \(index + 1) 笔")
     }
 }
 
-/// Shared OS-level textbook Hanzi Detail Card (Pinyin + Radical/Strokes/Structure + Step Grid + Common Words + Tip).
+/// Shared OS-level textbook Hanzi Detail Card (Pinyin + Radical/Strokes/Structure + Unified Structure Breakdown + Common Words + Tip).
 /// Reused by both 「问生字 · 学笔顺」 (`NativeHanziOverlay`) and 「小芽语文」 (`ChineseStudyStrokeOverlay`).
 struct HanziDetailCardView: View {
     let charData: HanziCharData?
@@ -190,8 +209,12 @@ struct HanziDetailCardView: View {
     var onSpeakWord: ((String) -> Void)? = nil
     var accent: Color = Color(red: 0.14, green: 0.48, blue: 0.35)
 
+    @State private var highlightMainStroke: Bool = false
+
     private var ink: Color { XiaoyaPalette.ink }
     private var muted: Color { XiaoyaPalette.secondaryInk }
+    private let radicalDot = Color(red: 0.184, green: 0.569, blue: 0.424)
+    private let secondaryDot = Color(red: 0.090, green: 0.231, blue: 0.196)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -210,13 +233,90 @@ struct HanziDetailCardView: View {
             XiaoyaHairlineDivider()
 
             if let glyph, !glyph.outlines.isEmpty {
-                HanziStepGridView(glyph: glyph, active: step) { idx in
-                    onSelectStep(idx)
+                let analysis = HanziGlyphRenderCache.shared.structureAnalysis(for: glyph)
+                HStack(alignment: .center, spacing: 14) {
+                    HanziVisualDiagramView(
+                        glyph: glyph,
+                        gridKind: .mi,
+                        mode: .structure(
+                            analysis: analysis,
+                            showRegions: true,
+                            showGuides: true,
+                            highlightMainStroke: highlightMainStroke
+                        )
+                    )
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(minWidth: 148, idealWidth: 162, maxWidth: 170, minHeight: 148, idealHeight: 162, maxHeight: 170)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            ForEach(analysis.components) { comp in
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(comp.role == .radical ? radicalDot : secondaryDot)
+                                        .frame(width: 8, height: 8)
+                                    Text(comp.label)
+                                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+
+                        if !analysis.ratioBadges.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
+                                    Text(badge)
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(accent)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(accent.opacity(0.10), in: Capsule())
+                                }
+                            }
+                        }
+
+                        Text(analysis.teachingTip)
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(muted)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                highlightMainStroke.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: highlightMainStroke ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                Text("高亮主笔")
+                                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                            }
+                            .foregroundStyle(highlightMainStroke ? accent : muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                highlightMainStroke ? accent.opacity(0.10) : XiaoyaPalette.subtleSurface,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    highlightMainStroke ? accent.opacity(0.35) : XiaoyaPalette.hairline,
+                                    lineWidth: 0.8
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text("这里会展示语文课本同款「分步笔顺图解」")
-                    .font(.system(size: 13.5, weight: .regular))
+                Text("这里会展示语文课本同款「结构拆解与占格比例」")
+                    .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -276,7 +376,7 @@ struct HanziDetailCardView: View {
             Text(
                 (charData?.tip.isEmpty == false)
                     ? charData!.tip
-                    : (isStatusError ? fallbackStatusText : "轻点左侧米字格或右侧任意一步笔顺图，可反复观看写法")
+                    : (isStatusError ? fallbackStatusText : "轻点左侧米字格或下方笔顺条，可反复观看任意一笔写法")
             )
             .font(.system(size: 14, weight: .regular))
             .foregroundStyle(isStatusError ? XiaoyaPalette.statusAmber : muted)
@@ -291,8 +391,6 @@ struct HanziDetailCardView: View {
 
 @MainActor
 struct NativeHanziOverlay: View {
-    private enum MatDisplayMode: String, CaseIterable { case strokeOrder = "笔顺"; case structure = "结构" }
-
     @ObservedObject var controller: HanziController
     let accent: Color
     let onClose: () -> Void
@@ -301,10 +399,6 @@ struct NativeHanziOverlay: View {
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce: Int = 0
     @State private var jumpStep: Int? = nil
-    @State private var matMode: MatDisplayMode = .strokeOrder
-    @State private var showStructureRegions: Bool = true
-    @State private var showStructureGuides: Bool = true
-    @State private var highlightMainStroke: Bool = false
     @FocusState private var searchFocused: Bool
 
     private var ink: Color { XiaoyaPalette.ink }
@@ -313,10 +407,6 @@ struct NativeHanziOverlay: View {
 
     private var activeGlyph: HanziRenderedGlyph? {
         controller.currentChar.map { HanziGlyphRenderCache.shared.glyph(for: $0) }
-    }
-
-    private var activeStructure: HanziStructureAnalysis? {
-        activeGlyph.map { HanziGlyphRenderCache.shared.structureAnalysis(for: $0) }
     }
 
     var body: some View {
@@ -363,15 +453,11 @@ struct NativeHanziOverlay: View {
         .onChange(of: controller.currentChar?.char) { _, _ in
             replay(from: nil)
         }
-        .onChange(of: matMode) { _, newMode in
-            if newMode == .strokeOrder {
-                replay(from: nil)
-            } else {
-                strokeStart = nil
-                playbackNonce &+= 1
-            }
+        .onAppear {
+            controller.isOverlayPresented = true
         }
         .onDisappear {
+            controller.isOverlayPresented = false
             controller.endHoldToTalk(forceCancel: true)
         }
     }
@@ -418,26 +504,51 @@ struct NativeHanziOverlay: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 if let glyph = activeGlyph, !glyph.outlines.isEmpty {
+                    let total = glyph.outlines.count
+                    let currentIdx = min(max(step, 0), total - 1)
+
                     Text("「\(glyph.data.char)」")
                         .font(.custom("STKaiti", size: 20).weight(.bold))
                         .foregroundStyle(ink)
 
-                    matModePicker
+                    Text("第 \(currentIdx + 1) / \(total) 笔")
+                        .font(.system(size: 15, weight: .medium, design: .monospaced))
+                        .foregroundStyle(brandAccent)
 
                     Spacer(minLength: 4)
 
-                    if matMode == .strokeOrder {
-                        Text("第 \(min(step + 1, glyph.outlines.count)) / \(glyph.outlines.count) 笔")
-                            .font(.system(size: 15, weight: .medium, design: .monospaced))
-                            .foregroundStyle(brandAccent)
-                    } else {
-                        Text(activeStructure?.structureLabel ?? glyph.data.structure)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(brandAccent)
+                    Button {
+                        replay(from: nil)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("重播")
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
+                    .help("从第 1 笔重新播放完整笔顺")
+
+                    HStack(spacing: 4) {
+                        stepNavButton(
+                            systemImage: "chevron.left",
+                            help: "上一笔",
+                            disabled: currentIdx <= 0
+                        ) {
+                            replay(from: max(0, currentIdx - 1))
+                        }
+
+                        stepNavButton(
+                            systemImage: "chevron.right",
+                            help: "下一笔",
+                            disabled: currentIdx >= total - 1
+                        ) {
+                            replay(from: min(total - 1, currentIdx + 1))
+                        }
                     }
                 } else {
                     Text("标准米字格")
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(ink)
                     Spacer()
                     Text("输入或按住右下角说话")
@@ -452,27 +563,14 @@ struct NativeHanziOverlay: View {
                 let side = min(area.size.width, area.size.height)
                 ZStack {
                     if let glyph = activeGlyph {
-                        if matMode == .structure, let analysis = activeStructure {
-                            HanziVisualDiagramView(
-                                glyph: glyph,
-                                gridKind: .mi,
-                                mode: .structure(
-                                    analysis: analysis,
-                                    showRegions: showStructureRegions,
-                                    showGuides: showStructureGuides,
-                                    highlightMainStroke: highlightMainStroke
-                                )
-                            )
-                        } else {
-                            Button { replay(from: nil) } label: {
-                                TimelineView(.animation(paused: strokeStart == nil)) { tick in
-                                    HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
-                                }
+                        Button { replay(from: nil) } label: {
+                            TimelineView(.animation(paused: strokeStart == nil)) { tick in
+                                HanziWritingMatView(glyph: glyph, step: step, progress: strokeProgress(at: tick.date))
                             }
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-                            .help("轻点米字格重新播放笔顺")
                         }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                        .help("轻点米字格重新播放笔顺")
                     } else {
                         HanziWritingMatView()
                         VStack(spacing: 12) {
@@ -480,7 +578,7 @@ struct NativeHanziOverlay: View {
                                 .font(.system(size: 24, weight: .semibold, design: .rounded))
                                 .foregroundStyle(ink)
                             Text("在顶部输入汉字或拼音，或按住右下角按钮问我")
-                                .font(.system(size: 13))
+                                .font(.system(size: 14))
                                 .foregroundStyle(muted)
                                 .padding(.bottom, 6)
                             examplePill("蝴蝶的蝶怎么写")
@@ -493,112 +591,38 @@ struct NativeHanziOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            if matMode == .structure, let analysis = activeStructure {
-                structureLegendStrip(analysis)
+            if let glyph = activeGlyph, !glyph.outlines.isEmpty {
+                XiaoyaHairlineDivider()
+                HanziCompactStepStripView(glyph: glyph, active: step) { idx in
+                    replay(from: idx)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
     }
 
-    private var matModePicker: some View {
-        HStack(spacing: 2) {
-            ForEach(MatDisplayMode.allCases, id: \.self) { mode in
-                let selected = matMode == mode
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        matMode = mode
-                    }
-                } label: {
-                    Text(mode.rawValue)
-                        .font(.system(size: 14, weight: selected ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(selected ? .white : muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            selected ? brandAccent : Color.clear,
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-            }
-        }
-        .padding(2)
-        .background(XiaoyaPalette.subtleSurface, in: Capsule())
-        .overlay(Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8))
-    }
-
-    private func structureLegendStrip(_ analysis: HanziStructureAnalysis) -> some View {
-        let radicalDot = Color(red: 0.184, green: 0.569, blue: 0.424)
-        let secondaryDot = Color(red: 0.090, green: 0.231, blue: 0.196)
-        return VStack(alignment: .leading, spacing: 7) {
-            XiaoyaHairlineDivider()
-
-            HStack(spacing: 10) {
-                ForEach(analysis.components) { comp in
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(comp.role == .radical ? radicalDot : secondaryDot)
-                            .frame(width: 7, height: 7)
-                        Text(comp.label)
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(ink)
-                    }
-                }
-                Spacer(minLength: 4)
-                ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
-                    Text(badge)
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(brandAccent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(brandAccent.opacity(0.10), in: Capsule())
-                }
-            }
-
-            HStack(spacing: 6) {
-                structureToggleChip("分区色块", isOn: $showStructureRegions)
-                structureToggleChip("比例线", isOn: $showStructureGuides)
-                structureToggleChip("高亮主笔", isOn: $highlightMainStroke)
-                Spacer(minLength: 0)
-            }
-
-            Text(analysis.teachingTip)
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(muted)
-                .lineLimit(2)
-        }
-    }
-
-    private func structureToggleChip(_ title: String, isOn: Binding<Bool>) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.14)) {
-                isOn.wrappedValue.toggle()
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 14, weight: .medium, design: .rounded))
-            }
-            .foregroundStyle(isOn.wrappedValue ? brandAccent : muted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(
-                isOn.wrappedValue ? brandAccent.opacity(0.10) : XiaoyaPalette.subtleSurface,
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    isOn.wrappedValue ? brandAccent.opacity(0.35) : XiaoyaPalette.hairline,
-                    lineWidth: 0.8
+    private func stepNavButton(
+        systemImage: String,
+        help: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(disabled ? XiaoyaPalette.tertiaryInk : ink)
+                .frame(width: 30, height: 28)
+                .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
                 )
-            )
         }
         .buttonStyle(.plain)
-        .xiaoyaPointerHover()
+        .disabled(disabled)
+        .xiaoyaPointerHover(enabled: !disabled)
+        .help(help)
     }
 
     private func examplePill(_ text: String) -> some View {
@@ -648,7 +672,6 @@ struct NativeHanziOverlay: View {
                 fallbackStatusText: controller.statusText,
                 isStatusError: controller.isStatusError,
                 onSelectStep: { idx in
-                    if matMode != .strokeOrder { matMode = .strokeOrder }
                     replay(from: idx)
                 },
                 accent: brandAccent
@@ -661,7 +684,9 @@ struct NativeHanziOverlay: View {
     private var holdToTalkButton: some View {
         let title: String = {
             if controller.isBusy { return "正在识别并查找标准笔顺…" }
-            if !controller.isRecording { return "按住说话，问不会写的字" }
+            if !controller.isRecording {
+                return controller.isMousePTTReady ? "按住说话（支持鼠标语音键）" : "按住说话，问不会写的字"
+            }
             return controller.isCancelZone ? "松开取消提问" : "松开立即查笔顺"
         }()
         let tint: Color = {
@@ -671,9 +696,9 @@ struct NativeHanziOverlay: View {
 
         return HStack(spacing: 8) {
             Image(systemName: "mic.fill")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
             Text(title)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
@@ -762,7 +787,7 @@ struct NativeHanziOverlay: View {
     }
 
     private func runStrokeAnimation() async {
-        guard matMode == .strokeOrder, let glyph = activeGlyph, !glyph.outlines.isEmpty else { return }
+        guard let glyph = activeGlyph, !glyph.outlines.isEmpty else { return }
         let steps = jumpStep.map { [$0] } ?? Array(glyph.outlines.indices)
         do {
             repeat {

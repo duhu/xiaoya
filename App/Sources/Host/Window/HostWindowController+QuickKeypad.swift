@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import XiaoyaAI
 import XiaoyaCore
@@ -19,6 +20,15 @@ extension HostWindowController {
     }
 
     func startLogiPopMousePTT() {
+        logiPopMouseReadyCancellable?.cancel()
+        XiaoyaOSKernel.shared.hanzi.isMousePTTReady = logiPopMousePTT.isReady
+        logiPopMouseReadyCancellable = logiPopMousePTT.$isReady
+            .removeDuplicates()
+            .sink { ready in
+                Task { @MainActor in
+                    XiaoyaOSKernel.shared.hanzi.isMousePTTReady = ready
+                }
+            }
         logiPopMousePTT.onButtonDown = { [weak self] in
             self?.handlePopMousePTTDown()
         }
@@ -42,6 +52,9 @@ extension HostWindowController {
                 userInfo: nil,
                 deliverImmediately: true
             )
+        } else if frontmostId == Bundle.main.bundleIdentifier && XiaoyaOSKernel.shared.hanzi.isOverlayPresented {
+            activePopMousePTTTarget = .hanzi
+            XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
         } else if frontmostId == Bundle.main.bundleIdentifier {
             activePopMousePTTTarget = .dabing
             XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .keypad)
@@ -59,6 +72,8 @@ extension HostWindowController {
                 userInfo: nil,
                 deliverImmediately: true
             )
+        case .hanzi:
+            XiaoyaOSKernel.shared.hanzi.endHoldToTalk()
         case .dabing:
             XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
         }
@@ -75,6 +90,8 @@ extension HostWindowController {
                 userInfo: nil,
                 deliverImmediately: true
             )
+        case .hanzi:
+            XiaoyaOSKernel.shared.hanzi.endHoldToTalk(forceCancel: true)
         case .dabing:
             XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
         }
@@ -181,17 +198,19 @@ extension HostWindowController {
         stopDabingVoiceHotkey()
         let keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            // ESC cancels an active voice capture regardless of settings/overlay changes mid-hold.
+            if event.keyCode == 53, self.isDabingHotkeyHeld {
+                self.endVoiceHotkeyHold(forceCancel: true)
+                return nil
+            }
+            let hanziOverlayActive = XiaoyaOSKernel.shared.hanzi.isOverlayPresented
             let settings = XiaoyaOSKernel.shared.dabing.profile.settings
-            guard settings.enableVoiceInteraction, settings.enableVoiceHotkey else { return event }
+            guard hanziOverlayActive || (settings.enableVoiceInteraction && settings.enableVoiceHotkey) else {
+                return event
+            }
             // Spacebar (keyCode 49) + Option (without Command/Control)
             let mods = event.modifierFlags.intersection([.option, .command, .control, .shift])
             guard event.keyCode == 49, mods == .option else {
-                // ESC cancels an active voice capture
-                if event.keyCode == 53, self.isDabingHotkeyHeld {
-                    self.isDabingHotkeyHeld = false
-                    XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
-                    return nil
-                }
                 return event
             }
             // Yield when a text input field currently has focus.
@@ -200,21 +219,25 @@ extension HostWindowController {
             }
             if !self.isDabingHotkeyHeld && !event.isARepeat {
                 self.isDabingHotkeyHeld = true
-                XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .hotkey)
+                if hanziOverlayActive {
+                    self.activeVoiceHotkeyTarget = .hanzi
+                    XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
+                } else {
+                    self.activeVoiceHotkeyTarget = .dabing
+                    XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .hotkey)
+                }
             }
             return nil
         }
         let keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
             guard let self, self.isDabingHotkeyHeld, event.keyCode == 49 else { return event }
-            self.isDabingHotkeyHeld = false
-            XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
+            self.endVoiceHotkeyHold(forceCancel: false)
             return nil
         }
         let flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, self.isDabingHotkeyHeld else { return event }
             if !event.modifierFlags.contains(.option) {
-                self.isDabingHotkeyHeld = false
-                XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
+                self.endVoiceHotkeyHold(forceCancel: false)
             }
             return event
         }
@@ -226,9 +249,23 @@ extension HostWindowController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isDabingHotkeyHeld else { return }
-                self.isDabingHotkeyHeld = false
-                XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
+                self.endVoiceHotkeyHold(forceCancel: true)
             }
+        }
+    }
+
+    private func endVoiceHotkeyHold(forceCancel: Bool) {
+        guard isDabingHotkeyHeld || activeVoiceHotkeyTarget != nil else { return }
+        isDabingHotkeyHeld = false
+        let target = activeVoiceHotkeyTarget ?? .dabing
+        activeVoiceHotkeyTarget = nil
+        switch target {
+        case .hanzi:
+            XiaoyaOSKernel.shared.hanzi.endHoldToTalk(forceCancel: forceCancel)
+        case .dabing:
+            XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: forceCancel)
+        case .examCrop:
+            break
         }
     }
 
@@ -242,6 +279,7 @@ extension HostWindowController {
             dabingResignObserver = nil
         }
         isDabingHotkeyHeld = false
+        activeVoiceHotkeyTarget = nil
     }
 
     func availableKeypadAppOptions() -> [QuickKeypadAppOption] {

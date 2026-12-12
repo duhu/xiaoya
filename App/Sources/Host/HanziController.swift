@@ -20,6 +20,8 @@ final class HanziController: ObservableObject {
     @Published var isCancelZone: Bool = false
     @Published var micLevel: CGFloat = 0
     @Published var recentChars: [String] = []
+    @Published var isOverlayPresented: Bool = false
+    @Published var isMousePTTReady: Bool = false
     @Published private var modelWords: (character: String, pinyin: String, words: [String])?
 
     private enum CaptureDisposition { case held, submit, cancel }

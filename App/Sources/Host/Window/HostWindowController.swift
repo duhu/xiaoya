@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -95,6 +96,7 @@ final class HostWindowController: NSWindowController {
     var appInstallInProgress = false
     enum PopMousePTTTarget {
         case examCrop
+        case hanzi
         case dabing
     }
 
@@ -103,6 +105,8 @@ final class HostWindowController: NSWindowController {
     let quickKeypad = QuickKeypadManager()
     let logiPopMousePTT = LogiPopMousePTTMonitor()
     var activePopMousePTTTarget: PopMousePTTTarget?
+    var logiPopMouseReadyCancellable: AnyCancellable?
+    var activeVoiceHotkeyTarget: PopMousePTTTarget?
     var dabingHotkeyMonitors: [Any] = []
     var dabingResignObserver: NSObjectProtocol?
     var isDabingHotkeyHeld = false
@@ -336,6 +340,8 @@ final class HostWindowController: NSWindowController {
         updateController.stopBackgroundChecks()
         quickKeypad.stop()
         logiPopMousePTT.stop()
+        logiPopMouseReadyCancellable?.cancel()
+        logiPopMouseReadyCancellable = nil
         stopDabingVoiceHotkey()
         chineseStudyController.cleanupOnClose()
         XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()
