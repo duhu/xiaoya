@@ -71,7 +71,6 @@ struct NativeImmersiveFocusOverlay: View {
     @State private var lastPointerPoint: CGPoint? = nil
     @State private var dabingPostureChangedAt: Date? = nil
     @State private var isHanziTriggerHovered: Bool = false
-    @State private var isHanziSearchFocused: Bool = false
 
     @State private var hudHideTask: Task<Void, Never>?
     @State private var transientLabelTask: Task<Void, Never>?
@@ -150,7 +149,7 @@ struct NativeImmersiveFocusOverlay: View {
                         let splitMaxWidth = min(max(760, geo.size.width - 72), 1260)
                         let splitSpacing: CGFloat = 28
                         let panelWidth = min(660, max(440, (splitMaxWidth - splitSpacing) * 0.58))
-                        let panelHeight = min(max(396, geo.size.height - 204), 564)
+                        let panelHeight = min(max(360, geo.size.height - 220), 480)
                         let clockColumnWidth = isImmersiveHanziOpen
                             ? max(260, splitMaxWidth - panelWidth - splitSpacing)
                             : geo.size.width
@@ -170,7 +169,6 @@ struct NativeImmersiveFocusOverlay: View {
                             if isImmersiveHanziOpen {
                                 ImmersiveDarkHanziPanel(
                                     hanzi: hanzi,
-                                    isSearchFocused: $isHanziSearchFocused,
                                     onUserInteraction: {
                                         refreshHanziAutoHideTimer()
                                     },
@@ -290,8 +288,6 @@ struct NativeImmersiveFocusOverlay: View {
         .onChange(of: showHanziHelper) { _, isOpen in
             if isOpen {
                 isHanziTriggerHovered = false
-            } else {
-                isHanziSearchFocused = false
             }
             refreshHanziAutoHideTimer()
         }
@@ -308,9 +304,6 @@ struct NativeImmersiveFocusOverlay: View {
             refreshHanziAutoHideTimer()
         }
         .onChange(of: hanzi.isBusy) { _, _ in
-            refreshHanziAutoHideTimer()
-        }
-        .onChange(of: isHanziSearchFocused) { _, _ in
             refreshHanziAutoHideTimer()
         }
         .onChange(of: focusService.currentState) { _, _ in
@@ -1402,7 +1395,8 @@ struct NativeImmersiveFocusOverlay: View {
         let isVisible = isListening || isThinking || speechText != nil
 
         if isVisible {
-            let mintDot = FocusClockState.focus.immersiveDotColor
+            let sageMist = FocusClockState.focus.immersiveDotColor
+            let alabaster = Color(red: 0.91, green: 0.91, blue: 0.89)
             let pulseWave = reduceMotion ? 0.78 : (0.48 + 0.50 * (0.5 + 0.5 * sin(nowSec * (2.0 * .pi / 1.4))))
             let bottomOffset = shouldShowDimDabingSilhouette
                 ? max(124, dabing.effectiveCanvasHeight * 0.72 + 24)
@@ -1416,20 +1410,20 @@ struct NativeImmersiveFocusOverlay: View {
                     HStack(spacing: 8) {
                         if isListening {
                             Circle()
-                                .fill(mintDot.opacity(pulseWave))
+                                .fill(sageMist.opacity(pulseWave))
                                 .frame(width: 6.5, height: 6.5)
-                                .shadow(color: mintDot.opacity(pulseWave * 0.65), radius: 5)
+                                .shadow(color: sageMist.opacity(pulseWave * 0.65), radius: 5)
 
                             Text("正在听你说…")
                                 .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(Color.white.opacity(0.84))
+                                .foregroundStyle(alabaster.opacity(0.86))
 
                             HStack(spacing: 2.5) {
                                 ForEach(0..<3, id: \.self) { idx in
                                     let base = CGFloat(idx == 1 ? 1.0 : 0.72)
                                     let level = min(1, max(0.12, dabingVoice.micLevel * base))
                                     Capsule()
-                                        .fill(mintDot.opacity(0.75))
+                                        .fill(sageMist.opacity(0.75))
                                         .frame(width: 2.5, height: 4 + 9 * level)
                                 }
                             }
@@ -1440,12 +1434,12 @@ struct NativeImmersiveFocusOverlay: View {
                                 .foregroundStyle(Color.white.opacity(0.58))
                         } else if isThinking {
                             Circle()
-                                .fill(mintDot.opacity(pulseWave))
+                                .fill(sageMist.opacity(pulseWave))
                                 .frame(width: 6, height: 6)
 
                             Text("大饼正在理解…")
                                 .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(Color.white.opacity(0.82))
+                                .foregroundStyle(alabaster.opacity(0.84))
                         } else if let speech = speechText {
                             Circle()
                                 .fill(Color.white.opacity(0.58))
@@ -1453,7 +1447,7 @@ struct NativeImmersiveFocusOverlay: View {
 
                             Text(speech)
                                 .font(.system(size: 13.5, weight: .regular, design: .rounded))
-                                .foregroundStyle(Color.white.opacity(0.78))
+                                .foregroundStyle(alabaster.opacity(0.80))
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.leading)
@@ -1462,13 +1456,13 @@ struct NativeImmersiveFocusOverlay: View {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                     .background(
-                        Color(red: 0.08, green: 0.10, blue: 0.10).opacity(0.88),
+                        Color(red: 0.062, green: 0.072, blue: 0.078).opacity(0.88),
                         in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .strokeBorder(
-                                isListening ? mintDot.opacity(0.28) : Color.white.opacity(0.12),
+                                isListening ? sageMist.opacity(0.28) : Color.white.opacity(0.10),
                                 lineWidth: 0.85
                             )
                     )
@@ -1486,8 +1480,6 @@ struct NativeImmersiveFocusOverlay: View {
     }
 
     private func closeImmersiveHanzi() {
-        NSApp.keyWindow?.makeFirstResponder(nil)
-        isHanziSearchFocused = false
         withAnimation(.easeInOut(duration: reduceMotion ? 0.15 : 0.34)) {
             showHanziHelper = false
         }
@@ -1497,15 +1489,14 @@ struct NativeImmersiveFocusOverlay: View {
         hanziAutoHideTask?.cancel()
         hanziAutoHideTask = nil
         guard isImmersiveHanziOpen else { return }
-        guard !hanzi.isCapturePendingOrActive && !hanzi.isRecording && !hanzi.isBusy && !isHanziSearchFocused else { return }
+        guard !hanzi.isCapturePendingOrActive && !hanzi.isRecording && !hanzi.isBusy else { return }
         hanziAutoHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(45))
+            try? await Task.sleep(for: .seconds(120))
             guard !Task.isCancelled else { return }
             guard isImmersiveHanziOpen,
                   !hanzi.isCapturePendingOrActive,
                   !hanzi.isRecording,
-                  !hanzi.isBusy,
-                  !isHanziSearchFocused else { return }
+                  !hanzi.isBusy else { return }
             closeImmersiveHanzi()
         }
     }
@@ -1582,11 +1573,6 @@ struct NativeImmersiveFocusOverlay: View {
             switch keyCode {
             case 53: // Esc
                 if showHanziHelper {
-                    if isHanziSearchFocused || isTypingInTextField {
-                        isHanziSearchFocused = false
-                        NSApp.keyWindow?.makeFirstResponder(nil)
-                        return true
-                    }
                     closeImmersiveHanzi()
                 } else if showCompanionPopover {
                     showCompanionPopover = false
@@ -1633,23 +1619,20 @@ struct NativeImmersiveFocusOverlay: View {
 @MainActor
 private struct ImmersiveDarkHanziPanel: View {
     @ObservedObject var hanzi: HanziController
-    @Binding var isSearchFocused: Bool
     let onUserInteraction: () -> Void
     let onClose: () -> Void
 
     @State private var step: Int = 0
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce: Int = 0
-    @State private var jumpStep: Int? = nil
-    @State private var highlightMainStroke: Bool = false
     @State private var presentationToken: UUID? = nil
-    @FocusState private var searchFieldFocused: Bool
 
-    private let panelFill = Color(red: 0.075, green: 0.090, blue: 0.096).opacity(0.92)
-    private let panelBorder = Color.white.opacity(0.11)
-    private let mintAccent = Color(red: 0.34, green: 0.86, blue: 0.64)
-    private let secondaryDotColor = Color(red: 0.88, green: 0.90, blue: 0.88).opacity(0.86)
-    private let mainStrokeAccent = Color(red: 0.95, green: 0.56, blue: 0.42)
+    private let panelFill = Color(red: 0.062, green: 0.072, blue: 0.078).opacity(0.88)
+    private let panelBorder = Color.white.opacity(0.09)
+    private let sageMist = Color(red: 0.64, green: 0.84, blue: 0.76)
+    private let alabaster = Color(red: 0.91, green: 0.91, blue: 0.89)
+    private let pinyinTint = Color(red: 0.86, green: 0.91, blue: 0.88)
+    private let cancelWarmAccent = Color(red: 0.90, green: 0.64, blue: 0.52)
 
     private var activeGlyph: HanziRenderedGlyph? {
         hanzi.currentChar.map { HanziGlyphRenderCache.shared.glyph(for: $0) }
@@ -1657,43 +1640,37 @@ private struct ImmersiveDarkHanziPanel: View {
 
     var body: some View {
         ZStack {
-            VStack(spacing: 12) {
-                topBar
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 1)
+            VStack(spacing: 16) {
+                topRow
 
                 if let glyph = activeGlyph, !glyph.outlines.isEmpty {
-                    dualMatCore(glyph: glyph)
+                    dualMatStage(glyph: glyph)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     darkEmptyState
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if let item = hanzi.currentChar {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.08))
-                        .frame(height: 1)
-
-                    compactInfoRow(item: item)
-                }
-
                 if hanzi.isStatusError, !hanzi.statusText.isEmpty {
                     darkStatusErrorStrip(hanzi.statusText)
                 }
 
-                bottomRow
+                VStack(spacing: 12) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.07))
+                        .frame(height: 1)
+
+                    bottomRow
+                }
             }
-            .padding(16)
+            .padding(22)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(panelFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(panelBorder, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.45), radius: 28, y: 12)
+            .shadow(color: Color.black.opacity(0.42), radius: 28, y: 12)
 
             if hanzi.isRecording {
                 darkRecordingOverlay
@@ -1709,16 +1686,8 @@ private struct ImmersiveDarkHanziPanel: View {
             await hanzi.improveCurrentWords()
         }
         .onChange(of: hanzi.currentChar?.char) { _, _ in
-            replay(from: nil)
+            replay()
             onUserInteraction()
-        }
-        .onChange(of: searchFieldFocused) { _, focused in
-            isSearchFocused = focused
-        }
-        .onChange(of: isSearchFocused) { _, focused in
-            if searchFieldFocused != focused {
-                searchFieldFocused = focused
-            }
         }
         .onAppear {
             if let existing = presentationToken {
@@ -1732,117 +1701,87 @@ private struct ImmersiveDarkHanziPanel: View {
                 presentationToken = nil
                 hanzi.unregisterPresentation(token)
             }
-            isSearchFocused = false
             hanzi.endHoldToTalk(forceCancel: true)
         }
     }
 
-    // MARK: - Top Bar
+    // MARK: - Zone 1: Minimal Top Row
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            if let chars = hanzi.lastResult?.chars, chars.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(chars.enumerated()), id: \.offset) { idx, item in
-                            let active = idx == hanzi.selectedIndex
-                            Button {
-                                resignSearchFocusIfNeeded()
-                                hanzi.selectedIndex = idx
-                                replay(from: nil)
-                                onUserInteraction()
-                            } label: {
-                                Text(item.char)
-                                    .font(.custom("STKaiti", size: 16).weight(.bold))
-                                    .foregroundStyle(active ? mintAccent : Color.white.opacity(0.72))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        active
-                                            ? mintAccent.opacity(0.18)
-                                            : Color.white.opacity(0.06),
-                                        in: Capsule()
-                                    )
-                                    .overlay(
-                                        Capsule().strokeBorder(
-                                            active ? mintAccent.opacity(0.45) : Color.white.opacity(0.10),
-                                            lineWidth: 0.9
+    private var topRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let item = hanzi.currentChar {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(item.pinyin.isEmpty ? item.char : item.pinyin)
+                        .font(.system(size: 26, weight: .medium, design: .rounded))
+                        .foregroundStyle(pinyinTint)
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    Text(conciseMetadata(for: item))
+                        .font(.system(size: 14.5, weight: .regular, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.58))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+
+                if let chars = hanzi.lastResult?.chars, chars.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(chars.enumerated()), id: \.offset) { idx, candidate in
+                                let active = idx == hanzi.selectedIndex
+                                Button {
+                                    hanzi.selectedIndex = idx
+                                    replay()
+                                    onUserInteraction()
+                                } label: {
+                                    Text(candidate.char)
+                                        .font(.custom("STKaiti", size: 16).weight(.bold))
+                                        .foregroundStyle(
+                                            active ? Color.white.opacity(0.92) : Color.white.opacity(0.56)
                                         )
-                                    )
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            active ? Color.white.opacity(0.11) : Color.white.opacity(0.04),
+                                            in: Capsule()
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(
+                                                active ? sageMist.opacity(0.45) : Color.white.opacity(0.09),
+                                                lineWidth: 0.9
+                                            )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
                             }
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: 210)
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "character.book.closed")
                         .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(mintAccent.opacity(0.85))
+                        .foregroundStyle(sageMist.opacity(0.72))
                     Text("问生字")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(alabaster.opacity(0.76))
                 }
                 .fixedSize()
             }
 
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.58))
-
-                TextField(
-                    "",
-                    text: $hanzi.queryInput,
-                    prompt: Text("输入字或拼音…").foregroundStyle(Color.white.opacity(0.56))
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 14.5, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.88))
-                .focused($searchFieldFocused)
-                .onSubmit {
-                    let q = hanzi.queryInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !q.isEmpty else { return }
-                    hanzi.lookupText(q)
-                    resignSearchFocusIfNeeded()
-                    onUserInteraction()
-                }
-
-                if !hanzi.queryInput.isEmpty {
-                    Button {
-                        hanzi.queryInput = ""
-                        onUserInteraction()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(Color.white.opacity(0.58))
-                    }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6.5)
-            .background(Color.white.opacity(0.07), in: Capsule())
-            .overlay(
-                Capsule().strokeBorder(
-                    searchFieldFocused ? mintAccent.opacity(0.42) : Color.white.opacity(0.11),
-                    lineWidth: 0.9
-                )
-            )
-            .frame(maxWidth: .infinity)
+            Spacer(minLength: 8)
 
             Button {
                 onClose()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.58))
                     .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.07), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                    .background(Color.white.opacity(0.06), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
             .xiaoyaPointerHover()
@@ -1850,110 +1789,62 @@ private struct ImmersiveDarkHanziPanel: View {
         }
     }
 
-    // MARK: - Unified Dual-Mat Core (Stroke Order + Structure Side-by-Side)
+    private func conciseMetadata(for item: HanziCharData) -> String {
+        let structShort = item.structure.replacingOccurrences(of: "结构", with: "")
+        return [
+            item.radical.isEmpty ? "" : "\(item.radical)部",
+            "\(item.strokeCount)画",
+            structShort,
+        ]
+        .filter { !$0.isEmpty }
+        .joined(separator: " · ")
+    }
 
-    private func dualMatCore(glyph: HanziRenderedGlyph) -> some View {
+    // MARK: - Zone 2: 1:1 Perfectly Symmetric Dual-Mat Stage
+
+    private func dualMatStage(glyph: HanziRenderedGlyph) -> some View {
         let analysis = HanziGlyphRenderCache.shared.structureAnalysis(for: glyph)
         let total = glyph.outlines.count
         let currentIdx = min(max(step, 0), max(0, total - 1))
+        let structureCaption = analysis.radical.isEmpty
+            ? "结构 · \(analysis.conciseProportionLabel)"
+            : "部首「\(analysis.radical)」· \(analysis.conciseProportionLabel)"
 
         return GeometryReader { coreGeo in
-            let spacing: CGFloat = 14
-            let leftWidth = max(180, (coreGeo.size.width - spacing) * 0.55)
-            let rightWidth = max(150, coreGeo.size.width - spacing - leftWidth)
-            let structureMatSide = min(rightWidth, max(88, min(180, coreGeo.size.height - 152)))
+            let matSide = max(120, min((coreGeo.size.width - 20) * 0.5, coreGeo.size.height - 34))
 
-            HStack(alignment: .top, spacing: spacing) {
-                // Left (~55%): Dynamic Stroke Order Mat + Compact Step Strip
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text("第 \(currentIdx + 1)/\(total) 笔")
-                            .font(.system(size: 14, weight: .medium, design: .monospaced))
-                            .foregroundStyle(mintAccent)
-
-                        Spacer(minLength: 4)
-
-                        Button {
-                            resignSearchFocusIfNeeded()
-                            replay(from: nil)
-                            onUserInteraction()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.counterclockwise")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text("重播")
-                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                            }
-                            .foregroundStyle(Color.white.opacity(0.80))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.07), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                        .help("从第 1 笔重新播放")
-
-                        HStack(spacing: 4) {
-                            darkStepNavButton(
-                                systemImage: "chevron.left",
-                                help: "上一笔",
-                                disabled: currentIdx <= 0
-                            ) {
-                                resignSearchFocusIfNeeded()
-                                replay(from: max(0, currentIdx - 1))
-                                onUserInteraction()
-                            }
-
-                            darkStepNavButton(
-                                systemImage: "chevron.right",
-                                help: "下一笔",
-                                disabled: currentIdx >= total - 1
-                            ) {
-                                resignSearchFocusIfNeeded()
-                                replay(from: min(total - 1, currentIdx + 1))
-                                onUserInteraction()
-                            }
-                        }
-                    }
-
-                    GeometryReader { matArea in
-                        let side = min(matArea.size.width, matArea.size.height)
-                        Button {
-                            resignSearchFocusIfNeeded()
-                            replay(from: nil)
-                            onUserInteraction()
-                        } label: {
-                            TimelineView(.animation(paused: strokeStart == nil)) { tick in
-                                HanziWritingMatView(
-                                    glyph: glyph,
-                                    step: step,
-                                    progress: strokeProgress(at: tick.date),
-                                    appearance: .darkImmersive
-                                )
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                        .help("轻点米字格重播笔顺")
-                        .frame(width: side, height: side)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                    HanziCompactStepStripView(
-                        glyph: glyph,
-                        active: step,
-                        appearance: .darkImmersive
-                    ) { idx in
-                        resignSearchFocusIfNeeded()
-                        replay(from: idx)
+            HStack(alignment: .center, spacing: 20) {
+                // Left 50%: Animated Stroke Order
+                VStack(spacing: 10) {
+                    Button {
+                        replay()
                         onUserInteraction()
+                    } label: {
+                        TimelineView(.animation(paused: strokeStart == nil)) { tick in
+                            HanziWritingMatView(
+                                glyph: glyph,
+                                step: step,
+                                progress: strokeProgress(at: tick.date),
+                                appearance: .darkImmersive
+                            )
+                        }
                     }
-                }
-                .frame(width: leftWidth, height: coreGeo.size.height)
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .help("轻点重播笔顺")
+                    .frame(width: matSide, height: matSide)
 
-                // Right (~45%): Static Structure Breakdown + Component Legend + Teaching Tip
-                VStack(alignment: .leading, spacing: 8) {
+                    Text("笔顺 · 第 \(currentIdx + 1)/\(total) 笔")
+                        .font(.system(size: 14, weight: .regular, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white.opacity(0.60))
+                        .lineLimit(1)
+                        .frame(height: 20)
+                }
+                .frame(width: matSide)
+
+                // Right 50%: Static Structure Breakdown
+                VStack(spacing: 10) {
                     HanziVisualDiagramView(
                         glyph: glyph,
                         gridKind: .mi,
@@ -1961,271 +1852,172 @@ private struct ImmersiveDarkHanziPanel: View {
                             analysis: analysis,
                             showRegions: true,
                             showGuides: true,
-                            highlightMainStroke: highlightMainStroke
+                            highlightMainStroke: false
                         ),
                         appearance: .darkImmersive
                     )
-                    .frame(width: structureMatSide, height: structureMatSide)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(width: matSide, height: matSide)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(analysis.components) { comp in
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(comp.role == .radical ? mintAccent : secondaryDotColor)
-                                        .frame(width: 7.5, height: 7.5)
-                                    Text(comp.label)
-                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(Color.white.opacity(0.84))
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-
-                    if !analysis.ratioBadges.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(analysis.ratioBadges.prefix(2), id: \.self) { badge in
-                                    Text(badge)
-                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(mintAccent)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(mintAccent.opacity(0.14), in: Capsule())
-                                }
-                            }
-                        }
-                    }
-
-                    Text(analysis.teachingTip)
-                        .font(.system(size: 13.5, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.72))
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Button {
-                        resignSearchFocusIfNeeded()
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            highlightMainStroke.toggle()
-                        }
-                        onUserInteraction()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: highlightMainStroke ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("高亮主笔")
-                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                        }
-                        .foregroundStyle(highlightMainStroke ? mainStrokeAccent : Color.white.opacity(0.68))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            highlightMainStroke ? mainStrokeAccent.opacity(0.16) : Color.white.opacity(0.06),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                highlightMainStroke ? mainStrokeAccent.opacity(0.45) : Color.white.opacity(0.12),
-                                lineWidth: 0.8
-                            )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
-
-                    Spacer(minLength: 0)
+                    Text(structureCaption)
+                        .font(.system(size: 14, weight: .regular, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.60))
+                        .lineLimit(1)
+                        .frame(height: 20)
                 }
-                .frame(width: rightWidth, height: coreGeo.size.height, alignment: .topLeading)
+                .frame(width: matSide)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .clipped()
-    }
-
-    private func darkStepNavButton(
-        systemImage: String,
-        help: String,
-        disabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(disabled ? Color.white.opacity(0.24) : Color.white.opacity(0.80))
-                .frame(width: 28, height: 26)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .xiaoyaPointerHover(enabled: !disabled)
-        .help(help)
     }
 
     // MARK: - Serene Dark Empty State
 
     private var darkEmptyState: some View {
         VStack(spacing: 12) {
-            Image(systemName: "character.book.closed")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(mintAccent.opacity(0.55))
-
             Text("想查哪个字？")
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.88))
+                .font(.system(size: 20, weight: .medium, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.86))
 
             Text(
                 hanzi.isMousePTTReady
-                    ? "按住鼠标语音键直接问，或在上方输入汉字/拼音"
-                    : "按住下方按钮说话，或在上方输入汉字/拼音"
+                    ? "按住鼠标语音键直接问"
+                    : "按住下方话筒按钮直接问"
             )
-            .font(.system(size: 14.5, weight: .regular))
-            .foregroundStyle(Color.white.opacity(0.62))
+            .font(.system(size: 14.5, weight: .regular, design: .rounded))
+            .foregroundStyle(Color.white.opacity(0.58))
             .multilineTextAlignment(.center)
 
             HStack(spacing: 10) {
                 darkExamplePill("蝴蝶的蝶怎么写")
                 darkExamplePill("温暖两个字怎么写")
             }
-            .padding(.top, 4)
+            .padding(.top, 6)
         }
         .padding(.horizontal, 16)
     }
 
     private func darkExamplePill(_ text: String) -> some View {
         Button {
-            resignSearchFocusIfNeeded()
-            hanzi.queryInput = text
             hanzi.lookupText(text)
             onUserInteraction()
         } label: {
             Text("「\(text)」")
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.80))
-                .padding(.horizontal, 13)
+                .font(.system(size: 14, weight: .regular, design: .rounded))
+                .foregroundStyle(alabaster.opacity(0.78))
+                .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(Color.white.opacity(0.07), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.9))
+                .background(Color.white.opacity(0.055), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.85))
         }
         .buttonStyle(.plain)
         .xiaoyaPointerHover()
     }
 
-    // MARK: - Compact Info Row (Pinyin + Metadata + Silent Word Pills)
+    // MARK: - Muted Warm-Amber Inline Error Strip
 
-    private func compactInfoRow(item: HanziCharData) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Text(item.pinyin.isEmpty ? item.char : item.pinyin)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .foregroundStyle(mintAccent)
+    private func darkStatusErrorStrip(_ message: String) -> some View {
+        let warmAmber = Color(red: 0.90, green: 0.72, blue: 0.44)
+        return HStack(spacing: 7) {
+            Circle()
+                .fill(warmAmber.opacity(0.85))
+                .frame(width: 5.5, height: 5.5)
+
+            Text(message)
+                .font(.system(size: 13.5, weight: .regular, design: .rounded))
+                .foregroundStyle(warmAmber.opacity(0.90))
                 .lineLimit(1)
-                .fixedSize()
+                .truncationMode(.tail)
 
-            Text(item.metadataSummary)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.65))
-                .lineLimit(1)
-                .layoutPriority(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6.5)
+        .background(warmAmber.opacity(0.08), in: Capsule())
+        .overlay(Capsule().strokeBorder(warmAmber.opacity(0.22), lineWidth: 0.8))
+        .transition(.opacity)
+    }
 
-            Spacer(minLength: 6)
+    // MARK: - Zone 3: Minimal Bottom Row (Related Words + Ghosted Dark-Glass Mic Pill)
 
-            if !item.words.isEmpty {
+    private var bottomRow: some View {
+        let micTitle: String = {
+            if hanzi.isBusy { return "识别中…" }
+            if !hanzi.isRecording { return "按住继续问" }
+            return hanzi.isCancelZone ? "松开取消" : "松开查笔顺"
+        }()
+
+        let pillFill: Color = {
+            if hanzi.isCancelZone {
+                return cancelWarmAccent.opacity(0.22)
+            }
+            if hanzi.isRecording {
+                return sageMist.opacity(0.22)
+            }
+            return Color.white.opacity(0.07)
+        }()
+
+        let pillBorder: Color = {
+            if hanzi.isCancelZone {
+                return cancelWarmAccent.opacity(0.45)
+            }
+            if hanzi.isRecording {
+                return sageMist.opacity(0.42)
+            }
+            return Color.white.opacity(0.14)
+        }()
+
+        let pillInk: Color = {
+            if hanzi.isCancelZone {
+                return Color(red: 0.94, green: 0.74, blue: 0.66)
+            }
+            if hanzi.isRecording {
+                return alabaster.opacity(0.94)
+            }
+            return Color.white.opacity(0.76)
+        }()
+
+        return HStack(alignment: .center, spacing: 12) {
+            if let words = hanzi.currentChar?.words, !words.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(item.words.prefix(4), id: \.self) { word in
+                    HStack(spacing: 7) {
+                        ForEach(words.prefix(4), id: \.self) { word in
                             Text(word)
-                                .font(.custom("STKaiti", size: 15).weight(.bold))
+                                .font(.custom("STKaiti", size: 15.5).weight(.bold))
                                 .foregroundStyle(Color.white.opacity(0.84))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Color.white.opacity(0.06),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(Color.white.opacity(0.05), in: Capsule())
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+                                    Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.85)
                                 )
                         }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
 
-    // MARK: - Dark Amber Status Error Strip
+            Spacer(minLength: 6)
 
-    private func darkStatusErrorStrip(_ message: String) -> some View {
-        let amber = Color(red: 0.96, green: 0.72, blue: 0.36)
-        return HStack(spacing: 7) {
-            Circle()
-                .fill(amber)
-                .frame(width: 6, height: 6)
-
-            Text(message)
-                .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                .foregroundStyle(amber.opacity(0.95))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(amber.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(amber.opacity(0.26), lineWidth: 0.85)
-        )
-        .transition(.opacity)
-    }
-
-    // MARK: - Bottom Hold-to-Talk Row
-
-    private var bottomRow: some View {
-        let title: String = {
-            if hanzi.isBusy { return "正在识别并查找标准笔顺…" }
-            if !hanzi.isRecording {
-                return hanzi.isMousePTTReady ? "按住继续问生字（支持鼠标语音键）" : "按住继续问生字"
-            }
-            return hanzi.isCancelZone ? "松开取消提问" : "松开立即查笔顺"
-        }()
-
-        let fillColor: Color = hanzi.isCancelZone
-            ? Color(red: 0.42, green: 0.17, blue: 0.14).opacity(0.92)
-            : Color(red: 0.11, green: 0.34, blue: 0.26).opacity(0.88)
-
-        let borderColor: Color = hanzi.isCancelZone
-            ? mainStrokeAccent.opacity(0.50)
-            : mintAccent.opacity(0.34)
-
-        return HStack(spacing: 12) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Image(systemName: "mic.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 13.5, weight: .medium))
+                Text(micTitle)
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white.opacity(0.90))
-            .frame(maxWidth: .infinity)
-            .frame(height: 40)
-            .background(fillColor, in: Capsule())
-            .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.9))
+            .foregroundStyle(pillInk)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7.5)
+            .background(pillFill, in: Capsule())
+            .overlay(Capsule().strokeBorder(pillBorder, lineWidth: 0.9))
             .contentShape(Capsule())
+            .fixedSize()
             .xiaoyaPointerHover(enabled: !hanzi.isBusy)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         guard !hanzi.isBusy else { return }
                         if !hanzi.isRecording {
-                            resignSearchFocusIfNeeded()
                             hanzi.beginHoldToTalk()
                         }
                         hanzi.updateHoldCancelZone(value.translation.height < -80)
@@ -2235,75 +2027,60 @@ private struct ImmersiveDarkHanziPanel: View {
                         onUserInteraction()
                     }
             )
-
-            Text("45 秒无操作自动收起")
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.56))
-                .fixedSize()
+            .help(hanzi.isMousePTTReady ? "按住说话查字（也支持鼠标语音键）" : "按住说话查字，上滑取消")
         }
     }
 
-    // MARK: - Low-Luminance Dark Recording Overlay
+    // MARK: - Calm Low-Luminance Dark Recording Overlay
 
     private var darkRecordingOverlay: some View {
-        let pulseTint = hanzi.isCancelZone
-            ? Color(red: 0.82, green: 0.38, blue: 0.28)
-            : Color(red: 0.24, green: 0.68, blue: 0.50)
-        let cardFill = hanzi.isCancelZone
-            ? Color(red: 0.19, green: 0.09, blue: 0.08).opacity(0.96)
-            : Color(red: 0.07, green: 0.14, blue: 0.12).opacity(0.96)
+        let ringTint = hanzi.isCancelZone ? cancelWarmAccent : sageMist
+        let cardFill = Color(red: 0.068, green: 0.078, blue: 0.084).opacity(0.95)
 
         return ZStack {
-            Color(red: 0.04, green: 0.06, blue: 0.06).opacity(0.70)
+            Color(red: 0.04, green: 0.05, blue: 0.055).opacity(0.72)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
 
             VStack(spacing: 12) {
                 ZStack {
                     Circle()
-                        .fill(pulseTint.opacity(0.14))
-                        .frame(width: 82 + 38 * hanzi.micLevel, height: 82 + 38 * hanzi.micLevel)
+                        .fill(ringTint.opacity(0.09))
+                        .frame(width: 80 + 34 * hanzi.micLevel, height: 80 + 34 * hanzi.micLevel)
                     Circle()
-                        .fill(pulseTint.opacity(0.24))
-                        .frame(width: 68 + 20 * hanzi.micLevel, height: 68 + 20 * hanzi.micLevel)
+                        .fill(ringTint.opacity(0.16))
+                        .frame(width: 66 + 18 * hanzi.micLevel, height: 66 + 18 * hanzi.micLevel)
                     Circle()
-                        .fill(pulseTint.opacity(0.85))
-                        .frame(width: 58, height: 58)
+                        .fill(ringTint.opacity(0.26))
+                        .frame(width: 54, height: 54)
+                        .overlay(Circle().strokeBorder(ringTint.opacity(0.45), lineWidth: 1))
                     Image(systemName: "mic.fill")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.92))
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(alabaster.opacity(0.92))
                 }
-                .frame(height: 98)
+                .frame(height: 94)
 
                 Text(hanzi.isCancelZone ? "松开取消" : "正在听你说…")
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .font(.system(size: 18.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(alabaster.opacity(0.92))
 
-                Text(hanzi.isCancelZone ? "向下移回继续说话" : "松手立即查笔顺 · 上滑取消")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.66))
+                Text(hanzi.isCancelZone ? "向下移回继续说话" : "松手查笔顺 · 上滑取消")
+                    .font(.system(size: 14, weight: .regular, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.60))
             }
-            .frame(width: 268, height: 210)
+            .frame(width: 256, height: 202)
             .background(cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(pulseTint.opacity(0.32), lineWidth: 1)
+                    .strokeBorder(ringTint.opacity(0.28), lineWidth: 0.9)
             )
-            .shadow(color: Color.black.opacity(0.40), radius: 18, y: 8)
+            .shadow(color: Color.black.opacity(0.38), radius: 18, y: 8)
         }
     }
 
-    // MARK: - Focus & Stroke Animation Loop
+    // MARK: - Stroke Animation Loop
 
-    private func resignSearchFocusIfNeeded() {
-        if searchFieldFocused {
-            searchFieldFocused = false
-            NSApp.keyWindow?.makeFirstResponder(nil)
-        }
-    }
-
-    private func replay(from index: Int?) {
-        jumpStep = index
-        step = index ?? 0
+    private func replay() {
+        step = 0
         strokeStart = nil
         playbackNonce &+= 1
     }
@@ -2316,7 +2093,7 @@ private struct ImmersiveDarkHanziPanel: View {
 
     private func runStrokeAnimation() async {
         guard let glyph = activeGlyph, !glyph.outlines.isEmpty else { return }
-        let steps = jumpStep.map { [$0] } ?? Array(glyph.outlines.indices)
+        let steps = Array(glyph.outlines.indices)
         do {
             repeat {
                 for idx in steps {
@@ -2325,14 +2102,10 @@ private struct ImmersiveDarkHanziPanel: View {
                     strokeStart = .now
                     try await Task.sleep(for: .milliseconds(740))
                     strokeStart = nil
-                    if jumpStep == nil {
-                        try await Task.sleep(for: .milliseconds(220))
-                    }
+                    try await Task.sleep(for: .milliseconds(220))
                 }
-                if jumpStep == nil {
-                    try await Task.sleep(for: .milliseconds(1500))
-                }
-            } while jumpStep == nil && !Task.isCancelled
+                try await Task.sleep(for: .milliseconds(1500))
+            } while !Task.isCancelled
         } catch {}
     }
 }

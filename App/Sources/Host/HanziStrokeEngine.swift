@@ -507,10 +507,10 @@ struct HanziRenderedGlyph {
             activeColor = Color(red: 0.878, green: 0.329, blue: 0.173)
             activeDotColor = Color(red: 0.788, green: 0.259, blue: 0.114)
         case .darkImmersive:
-            ghostColor = Color.white.opacity(0.15)
-            doneColor = Color(red: 0.90, green: 0.91, blue: 0.89).opacity(0.90)
-            activeColor = Color(red: 0.30, green: 0.85, blue: 0.60)
-            activeDotColor = Color(red: 0.45, green: 0.94, blue: 0.72)
+            ghostColor = Color.white.opacity(0.13)
+            doneColor = Color(red: 0.90, green: 0.90, blue: 0.88).opacity(0.88)
+            activeColor = Color(red: 0.64, green: 0.84, blue: 0.76)
+            activeDotColor = Color(red: 0.76, green: 0.91, blue: 0.85)
         }
 
         for shape in shapes { context.fill(shape, with: .color(ghostColor)) }
@@ -664,6 +664,27 @@ struct HanziStructureAnalysis: Equatable, Sendable {
 
     var radicalStrokeIndices: Set<Int> {
         components.first(where: { $0.role == .radical })?.strokeIndices ?? []
+    }
+
+    var conciseProportionLabel: String {
+        switch structureKind {
+        case .leftRight:
+            if let r = splitRatio {
+                return r < 0.44 ? "左窄右宽" : (r > 0.56 ? "左宽右窄" : "左右均等")
+            }
+            return "左右结构"
+        case .topBottom:
+            if let r = splitRatio {
+                return r < 0.44 ? "上窄下宽" : (r > 0.56 ? "上宽下窄" : "上下均等")
+            }
+            return "上下结构"
+        case .fullEnclosed:
+            return "全包围 · 居中占格"
+        case .semiEnclosed:
+            return "半包围 · 外包舒展"
+        case .singleBody:
+            return "独体字 · 重心居中"
+        }
     }
 }
 
@@ -1044,13 +1065,13 @@ extension HanziRenderedGlyph {
             splitGuideColor = radicalColor.opacity(0.85)
             axisGuideColor = mainStrokeColor.opacity(0.65)
         case .darkImmersive:
-            radicalColor = Color(red: 0.34, green: 0.86, blue: 0.64)
-            secondaryColor = Color(red: 0.88, green: 0.90, blue: 0.88).opacity(0.86)
-            radicalRegionFill = radicalColor.opacity(0.15)
-            secondaryRegionFill = Color(red: 0.48, green: 0.68, blue: 0.88).opacity(0.12)
-            mainStrokeColor = Color(red: 0.95, green: 0.56, blue: 0.42)
-            splitGuideColor = radicalColor.opacity(0.82)
-            axisGuideColor = mainStrokeColor.opacity(0.70)
+            radicalColor = Color(red: 0.64, green: 0.84, blue: 0.76)
+            secondaryColor = Color(red: 0.90, green: 0.90, blue: 0.88).opacity(0.88)
+            radicalRegionFill = radicalColor.opacity(0.08)
+            secondaryRegionFill = Color.white.opacity(0.04)
+            mainStrokeColor = Color(red: 0.90, green: 0.64, blue: 0.52)
+            splitGuideColor = Color(red: 0.64, green: 0.84, blue: 0.76).opacity(0.50)
+            axisGuideColor = Color.white.opacity(0.24)
         }
 
         // Layer 1: Component region tint overlays
@@ -1136,9 +1157,9 @@ struct HanziVisualDiagramView: View {
                 guideColor = Color(red: 0.824, green: 0.890, blue: 0.835)
                 borderColor = Color(red: 0.710, green: 0.808, blue: 0.725)
             case .darkImmersive:
-                matFill = Color(red: 0.085, green: 0.102, blue: 0.108)
-                guideColor = Color.white.opacity(0.11)
-                borderColor = Color.white.opacity(0.18)
+                matFill = Color(red: 0.068, green: 0.078, blue: 0.082)
+                guideColor = Color.white.opacity(0.085)
+                borderColor = Color.white.opacity(0.14)
             }
 
             context.fill(outline, with: .color(matFill))
