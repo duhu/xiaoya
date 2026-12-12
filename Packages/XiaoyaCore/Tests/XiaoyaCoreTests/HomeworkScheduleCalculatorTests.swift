@@ -26,6 +26,35 @@ struct HomeworkScheduleCalculatorTests {
         #expect(sorted.map(\.rawValue) == ["数学", "语文", "英语", "其他"])
     }
 
+    @Test("HomeworkSubjectGroup.canonicalizeEntry preserves stripped 阅读/科学 prefix when collapsing to 其他")
+    func canonicalizeLegacySubjectsPreservesPrefix() throws {
+        let readingParsed = try #require(DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("阅读课外书 30分钟"))
+        let readingCanon = HomeworkSubjectGroup.canonicalizeEntry(
+            subject: readingParsed.subject,
+            title: readingParsed.title
+        )
+        #expect(readingCanon.subject == "其他")
+        #expect(readingCanon.title == "阅读课外书")
+
+        let scienceParsed = try #require(DabingVoiceFastPathMatcher.parseSpokenHomeworkEntry("科学观察植物发芽"))
+        let scienceCanon = HomeworkSubjectGroup.canonicalizeEntry(
+            subject: scienceParsed.subject,
+            title: scienceParsed.title
+        )
+        #expect(scienceCanon.subject == "其他")
+        #expect(scienceCanon.title == "科学观察植物发芽")
+
+        // Already contains the subject word -> do not duplicate
+        let alreadyReading = HomeworkSubjectGroup.canonicalizeEntry(subject: "阅读", title: "自由阅读课外书")
+        #expect(alreadyReading.subject == "其他")
+        #expect(alreadyReading.title == "自由阅读课外书")
+
+        // Canonical subject -> unchanged
+        let mathCanon = HomeworkSubjectGroup.canonicalizeEntry(subject: "数学", title: "口算 20 题")
+        #expect(mathCanon.subject == "数学")
+        #expect(mathCanon.title == "口算 20 题")
+    }
+
     @Test("HomeworkDurationEstimate applies 40+10 rest rule and Chinese formatting across boundaries")
     func durationEstimate40Plus10() {
         let zero = HomeworkDurationEstimate.estimate(workMinutes: 0)

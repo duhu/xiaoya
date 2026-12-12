@@ -762,6 +762,7 @@ final class FocusSessionService: ObservableObject {
     var onSessionFinished: ((FocusSessionRecord) -> Void)?
     var onHomeworkFocusCompleted: ((String, String, Int) -> Void)?
     var onMarkHomeworkCompleted: ((String) -> Void)?
+    var isHomeworkTaskPending: ((String) -> Bool)?
     var onStateChanged: ((FocusClockState, String, Bool) -> Void)?
     var onRestPromptPresented: ((FocusSessionRecord) -> Void)?
     var onRestPromptDismissed: (() -> Void)?
@@ -996,7 +997,7 @@ final class FocusSessionService: ObservableObject {
         XiaoyaVoicePlayer.shared.isMutedForFocus = false
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
 
-        if let taskId = linkedHomeworkTaskId {
+        if totals.focusMs >= 30_000, let taskId = linkedHomeworkTaskId {
             onHomeworkFocusCompleted?(taskId, record.id.uuidString, focusMinutesEarned)
         }
         onSessionFinished?(record)
@@ -1086,8 +1087,13 @@ final class FocusSessionService: ObservableObject {
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
     }
 
+    var pendingLastHomeworkTaskId: String? {
+        guard let hwId = lastRecord?.homeworkTaskId else { return nil }
+        return isHomeworkTaskPending?(hwId) == true ? hwId : nil
+    }
+
     func returnToFocusFromRest() {
-        start()
+        start(homeworkTaskId: pendingLastHomeworkTaskId)
     }
 
     func muteRestAlarm() {
@@ -1508,8 +1514,9 @@ final class XiaoyaOSKernel: ObservableObject {
         case let .snoozeRest(minutes):
             focus.extendRest(byMinutes: minutes ?? FocusRestAlarmRules.snoozeMinutes)
         case let .startNextFocus(minutes):
+            let nextHwId = focus.pendingLastHomeworkTaskId
             focus.dismissRestPrompt()
-            focus.start(minutes: minutes)
+            focus.start(minutes: minutes, homeworkTaskId: nextHwId)
         case .openLittleForest:
             focus.dismissRestPrompt()
             dabingVoice.desktopHooks.setLittleForestOpen(true)

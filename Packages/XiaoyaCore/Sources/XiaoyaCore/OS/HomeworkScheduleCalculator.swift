@@ -33,6 +33,22 @@ public enum HomeworkSubjectGroup: String, CaseIterable, Equatable, Hashable, Sen
             return 3
         }
     }
+
+    /// Collapses legacy subjects (`阅读`, `科学`) into the canonical 4-bucket group (`其他`),
+    /// preserving the stripped legacy subject prefix in `title` if `title` does not already contain it.
+    public static func canonicalizeEntry(subject: String, title: String) -> (subject: String, title: String) {
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical = group(for: trimmedSubject).rawValue
+        guard (trimmedSubject == "阅读" || trimmedSubject == "科学"),
+              canonical == HomeworkSubjectGroup.other.rawValue,
+              !trimmedTitle.isEmpty,
+              !trimmedTitle.contains(trimmedSubject) else {
+            return (canonical, trimmedTitle)
+        }
+        let prefixed = "\(trimmedSubject)\(trimmedTitle)"
+        return (canonical, String(prefixed.unicodeScalars.prefix(120)))
+    }
 }
 
 /// 40+10 homework duration estimate: every full 40 minutes of work followed by

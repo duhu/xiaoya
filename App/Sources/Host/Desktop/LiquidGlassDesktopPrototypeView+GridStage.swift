@@ -346,6 +346,7 @@ extension LiquidGlassDesktopPrototypeView {
             let initialTag = widget.settings["focusTag"]?.stringValue ?? "专注学习"
             NativeGlassTimerWidget(
                 focusService: osKernel.focus,
+                homeworkController: homework,
                 accent: effectiveAccent,
                 initialMode: initialMode,
                 initialMinutes: initialMinutes,

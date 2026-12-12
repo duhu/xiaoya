@@ -284,7 +284,11 @@ public struct PlatformHomeworkFocusRecordResponse: Decodable, Equatable, Sendabl
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.task = try container.decode(PlatformHomeworkTask.self, forKey: .task)
+        if container.contains(.task) {
+            self.task = try container.decode(PlatformHomeworkTask.self, forKey: .task)
+        } else {
+            self.task = try PlatformHomeworkTask(from: decoder)
+        }
         self.recorded = try container.decodeIfPresent(Bool.self, forKey: .recorded) ?? true
     }
 }

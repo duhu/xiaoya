@@ -21,6 +21,16 @@ struct ActiveWidgetDrag {
 }
 
 @MainActor
+private final class HomeworkCompletionVoiceBox {
+    var task: Task<Void, Never>?
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
+
+@MainActor
 struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     @ObservedObject var nativeDock: NativeDockApplications
@@ -67,7 +77,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
     @State var homeworkPreviewUndoTask: Task<Void, Never>?
-    @State var homeworkCompletionVoiceTask: Task<Void, Never>?
+    @State private var homeworkCompletionVoiceBox = HomeworkCompletionVoiceBox()
     @State var showHomeworkComposer = false
     @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State var activeTopMenu: TopBarMenuKind? = nil
@@ -247,6 +257,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         schedulePreviewUndoDismiss(id: sample.id)
                     },
                     onUndo: {
+                        homeworkCompletionVoiceBox.cancel()
                         homeworkPreviewUndoTask?.cancel()
                         homeworkMotionPreview.undoLastComplete()
                     },
@@ -279,6 +290,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         }
                     },
                     onUndo: {
+                        homeworkCompletionVoiceBox.cancel()
                         homework.undoPendingComplete()
                     },
                     onStartFocus: { task in
@@ -440,6 +452,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             if showFallbackRestPromptOverlay {
                 NativeFocusRestPromptOverlay(
                     focusService: focusService,
+                    homeworkController: homework,
                     dabingVoice: osKernel.dabingVoice,
                     accent: effectiveAccent,
                     onOpenLittleForest: {
@@ -501,7 +514,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             wireHomeworkAndFocusCallbacks()
         }
         .onDisappear {
-            homeworkCompletionVoiceTask?.cancel()
+            homeworkCompletionVoiceBox.cancel()
         }
         .onChange(of: viewModel.layout.widgets) { _, _ in
             syncEmbeddedSlotsIfNeeded()
@@ -751,7 +764,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                 viewModel?.showNotice(error, isError: true)
             }
         }
-        homework.onItemCompletedBonus = { [weak viewModel, weak focusService, weak osKernel] bonus in
+        focusService.isHomeworkTaskPending = { [weak homework] hwId in
+            homework?.isTaskPending(id: hwId) ?? false
+        }
+        homework.onStatusNotice = { [weak viewModel] message in
+            viewModel?.showNotice(message)
+        }
+        homework.onItemCompletedBonus = { [weak viewModel, weak focusService, weak osKernel, weak voiceBox = homeworkCompletionVoiceBox] bonus in
+            voiceBox?.cancel()
             let message: String
             if bonus.earlyStars > 0 && bonus.allDoneStars > 0 {
                 message = "太棒啦！今日作业在 \(bonus.deadlineTime) 前全部完成，额外奖励 \(bonus.totalBonusStars) 颗星星！"
@@ -759,8 +779,11 @@ struct LiquidGlassDesktopPrototypeView: View {
                 message = "太棒啦！今日作业全部完成，额外奖励 \(bonus.totalBonusStars) 颗星星！"
             }
             viewModel?.showNotice(message)
-            if focusService?.screen != .active {
-                osKernel?.dabingVoice.speakProactive(
+            if let focusService,
+               let osKernel,
+               focusService.screen != .active,
+               !Self.isDabingVoiceListening(osKernel.dabingVoice) {
+                osKernel.dabingVoice.speakProactive(
                     message,
                     emotion: .happy,
                     cacheable: false,
@@ -770,31 +793,55 @@ struct LiquidGlassDesktopPrototypeView: View {
             }
         }
         homework.onUrgentTensionAlert = { [weak viewModel, weak focusService, weak osKernel] message in
-            viewModel?.showNotice(message)
-            if focusService?.screen != .active {
-                osKernel?.dabingVoice.speakProactive(
-                    message,
-                    emotion: .encourage,
-                    cacheable: true,
-                    showBubble: true,
-                    bubbleDuration: 6.0
-                )
+            guard let focusService, let osKernel else { return false }
+            let isFocusBusy = focusService.screen == .active || focusService.screen == .review
+            let voice = osKernel.dabingVoice
+            let isVoiceBusy = voice.state.isBusy
+                || voice.isFollowUpListeningOrRecognizing
+                || voice.followUpState == .awaitingSpeechEnd
+            guard !isFocusBusy, !isVoiceBusy else {
+                return false
             }
+            viewModel?.showNotice(message)
+            voice.speakProactive(
+                message,
+                emotion: .encourage,
+                cacheable: true,
+                showBubble: true,
+                bubbleDuration: 6.0
+            )
+            return true
         }
     }
 
+    private static func isDabingVoiceListening(_ voice: DabingVoiceController) -> Bool {
+        voice.state == .preparing
+            || voice.state == .listening
+            || voice.state == .transcribing
+            || voice.isFollowUpListeningOrRecognizing
+            || voice.followUpState == .awaitingSpeechEnd
+    }
+
     private func triggerHomeworkCompletionVoice(isLastBlock: Bool) {
-        guard !isLastBlock, focusService.screen != .active else { return }
-        homeworkCompletionVoiceTask?.cancel()
-        homeworkCompletionVoiceTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled, focusService.screen != .active else { return }
+        homeworkCompletionVoiceBox.cancel()
+        guard focusService.screen != .active,
+              !Self.isDabingVoiceListening(osKernel.dabingVoice) else { return }
+        let delayMs = isLastBlock ? 450 : 220
+        let speechText = isLastBlock ? "太棒了，今天的作业全部完成啦！" : "恭喜你又完成一项！"
+        homeworkCompletionVoiceBox.task = Task { @MainActor [weak focusService, weak osKernel, weak voiceBox = homeworkCompletionVoiceBox] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled,
+                  let focusService,
+                  let osKernel,
+                  focusService.screen != .active,
+                  !Self.isDabingVoiceListening(osKernel.dabingVoice) else { return }
             osKernel.dabingVoice.speakProactive(
-                "恭喜你又完成一项！",
+                speechText,
                 emotion: .happy,
                 cacheable: true,
                 showBubble: false
             )
+            voiceBox?.task = nil
         }
     }
 

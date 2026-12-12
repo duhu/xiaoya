@@ -52,12 +52,15 @@ final class NativeHomeworkController: ObservableObject {
     @Published private var deferring: Set<String> = []
 
     var onItemCompletedBonus: ((PlatformHomeworkBonusGranted) -> Void)?
-    var onUrgentTensionAlert: ((String) -> Void)?
+    var onUrgentTensionAlert: ((String) -> Bool)?
+    var onStatusNotice: ((String) -> Void)?
 
     private let pairing: PlatformPairingClient
     private var polling: Task<Void, Never>?
     private var tensionMonitorTask: Task<Void, Never>?
     private var deferredTasks: [String: Task<Void, Never>] = [:]
+    private var inFlightFocusRecordTasks: [String: Task<Void, Never>] = [:]
+    private var inFlightFocusRecordTokens: [String: UUID] = [:]
     private var day = PlatformHomeworkTask.localDay()
     private var mutationVersion = 0
     private var refreshVersion = 0
@@ -109,12 +112,24 @@ final class NativeHomeworkController: ObservableObject {
             .map(\.sample)
     }
 
+    func isTaskPending(id: String) -> Bool {
+        items.contains { $0.id == id && $0.status == .pending }
+            && !completing.contains(id)
+            && !deferredCompletions.contains(id)
+            && !deferring.contains(id)
+    }
+
     func setScope(_ scope: PlatformGrowthScope?) {
         guard self.scope != scope else { return }
         polling?.cancel()
         polling = nil
         tensionMonitorTask?.cancel()
         tensionMonitorTask = nil
+        for task in inFlightFocusRecordTasks.values {
+            task.cancel()
+        }
+        inFlightFocusRecordTasks.removeAll()
+        inFlightFocusRecordTokens.removeAll()
         resetStagedReveal()
         cancelAllDeferredCompletions()
         self.scope = scope
@@ -125,6 +140,9 @@ final class NativeHomeworkController: ObservableObject {
         completing = []
         deferring = []
         latestInsertedID = nil
+        lastUrgentAlertDay = nil
+        lastUrgentAlertAt = nil
+        urgentAlertCountToday = 0
         mutationVersion += 1
         guard scope != nil else { return }
         polling = Task { [weak self] in
@@ -221,14 +239,19 @@ final class NativeHomeworkController: ObservableObject {
             deferring = []
             latestInsertedID = nil
         }
-        if saved.assignedDate == day {
-            items.removeAll { $0.id == saved.id }
-            items.insert(saved, at: 0)
-            latestInsertedID = saved.id
-        }
-        evaluateDeadlineTensionIfNeeded()
-        if planKind != .once {
+        let isSyntheticFallback = Self.isSyntheticPlanFallback(saved)
+        if planKind == .once && !isSyntheticFallback {
+            if saved.assignedDate == day {
+                items.removeAll { $0.id == saved.id }
+                items.insert(saved, at: 0)
+                latestInsertedID = saved.id
+            }
+            evaluateDeadlineTensionIfNeeded()
+        } else {
             await refresh()
+            if planKind != .once && isSyntheticFallback {
+                onStatusNotice?(Self.recurringDeferredNotice(for: [planKind]))
+            }
         }
     }
 
@@ -247,9 +270,8 @@ final class NativeHomeworkController: ObservableObject {
         guard !entries.isEmpty else { return [] }
 
         let assignedDay = PlatformHomeworkTask.localDay()
-        var savedTasks: [PlatformHomeworkTask] = []
+        var savedPairs: [(entry: HomeworkBatchEntry, saved: PlatformHomeworkTask)] = []
         var savedIDs: Set<String> = []
-        var hasRecurringPlan = false
         var firstError: Error?
 
         for entry in entries {
@@ -266,10 +288,7 @@ final class NativeHomeworkController: ObservableObject {
                     scope: scope
                 )
                 guard self.scope == scope else { throw CancellationError() }
-                if entry.planKind != .once {
-                    hasRecurringPlan = true
-                }
-                savedTasks.append(saved)
+                savedPairs.append((entry: entry, saved: saved))
                 savedIDs.insert(entry.id)
                 onItemSaved?(entry.id)
             } catch {
@@ -278,7 +297,7 @@ final class NativeHomeworkController: ObservableObject {
             }
         }
 
-        if !savedTasks.isEmpty {
+        if !savedPairs.isEmpty {
             mutationVersion += 1
             let currentDay = PlatformHomeworkTask.localDay()
             if day != currentDay {
@@ -290,19 +309,38 @@ final class NativeHomeworkController: ObservableObject {
                 deferring = []
                 latestInsertedID = nil
             }
-            let todayTasks = savedTasks.filter { $0.assignedDate == day }
+            let immediateTodayTasks = savedPairs.compactMap { pair -> PlatformHomeworkTask? in
+                guard pair.entry.planKind == .once,
+                      !Self.isSyntheticPlanFallback(pair.saved),
+                      pair.saved.assignedDate == day else {
+                    return nil
+                }
+                return pair.saved
+            }
+            let hasRecurringOrSynthetic = savedPairs.contains { pair in
+                pair.entry.planKind != .once || Self.isSyntheticPlanFallback(pair.saved)
+            }
+            let unmaterializedRecurringKinds = savedPairs.compactMap { pair -> PlatformHomeworkPlanKind? in
+                guard pair.entry.planKind != .once, Self.isSyntheticPlanFallback(pair.saved) else {
+                    return nil
+                }
+                return pair.entry.planKind
+            }
             if firstError == nil {
                 onAllSaved()
             }
-            if !todayTasks.isEmpty {
+            if !immediateTodayTasks.isEmpty {
                 stageDropReveal(
-                    todayTasks,
+                    immediateTodayTasks,
                     for: scope,
                     targetDay: currentDay,
-                    refreshAfterReveal: hasRecurringPlan
+                    refreshAfterReveal: hasRecurringOrSynthetic
                 )
-            } else if hasRecurringPlan {
+            } else if hasRecurringOrSynthetic {
                 await refresh()
+            }
+            if !unmaterializedRecurringKinds.isEmpty {
+                onStatusNotice?(Self.recurringDeferredNotice(for: unmaterializedRecurringKinds))
             }
         } else if firstError == nil {
             onAllSaved()
@@ -312,6 +350,21 @@ final class NativeHomeworkController: ObservableObject {
             throw firstError
         }
         return savedIDs
+    }
+
+    private static func isSyntheticPlanFallback(_ task: PlatformHomeworkTask) -> Bool {
+        task.assignedDate == nil || task.id == task.planId
+    }
+
+    private static func recurringDeferredNotice(for kinds: [PlatformHomeworkPlanKind]) -> String {
+        let unique = Set(kinds)
+        if unique == [.daily] {
+            return "已创建每日计划，将于下一个排课日自动出现"
+        }
+        if unique == [.weekly] {
+            return "已创建每周计划，将于排课周期内自动出现"
+        }
+        return "已创建重复作业计划，将于下一个排课日自动出现"
     }
 
     private func resetStagedReveal() {
@@ -423,84 +476,137 @@ final class NativeHomeworkController: ObservableObject {
     }
 
     func complete(id: String, reportFailure: @escaping (String) -> Void) {
-        guard let scope, let task = items.first(where: { $0.id == id && $0.status == .pending }),
+        guard let scope,
+              items.contains(where: { $0.id == id && $0.status == .pending }),
               completing.insert(id).inserted else { return }
         evaluateDeadlineTensionIfNeeded()
-        Task {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let pendingFocus = self.inFlightFocusRecordTasks[id] {
+                await pendingFocus.value
+            }
+            guard self.scope == scope else {
+                self.completing.remove(id)
+                return
+            }
+            guard let task = self.items.first(where: { $0.id == id && $0.status == .pending }) else {
+                self.completing.remove(id)
+                self.evaluateDeadlineTensionIfNeeded()
+                return
+            }
             do {
-                let response = try await pairing.completeHomeworkWithBonus(
+                let response = try await self.pairing.completeHomeworkWithBonus(
                     id: task.id,
                     revision: task.revision,
                     actualMinutes: task.actualMinutes > 0 ? task.actualMinutes : nil,
                     scope: scope
                 )
                 guard self.scope == scope else { return }
-                mutationVersion += 1
-                if let index = items.firstIndex(where: { $0.id == id }) {
-                    items[index] = response.task
+                self.mutationVersion += 1
+                if let index = self.items.firstIndex(where: { $0.id == id }) {
+                    self.items[index] = response.task
                 }
-                completing.remove(id)
-                evaluateDeadlineTensionIfNeeded()
+                self.completing.remove(id)
+                self.evaluateDeadlineTensionIfNeeded()
                 if let bonus = response.bonusGranted, bonus.totalBonusStars > 0 {
-                    onItemCompletedBonus?(bonus)
+                    self.onItemCompletedBonus?(bonus)
                 }
                 await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
-                await refresh()
+                await self.refresh()
             } catch {
                 guard self.scope == scope else { return }
-                completing.remove(id)
-                evaluateDeadlineTensionIfNeeded()
+                self.completing.remove(id)
+                self.evaluateDeadlineTensionIfNeeded()
                 reportFailure(error.localizedDescription)
-                await refresh()
+                await self.refresh()
             }
         }
     }
 
     func deferToTomorrow(id: String, onError: @escaping (String) -> Void) {
         guard let scope,
-              let task = items.first(where: { $0.id == id && $0.status == .pending }),
+              items.contains(where: { $0.id == id && $0.status == .pending }),
               !completing.contains(id),
               !deferredCompletions.contains(id),
               deferring.insert(id).inserted else { return }
         evaluateDeadlineTensionIfNeeded()
-        Task {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let pendingFocus = self.inFlightFocusRecordTasks[id] {
+                await pendingFocus.value
+            }
+            guard self.scope == scope else {
+                self.deferring.remove(id)
+                return
+            }
+            guard let task = self.items.first(where: { $0.id == id && $0.status == .pending }) else {
+                self.deferring.remove(id)
+                self.evaluateDeadlineTensionIfNeeded()
+                return
+            }
             do {
-                _ = try await pairing.deferHomework(id: task.id, revision: task.revision, scope: scope)
+                _ = try await self.pairing.deferHomework(id: task.id, revision: task.revision, scope: scope)
                 guard self.scope == scope else { return }
-                mutationVersion += 1
-                items.removeAll { $0.id == id }
-                deferring.remove(id)
-                evaluateDeadlineTensionIfNeeded()
-                await refresh()
+                self.mutationVersion += 1
+                self.items.removeAll { $0.id == id }
+                self.deferring.remove(id)
+                self.evaluateDeadlineTensionIfNeeded()
+                await self.refresh()
             } catch {
                 guard self.scope == scope else { return }
-                deferring.remove(id)
-                evaluateDeadlineTensionIfNeeded()
+                self.deferring.remove(id)
+                self.evaluateDeadlineTensionIfNeeded()
                 onError(error.localizedDescription)
-                await refresh()
+                await self.refresh()
             }
         }
     }
 
     func recordFocusMinutes(taskId: String, sessionId: String, minutes: Int) async {
         guard let scope, minutes > 0 else { return }
-        do {
-            let response = try await pairing.recordHomeworkFocus(
-                id: taskId,
-                sessionId: sessionId,
-                minutes: minutes,
-                scope: scope
-            )
-            guard self.scope == scope else { return }
-            if let index = items.firstIndex(where: { $0.id == taskId }) {
-                items[index] = response.task
+        let previousTask = inFlightFocusRecordTasks[taskId]
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            if let previousTask {
+                await previousTask.value
             }
-        } catch {
-            NSLog("[NativeHomeworkController] recordFocusMinutes failed: %@", error.localizedDescription)
+            guard let self, !Task.isCancelled, self.scope == scope else { return }
+            do {
+                let response = try await self.pairing.recordHomeworkFocus(
+                    id: taskId,
+                    sessionId: sessionId,
+                    minutes: minutes,
+                    scope: scope
+                )
+                guard !Task.isCancelled, self.scope == scope else { return }
+                if let index = self.items.firstIndex(where: { $0.id == taskId }),
+                   response.task.revision >= self.items[index].revision,
+                   (self.items[index].status != .completed || response.task.status == .completed) {
+                    self.mutationVersion += 1
+                    self.items[index] = response.task
+                }
+            } catch {
+                NSLog("[NativeHomeworkController] recordFocusMinutes failed: %@", error.localizedDescription)
+            }
+            if self.inFlightFocusRecordTokens[taskId] == token {
+                self.inFlightFocusRecordTasks.removeValue(forKey: taskId)
+                self.inFlightFocusRecordTokens.removeValue(forKey: taskId)
+            }
         }
+        inFlightFocusRecordTasks[taskId] = task
+        inFlightFocusRecordTokens[taskId] = token
+        await task.value
     }
 
     func evaluateDeadlineTensionIfNeeded(now: Date = Date()) {
+        let todayKey = PlatformHomeworkTask.localDay(now)
+        guard todayKey == day else {
+            if tensionStatus != .relaxed {
+                tensionStatus = .relaxed
+            }
+            return
+        }
+
         let calendar = Calendar.current
         let isSunday = calendar.component(.weekday, from: now) == 1
         let todayRequiredWorkMinutes = items.reduce(0) { acc, task in
@@ -525,7 +631,6 @@ final class NativeHomeworkController: ObservableObject {
             tensionStatus = nextStatus
         }
 
-        let todayKey = PlatformHomeworkTask.localDay(now)
         if lastUrgentAlertDay != todayKey {
             lastUrgentAlertDay = todayKey
             lastUrgentAlertAt = nil
@@ -545,10 +650,9 @@ final class NativeHomeworkController: ObservableObject {
             shouldFire = false
         }
 
-        if shouldFire {
+        if shouldFire, onUrgentTensionAlert?("今日完成紧张，要加快哟！") == true {
             urgentAlertCountToday += 1
             lastUrgentAlertAt = now
-            onUrgentTensionAlert?("今日完成紧张，要加快哟！")
         }
     }
 

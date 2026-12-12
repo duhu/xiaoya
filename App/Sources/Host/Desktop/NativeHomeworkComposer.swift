@@ -481,22 +481,25 @@ final class HomeworkVoiceDraftController: ObservableObject {
             let delivered = completedResults.removeValue(forKey: nextDeliverySequenceId) ?? nil
             nextDeliverySequenceId += 1
             if let item = delivered {
-                let canonicalSubject = HomeworkSubjectGroup.group(for: item.subject).rawValue
+                let normalized = HomeworkSubjectGroup.canonicalizeEntry(
+                    subject: item.subject,
+                    title: item.title
+                )
                 drafts.append(
                     HomeworkDraftItem(
-                        subject: canonicalSubject,
-                        title: item.title,
+                        subject: normalized.subject,
+                        title: normalized.title,
                         estimatedMinutes: item.estimatedMinutes,
                         planKind: preferredPlanKind,
                         weeklyCount: preferredWeeklyCount,
                         source: .voice
                     )
                 )
-                preferredSubject = canonicalSubject
+                preferredSubject = normalized.subject
                 errorMessage = nil
                 HomeworkBlockSoundPlayer.shared.play(.drop)
                 if isListening {
-                    statusHint = "已记下「\(item.title)（\(item.estimatedMinutes)分）」，请继续说下一条…"
+                    statusHint = "已记下「\(normalized.title)（\(item.estimatedMinutes)分）」，请继续说下一条…"
                 }
             }
         }

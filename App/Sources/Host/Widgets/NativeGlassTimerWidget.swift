@@ -6,6 +6,7 @@ import XiaoyaCore
 @MainActor
 struct NativeGlassTimerWidget: View {
     @ObservedObject var focusService: FocusSessionService
+    @ObservedObject var homeworkController: NativeHomeworkController
     @ObservedObject private var companion: FocusCompanion
     @ObservedObject private var dabingVoice: DabingVoiceController
     let accent: Color
@@ -25,7 +26,6 @@ struct NativeGlassTimerWidget: View {
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
     @State private var hoveredSegmentId: UUID? = nil
-    @State private var markedCompletedRecordId: UUID? = nil
     @State private var selectedRestMinutes: Int = FocusRestAlarmRules.defaultMinutes
     @State private var isEditingCustomRest: Bool = false
     @State private var customRestInput: String = ""
@@ -42,6 +42,7 @@ struct NativeGlassTimerWidget: View {
 
     init(
         focusService: FocusSessionService = XiaoyaOSKernel.shared.focus,
+        homeworkController: NativeHomeworkController,
         dabingVoice: DabingVoiceController = XiaoyaOSKernel.shared.dabingVoice,
         accent: Color,
         initialMode: String,
@@ -57,6 +58,7 @@ struct NativeGlassTimerWidget: View {
         onMarkHomeworkCompleted: ((String) -> Void)? = nil
     ) {
         self.focusService = focusService
+        self.homeworkController = homeworkController
         self.companion = focusService.companion
         self.dabingVoice = dabingVoice
         self.accent = accent
@@ -976,7 +978,7 @@ struct NativeGlassTimerWidget: View {
                         reviewMetricsRow(record: record, compact: isCompact)
 
                         if let hwId = record.homeworkTaskId, let markComplete = resolvedMarkHomeworkCompleted {
-                            let isDone = (markedCompletedRecordId == record.id)
+                            let isDone = !homeworkController.isTaskPending(id: hwId)
                             HStack(spacing: 8) {
                                 if height >= 330 {
                                     Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
@@ -987,7 +989,6 @@ struct NativeGlassTimerWidget: View {
                                 Spacer(minLength: 4)
                                 Button {
                                     guard !isDone else { return }
-                                    markedCompletedRecordId = record.id
                                     markComplete(hwId)
                                 } label: {
                                     HStack(spacing: 5) {
@@ -1014,6 +1015,8 @@ struct NativeGlassTimerWidget: View {
                                     )
                                 }
                                 .buttonStyle(FocusTactileButtonStyle())
+                                .fixedSize(horizontal: true, vertical: false)
+                                .layoutPriority(1)
                                 .disabled(isDone)
                                 .help(isDone ? "已将这项作业标记为已完成" : "将这项关联作业标记为已完成")
                             }
@@ -1418,7 +1421,7 @@ struct NativeGlassTimerWidget: View {
             .disabled(isCustomRestInvalid)
 
             Button {
-                startSession()
+                continueFocusFromReview()
             } label: {
                 HStack(spacing: 4.5) {
                     Image(systemName: "moon.stars.fill")
@@ -1755,6 +1758,11 @@ struct NativeGlassTimerWidget: View {
     private func startSession() {
         guard !isCustomMinutesInvalid else { return }
         focusService.start()
+    }
+
+    private func continueFocusFromReview() {
+        guard !isCustomMinutesInvalid else { return }
+        focusService.start(homeworkTaskId: focusService.pendingLastHomeworkTaskId)
     }
 
     private func toggleFocusDistractedQuickly() {

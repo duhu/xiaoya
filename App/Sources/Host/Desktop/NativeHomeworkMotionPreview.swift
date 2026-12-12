@@ -276,6 +276,37 @@ struct NativeHomeworkMotionPreview: View {
         let startYFromBottom: CGFloat
     }
 
+    private struct TowerLayoutMetrics {
+        let rowHeight: CGFloat
+        let rowSpacing: CGFloat
+        let headerHeight: CGFloat
+        let headerGap: CGFloat
+        let sectionSpacing: CGFloat
+        let verticalPadding: CGFloat
+
+        var stepHeight: CGFloat { rowHeight + rowSpacing }
+
+        func blockCenterYFromTop(
+            for sampleID: String,
+            in sections: [(group: HomeworkSubjectGroup, samples: [HomeworkMotionPreviewState.Sample])],
+            scrollTop: CGFloat
+        ) -> CGFloat? {
+            var y: CGFloat = verticalPadding
+            for (sectionIndex, section) in sections.enumerated() {
+                if sectionIndex > 0 {
+                    y += sectionSpacing
+                }
+                y += headerHeight + headerGap
+                if let rowIndex = section.samples.firstIndex(where: { $0.id == sampleID }) {
+                    return y + CGFloat(rowIndex) * stepHeight + stepHeight * 0.5 - scrollTop
+                }
+                let count = section.samples.count
+                y += CGFloat(count) * rowHeight + CGFloat(max(0, count - 1)) * rowSpacing
+            }
+            return nil
+        }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let samples: [HomeworkMotionPreviewState.Sample]
@@ -353,10 +384,17 @@ struct NativeHomeworkMotionPreview: View {
             let towerWidth = Self.towerWidth(for: desktopW)
             let rowHeight: CGFloat = 76
             let rowSpacing: CGFloat = 4
-            let stepHeight = rowHeight + rowSpacing
             let headerHeight: CGFloat = 24
             let headerGap: CGFloat = 4
             let sectionSpacing: CGFloat = 8
+            let layoutMetrics = TowerLayoutMetrics(
+                rowHeight: rowHeight,
+                rowSpacing: rowSpacing,
+                headerHeight: headerHeight,
+                headerGap: headerGap,
+                sectionSpacing: sectionSpacing,
+                verticalPadding: 6
+            )
             let sections = groupedSections
             let orderedSamples = sections.flatMap(\.samples)
             let naturalStackHeight: CGFloat = {
@@ -413,8 +451,9 @@ struct NativeHomeworkMotionPreview: View {
                                                             onComplete: {
                                                                 triggerBlockComplete(
                                                                     sample,
+                                                                    sections: sections,
                                                                     orderedSamples: orderedSamples,
-                                                                    stepHeight: stepHeight,
+                                                                    metrics: layoutMetrics,
                                                                     visibleHeight: stackHeight
                                                                 )
                                                             },
@@ -594,26 +633,9 @@ struct NativeHomeworkMotionPreview: View {
                     .foregroundStyle(Color(red: 0.22, green: 0.14, blue: 0.07))
                     .contentTransition(.numericText())
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 Spacer(minLength: 4)
-
-                if tensionStatus.shouldAlertUrgent {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("时间紧张")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                    }
-                    .foregroundStyle(Color(red: 0.64, green: 0.25, blue: 0.04))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color(red: 0.99, green: 0.82, blue: 0.52).opacity(0.92), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(Color(red: 0.84, green: 0.46, blue: 0.10).opacity(0.65), lineWidth: 1.0)
-                    )
-                    .fixedSize()
-                }
 
                 if let onAddHomework {
                     Button {
@@ -637,26 +659,49 @@ struct NativeHomeworkMotionPreview: View {
                 }
             }
 
-            HStack(spacing: 5) {
-                Image(systemName: "clock")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.52, green: 0.30, blue: 0.12))
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.52, green: 0.30, blue: 0.12))
 
-                Text("预计 \(estimate.formattedChineseDuration)")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color(red: 0.34, green: 0.20, blue: 0.08))
-                    .lineLimit(1)
-
-                if estimate.restMinutes > 0 {
-                    Text("· 含休息 \(estimate.restMinutes) 分")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Text("预计 \(estimate.formattedChineseDuration)")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(Color(red: 0.44, green: 0.28, blue: 0.14).opacity(0.84))
+                        .foregroundStyle(Color(red: 0.34, green: 0.20, blue: 0.08))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    if estimate.restMinutes > 0 {
+                        Text("· 含休息 \(estimate.restMinutes) 分")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color(red: 0.44, green: 0.28, blue: 0.14).opacity(0.84))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
+                .help(estimateTooltip)
+
+                if tensionStatus.shouldAlertUrgent {
+                    Spacer(minLength: 4)
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("时间紧张")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(Color(red: 0.64, green: 0.25, blue: 0.04))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(Color(red: 0.99, green: 0.82, blue: 0.52).opacity(0.92), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color(red: 0.84, green: 0.46, blue: 0.10).opacity(0.65), lineWidth: 1.0)
+                    )
+                    .fixedSize()
                 }
             }
-            .help(estimateTooltip)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 8.5)
@@ -801,8 +846,9 @@ struct NativeHomeworkMotionPreview: View {
 
     private func triggerBlockComplete(
         _ sample: HomeworkMotionPreviewState.Sample,
+        sections: [(group: HomeworkSubjectGroup, samples: [HomeworkMotionPreviewState.Sample])],
         orderedSamples: [HomeworkMotionPreviewState.Sample],
-        stepHeight: CGFloat,
+        metrics: TowerLayoutMetrics,
         visibleHeight: CGFloat
     ) {
         guard !poppingIDs.contains(sample.id), !completedPendingRemovalIDs.contains(sample.id) else { return }
@@ -816,9 +862,13 @@ struct NativeHomeworkMotionPreview: View {
 
         let palette = HomeworkSubjectStyle.woodPalette(for: sample.subject)
         let fromBottom: CGFloat = {
-            guard let idx = currentIndex else { return 48 }
-            let yFromTop = CGFloat(idx) * stepHeight + stepHeight * 0.5 - scrollTop
-            return max(34, min(visibleHeight + 12, visibleHeight - yFromTop + 8))
+            guard let yFromTop = metrics.blockCenterYFromTop(
+                for: sample.id,
+                in: sections,
+                scrollTop: scrollTop
+            ) else { return 48 }
+            let viewportHeight = visibleHeight + metrics.verticalPadding * 2
+            return max(34, min(viewportHeight, viewportHeight - yFromTop))
         }()
 
         if reduceMotion {
@@ -1121,7 +1171,7 @@ private struct HomeworkWoodenBlockRow: View {
                     )
 
                 // Pure Content-Only Block Contents (No subject badge — clean bold text directly on painted wood)
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     // Left Carved Wooden Stamp Check Socket (generous 40x44 hit target)
                     Button {
                         onComplete()
@@ -1165,66 +1215,36 @@ private struct HomeworkWoodenBlockRow: View {
                     .help("点一下消掉「\(sample.body)」")
                     .accessibilityLabel("完成 \(sample.body)")
 
-                    // Center Content + Permanent Right-Side Estimated Duration Focus Pill
+                    // Center Content (never narrows or crushes on hover)
                     Button {
                         if canStartFocus {
                             onStartFocus()
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2.5) {
-                                Text(sample.body)
-                                    .font(.system(size: hasMetadataBadges ? 16.5 : 18, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(palette.titleInk)
-                                    .lineLimit(hasMetadataBadges ? 1 : 2)
-                                    .minimumScaleFactor(0.84)
-                                    .truncationMode(.tail)
-                                    .multilineTextAlignment(.leading)
-                                    .shadow(color: Color.white.opacity(0.32), radius: 0.5, y: 0.8)
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text(sample.body)
+                                .font(.system(size: hasMetadataBadges ? 16.5 : 18, weight: .heavy, design: .rounded))
+                                .foregroundStyle(palette.titleInk)
+                                .lineLimit(hasMetadataBadges ? 1 : 2)
+                                .minimumScaleFactor(0.84)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
+                                .shadow(color: Color.white.opacity(0.32), radius: 0.5, y: 0.8)
 
-                                if hasMetadataBadges {
-                                    HStack(spacing: 5) {
-                                        if sample.planKind == .weekly,
-                                           let slot = sample.weekSlot,
-                                           let total = sample.weekTotalSlots {
-                                            blockMetaBadge("周 \(slot)/\(total)")
-                                        }
-                                        if sample.actualMinutes > 0 {
-                                            blockMetaBadge("已专注 \(sample.actualMinutes)分")
-                                        }
-                                        if sample.deferCount > 0 {
-                                            blockMetaBadge("延")
-                                        }
+                            if hasMetadataBadges {
+                                HStack(spacing: 5) {
+                                    if sample.planKind == .weekly,
+                                       let slot = sample.weekSlot,
+                                       let total = sample.weekTotalSlots {
+                                        blockMetaBadge("周 \(slot)/\(total)")
+                                    }
+                                    if sample.actualMinutes > 0 {
+                                        blockMetaBadge("已专注 \(sample.actualMinutes)分")
+                                    }
+                                    if sample.deferCount > 0 {
+                                        blockMetaBadge("延")
                                     }
                                 }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if canStartFocus {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "play.fill")
-                                        .font(.system(size: 13, weight: .bold))
-                                    Text("\(sample.estimatedMinutes)分")
-                                        .font(.system(size: 14.5, weight: .heavy, design: .rounded))
-                                        .monospacedDigit()
-                                }
-                                .foregroundStyle(palette.titleInk)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5.5)
-                                .background(
-                                    Color.white.opacity(isHovered ? 0.84 : 0.58),
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().stroke(
-                                        palette.grainColor.opacity(isHovered ? 0.55 : 0.30),
-                                        lineWidth: 1.1
-                                    )
-                                )
-                                .shadow(color: palette.grainColor.opacity(0.18), radius: 2, y: 1)
-                                .scaleEffect(isHovered ? 1.04 : 1.0)
-                                .animation(.easeOut(duration: 0.16), value: isHovered)
-                                .fixedSize()
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -1234,32 +1254,76 @@ private struct HomeworkWoodenBlockRow: View {
                     .xiaoyaPointerHover()
                     .help(canStartFocus ? "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注" : sample.body)
 
-                    if canDefer && isHovered {
-                        Button {
-                            onDefer()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.uturn.right")
-                                    .font(.system(size: 13, weight: .bold))
-                                Text("明天")
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    // Stationary Right Action Column: ▶ XX分 stays 100% stationary horizontally & vertically on hover;
+                    // "明天" fades in cleanly below it without shifting ▶ XX分 or crushing title/badges.
+                    if canStartFocus || canDefer {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            if canStartFocus {
+                                Button {
+                                    onStartFocus()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "play.fill")
+                                            .font(.system(size: 13, weight: .bold))
+                                        Text("\(sample.estimatedMinutes)分")
+                                            .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                                            .monospacedDigit()
+                                    }
+                                    .foregroundStyle(palette.titleInk)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, canDefer ? 4 : 5.5)
+                                    .background(
+                                        Color.white.opacity(isHovered ? 0.84 : 0.58),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().stroke(
+                                            palette.grainColor.opacity(isHovered ? 0.55 : 0.30),
+                                            lineWidth: 1.1
+                                        )
+                                    )
+                                    .shadow(color: palette.grainColor.opacity(0.18), radius: 2, y: 1)
+                                    .scaleEffect(isHovered ? 1.04 : 1.0)
+                                    .animation(.easeOut(duration: 0.16), value: isHovered)
+                                    .fixedSize()
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
+                                .help("点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注")
                             }
-                            .foregroundStyle(palette.titleInk.opacity(0.88))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5.5)
-                            .background(Color.white.opacity(0.76), in: Capsule())
-                            .overlay(
-                                Capsule().stroke(
-                                    palette.grainColor.opacity(0.36),
-                                    lineWidth: 1.0
-                                )
-                            )
-                            .fixedSize()
+
+                            if canDefer {
+                                Button {
+                                    onDefer()
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.uturn.right")
+                                            .font(.system(size: 13, weight: .bold))
+                                        Text("明天")
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    }
+                                    .foregroundStyle(palette.titleInk.opacity(0.88))
+                                    .padding(.horizontal, 7.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.white.opacity(0.76), in: Capsule())
+                                    .overlay(
+                                        Capsule().stroke(
+                                            palette.grainColor.opacity(0.36),
+                                            lineWidth: 1.0
+                                        )
+                                    )
+                                    .fixedSize()
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
+                                .opacity(isHovered ? 1 : 0)
+                                .allowsHitTesting(isHovered)
+                                .animation(.easeOut(duration: 0.15), value: isHovered)
+                                .help("推迟到明天完成")
+                                .accessibilityLabel("推迟「\(sample.body)」到明天")
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                        .help("推迟到明天完成")
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .padding(.leading, 11)
@@ -1286,6 +1350,27 @@ private struct HomeworkWoodenBlockRow: View {
         .animation(.spring(response: 0.22, dampingFraction: 0.56), value: isSquashing)
         .animation(.easeOut(duration: 0.10), value: isPopping)
         .animation(.spring(response: 0.26, dampingFraction: 0.72), value: isHovered)
+        .contextMenu {
+            if canStartFocus {
+                Button {
+                    onStartFocus()
+                } label: {
+                    Label("开始 \(sample.estimatedMinutes) 分钟专注", systemImage: "play.fill")
+                }
+            }
+            if canDefer {
+                Button {
+                    onDefer()
+                } label: {
+                    Label("推迟到明天", systemImage: "arrow.uturn.right")
+                }
+            }
+            Button {
+                onComplete()
+            } label: {
+                Label("标记已完成", systemImage: "checkmark.circle")
+            }
+        }
     }
 
     private func blockMetaBadge(_ text: String) -> some View {

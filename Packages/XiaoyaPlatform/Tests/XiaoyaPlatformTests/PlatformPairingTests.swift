@@ -533,6 +533,63 @@ struct PlatformPairingTests {
         #expect(completeResp.bonusGranted == PlatformHomeworkBonusGranted(
             allDoneStars: 2, earlyStars: 1, totalBonusStars: 3, deadlineTime: "21:00"
         ))
+
+        // Flat server JSON format for `complete` (real server spreads task fields at top level)
+        let flatCompleteJSON = Data("""
+        {
+          "id":"hw-flat-1","subject":"数学","title":"口算","assignedDate":"2026-12-12","estimatedMinutes":20,"actualMinutes":19,"status":"completed","revision":3,
+          "bonusGranted": {
+            "allDoneStars": 2,
+            "earlyStars": 0,
+            "totalBonusStars": 2,
+            "deadlineTime": "21:00"
+          }
+        }
+        """.utf8)
+        let flatCompleteResp = try JSONDecoder().decode(PlatformHomeworkCompleteResponse.self, from: flatCompleteJSON)
+        #expect(flatCompleteResp.task.id == "hw-flat-1")
+        #expect(flatCompleteResp.task.status == .completed)
+        #expect(flatCompleteResp.task.actualMinutes == 19)
+        #expect(flatCompleteResp.task.revision == 3)
+        #expect(flatCompleteResp.bonusGranted == PlatformHomeworkBonusGranted(
+            allDoneStars: 2, earlyStars: 0, totalBonusStars: 2, deadlineTime: "21:00"
+        ))
+
+        // Flat server JSON format for `record_focus` (real server returns `{**task_dict, "recorded": bool}`)
+        let flatFocusJSON = Data("""
+        {
+          "id":"hw-focus-flat","subject":"语文","title":"默写","assignedDate":"2026-12-12","estimatedMinutes":20,"actualMinutes":15,"status":"pending","revision":4,
+          "recorded": true
+        }
+        """.utf8)
+        let flatFocusResp = try JSONDecoder().decode(PlatformHomeworkFocusRecordResponse.self, from: flatFocusJSON)
+        #expect(flatFocusResp.task.id == "hw-focus-flat")
+        #expect(flatFocusResp.task.actualMinutes == 15)
+        #expect(flatFocusResp.task.revision == 4)
+        #expect(flatFocusResp.recorded == true)
+
+        // Flat `record_focus` with `recorded: false` (idempotent duplicate session)
+        let flatFocusDupJSON = Data("""
+        {
+          "id":"hw-focus-flat","subject":"语文","title":"默写","assignedDate":"2026-12-12","estimatedMinutes":20,"actualMinutes":15,"status":"pending","revision":4,
+          "recorded": false
+        }
+        """.utf8)
+        let flatFocusDupResp = try JSONDecoder().decode(PlatformHomeworkFocusRecordResponse.self, from: flatFocusDupJSON)
+        #expect(flatFocusDupResp.task.id == "hw-focus-flat")
+        #expect(flatFocusDupResp.recorded == false)
+
+        // Wrapped JSON format for `record_focus` (backward compatibility)
+        let wrappedFocusJSON = Data("""
+        {
+          "task": {"id":"hw-focus-wrapped","subject":"英语","title":"听写","assignedDate":"2026-12-12","estimatedMinutes":15,"actualMinutes":12,"status":"pending","revision":2},
+          "recorded": true
+        }
+        """.utf8)
+        let wrappedFocusResp = try JSONDecoder().decode(PlatformHomeworkFocusRecordResponse.self, from: wrappedFocusJSON)
+        #expect(wrappedFocusResp.task.id == "hw-focus-wrapped")
+        #expect(wrappedFocusResp.task.actualMinutes == 12)
+        #expect(wrappedFocusResp.recorded == true)
     }
 
     @Test("Homework v2 wire actions serialize planKind, completeWithBonus, record_focus, and defer cleanly")
@@ -563,19 +620,37 @@ struct PlatformPairingTests {
                 let kind = payload["planKind"]?.stringValue ?? "once"
                 responseJSON = #"{"id":"\#(payload["id"]?.stringValue ?? "")","subject":"数学","title":"口算","assignedDate":"\#(day)","estimatedMinutes":25,"status":"pending","revision":1,"planKind":"\#(kind)"}"#
             case .string("complete"):
-                responseJSON = """
-                {
-                  "task":{"id":"hw-bonus","subject":"数学","title":"口算","assignedDate":"\(day)","estimatedMinutes":25,"actualMinutes":22,"status":"completed","revision":2},
-                  "bonusGranted":{"allDoneStars":2,"earlyStars":1,"totalBonusStars":3,"deadlineTime":"21:00"}
+                if payload["id"] == .string("hw-bonus-flat") {
+                    responseJSON = """
+                    {
+                      "id":"hw-bonus-flat","subject":"数学","title":"口算","assignedDate":"\(day)","estimatedMinutes":25,"actualMinutes":24,"status":"completed","revision":2,
+                      "bonusGranted":{"allDoneStars":2,"earlyStars":1,"totalBonusStars":3,"deadlineTime":"21:00"}
+                    }
+                    """
+                } else {
+                    responseJSON = """
+                    {
+                      "task":{"id":"hw-bonus","subject":"数学","title":"口算","assignedDate":"\(day)","estimatedMinutes":25,"actualMinutes":22,"status":"completed","revision":2},
+                      "bonusGranted":{"allDoneStars":2,"earlyStars":1,"totalBonusStars":3,"deadlineTime":"21:00"}
+                    }
+                    """
                 }
-                """
             case .string("record_focus"):
-                responseJSON = """
-                {
-                  "task":{"id":"hw-focus","subject":"语文","title":"默写","assignedDate":"\(day)","estimatedMinutes":20,"actualMinutes":15,"status":"pending","revision":3},
-                  "recorded":true
+                if payload["id"] == .string("hw-focus-flat") {
+                    responseJSON = """
+                    {
+                      "id":"hw-focus-flat","subject":"语文","title":"默写","assignedDate":"\(day)","estimatedMinutes":20,"actualMinutes":18,"status":"pending","revision":4,
+                      "recorded":true
+                    }
+                    """
+                } else {
+                    responseJSON = """
+                    {
+                      "task":{"id":"hw-focus","subject":"语文","title":"默写","assignedDate":"\(day)","estimatedMinutes":20,"actualMinutes":15,"status":"pending","revision":3},
+                      "recorded":true
+                    }
+                    """
                 }
-                """
             case .string("defer"):
                 responseJSON = #"{"id":"hw-defer","subject":"英语","title":"听写","assignedDate":"2026-12-13","estimatedMinutes":15,"status":"pending","revision":4,"deferredFromDate":"2026-12-12","deferCount":1}"#
             default:
@@ -608,25 +683,42 @@ struct PlatformPairingTests {
             planKind: .weekly, weeklyCount: 3, scope: scope
         )
         #expect(weeklyTask.planKind == .weekly)
-        // 4. completeHomeworkWithBonus sends actualMinutes and parses bonusGranted
+        // 4. completeHomeworkWithBonus sends actualMinutes and parses both wrapped & flat bonusGranted
         let completeResp = try await client.completeHomeworkWithBonus(
             id: "hw-bonus", revision: 1, actualMinutes: 22, scope: scope
         )
         #expect(completeResp.task.actualMinutes == 22)
         #expect(completeResp.bonusGranted?.totalBonusStars == 3)
-        // 5. recordHomeworkFocus sends action="record_focus" + sessionId + minutes
+
+        let completeFlatResp = try await client.completeHomeworkWithBonus(
+            id: "hw-bonus-flat", revision: 1, actualMinutes: 24, scope: scope
+        )
+        #expect(completeFlatResp.task.id == "hw-bonus-flat")
+        #expect(completeFlatResp.task.actualMinutes == 24)
+        #expect(completeFlatResp.bonusGranted?.totalBonusStars == 3)
+
+        // 5. recordHomeworkFocus sends action="record_focus" + sessionId + minutes (both wrapped & flat)
         let focusResp = try await client.recordHomeworkFocus(
             id: "hw-focus", sessionId: "sess-123", minutes: 15, scope: scope
         )
         #expect(focusResp.recorded == true)
         #expect(focusResp.task.actualMinutes == 15)
+
+        let focusFlatResp = try await client.recordHomeworkFocus(
+            id: "hw-focus-flat", sessionId: "sess-456", minutes: 18, scope: scope
+        )
+        #expect(focusFlatResp.recorded == true)
+        #expect(focusFlatResp.task.id == "hw-focus-flat")
+        #expect(focusFlatResp.task.actualMinutes == 18)
+        #expect(focusFlatResp.task.revision == 4)
+
         // 6. deferHomework sends action="defer" + revision
         let deferred = try await client.deferHomework(id: "hw-defer", revision: 3, scope: scope)
         #expect(deferred.deferredFromDate == "2026-12-12")
         #expect(deferred.deferCount == 1)
 
         let bodies = await log.all()
-        #expect(bodies.count == 6)
+        #expect(bodies.count == 8)
 
         #expect(bodies[0]["action"] == .string("add"))
         #expect(bodies[0]["planKind"] == nil)
@@ -646,14 +738,23 @@ struct PlatformPairingTests {
         #expect(bodies[3]["revision"] == .number(1))
         #expect(bodies[3]["actualMinutes"] == .number(22))
 
-        #expect(bodies[4]["action"] == .string("record_focus"))
-        #expect(bodies[4]["id"] == .string("hw-focus"))
-        #expect(bodies[4]["sessionId"] == .string("sess-123"))
-        #expect(bodies[4]["minutes"] == .number(15))
+        #expect(bodies[4]["action"] == .string("complete"))
+        #expect(bodies[4]["id"] == .string("hw-bonus-flat"))
+        #expect(bodies[4]["actualMinutes"] == .number(24))
 
-        #expect(bodies[5]["action"] == .string("defer"))
-        #expect(bodies[5]["id"] == .string("hw-defer"))
-        #expect(bodies[5]["revision"] == .number(3))
+        #expect(bodies[5]["action"] == .string("record_focus"))
+        #expect(bodies[5]["id"] == .string("hw-focus"))
+        #expect(bodies[5]["sessionId"] == .string("sess-123"))
+        #expect(bodies[5]["minutes"] == .number(15))
+
+        #expect(bodies[6]["action"] == .string("record_focus"))
+        #expect(bodies[6]["id"] == .string("hw-focus-flat"))
+        #expect(bodies[6]["sessionId"] == .string("sess-456"))
+        #expect(bodies[6]["minutes"] == .number(18))
+
+        #expect(bodies[7]["action"] == .string("defer"))
+        #expect(bodies[7]["id"] == .string("hw-defer"))
+        #expect(bodies[7]["revision"] == .number(3))
     }
 
     @Test("ChineseRecitationAnnotation decodes optional isTextbook flag with backward-compatible false default")

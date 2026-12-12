@@ -158,6 +158,7 @@ private struct FocusVoiceReplyPillStyle: ButtonStyle {
 @MainActor
 struct NativeFocusRestPromptOverlay: View {
     @ObservedObject var focusService: FocusSessionService
+    @ObservedObject var homeworkController: NativeHomeworkController
     @ObservedObject var dabingVoice: DabingVoiceController
     let accent: Color
     let onOpenLittleForest: (() -> Void)?
@@ -165,17 +166,20 @@ struct NativeFocusRestPromptOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedMinutes: Int
     @State private var selectedSegmentId: UUID? = nil
+    @State private var completedInOverlayRecordId: UUID? = nil
     @State private var isEditingCustom: Bool = false
     @State private var customInput: String = ""
     @FocusState private var isCustomFocused: Bool
 
     init(
         focusService: FocusSessionService,
+        homeworkController: NativeHomeworkController,
         dabingVoice: DabingVoiceController = XiaoyaOSKernel.shared.dabingVoice,
         accent: Color,
         onOpenLittleForest: (() -> Void)? = nil
     ) {
         self.focusService = focusService
+        self.homeworkController = homeworkController
         self.dabingVoice = dabingVoice
         self.accent = accent
         self.onOpenLittleForest = onOpenLittleForest
@@ -255,11 +259,15 @@ struct NativeFocusRestPromptOverlay: View {
         }
         .onAppear {
             selectedSegmentId = nil
+            completedInOverlayRecordId = nil
             selectedMinutes = focusService.restMinutes
             if !FocusRestAlarmRules.presetMinutes.contains(selectedMinutes) {
                 isEditingCustom = true
                 customInput = String(selectedMinutes)
             }
+        }
+        .onChange(of: focusService.lastRecord?.id) { _, _ in
+            completedInOverlayRecordId = nil
         }
     }
 
@@ -398,12 +406,62 @@ struct NativeFocusRestPromptOverlay: View {
                 )
             }
 
-            // Encouraging Praise
-            Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            // Encouraging Praise + Optional Linked Homework Quick-Complete Action
+            if let hwId = record.homeworkTaskId,
+               let markComplete = focusService.onMarkHomeworkCompleted,
+               homeworkController.isTaskPending(id: hwId) || completedInOverlayRecordId == record.id {
+                let isDone = !homeworkController.isTaskPending(id: hwId)
+                HStack(alignment: .center, spacing: 10) {
+                    Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
+                        .font(.system(size: 14.5, weight: .regular))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        guard !isDone else { return }
+                        completedInOverlayRecordId = record.id
+                        markComplete(hwId)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: isDone ? "checkmark.circle.fill" : "checkmark.circle")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text(isDone ? "已打钩" : "标记这项作业已完成")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isDone ? FocusClockState.focus.textColor : XiaoyaPalette.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            isDone
+                                ? FocusClockState.focus.pillBackground.opacity(0.95)
+                                : Color.white.opacity(0.74),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isDone ? FocusClockState.focus.pillBorder : XiaoyaPalette.hairline,
+                                lineWidth: 0.9
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                    .disabled(isDone)
+                    .help(isDone ? "已将这项作业标记为已完成" : "将这项关联作业标记为已完成")
+                }
+            } else {
+                Text(FocusClockEngine.praiseMessage(for: record.totals, energyCells: record.energyCells))
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -613,8 +671,9 @@ struct NativeFocusRestPromptOverlay: View {
 
             HStack(spacing: 9) {
                 Button {
+                    let nextHwId = focusService.pendingLastHomeworkTaskId
                     focusService.dismissRestPrompt()
-                    focusService.start()
+                    focusService.start(homeworkTaskId: nextHwId)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "moon.stars.fill")
