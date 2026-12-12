@@ -114,6 +114,22 @@ public actor ExamPlatformQuestionBankClient {
         return collected
     }
 
+    /// Metadata edits must never create a practice attempt or change grading.
+    public func updateMistakeReason(questionId: String, reason: String?) async throws -> ExamBankQuestion {
+        let edit = try Self.reasonUpdate(questionId: questionId, reason: reason)
+        let data = try await sendPOST(path: edit.path, body: edit.body)
+        return try Self.decodeSingleQuestion(from: data)
+    }
+
+    static func reasonUpdate(questionId: String, reason: String?) throws -> (path: String, body: Data) {
+        guard questionId.range(of: #"^[A-Za-z0-9._:-]{1,120}$"#, options: .regularExpression) != nil,
+              questionId != ".", questionId != ".." else {
+            throw ExamPlatformQuestionBankError.invalidURL
+        }
+        let body = try JSONEncoder().encode(["mistakeReason": reason ?? ""])
+        return ("questions/\(questionId)/mistake-reason", body)
+    }
+
     /// Submits a practice / grading / mastery update for a question back to `/api/v1/device/question-bank/questions/{id}/attempts`.
     @discardableResult
     public func recordAttempt(

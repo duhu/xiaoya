@@ -308,3 +308,13 @@ func cachedRemoteAssetPathValidationRejectsTraversalAndNonHex() {
     #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/ff/short.jpg") == false)
     #expect(ExamQuestionBankStore.isValidContentAddressedAssetPath("assets/ff/\(validHex).svg") == false)
 }
+
+@Test
+func editingMistakeReasonSendsOnlyMetadataToDedicatedEndpoint() throws {
+    for reason in ["审题不清", nil] {
+        let request = try ExamPlatformQuestionBankClient.reasonUpdate(questionId: "exam_q01", reason: reason)
+        #expect(request.path == "questions/exam_q01/mistake-reason")
+        let body = try JSONDecoder().decode([String: String].self, from: request.body)
+        #expect(body == ["mistakeReason": reason ?? ""])
+    }
+}

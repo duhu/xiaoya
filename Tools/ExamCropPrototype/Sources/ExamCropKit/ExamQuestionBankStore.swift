@@ -1196,6 +1196,18 @@ public actor ExamQuestionBankStore {
         }
     }
 
+    public func updateMistakeReason(questionId: String, reason: String?) throws {
+        _ = try ensureOpen()
+        try runStatement("""
+        UPDATE exam_questions SET mistake_reason = ?, revision = revision + 1, updated_at = ?
+        WHERE id = ?;
+        """) { stmt in
+            bindOptionalText(stmt, 1, reason)
+            bindText(stmt, 2, Self.isoString(Date()))
+            bindText(stmt, 3, questionId)
+        }
+    }
+
     public func updateQuestionEdits(
         questionId: String,
         displayNumber: String,

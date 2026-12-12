@@ -1386,30 +1386,12 @@ struct ExamQuestionBankView: View {
                 var updated = q
                 updated.mistakeReason = reason
                 if let remoteId = q.remoteQuestionId, let client = platformClient {
-                    let statusRaw = q.latestGradingStatus?.rawValue ?? "wrong"
-                    let masteryRaw = q.masteryStatus == .normal ? ExamMasteryStatus.wrongActive.rawValue : q.masteryStatus.rawValue
-                    let remoteUpdated = try await client.recordAttempt(
-                        questionId: remoteId,
-                        gradingStatus: statusRaw,
-                        masteryStatus: masteryRaw,
-                        mistakeReason: reason ?? "",
-                        gradedBy: "parent_manual"
-                    )
+                    let remoteUpdated = try await client.updateMistakeReason(questionId: remoteId, reason: reason)
                     updated.mistakeReason = remoteUpdated.mistakeReason
                     updated.updatedAt = remoteUpdated.updatedAt
                 }
                 if let localId = q.localQuestionId {
-                    try await store.updateQuestionEdits(
-                        questionId: localId,
-                        displayNumber: q.displayNumber,
-                        questionType: q.questionType,
-                        stem: q.stem,
-                        options: q.options,
-                        answerSummary: q.answerSummary,
-                        solution: q.solution,
-                        mistakeReason: reason,
-                        tags: q.tags
-                    )
+                    try await store.updateMistakeReason(questionId: localId, reason: reason)
                 }
                 replaceMergedQuestion(updated)
             } catch {
