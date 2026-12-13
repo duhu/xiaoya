@@ -1,0 +1,380 @@
+{
+  "style": [
+    [
+      {"spelling":"jacket","part":"名词","meaning":"夹克","gap":4,"example":"I zip up my blue _.","review":"My denim _ has two pockets."},
+      {"spelling":"trousers","part":"名词","meaning":"长裤","gap":2,"example":"These _ are too long for my legs.","review":"He wears a pair of black _."},
+      {"spelling":"skirt","part":"名词","meaning":"半身裙","gap":2,"example":"She wears a _ and a white shirt.","review":"My blue _ reaches my knees."}
+    ],
+    [
+      {"spelling":"pocket","part":"名词","meaning":"口袋","gap":3,"example":"I keep a key in my coat _.","review":"There is a hole in my jeans _."},
+      {"spelling":"button","part":"名词","meaning":"纽扣","gap":3,"example":"One _ is missing from my shirt.","review":"Push the _ through the little hole."},
+      {"spelling":"sleeve","part":"名词","meaning":"袖子","gap":3,"example":"One _ of my shirt is wet.","review":"I roll up my left _."}
+    ],
+    [
+      {"spelling":"collar","part":"名词","meaning":"衣领","gap":3,"example":"My shirt has a white _.","review":"The _ goes around my neck."},
+      {"spelling":"zip","part":"名词","meaning":"拉链","gap":1,"example":"Pull the _ up on your coat.","review":"The _ on my bag is stuck."},
+      {"spelling":"belt","part":"名词","meaning":"腰带","gap":2,"example":"I wear a _ around my waist.","review":"This _ holds my trousers up."}
+    ],
+    [
+      {"spelling":"scarf","part":"名词","meaning":"围巾","gap":3,"example":"I wrap a _ around my neck.","review":"My wool _ keeps my neck warm."},
+      {"spelling":"gloves","part":"名词","meaning":"手套","gap":2,"example":"I wear _ to keep my hands warm.","review":"My fingers fit inside these _."},
+      {"spelling":"boots","part":"名词","meaning":"靴子","gap":3,"example":"I wear rain _ in the mud.","review":"My _ keep my feet dry in puddles."}
+    ],
+    [
+      {"spelling":"sandals","part":"名词","meaning":"凉鞋","gap":5,"example":"I wear _ at the beach.","review":"You can see my toes in these _."},
+      {"spelling":"trainers","part":"名词","meaning":"运动鞋","gap":4,"example":"I wear _ for running.","review":"Tie the laces on your new _."},
+      {"spelling":"sweater","part":"名词","meaning":"毛衣","gap":3,"example":"I wear a wool _ over my shirt.","review":"Mum knitted me a warm _."}
+    ],
+    [
+      {"spelling":"cotton","part":"名词","meaning":"棉","gap":3,"example":"My shirt is made of _.","review":"This soft white _ grows on a plant."},
+      {"spelling":"wool","part":"名词","meaning":"羊毛","gap":3,"example":"We get _ from sheep.","review":"My hat is made of warm _."},
+      {"spelling":"silk","part":"名词","meaning":"丝绸","gap":3,"example":"This smooth scarf is made of _.","review":"This fine cloth is made from _."}
+    ],
+    [
+      {"spelling":"striped","part":"形容词","meaning":"条纹的","gap":5,"example":"My _ shirt has long blue lines.","review":"The zebra has a _ coat."},
+      {"spelling":"pattern","part":"名词","meaning":"图案","gap":3,"example":"The dress has a flower _.","review":"The dots make a pretty _."},
+      {"spelling":"leather","part":"名词","meaning":"皮革","gap":3,"example":"My shoes are made of _.","review":"This brown _ bag feels smooth."}
+    ],
+    [
+      {"spelling":"uniform","part":"名词","meaning":"制服","gap":4,"example":"I wear my school _ on weekdays.","review":"Everyone on the team wears the same _."},
+      {"spelling":"fashion","part":"名词","meaning":"时尚","gap":3,"example":"These hats are back in _.","review":"She reads a magazine about _."},
+      {"spelling":"comfortable","part":"形容词","meaning":"舒适的","gap":3,"example":"My shoes feel soft and _.","review":"I feel _ in this soft chair."}
+    ]
+  ],
+  "tech": [
+    [
+      {"spelling":"screen","part":"名词","meaning":"屏幕","gap":4,"example":"I see a bird on the _.","review":"The computer _ is too bright."},
+      {"spelling":"mouse","part":"名词","meaning":"鼠标","gap":2,"example":"Click the left button on the _.","review":"Move the _ to point at a picture."},
+      {"spelling":"keyboard","part":"名词","meaning":"键盘","gap":5,"example":"I type my name on the _.","review":"Find the space bar on your _."}
+    ],
+    [
+      {"spelling":"printer","part":"名词","meaning":"打印机","gap":4,"example":"Put some paper in the _.","review":"My photo came out of the _."},
+      {"spelling":"camera","part":"名词","meaning":"相机","gap":3,"example":"I take photos with my _.","review":"Smile and look at the _!"},
+      {"spelling":"download","part":"动词","meaning":"下载","gap":4,"example":"I can _ this game to my phone.","review":"I can _ a song from the web."}
+    ],
+    [
+      {"spelling":"laptop","part":"名词","meaning":"笔记本电脑","gap":3,"example":"I can fold my _ and carry it.","review":"I put my _ in my school bag."},
+      {"spelling":"tablet","part":"名词","meaning":"平板电脑","gap":3,"example":"I draw on my _ with a special pen.","review":"Tap the screen of your _."},
+      {"spelling":"charger","part":"名词","meaning":"充电器","gap":4,"example":"My phone needs its _.","review":"I plug the _ into the wall."}
+    ],
+    [
+      {"spelling":"click","part":"动词","meaning":"点击","gap":3,"example":"Please _ on the blue button.","review":"Move the mouse and _ once."},
+      {"spelling":"type","part":"动词","meaning":"打字","gap":2,"example":"Can you _ your name?","review":"I use both hands to _."},
+      {"spelling":"save","part":"动词","meaning":"保存","gap":2,"example":"Please _ your work before you leave.","review":"Press this button to _ the file."}
+    ],
+    [
+      {"spelling":"folder","part":"名词","meaning":"文件夹","gap":2,"example":"I keep photos in a _ on my laptop.","review":"Open the _ called Music."},
+      {"spelling":"file","part":"名词","meaning":"文件","gap":2,"example":"My story is in a text _.","review":"I sent the picture as a _."},
+      {"spelling":"delete","part":"动词","meaning":"删除","gap":4,"example":"You can _ the extra photo.","review":"Do not _ my homework!"}
+    ],
+    [
+      {"spelling":"search","part":"动词","meaning":"搜索","gap":3,"example":"I _ the web for facts about fish.","review":"We can _ for books by title."},
+      {"spelling":"website","part":"名词","meaning":"网站","gap":3,"example":"Our school has a new _.","review":"Visit our _ to see the timetable."},
+      {"spelling":"online","part":"副词","meaning":"在线","gap":2,"example":"I read the news _.","review":"We play chess together _."}
+    ],
+    [
+      {"spelling":"headphones","part":"名词","meaning":"耳机","gap":4,"example":"I wear _ to listen to music.","review":"I put my _ over my ears."},
+      {"spelling":"battery","part":"名词","meaning":"电池","gap":3,"example":"The clock needs a new _.","review":"My phone has a low _."},
+      {"spelling":"upload","part":"动词","meaning":"上传","gap":2,"example":"We _ our video to the class page.","review":"Can I _ a photo to the website?"}
+    ],
+    [
+      {"spelling":"message","part":"名词","meaning":"消息","gap":4,"example":"I sent a short _ to my friend.","review":"A new _ appeared on my phone."},
+      {"spelling":"connect","part":"动词","meaning":"连接","gap":4,"example":"We _ the printer to the laptop.","review":"Can you _ these two cables?"},
+      {"spelling":"technology","part":"名词","meaning":"技术","gap":4,"example":"New _ can help us learn.","review":"Our class studies science and _."}
+    ]
+  ],
+  "sport": [
+    [
+      {"spelling":"racket","part":"名词","meaning":"球拍","gap":3,"example":"I hit the tennis ball with my _.","review":"Use a _ to play badminton."},
+      {"spelling":"net","part":"名词","meaning":"球网","gap":1,"example":"Hit the ball over the _.","review":"The tennis court has a _ in the middle."},
+      {"spelling":"court","part":"名词","meaning":"球场","gap":2,"example":"Meet me on the tennis _.","review":"We play basketball on this _."}
+    ],
+    [
+      {"spelling":"goal","part":"名词","meaning":"进球","gap":2,"example":"Our team scored a _!","review":"Her first _ won the match."},
+      {"spelling":"match","part":"名词","meaning":"比赛","gap":2,"example":"Who won the football _?","review":"The tennis _ lasted two hours."},
+      {"spelling":"team","part":"名词","meaning":"队伍","gap":2,"example":"I play for the school football _.","review":"We work together as a _."}
+    ],
+    [
+      {"spelling":"coach","part":"名词","meaning":"教练","gap":3,"example":"Our _ shows us how to kick.","review":"The swimming _ helps us practise."},
+      {"spelling":"player","part":"名词","meaning":"运动员","gap":3,"example":"Each _ wears a number.","review":"She is a great tennis _."},
+      {"spelling":"captain","part":"名词","meaning":"队长","gap":3,"example":"Our team _ wears an armband.","review":"We chose Mia as our new team _."}
+    ],
+    [
+      {"spelling":"throw","part":"动词","meaning":"投掷","gap":2,"example":"Please _ the ball to me.","review":"How far can you _ a ball?"},
+      {"spelling":"catch","part":"动词","meaning":"接住","gap":3,"example":"Can you _ this ball?","review":"Open your hands to _ it."},
+      {"spelling":"kick","part":"动词","meaning":"踢","gap":2,"example":"I can _ with either foot.","review":"Use your foot to _ the ball."}
+    ],
+    [
+      {"spelling":"race","part":"名词","meaning":"赛跑","gap":2,"example":"I won the running _.","review":"All the runners finished the _."},
+      {"spelling":"track","part":"名词","meaning":"跑道","gap":3,"example":"We run around the _ twice.","review":"The running _ has eight lanes."},
+      {"spelling":"medal","part":"名词","meaning":"奖牌","gap":2,"example":"She won a gold _.","review":"He wore his silver _ around his neck."}
+    ],
+    [
+      {"spelling":"swimming","part":"名词","meaning":"游泳","gap":3,"example":"We go _ in the pool.","review":"I wear goggles for _."},
+      {"spelling":"cycling","part":"名词","meaning":"骑行","gap":2,"example":"I wear a helmet when I go _.","review":"We go _ on our bikes every Sunday."},
+      {"spelling":"skating","part":"名词","meaning":"滑冰","gap":3,"example":"We go _ on the ice.","review":"I wear ice skates for _."}
+    ],
+    [
+      {"spelling":"badminton","part":"名词","meaning":"羽毛球运动","gap":3,"example":"We hit a shuttlecock in _.","review":"I need a light racket to play _."},
+      {"spelling":"gymnastics","part":"名词","meaning":"体操","gap":3,"example":"We do rolls on a mat in _.","review":"She does jumps on a beam in _."},
+      {"spelling":"volleyball","part":"名词","meaning":"排球运动","gap":3,"example":"We play beach _ on the sand.","review":"In _, we hit a ball over a high net."}
+    ],
+    [
+      {"spelling":"referee","part":"名词","meaning":"裁判","gap":3,"example":"The _ blows a whistle.","review":"The _ checks the rules of the game."},
+      {"spelling":"stadium","part":"名词","meaning":"体育场","gap":4,"example":"Thousands of fans filled the _.","review":"The football _ has seats all around it."},
+      {"spelling":"competition","part":"名词","meaning":"竞赛","gap":6,"example":"We entered a dance _.","review":"She won first prize in the swimming _."}
+    ]
+  ],
+  "health": [
+    [
+      {"spelling":"cough","part":"名词","meaning":"咳嗽","gap":3,"example":"I have a bad _.","review":"My _ keeps me awake at night."},
+      {"spelling":"fever","part":"名词","meaning":"发烧","gap":2,"example":"She feels very hot and has a _.","review":"His _ is gone and he feels cooler."},
+      {"spelling":"cold","part":"名词","meaning":"感冒","gap":2,"example":"I have a _ and a runny nose.","review":"I sneeze a lot when I have a _."}
+    ],
+    [
+      {"spelling":"headache","part":"名词","meaning":"头痛","gap":4,"example":"My head hurts. I have a _.","review":"That loud noise gave me a _."},
+      {"spelling":"toothache","part":"名词","meaning":"牙痛","gap":2,"example":"I have a _ and my tooth hurts.","review":"She went to the dentist with a _."},
+      {"spelling":"stomach","part":"名词","meaning":"胃","gap":5,"example":"My _ feels full after lunch.","review":"Food goes from your mouth to your _."}
+    ],
+    [
+      {"spelling":"throat","part":"名词","meaning":"喉咙","gap":2,"example":"I have a sore _.","review":"My _ hurts when I swallow."},
+      {"spelling":"knee","part":"名词","meaning":"膝盖","gap":3,"example":"Bend your _ to sit down.","review":"I fell and hurt my left _."},
+      {"spelling":"ankle","part":"名词","meaning":"脚踝","gap":2,"example":"My sock covers my _.","review":"The joint above my foot is my _."}
+    ],
+    [
+      {"spelling":"fall","part":"动词","meaning":"跌倒","gap":3,"example":"Be careful not to _ on the ice.","review":"I might _ if I run too fast."},
+      {"spelling":"hurt","part":"动词","meaning":"疼痛","gap":2,"example":"My feet _ after the long walk.","review":"Does your arm _?"},
+      {"spelling":"break","part":"动词","meaning":"弄断","gap":3,"example":"I hope I never _ a bone.","review":"It is easy to _ a dry stick."}
+    ],
+    [
+      {"spelling":"nurse","part":"名词","meaning":"护士","gap":1,"example":"The school _ checks my arm.","review":"A _ helps patients on the ward."},
+      {"spelling":"dentist","part":"名词","meaning":"牙医","gap":3,"example":"The _ checks my teeth.","review":"I open my mouth for the _."},
+      {"spelling":"hospital","part":"名词","meaning":"医院","gap":3,"example":"An ambulance took him to the _.","review":"My aunt works at a children's _."}
+    ],
+    [
+      {"spelling":"bandage","part":"名词","meaning":"绷带","gap":3,"example":"The nurse put a _ on my arm.","review":"A white _ covered his knee."},
+      {"spelling":"medicine","part":"名词","meaning":"药","gap":3,"example":"The doctor gave me some _.","review":"The bottle of _ is on a high shelf."},
+      {"spelling":"rest","part":"名词","meaning":"休息","gap":2,"example":"I need a _ after the race.","review":"We sat down for a short _."}
+    ],
+    [
+      {"spelling":"accident","part":"名词","meaning":"意外事故","gap":3,"example":"He hurt his arm in a bike _.","review":"The car _ blocked the road."},
+      {"spelling":"ambulance","part":"名词","meaning":"救护车","gap":3,"example":"An _ took her to hospital.","review":"The _ has a siren and blue lights."},
+      {"spelling":"temperature","part":"名词","meaning":"体温","gap":3,"example":"The nurse takes my _.","review":"A thermometer shows my body _."}
+    ],
+    [
+      {"spelling":"sneeze","part":"动词","meaning":"打喷嚏","gap":3,"example":"Dust makes me _.","review":"I cover my nose when I _."},
+      {"spelling":"recover","part":"动词","meaning":"康复","gap":3,"example":"It took a week to _ from the flu.","review":"She needs time to _ after being ill."},
+      {"spelling":"emergency","part":"名词","meaning":"紧急情况","gap":4,"example":"The fire alarm warns us of an _.","review":"This exit is for use in an _."}
+    ]
+  ],
+  "food": [
+    [
+      {"spelling":"flour","part":"名词","meaning":"面粉","gap":3,"example":"We need _ to make bread.","review":"The baker weighs the white _."},
+      {"spelling":"sugar","part":"名词","meaning":"糖","gap":1,"example":"I add a little _ to my tea.","review":"The _ makes our cake sweet."},
+      {"spelling":"butter","part":"名词","meaning":"黄油","gap":3,"example":"Spread some _ on the toast.","review":"The yellow _ melts on hot bread."}
+    ],
+    [
+      {"spelling":"salt","part":"名词","meaning":"盐","gap":2,"example":"We add a pinch of _ to the soup.","review":"Sea water contains a lot of _."},
+      {"spelling":"pepper","part":"名词","meaning":"胡椒","gap":3,"example":"Dad grinds black _ over his eggs.","review":"We put salt and _ on the table."},
+      {"spelling":"oil","part":"名词","meaning":"食用油","gap":2,"example":"We use olive _ in our salad.","review":"A little _ stops food sticking to the pan."}
+    ],
+    [
+      {"spelling":"cheese","part":"名词","meaning":"奶酪","gap":4,"example":"The _ melts on the pizza.","review":"Milk can be made into _."},
+      {"spelling":"honey","part":"名词","meaning":"蜂蜜","gap":3,"example":"Bees make sweet _.","review":"I put a spoonful of _ in my tea."},
+      {"spelling":"cream","part":"名词","meaning":"奶油","gap":3,"example":"We serve strawberries with _.","review":"The baker whips the _ until thick."}
+    ],
+    [
+      {"spelling":"bowl","part":"名词","meaning":"碗","gap":2,"example":"I eat a _ of soup.","review":"Mix the eggs in a deep _."},
+      {"spelling":"knife","part":"名词","meaning":"餐刀","gap":3,"example":"I use a _ and fork at dinner.","review":"A butter _ has a round end."},
+      {"spelling":"spoon","part":"名词","meaning":"勺子","gap":2,"example":"Use a _ to eat your soup.","review":"I stir my tea with a _."}
+    ],
+    [
+      {"spelling":"oven","part":"名词","meaning":"烤箱","gap":2,"example":"The bread is baking in the _.","review":"The bread rises in the hot _."},
+      {"spelling":"pan","part":"名词","meaning":"平底锅","gap":1,"example":"I cook eggs in a frying _.","review":"We fry the onions in a shallow _."},
+      {"spelling":"plate","part":"名词","meaning":"盘子","gap":2,"example":"Put the sandwich on a _.","review":"My dinner is on a round _."}
+    ],
+    [
+      {"spelling":"mix","part":"动词","meaning":"混合","gap":2,"example":"We _ flour and water together.","review":"Use a bowl to _ the ingredients."},
+      {"spelling":"boil","part":"动词","meaning":"煮沸","gap":2,"example":"The water begins to _.","review":"Bubbles rise when liquids _."},
+      {"spelling":"bake","part":"动词","meaning":"烘焙","gap":2,"example":"We _ bread in the oven.","review":"I want to _ a birthday cake."}
+    ],
+    [
+      {"spelling":"peel","part":"动词","meaning":"去皮","gap":2,"example":"I _ the banana before I eat it.","review":"Can you _ this orange for me?"},
+      {"spelling":"pour","part":"动词","meaning":"倒入","gap":2,"example":"I _ milk into my glass.","review":"Please _ some juice into the cup."},
+      {"spelling":"stir","part":"动词","meaning":"搅拌","gap":2,"example":"I _ the soup with a spoon.","review":"We _ the sauce as it cooks."}
+    ],
+    [
+      {"spelling":"recipe","part":"名词","meaning":"食谱","gap":3,"example":"I follow a _ to make soup.","review":"The _ tells us how much flour to use."},
+      {"spelling":"ingredient","part":"名词","meaning":"原料","gap":5,"example":"Flour is an _ in bread.","review":"The first _ on the list is milk."},
+      {"spelling":"delicious","part":"形容词","meaning":"美味的","gap":3,"example":"This cake tastes _!","review":"The soup smells so _!"}
+    ]
+  ],
+  "home": [
+    [
+      {"spelling":"candle","part":"名词","meaning":"蜡烛","gap":3,"example":"There is one _ on the cake.","review":"Please light the _ with a match."},
+      {"spelling":"curtain","part":"名词","meaning":"窗帘","gap":4,"example":"I pull the _ across the window.","review":"The red _ keeps the sunlight out."},
+      {"spelling":"sink","part":"名词","meaning":"洗碗池","gap":2,"example":"The dishes are in the _.","review":"Wash the cups in the kitchen _."}
+    ],
+    [
+      {"spelling":"socket","part":"名词","meaning":"插座","gap":2,"example":"The plug fits into the _.","review":"The lamp is plugged into a wall _."},
+      {"spelling":"rubbish","part":"名词","meaning":"垃圾","gap":3,"example":"Put the _ in the bin.","review":"We picked up _ on the beach."},
+      {"spelling":"recycle","part":"动词","meaning":"回收利用","gap":4,"example":"We _ paper at school.","review":"We can _ these old glass bottles."}
+    ],
+    [
+      {"spelling":"bulb","part":"名词","meaning":"灯泡","gap":3,"example":"The light _ is broken.","review":"We need a new _ for this lamp."},
+      {"spelling":"shelf","part":"名词","meaning":"搁板","gap":4,"example":"The clock is on the top _.","review":"Put the books back on the _."},
+      {"spelling":"mirror","part":"名词","meaning":"镜子","gap":3,"example":"I see my face in the _.","review":"She checks her hair in the _."}
+    ],
+    [
+      {"spelling":"blanket","part":"名词","meaning":"毯子","gap":4,"example":"I put a warm _ on my bed.","review":"I wrap myself in a soft _."},
+      {"spelling":"pillow","part":"名词","meaning":"枕头","gap":4,"example":"My head rests on a soft _.","review":"I put a clean case on my _."},
+      {"spelling":"towel","part":"名词","meaning":"毛巾","gap":1,"example":"Use this _ to dry your hands.","review":"I take a beach _ when I go swimming."}
+    ],
+    [
+      {"spelling":"tap","part":"名词","meaning":"水龙头","gap":1,"example":"Turn off the _ after washing.","review":"Water drips from the kitchen _."},
+      {"spelling":"heating","part":"名词","meaning":"供暖","gap":3,"example":"The _ keeps our house warm.","review":"We turn the _ off in summer."},
+      {"spelling":"shower","part":"名词","meaning":"淋浴","gap":4,"example":"I take a quick _ after sport.","review":"I wash my hair in the _."}
+    ],
+    [
+      {"spelling":"reuse","part":"动词","meaning":"再次使用","gap":2,"example":"We _ this bag every week.","review":"We can _ old jars as pencil pots."},
+      {"spelling":"waste","part":"动词","meaning":"浪费","gap":3,"example":"Do not _ food at lunch.","review":"Leaving lights on can _ energy."},
+      {"spelling":"plastic","part":"名词","meaning":"塑料","gap":3,"example":"This bottle is made of _.","review":"Our class uses less _ this year."}
+    ],
+    [
+      {"spelling":"energy","part":"名词","meaning":"能源","gap":4,"example":"Solar panels use _ from the sun.","review":"We switch lights off to save _."},
+      {"spelling":"pollution","part":"名词","meaning":"污染","gap":4,"example":"Smoke causes air _.","review":"We want less _ in our rivers."},
+      {"spelling":"protect","part":"动词","meaning":"保护","gap":3,"example":"We must _ the forest from fires.","review":"We plant trees to _ the soil."}
+    ],
+    [
+      {"spelling":"dishwasher","part":"名词","meaning":"洗碗机","gap":4,"example":"Put the plates in the _.","review":"The _ cleans our dirty cups."},
+      {"spelling":"electricity","part":"名词","meaning":"电","gap":7,"example":"The lights need _ to work.","review":"Wind can make _ for our homes."},
+      {"spelling":"environment","part":"名词","meaning":"环境","gap":4,"example":"Clean air is good for the _.","review":"We pick up litter to help the _."}
+    ]
+  ],
+  "mood": [
+    [
+      {"spelling":"proud","part":"形容词","meaning":"自豪的","gap":3,"example":"I am _ of my hard work.","review":"We feel _ of our winning team."},
+      {"spelling":"excited","part":"形容词","meaning":"兴奋的","gap":4,"example":"I am _ about our school trip.","review":"The children are _ to see the show."},
+      {"spelling":"surprised","part":"形容词","meaning":"惊讶的","gap":3,"example":"I was _ to see snow in April.","review":"She looked _ when we shouted hello."}
+    ],
+    [
+      {"spelling":"worried","part":"形容词","meaning":"担心的","gap":3,"example":"Dad is _ about our lost cat.","review":"She looks _ because her dog is ill."},
+      {"spelling":"nervous","part":"形容词","meaning":"紧张的","gap":3,"example":"I feel _ before I go on stage.","review":"My hands shake when I am _."},
+      {"spelling":"afraid","part":"形容词","meaning":"害怕的","gap":3,"example":"I am _ of the dark.","review":"My little dog is _ of thunder."}
+    ],
+    [
+      {"spelling":"bored","part":"形容词","meaning":"无聊的","gap":2,"example":"I feel _ with nothing to do.","review":"I get _ waiting in long lines."},
+      {"spelling":"tired","part":"形容词","meaning":"疲倦的","gap":2,"example":"I feel _ after a long day.","review":"I am too _ to stay awake."},
+      {"spelling":"relaxed","part":"形容词","meaning":"放松的","gap":4,"example":"Quiet music makes me feel _.","review":"I feel _ when I sit by the sea."}
+    ],
+    [
+      {"spelling":"angry","part":"形容词","meaning":"生气的","gap":2,"example":"He felt _ when I broke his toy.","review":"I count to ten when I am _."},
+      {"spelling":"upset","part":"形容词","meaning":"难过的","gap":2,"example":"She was _ about losing her toy.","review":"My friend felt _ and began to cry."},
+      {"spelling":"lonely","part":"形容词","meaning":"孤单的","gap":3,"example":"I felt _ without my friends.","review":"A friendly visit made him less _."}
+    ],
+    [
+      {"spelling":"brave","part":"形容词","meaning":"勇敢的","gap":2,"example":"I tried to be _ in the dark.","review":"The _ girl spoke up for her friend."},
+      {"spelling":"calm","part":"形容词","meaning":"平静的","gap":2,"example":"I take a deep breath and stay _.","review":"Her quiet voice made me feel _."},
+      {"spelling":"shy","part":"形容词","meaning":"害羞的","gap":2,"example":"I feel _ around new people.","review":"He is too _ to sing in public."}
+    ],
+    [
+      {"spelling":"smile","part":"动词","meaning":"微笑","gap":2,"example":"Funny photos make me _.","review":"I _ when I see my friends."},
+      {"spelling":"laugh","part":"动词","meaning":"大笑","gap":3,"example":"We _ at the funny story.","review":"The clown made everyone _."},
+      {"spelling":"cheer","part":"动词","meaning":"欢呼","gap":2,"example":"The fans _ for their team.","review":"We all _ when she scores."}
+    ],
+    [
+      {"spelling":"patient","part":"形容词","meaning":"有耐心的","gap":3,"example":"Please be _ and wait your turn.","review":"A _ teacher gives us time to learn."},
+      {"spelling":"confident","part":"形容词","meaning":"有信心的","gap":4,"example":"I feel _ after lots of practice.","review":"She is _ that she can win."},
+      {"spelling":"curious","part":"形容词","meaning":"好奇的","gap":3,"example":"I am _ about life in space.","review":"The _ child asks lots of questions."}
+    ],
+    [
+      {"spelling":"frightened","part":"形容词","meaning":"受惊的","gap":3,"example":"The loud bang made me feel _.","review":"The _ rabbit ran away to hide."},
+      {"spelling":"disappointed","part":"形容词","meaning":"失望的","gap":6,"example":"I was _ when our trip was cancelled.","review":"I felt _ when I missed the show."},
+      {"spelling":"embarrassed","part":"形容词","meaning":"尴尬的","gap":6,"example":"I felt _ when I forgot my lines.","review":"My face went red because I was _."}
+    ]
+  ],
+  "city": [
+    [
+      {"spelling":"museum","part":"名词","meaning":"博物馆","gap":3,"example":"We saw dinosaur bones at the _.","review":"The _ has a room full of old coins."},
+      {"spelling":"bridge","part":"名词","meaning":"桥","gap":3,"example":"We cross the river on a _.","review":"A long _ joins the two islands."},
+      {"spelling":"station","part":"名词","meaning":"车站","gap":3,"example":"Our train stops at the next _.","review":"Meet me at the railway _."}
+    ],
+    [
+      {"spelling":"library","part":"名词","meaning":"图书馆","gap":3,"example":"I borrow books from the _.","review":"Return your books to the school _."},
+      {"spelling":"market","part":"名词","meaning":"集市","gap":3,"example":"The _ has stalls selling fruit.","review":"We buy fresh fish at the street _."},
+      {"spelling":"square","part":"名词","meaning":"广场","gap":3,"example":"People meet in the town _.","review":"There is a clock in the main _."}
+    ],
+    [
+      {"spelling":"tower","part":"名词","meaning":"塔","gap":3,"example":"We climb the tall clock _.","review":"The _ has a great view of the city."},
+      {"spelling":"castle","part":"名词","meaning":"城堡","gap":3,"example":"A king lived in this stone _.","review":"The old _ has thick walls and towers."},
+      {"spelling":"palace","part":"名词","meaning":"宫殿","gap":3,"example":"The queen lives in a _.","review":"We visited the royal _."}
+    ],
+    [
+      {"spelling":"road","part":"名词","meaning":"道路","gap":2,"example":"This _ leads to the village.","review":"Cars travel along the main _."},
+      {"spelling":"corner","part":"名词","meaning":"拐角","gap":3,"example":"The shop is on the street _.","review":"Turn left at the next _."},
+      {"spelling":"traffic","part":"名词","meaning":"车流","gap":3,"example":"Heavy _ makes the bus slow.","review":"There is a lot of _ on the road."}
+    ],
+    [
+      {"spelling":"ticket","part":"名词","meaning":"票","gap":2,"example":"Show your _ before you board.","review":"I bought a train _ to London."},
+      {"spelling":"platform","part":"名词","meaning":"站台","gap":2,"example":"The train leaves from _ six.","review":"We wait for the train on the _."},
+      {"spelling":"journey","part":"名词","meaning":"旅程","gap":3,"example":"Our train _ took three hours.","review":"We played games on the long _."}
+    ],
+    [
+      {"spelling":"hotel","part":"名词","meaning":"酒店","gap":2,"example":"We booked a room at a _.","review":"Our _ has beds for fifty guests."},
+      {"spelling":"suitcase","part":"名词","meaning":"行李箱","gap":4,"example":"I pack my clothes in a _.","review":"My _ has a handle and two wheels."},
+      {"spelling":"guide","part":"名词","meaning":"导游","gap":2,"example":"Our _ showed us around the city.","review":"Our _ knows every street in town."}
+    ],
+    [
+      {"spelling":"fountain","part":"名词","meaning":"喷泉","gap":4,"example":"Water shoots up from the _.","review":"We watched the _ spray water."},
+      {"spelling":"monument","part":"名词","meaning":"纪念碑","gap":3,"example":"The _ honours a famous writer.","review":"The stone _ helps us remember the past."},
+      {"spelling":"gallery","part":"名词","meaning":"美术馆","gap":4,"example":"We visited an art _ on Sunday.","review":"The _ is showing new paintings."}
+    ],
+    [
+      {"spelling":"passport","part":"名词","meaning":"护照","gap":3,"example":"I show my _ at the airport.","review":"My _ has my photo and country in it."},
+      {"spelling":"souvenir","part":"名词","meaning":"纪念品","gap":3,"example":"I bought a _ to remember our trip.","review":"This shell is a _ from the island."},
+      {"spelling":"directions","part":"名词","meaning":"路线指引","gap":4,"example":"We asked for _ to the museum.","review":"Follow these _ to reach the hotel."}
+    ]
+  ],
+  "film": [
+    [
+      {"spelling":"actor","part":"名词","meaning":"演员","gap":2,"example":"The _ plays a doctor in the film.","review":"An _ learns lines for a role."},
+      {"spelling":"cartoon","part":"名词","meaning":"动画片","gap":3,"example":"I watch a funny _ after school.","review":"A talking rabbit is in this _."},
+      {"spelling":"scene","part":"名词","meaning":"场景","gap":3,"example":"The last _ takes place in a forest.","review":"We filmed a short _ on the beach."}
+    ],
+    [
+      {"spelling":"stage","part":"名词","meaning":"舞台","gap":3,"example":"The dancers walk onto the _.","review":"We act on the school _."},
+      {"spelling":"title","part":"名词","meaning":"标题","gap":2,"example":"What is the _ of the film?","review":"The book's _ is on its cover."},
+      {"spelling":"story","part":"名词","meaning":"故事","gap":3,"example":"Grandpa tells me a bedtime _.","review":"The _ begins with a lost dog."}
+    ],
+    [
+      {"spelling":"hero","part":"名词","meaning":"英雄","gap":2,"example":"The _ saves the village.","review":"Our _ is brave and helps others."},
+      {"spelling":"role","part":"名词","meaning":"角色","gap":2,"example":"I play the _ of a king.","review":"She has a small _ in the play."},
+      {"spelling":"costume","part":"名词","meaning":"戏服","gap":3,"example":"I wear a pirate _ in the play.","review":"The actor puts on a dragon _."}
+    ],
+    [
+      {"spelling":"cinema","part":"名词","meaning":"电影院","gap":3,"example":"We saw a film at the _.","review":"The new _ has six big screens."},
+      {"spelling":"film","part":"名词","meaning":"电影","gap":2,"example":"We watched a _ about space.","review":"The new _ lasts ninety minutes."},
+      {"spelling":"video","part":"名词","meaning":"视频","gap":2,"example":"We made a short _ of our trip.","review":"Press play to watch the _."}
+    ],
+    [
+      {"spelling":"comedy","part":"名词","meaning":"喜剧","gap":3,"example":"This _ makes everyone laugh.","review":"We watched a funny _ last night."},
+      {"spelling":"mystery","part":"名词","meaning":"谜案","gap":3,"example":"We read about the _ of the lost ring.","review":"The detective solves the _ at the end."},
+      {"spelling":"adventure","part":"名词","meaning":"冒险","gap":5,"example":"The trip became an exciting _.","review":"Our _ began on a tiny island."}
+    ],
+    [
+      {"spelling":"music","part":"名词","meaning":"音乐","gap":1,"example":"We hear soft _ in this scene.","review":"She writes _ for films."},
+      {"spelling":"sound","part":"名词","meaning":"声音","gap":2,"example":"I hear the _ of a bell.","review":"Turn up the _ so we can hear."},
+      {"spelling":"voice","part":"名词","meaning":"嗓音","gap":3,"example":"The singer has a lovely _.","review":"I know my friend's _ on the phone."}
+    ],
+    [
+      {"spelling":"director","part":"名词","meaning":"导演","gap":4,"example":"The _ tells the actors what to do.","review":"The film _ chooses each scene."},
+      {"spelling":"audience","part":"名词","meaning":"观众","gap":3,"example":"The _ claps at the end.","review":"The _ sits and watches the play."},
+      {"spelling":"character","part":"名词","meaning":"故事人物","gap":4,"example":"My favourite _ is a clever fox.","review":"Each _ in the story has a name."}
+    ],
+    [
+      {"spelling":"script","part":"名词","meaning":"剧本","gap":3,"example":"The actors read the _ together.","review":"The _ tells me what to say on stage."},
+      {"spelling":"subtitles","part":"名词","meaning":"字幕","gap":3,"example":"I read the _ below the picture.","review":"Turn on the _ to see the words."},
+      {"spelling":"documentary","part":"名词","meaning":"纪录片","gap":3,"example":"We watched a _ about real whales.","review":"This nature _ shows how birds live."}
+    ]
+  ]
+}

@@ -275,3 +275,69 @@ targets:
         product: XiaoyaCore
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaPlatform
+
+  TypingIslandKit:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Tools/TypingIsland/Sources/TypingIslandKit
+      - path: Tools/TypingIsland/Sources/TypingIslandUI
+      - path: App/Sources/Host/XiaoyaDesignSystem.swift
+      - path: App/Sources/Host/XiaoyaMotionSystem.swift
+      - path: App/Sources/Host/LiquidGlassThemeAndChrome.swift
+      - path: Tools/TypingIsland/Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.typing-island.kit
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+
+    dependencies:
+      - package: XiaoyaLauncherWorkspace
+        product: XiaoyaCore
+
+  TypingIslandKitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tools/TypingIsland/Tests/TypingIslandKitTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.typing-island.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: TypingIslandKit
+
+  XiaoyaTypingIsland:
+    type: application
+    platform: macOS
+    sources:
+      - path: Tools/TypingIsland/Sources/XiaoyaTypingIsland
+      - path: Tools/TypingIsland/TypingIsland.icns
+        buildPhase: resources
+    info:
+      path: Tools/TypingIsland/Info.plist
+      properties:
+        CFBundleDisplayName: "$(TYPING_ISLAND_DISPLAY_NAME)"
+        CFBundleIconFile: TypingIsland.icns
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "3"
+        LSApplicationCategoryType: public.app-category.education
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.typing-island
+        TYPING_ISLAND_DISPLAY_NAME: "小芽键盘岛"
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.typing-island.debug
+          TYPING_ISLAND_DISPLAY_NAME: "小芽键盘岛 Dev"
+        Release:
+          # 将游戏组件并入主程序，独立安装时无需加载另一个本地签名的动态库。
+          MERGED_BINARY_TYPE: automatic
+    dependencies:
+      - target: TypingIslandKit
+    scheme:
+      testTargets:
+        - TypingIslandKitTests
