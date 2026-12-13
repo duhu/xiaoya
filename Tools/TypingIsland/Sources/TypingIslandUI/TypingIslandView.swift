@@ -43,7 +43,13 @@ public struct TypingIslandView: View {
                     VoyageHeader(session: session, journey: journey)
                         .frame(width: min(width - 48, unit * 17.6), height: 44)
                         .padding(.top, 14)
-                    IslandAdventure(session: session, journey: journey)
+                    Group {
+                        if let game = session.spelling, game.kitchenVisible {
+                            BakeryStage(session: session, game: game)
+                        } else {
+                            IslandAdventure(session: session, journey: journey)
+                        }
+                    }
                         .frame(width: min(width - 42, unit * 17.5), height: fieldHeight - 58)
                         .id(session.round.lesson.id)
                     Group {
@@ -127,9 +133,20 @@ public struct TypingIslandView: View {
 
     private var tip: String {
         if let game = session.spelling {
-            if game.isComplete { return "物资已送达，看看今天记住了哪些词" }
+            if game.isComplete {
+                return game.isBakery && session.gift == nil ? "饼干出炉啦！想送给谁呢？" : "看看今天记住了哪些词"
+            }
             if let message = game.message { return message }
             if game.solved { return "读一读完整的句子，再按回车继续" }
+            if game.kitchenVisible {
+                switch game.current?.phase {
+                case .copy: return "跟着亮起的键打字，把食材倒进碗里"
+                case .gap: return "补好标签上的字母，大饼就搅一搅"
+                case .spell where !game.blanksFilled && !game.showsMeaning:
+                    return "看图和句子拼出食材，点提示可以看中文"
+                default: break
+                }
+            }
             switch game.current?.phase {
             case .copy: return "看看单词，跟着亮起的键帽打字母"
             case .gap: return "只敲缺少的那一个字母"
@@ -179,7 +196,7 @@ enum IslandArt {
     static let background = load("Island")
     static let dabing = load("Dabing")
     static let lagoon = load("Lagoon")
-    private static let atlases = ["Voyage", "Loot"].reduce(into: [String: CGImage]()) {
+    private static let atlases = ["Voyage", "Loot", "Bakery"].reduce(into: [String: CGImage]()) {
         $0[$1] = image(named: $1)
     }
 
@@ -315,7 +332,10 @@ private struct VoyageHeader: View {
         .buttonStyle(PearlButton())
         .overlay {
             HStack(spacing: 11) {
-                if session.spelling != nil {
+                let kitchen = session.spelling?.kitchenProgress
+                if kitchen != nil {
+                    BakeryArt.cookie(session.biscuit).view(36)
+                } else if session.spelling != nil {
                     AdventureSprite.crate.view(34)
                 } else if journey.isReview {
                     Image(systemName: "arrow.counterclockwise.circle.fill")
@@ -325,9 +345,9 @@ private struct VoyageHeader: View {
                     AdventureSprite.reward(for: session.level).image
                         .resizable().scaledToFit().frame(width: 35, height: 35)
                 }
-                Text(journey.objective).font(XiaoyaType.rounded(18, weight: .heavy))
+                Text(kitchen?.step ?? journey.objective).font(XiaoyaType.rounded(18, weight: .heavy))
                 Capsule().fill(Color.deepSea.opacity(0.17)).frame(width: 2, height: 20)
-                Text("\(session.spelling?.delivered ?? session.round.hits) / \(session.spelling?.total ?? session.round.total)")
+                Text("\(kitchen?.count ?? session.spelling?.delivered ?? session.round.hits) / \(kitchen?.total ?? session.spelling?.total ?? session.round.total)")
                     .monospacedDigit()
                     .font(XiaoyaType.rounded(18, weight: .heavy))
                     .foregroundStyle(Color.lagoon)

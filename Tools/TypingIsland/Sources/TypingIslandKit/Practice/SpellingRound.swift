@@ -43,7 +43,27 @@ enum WordTopic: String, CaseIterable, Sendable {
     }()
 }
 
+struct BakeryOrder: Codable, Equatable, Sendable {
+    enum Biscuit: String, Codable, Sendable { case star, round }
+    enum Friend: String, Codable, Sendable {
+        case kitten, turtle
+        var title: String { self == .kitten ? "小猫" : "海龟" }
+    }
+    let shape: Biscuit
+    let friend: Friend
+    static let ingredients = ["flour", "sugar", "butter"]
+    static func contains(_ word: IslandWord) -> Bool { ingredients.contains(word.spelling) }
+}
+
 struct WordHistory: Codable, Sendable {
+    // 只记最近一次送出的饼干，用同一对角色重现合影，无需保存屏幕图片。
+    var bakeryOrder: BakeryOrder?
+
+    func orderDue(at date: Date) -> [IslandWord] {
+        guard bakeryOrder != nil else { return [] }
+        return due(in: .food, at: date).filter(BakeryOrder.contains)
+    }
+
     private struct Entry: Codable {
         var due: Date
         var interval: Int
@@ -137,7 +157,24 @@ struct SpellingRound: Sendable {
     private(set) var streak = 0
     var current: Task? { tasks.indices.contains(index) ? tasks[index] : nil }
     var isComplete: Bool { index == tasks.count }
-    var title: String { topic.map { "\($0.title) · 第 \(group + 1) 组" } ?? "到期复习" }
+    var isBakery: Bool { topic == .food && group == 0 }
+    var isOrder: Bool { topic == nil && tasks.allSatisfy { BakeryOrder.contains($0.word) } && returningFriend != nil }
+    var kitchenVisible: Bool { isOrder || isBakery }
+
+    var kitchenProgress: (step: String, count: Int, total: Int)? {
+        guard kitchenVisible else { return nil }
+        if let phase = current?.phase, phase == .copy || phase == .gap {
+            let count = tasks.prefix(index).count { $0.phase == phase }
+            return (phase == .copy ? "加食材" : "搅一搅", count, tasks.count { $0.phase == phase })
+        }
+        return (isOrder ? "补齐订单" : "烤饼干", delivered, total)
+    }
+    let returningFriend: BakeryOrder.Friend?
+    var title: String {
+        if isBakery { return "海岛面包房" }
+        if isOrder { return "回头客订单" }
+        return topic.map { "\($0.title) · 第 \(group + 1) 组" } ?? "到期复习"
+    }
     var nextGroup: Int? {
         guard let topic, group + 1 != WordTopic.coreCount, group + 1 < topic.groups.count else { return nil }
         return group + 1
@@ -147,9 +184,11 @@ struct SpellingRound: Sendable {
     var blanksFilled: Bool { typed.count == current?.word.letters.count }
     var assisted: Bool { hints >= 3 || attempts >= 2 }
 
-    init?(topic: WordTopic?, group requested: Int? = nil, history: WordHistory, at date: Date) {
+    init?(topic: WordTopic?, group requested: Int? = nil, history: WordHistory, at date: Date,
+          orderOnly: Bool = false) {
         self.topic = topic
-        let due = history.due(in: topic, at: date)
+        returningFriend = history.bakeryOrder?.friend
+        let due = orderOnly ? history.orderDue(at: date) : history.due(in: topic, at: date)
         var deck: [Task] = []
         if let topic {
             let selected = requested ?? history.nextGroup(topic)
@@ -157,7 +196,8 @@ struct SpellingRound: Sendable {
             group = selected
             let words = topic.groups[selected]
             // 到期词先回忆，不在测试它之前展示答案。题组内的旧词只算一次。
-            let additional = due.filter { !words.contains($0) }.prefix(2)
+            // 面包房只用食谱里的三样材料。其他到期词仍可从单词岛复习。
+            let additional = due.filter { !words.contains($0) }.prefix(topic == .food && selected == 0 ? 0 : 2)
             let new = words.filter { !due.contains($0) }
             let old = words.filter { due.contains($0) } + additional
             for phase in [Phase.copy, .gap, .spell] {
@@ -188,7 +228,11 @@ struct SpellingRound: Sendable {
     }
 
     var showsMeaning: Bool {
-        current?.phase != .review || hints > 0 || attempts > 0 || solved
+        (!picturePrompt && current?.phase != .review) || hints > 0 || attempts > 0 || solved
+    }
+
+    var picturePrompt: Bool {
+        isBakery && current?.phase == .spell
     }
 
     /// 题面只接收允许展示的字母。整词提交以前不按正确性着色或发声。
@@ -241,7 +285,7 @@ struct SpellingRound: Sendable {
         case .hint:
             guard current.phase != .copy else { return .neutral }
             hints = min(3, hints + 1)
-            if current.whole && (hints >= 2 || current.phase == .spell) {
+            if current.whole && (hints >= 2 || (current.phase == .spell && !picturePrompt)) {
                 typed = Array(typed.prefix(whileMatching: letters))
                 revealedPosition = typed.count
             }

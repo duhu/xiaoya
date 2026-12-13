@@ -38,7 +38,7 @@ struct DabingPetView: View {
     @Environment(\.appearsActive) private var active
 
     var body: some View {
-        let covered = session.panel == .wordMap || session.panel == .map || session.panel == .pause || session.resultsVisible
+        let covered = session.panel == .cutters || session.panel == .wordMap || session.panel == .map || session.panel == .pause || session.resultsVisible
         let paused = !active || (!celebrating && covered)
         TimelineView(.animation(minimumInterval: reduceMotion ? 0.5 : 1 / 30, paused: paused)) { tick in
             let input = session.motionInput(now: tick.date, celebrating: celebrating, reduced: reduceMotion)

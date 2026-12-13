@@ -12,7 +12,7 @@ struct IslandAdventure: View {
             let w = proxy.size.width
             let h = min(proxy.size.height, w * 0.205)
             let petSize = min(w * 0.175, h * 0.89)
-            let paused = !active || reduceMotion || session.panel == .pause || session.panel == .map || session.panel == .wordMap
+            let paused = !active || reduceMotion || session.panel == .cutters || session.panel == .pause || session.panel == .map || session.panel == .wordMap
             let reviewing = journey.isReview
             let hasSettlement = !reviewing && journey.mode == .build && (5...7).contains {
                 $0 != session.level && (session.stars[Lesson.all[$0].id] ?? 0) > 0

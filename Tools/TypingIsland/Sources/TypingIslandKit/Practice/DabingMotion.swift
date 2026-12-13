@@ -15,6 +15,7 @@ struct DabingMotion: Sendable {
         var streak = 0
         var celebrating = false
         var reduced = false
+        var stirAge = 100.0
     }
 
     /// 角度为弧度，L、R 按观众左右。视线、挥手、呼吸、尾巴在 -1...1，其余权重在 0...1。
@@ -121,6 +122,12 @@ struct DabingMotion: Sendable {
         frame.armL = follow(frame.armL, max(0.94 * cheer, 0.78 * wake, 0.14 * pet), 13)
         frame.armR = follow(frame.armR, max(cheer, waving, 0.78 * wake, 0.25 * pet), 13)
         frame.wave = follow(frame.wave, max(cheer, waving) * sin(phase * 9.6), 18)
+        if !still && input.stirAge < 0.72 {
+            let t = input.stirAge / 0.72
+            let weight = sin(.pi * t)
+            frame.armL += (0.35 + 0.13 * sin(.pi * 2 * t) - frame.armL) * weight
+            frame.wave += (cos(.pi * 2 * t) - frame.wave) * weight
+        }
         // 起跳与落地遵循抛物线，落地后只有一次较小的弹跳。
         frame.jump = 0
         if !still && input.celebrating {

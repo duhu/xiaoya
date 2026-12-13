@@ -4,10 +4,18 @@ import Observation
 @MainActor
 @Observable
 final class IslandSession {
-    enum Panel { case map, pause, finish, wordMap }
+    enum Panel { case map, pause, finish, wordMap, cutters }
 
     private(set) var spelling: SpellingRound?
     private(set) var words: WordHistory
+    private(set) var biscuit: BakeryOrder.Biscuit = .star
+    private(set) var gift: BakeryOrder?
+    private(set) var pour: (ingredient: String, date: Date)?
+    private(set) var stirred = Date.distantPast
+    var choosingFriend: Bool {
+        panel == .finish && resultsVisible && spelling?.isBakery == true && gift == nil
+    }
+
     var complete: Bool { spelling?.isComplete ?? round.isComplete }
     var litKey: Character? {
         if let spelling { return spelling.highlighted }
@@ -181,8 +189,14 @@ final class IslandSession {
         resultsVisible = true
     }
 
-    func startWords(_ topic: WordTopic?, group: Int? = nil, at date: Date = Date()) {
-        guard let game = SpellingRound(topic: topic, group: group, history: words, at: date) else { return }
+    func startWords(_ topic: WordTopic?, group: Int? = nil, at date: Date = Date(),
+                    shape: BakeryOrder.Biscuit = .star, orderOnly: Bool = false) {
+        guard let game = SpellingRound(topic: topic, group: group, history: words, at: date,
+                                       orderOnly: orderOnly) else { return }
+        biscuit = game.isOrder ? words.bakeryOrder?.shape ?? shape : shape
+        gift = nil
+        pour = nil
+        stirred = .distantPast
         spelling = game
         resetFeedback()
     }
@@ -199,7 +213,12 @@ final class IslandSession {
         if date.timeIntervalSince(max(lastInput, lastPet)) >= DabingMotion.sleepDelay { wokeAt = date }
         lastInput = date
         pointer = nil
+        let task = game.current
         let feedback = game.apply(action)
+        if game.isBakery, feedback == .correct, let task {
+            if task.phase == .copy && game.typed.isEmpty { pour = (task.word.spelling, date) }
+            if task.phase == .gap { stirred = date }
+        }
         spelling = game
         switch feedback {
         case .correct:
@@ -220,13 +239,25 @@ final class IslandSession {
             panel = .finish
             play("Glass", volume: 0.30)
         }
-        if feedback == .delivered || game.isComplete,
-           let data = try? JSONEncoder().encode(words) {
+        if feedback == .delivered || game.isComplete { saveWords() }
+    }
+
+    func giveBiscuit(to friend: BakeryOrder.Friend) {
+        guard choosingFriend else { return }
+        gift = BakeryOrder(shape: biscuit, friend: friend)
+        words.bakeryOrder = gift
+        saveWords()
+        play("Pop", volume: 0.3)
+    }
+
+    private func saveWords() {
+        if let data = try? JSONEncoder().encode(words) {
             defaults.set(data, forKey: "typingIsland.spelling")
         }
     }
 
     func advance() {
+        guard !choosingFriend else { return }
         if let spelling {
             if let topic = spelling.topic, let next = spelling.nextGroup {
                 startWords(topic, group: next)
@@ -246,6 +277,7 @@ final class IslandSession {
         switch panel {
         case nil: panel = .pause
         case .pause: panel = nil
+        case .cutters: panel = .wordMap
         case .map, .wordMap: panel = complete ? .finish : nil
         case .finish: panel = spelling == nil ? .map : .wordMap
         }
@@ -254,6 +286,14 @@ final class IslandSession {
     func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown,
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if (panel == .cutters || choosingFriend), let key = KeyboardLayout.key(for: event.keyCode),
+           key == "1" || key == "2" {
+            if !event.isARepeat {
+                if panel == .cutters { startWords(.food, group: 0, shape: key == "1" ? .star : .round) }
+                else { giveBiscuit(to: key == "1" ? .kitten : .turtle) }
+            }
+            return true
+        }
         switch event.keyCode {
         case 53: // Escape
             if panel == .finish && !resultsVisible { return true }
@@ -355,7 +395,8 @@ final class IslandSession {
             gazeX: gaze.x, gazeY: gaze.y, idle: age(max(lastInput, lastPet)),
             petAge: pet ? age(lastPet) : 100, wakeAge: min(100, age(wokeAt)),
             keyAge: result == nil ? 100 : age(lastInput), correct: result, streak: spelling?.streak ?? round.streak,
-            celebrating: celebrating || complete, reduced: reduced
+            celebrating: celebrating || complete, reduced: reduced,
+            stirAge: spelling?.isBakery == true ? age(stirred) : 100
         )
     }
 

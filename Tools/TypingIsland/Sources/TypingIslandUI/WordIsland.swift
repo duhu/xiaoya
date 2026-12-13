@@ -10,7 +10,7 @@ struct WordCoach: View {
                 VStack(spacing: 4) {
                     Text(stage(task)).foregroundStyle(Color.lagoon)
                         .font(XiaoyaType.rounded(max(15, unit * 0.30), weight: .bold))
-                    Text(game.showsMeaning ? task.word.meaning : "看句子猜词")
+                    Text(game.showsMeaning ? task.word.meaning : (game.picturePrompt ? "看图猜词" : "看句子猜词"))
                         .font(XiaoyaType.rounded(unit * 0.46, weight: .heavy))
                 }
                 .frame(width: unit * 3.3)
@@ -75,7 +75,7 @@ struct WordCoach: View {
                 .font(XiaoyaType.rounded(unit * 0.33, weight: .bold))
                 .frame(width: unit * 4.1)
             } else {
-                Text("物资送到了！").font(XiaoyaType.rounded(25, weight: .heavy))
+                Text(game.isBakery ? "饼干出炉啦！" : game.isOrder ? "订单完成啦！" : "物资送到了！").font(XiaoyaType.rounded(25, weight: .heavy))
             }
         }
         .frame(width: unit * 16.45, height: unit * 1.68)
@@ -119,6 +119,7 @@ struct WordMap: View {
     var body: some View {
         let now = Date()
         let due = session.words.due(at: now)
+        let orderCount = session.words.orderDue(at: now).count
         HStack {
             Button {
                 if selected == nil { session.panel = .map } else { selected = nil }
@@ -151,7 +152,7 @@ struct WordMap: View {
             Text("没有读到单词表，请重新打开完整的游戏。").font(XiaoyaType.rounded(18))
         } else {
             let total = WordTopic.allCases.reduce(0) { $0 + $1.groups.joined().count }
-            Text("任选一个主题，帮大饼送物资。共 \(total) 个词，每次学 3 个。")
+            Text("选个主题，做饼干或送物资。共 \(total) 个词，每次学 3 个。")
                 .font(XiaoyaType.rounded(17, weight: .bold))
             VStack(spacing: 10) {
                 ForEach(0..<3, id: \.self) { row in
@@ -164,10 +165,16 @@ struct WordMap: View {
             }
         }
         HStack {
+            if let order = session.words.bakeryOrder, orderCount > 0 {
+                Button("\(order.friend.title)的新订单（\(orderCount) 个词）") {
+                    session.startWords(nil, orderOnly: true)
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: .lagoon))
+            }
             if due.isEmpty {
                 Text("今天没有到期的词，学完明天再来试试。")
                     .font(XiaoyaType.rounded(16, weight: .semibold))
-            } else {
+            } else if due.count > orderCount {
                 Button("复习到期的词（\(min(5, due.count)) 个）") { session.startWords(nil) }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: .lagoon))
             }
@@ -192,7 +199,7 @@ struct WordMap: View {
                     .foregroundStyle(Color.lagoon)
                     .background(Color.island(0xE0F6FB), in: Circle())
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(topic.title).font(XiaoyaType.rounded(20, weight: .heavy))
+                    Text(topic == .food ? "食材与烹饪 · 面包房" : topic.title).lineLimit(1).minimumScaleFactor(0.78).font(XiaoyaType.rounded(20, weight: .heavy))
                     Text("已学 \(learned)/\(count)  ·  待复习 \(pending)")
                         .font(XiaoyaType.rounded(15, weight: .semibold)).foregroundStyle(Color.lagoon)
                     GeometryReader { bar in
@@ -219,11 +226,12 @@ struct WordMap: View {
         let suggested = session.words.nextGroup(topic) == index && learned < words.count
         let tile = RoundedRectangle(cornerRadius: 20)
         return Button {
-            session.startWords(topic, group: index)
+            if topic == .food && index == 0 { session.panel = .cutters }
+            else { session.startWords(topic, group: index) }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("\(extra ? "拓展" : "核心") · 第 \(index + 1) 组")
+                    Text(topic == .food && index == 0 ? "第 1 组 · 面包房" : "\(extra ? "拓展" : "核心") · 第 \(index + 1) 组")
                         .font(XiaoyaType.rounded(18, weight: .heavy))
                     Spacer()
                     if suggested {
@@ -252,8 +260,14 @@ struct WordResults: View {
 
     var body: some View {
         let review = game.results.filter(\.review)
-        DabingPetView(session: session, celebrating: true).frame(width: 125, height: 125)
-        Text("送达 \(game.total) 箱物资！").font(XiaoyaType.rounded(29, weight: .heavy))
+        if let photo = session.gift ?? (game.isOrder ? session.words.bakeryOrder : nil) {
+            BakeryPhoto(order: photo)
+            Text(game.isOrder ? "\(photo.friend.title)的订单完成啦！" : "\(photo.friend.title)收到饼干啦！")
+                .font(XiaoyaType.rounded(27, weight: .heavy))
+        } else {
+            DabingPetView(session: session, celebrating: true).frame(width: 125, height: 125)
+            Text("送达 \(game.total) 箱物资！").font(XiaoyaType.rounded(29, weight: .heavy))
+        }
         HStack(spacing: 24) {
             Text("独立拼对 \(game.independent) / \(game.total)")
             if !review.isEmpty {

@@ -169,9 +169,9 @@
   ],
   "food": [
     [
-      {"spelling":"flour","part":"名词","meaning":"面粉","gap":3,"example":"We need _ to make bread.","review":"The baker weighs the white _."},
-      {"spelling":"sugar","part":"名词","meaning":"糖","gap":1,"example":"I add a little _ to my tea.","review":"The _ makes our cake sweet."},
-      {"spelling":"butter","part":"名词","meaning":"黄油","gap":3,"example":"Spread some _ on the toast.","review":"The yellow _ melts on hot bread."}
+      {"spelling":"flour","part":"名词","meaning":"面粉","gap":3,"example":"We need _ to make biscuits.","review":"The baker weighs the white _."},
+      {"spelling":"sugar","part":"名词","meaning":"糖","gap":1,"example":"Add a little _ to the bowl.","review":"The _ makes our biscuits sweet."},
+      {"spelling":"butter","part":"名词","meaning":"黄油","gap":3,"example":"Mix the soft _ into the dough.","review":"The yellow _ melts on hot bread."}
     ],
     [
       {"spelling":"salt","part":"名词","meaning":"盐","gap":2,"example":"We add a pinch of _ to the soup.","review":"Sea water contains a lot of _."},

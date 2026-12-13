@@ -26,9 +26,11 @@ struct IslandPanel: View {
                 case .map: map
                 case .pause: pause
                 case .wordMap: WordMap(session: session)
+                case .cutters: BakeryChoice(session: session, gifting: false)
                 case .finish:
                     if let game = session.spelling {
-                        WordResults(session: session, game: game)
+                        if session.choosingFriend { BakeryChoice(session: session, gifting: true) }
+                        else { WordResults(session: session, game: game) }
                     } else { finish }
                 }
             }
@@ -108,6 +110,11 @@ struct IslandPanel: View {
         if showingIsland {
             GrowingIsland(stars: session.stars)
                 .frame(height: 400)
+                .overlay(alignment: .topLeading) {
+                    if let order = session.words.bakeryOrder {
+                        BakeryPhoto(order: order).rotationEffect(.degrees(-4)).padding(14)
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).strokeBorder(.white, lineWidth: 2))
         } else {
@@ -143,7 +150,7 @@ struct IslandPanel: View {
                                     .foregroundStyle(Color.lagoon)
                             }
                         }
-                        Text("选个主题，找大饼送货")
+                        Text("做饼干，帮大饼送货")
                             .font(XiaoyaType.rounded(15, weight: .medium))
                     }
                     .frame(maxWidth: .infinity)
@@ -234,7 +241,7 @@ struct IslandPanel: View {
             Image(systemName: "sailboat.fill").foregroundStyle(Color.lagoon)
             if let game = session.spelling {
                 Text(game.title)
-                Text("已送达 \(game.delivered) / \(game.total) 箱")
+                Text("拼好 \(game.delivered) / \(game.total) 个词")
             } else {
                 Text(session.round.lesson.title)
                 Text("已按对 \(session.round.hits) / \(session.round.total) 次")
