@@ -181,6 +181,11 @@ struct LiquidGlassDesktopPrototypeView: View {
         chineseStudy.openQuickTodayDictation()
     }
 
+    func openChineseStudyQuickReading() {
+        openChineseStudy()
+        chineseStudy.openQuickTodayReading()
+    }
+
     func openChineseStudyQuickWordEntry() {
         openChineseStudy()
         chineseStudy.openQuickWordEntry()
@@ -294,7 +299,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homework.undoPendingComplete()
                     },
                     onStartFocus: { task in
-                        if task.isChineseDictation {
+                        if task.isChineseReading {
+                            openChineseStudyQuickReading()
+                        } else if task.isChineseDictation {
                             openChineseStudyQuickDictation()
                         } else {
                             focusService.start(

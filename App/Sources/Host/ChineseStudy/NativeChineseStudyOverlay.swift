@@ -45,6 +45,7 @@ struct NativeChineseStudyOverlay: View {
         let wordCount = controller.snapshot.words.filter { $0.status != .ignored }.count
         return [
             XiaoyaSegmentItem(id: "home", title: "今日功课", symbol: "sun.max"),
+            XiaoyaSegmentItem(id: "reading", title: "伴读阅读", symbol: "book"),
             XiaoyaSegmentItem(
                 id: "recitation",
                 title: dueRec > 0 ? "诗文背默 (\(dueRec))" : "诗文背默",
@@ -62,6 +63,7 @@ struct NativeChineseStudyOverlay: View {
     private var selectedSegmentId: String {
         switch controller.screen {
         case .home: return "home"
+        case .reading: return "reading"
         case .recitation: return "recitation"
         case .handwriting: return "handwriting"
         case .wordBank: return "wordBank"
@@ -128,6 +130,9 @@ struct NativeChineseStudyOverlay: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         case .dictation:
                             dictationStageView
+                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                        case .reading:
+                            NativeChineseReadingStageView(controller: controller, accent: brandGreen)
                                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         case .recitation:
                             recitationWorkspaceView
@@ -306,12 +311,17 @@ struct NativeChineseStudyOverlay: View {
                 selectedId: selectedSegmentId,
                 accent: brandGreen
             ) { nextId in
+                if nextId != "reading" {
+                    controller.stopReadingMedia()
+                }
                 switch nextId {
                 case "home":
                     controller.stopDictationPlayback()
                     controller.stopRecitationPlayback()
                     controller.stopVoiceNoteCapture()
                     controller.screen = .home
+                case "reading":
+                    controller.openQuickTodayReading()
                 case "recitation":
                     controller.openRecitationWorkspace()
                 case "handwriting":

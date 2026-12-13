@@ -11,6 +11,7 @@ public enum PlatformHomeworkPlanKind: String, Codable, Equatable, Sendable {
 public enum PlatformHomeworkActionKind: String, Codable, Equatable, Sendable {
     case focus
     case chineseDictation = "chinese_dictation"
+    case chineseReading = "chinese_reading"
 }
 
 public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
@@ -76,7 +77,7 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
         self.deferredFromDate = deferredFromDate
         self.deferCount = max(0, deferCount)
         self.missedAt = missedAt
-        self.actionKind = actionKind ?? (id.hasPrefix("dictation-plan-") ? .chineseDictation : .focus)
+        self.actionKind = actionKind ?? Self.inferredActionKind(for: id)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -113,8 +114,18 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
            let parsed = PlatformHomeworkActionKind(rawValue: rawActionKind) {
             self.actionKind = parsed
         } else {
-            self.actionKind = self.id.hasPrefix("dictation-plan-") ? .chineseDictation : .focus
+            self.actionKind = Self.inferredActionKind(for: self.id)
         }
+    }
+
+    public static func inferredActionKind(for taskId: String) -> PlatformHomeworkActionKind {
+        if taskId.hasPrefix("dictation-plan-") {
+            return .chineseDictation
+        }
+        if taskId.hasPrefix("reading-plan-") {
+            return .chineseReading
+        }
+        return .focus
     }
 
     public static func clampedEstimatedMinutes(_ minutes: Int) -> Int {

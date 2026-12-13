@@ -11,6 +11,7 @@ import XiaoyaPlatform
 enum ChineseStudyScreen: Equatable {
     case home
     case dictation
+    case reading
     case recitation
     case handwriting
     case wordBank
@@ -271,6 +272,9 @@ final class ChineseStudyController: ObservableObject {
                 dictationPrefetchTask?.cancel()
                 dictationPrefetchTask = nil
             }
+            if oldValue == .reading && screen != .reading {
+                stopReadingMedia()
+            }
         }
     }
     @Published var snapshot: ChineseStudyLocalSnapshot
@@ -356,6 +360,20 @@ final class ChineseStudyController: ObservableObject {
     @Published var isSubmittingRecitation: Bool = false
     @Published var lastRecitationSummary: ChineseRecitationResultSummary? = nil
 
+    // Accompanied Reading Plan runtime
+    @Published var readingToday: PlatformReadingTodayResponse? = nil
+    @Published var isLoadingReading: Bool = false
+    @Published var readingError: String? = nil
+    @Published var readingSelectedAnswers: [Int: Int] = [:]
+    @Published var readingAddedWords: Set<String> = []
+    @Published var readingUsedAudio: Bool = false
+    @Published var readingUsedVideo: Bool = false
+    @Published var readingStartedAt: Date? = nil
+    @Published var isSubmittingReading: Bool = false
+    @Published var lastReadingSubmitResponse: PlatformReadingSessionResponse? = nil
+    @Published var readingMediaStopSignal: Int = 0
+    private var readingBaseURL: URL? = nil
+
     // Shared UI sheets & voice input
     @Published var inspectingStrokeWord: String? = nil
     @Published var showWorksheetPrintSheet: Bool = false
@@ -423,6 +441,13 @@ final class ChineseStudyController: ObservableObject {
         selectedRecitationId = nil
         activeTomorrowGoal = nil
         handwritingWeeklyComparison = nil
+        stopReadingMedia()
+        readingBaseURL = nil
+        readingToday = nil
+        readingSelectedAnswers = [:]
+        readingAddedWords = []
+        lastReadingSubmitResponse = nil
+        readingError = nil
         Task { await loadAndRefresh() }
     }
 
@@ -665,6 +690,161 @@ final class ChineseStudyController: ObservableObject {
             screen = .home
             prepareWordEntryStudio()
             showBanner("今天还没有词单，先开口说或拍课本加几个词吧")
+        }
+    }
+
+    // MARK: - Accompanied Reading Plan Runtime
+
+    func openQuickTodayReading() {
+        stopDictationPlayback()
+        stopRecitationPlayback()
+        showWordEntrySheet = false
+        showTodayDictationReport = false
+        screen = .reading
+        Task { @MainActor [weak self] in
+            await self?.refreshReadingToday()
+        }
+    }
+
+    func stopReadingMedia() {
+        readingMediaStopSignal &+= 1
+    }
+
+    func resolveReadingMediaURL(_ path: String) -> URL? {
+        if let direct = URL(string: path), direct.scheme != nil {
+            return direct
+        }
+        guard let base = readingBaseURL else { return nil }
+        return URL(string: path, relativeTo: base)?.absoluteURL
+    }
+
+    func refreshReadingToday() async {
+        let expectedScope = scope
+        isLoadingReading = true
+        readingError = nil
+        defer {
+            if scope == expectedScope {
+                isLoadingReading = false
+            }
+        }
+        if let creds = await pairing.activeDeviceRelayCredentials() {
+            guard scope == expectedScope else { return }
+            readingBaseURL = creds.baseURL
+        }
+        do {
+            let today = try await pairing.fetchReadingToday(day: snapshot.day.rawValue)
+            guard scope == expectedScope else { return }
+            readingToday = today
+            readingSelectedAnswers = [:]
+            readingAddedWords = Set(today.chapter?.words.filter(\.inWordBank).map(\.text) ?? [])
+            readingUsedAudio = false
+            readingUsedVideo = false
+            lastReadingSubmitResponse = nil
+            readingStartedAt = Date()
+        } catch {
+            guard scope == expectedScope else { return }
+            readingError = error.localizedDescription
+        }
+    }
+
+    func addReadingWordToBank(_ word: PlatformReadingWord) async {
+        guard !word.text.isEmpty else { return }
+        guard !readingAddedWords.contains(word.text) && !word.inWordBank else { return }
+        let bookTitle = readingToday?.book?.title ?? ""
+        let chapterTitle = readingToday?.chapter?.title ?? ""
+        let req = PlatformReadingAddWordRequest(
+            text: word.text,
+            pinyin: word.pinyin,
+            meaning: word.meaning,
+            bookTitle: bookTitle,
+            chapterTitle: chapterTitle,
+            day: snapshot.day.rawValue
+        )
+        do {
+            let resp = try await pairing.addReadingWord(req)
+            readingAddedWords.insert(word.text)
+            if var today = readingToday, var ch = today.chapter,
+               let idx = ch.words.firstIndex(where: { $0.text == word.text }) {
+                ch.words[idx].inWordBank = true
+                today.chapter = ch
+                readingToday = today
+            }
+            if resp.alreadyExists {
+                showBanner("「\(word.text)」已在默写词库中")
+            } else {
+                showBanner("已将「\(word.text)」加入默写词库")
+            }
+        } catch {
+            showBanner("加入词库失败：\(error.localizedDescription)")
+        }
+    }
+
+    func selectReadingAnswer(questionIndex: Int, optionIndex: Int) {
+        guard readingSelectedAnswers[questionIndex] == nil else { return }
+        readingSelectedAnswers[questionIndex] = optionIndex
+        guard let today = readingToday,
+              let chapter = today.chapter,
+              !chapter.questions.isEmpty else { return }
+        let allAnswered = chapter.questions.allSatisfy { readingSelectedAnswers[$0.index] != nil }
+        if allAnswered && today.status != "completed" && lastReadingSubmitResponse == nil && !isSubmittingReading {
+            Task { @MainActor [weak self] in
+                await self?.submitReadingSession()
+            }
+        }
+    }
+
+    func submitReadingSession() async {
+        guard !isSubmittingReading else { return }
+        guard let today = readingToday,
+              let book = today.book,
+              let chapter = today.chapter else { return }
+        let expectedScope = scope
+        isSubmittingReading = true
+        defer {
+            if scope == expectedScope {
+                isSubmittingReading = false
+            }
+        }
+        let durationSeconds = max(0, Int(Date().timeIntervalSince(readingStartedAt ?? Date())))
+        let answers: [PlatformReadingAnswerInput] = chapter.questions.compactMap { q in
+            guard let selected = readingSelectedAnswers[q.index] else { return nil }
+            return PlatformReadingAnswerInput(
+                questionIndex: q.index,
+                selectedIndex: selected,
+                isCorrect: selected == q.correctIndex
+            )
+        }
+        let sessionId = "rd-\(snapshot.day.rawValue)-\(chapter.id)"
+        let payload = PlatformReadingSessionRequest(
+            sessionId: sessionId,
+            day: snapshot.day.rawValue,
+            scheduleId: today.scheduleId,
+            bookId: book.id,
+            chapterId: chapter.id,
+            usedAudio: readingUsedAudio,
+            usedVideo: readingUsedVideo,
+            durationSeconds: durationSeconds,
+            answers: answers,
+            addedWords: Array(readingAddedWords).sorted()
+        )
+        do {
+            let resp = try await pairing.submitReadingSession(payload)
+            guard scope == expectedScope else { return }
+            lastReadingSubmitResponse = resp
+            if let refreshed = try? await pairing.fetchReadingToday(day: snapshot.day.rawValue),
+               scope == expectedScope {
+                readingToday = refreshed
+            }
+            await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+            await homework?.refresh()
+            if resp.growthReward.qualified && !resp.growthReward.duplicate {
+                showBanner("今日阅读完成！小芽能量 +\(resp.growthReward.energy)，星星 +\(resp.growthReward.stars)")
+            } else {
+                showBanner("今日阅读打卡完成！")
+            }
+        } catch {
+            guard scope == expectedScope else { return }
+            showBanner("提交阅读打卡失败：\(error.localizedDescription)")
         }
     }
 
@@ -2607,6 +2787,7 @@ final class ChineseStudyController: ObservableObject {
         cancelActiveAITask()
         stopDictationPlayback()
         stopRecitationPlayback()
+        stopReadingMedia()
         stopVoiceWordLoop(cancelPendingFinal: true)
         showTodayDictationReport = false
         voiceSessionId = nil

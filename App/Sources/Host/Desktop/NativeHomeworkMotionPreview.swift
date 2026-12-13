@@ -23,6 +23,10 @@ struct HomeworkMotionPreviewState {
             actionKind == .chineseDictation || id.hasPrefix("dictation-plan-")
         }
 
+        var isChineseReading: Bool {
+            actionKind == .chineseReading || id.hasPrefix("reading-plan-")
+        }
+
         var subjectGroup: HomeworkSubjectGroup {
             HomeworkSubjectGroup.group(for: subject)
         }
@@ -1261,7 +1265,7 @@ private struct HomeworkWoodenBlockRow: View {
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
-                    .help(canStartFocus ? (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注") : sample.body)
+                    .help(canStartFocus ? (sample.isChineseReading ? "点击进入语文今日阅读（约 \(sample.estimatedMinutes) 分钟）" : (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注")) : sample.body)
 
                     // Stationary Right Action Column: ▶ XX分 stays 100% stationary horizontally & vertically on hover;
                     // "明天" fades in cleanly below it without shifting ▶ XX分 or crushing title/badges.
@@ -1272,9 +1276,9 @@ private struct HomeworkWoodenBlockRow: View {
                                     onStartFocus()
                                 } label: {
                                     HStack(spacing: 4) {
-                                        Image(systemName: sample.isChineseDictation ? "book.closed.fill" : "play.fill")
+                                        Image(systemName: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : "play.fill"))
                                             .font(.system(size: 13, weight: .bold))
-                                        Text(sample.isChineseDictation ? "去默写" : "\(sample.estimatedMinutes)分")
+                                        Text(sample.isChineseReading ? "去阅读" : (sample.isChineseDictation ? "去默写" : "\(sample.estimatedMinutes)分"))
                                             .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                                             .monospacedDigit()
                                     }
@@ -1298,7 +1302,7 @@ private struct HomeworkWoodenBlockRow: View {
                                 }
                                 .buttonStyle(.plain)
                                 .xiaoyaPointerHover()
-                                .help(sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注")
+                                .help(sample.isChineseReading ? "点击进入语文今日阅读（约 \(sample.estimatedMinutes) 分钟）" : (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注"))
                             }
 
                             if canDefer {
@@ -1364,7 +1368,7 @@ private struct HomeworkWoodenBlockRow: View {
                 Button {
                     onStartFocus()
                 } label: {
-                    Label(sample.isChineseDictation ? "开始今日默写" : "开始 \(sample.estimatedMinutes) 分钟专注", systemImage: sample.isChineseDictation ? "book.closed.fill" : "play.fill")
+                    Label(sample.isChineseReading ? "开始今日阅读" : (sample.isChineseDictation ? "开始今日默写" : "开始 \(sample.estimatedMinutes) 分钟专注"), systemImage: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : "play.fill"))
                 }
             }
             if canDefer {
