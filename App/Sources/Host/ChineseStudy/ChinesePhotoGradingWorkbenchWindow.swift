@@ -16,6 +16,10 @@ final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private weak var boundController: ChineseStudyController?
 
+    var activeWindowNumber: Int? {
+        window?.windowNumber
+    }
+
     func present(
         controller: ChineseStudyController,
         initialMode: ChineseStudyCaptureMode,
@@ -98,10 +102,17 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     @State private var stagedImage: CGImage? = nil
     @State private var stagedSourceLabel: String = ""
-    @State private var usbLiveImage: CGImage? = nil
     @State private var roiNormRect: CGRect? = nil
     @State private var captureErrorHint: String? = nil
     @State private var qrExpanded: Bool = true
+
+    @State private var stageScale: CGFloat = 1.0
+    @State private var livePinchScale: CGFloat = 1.0
+    @State private var stagePanOffset: CGSize = .zero
+    @State private var livePanDrag: CGSize = .zero
+    @State private var livePanBaseOffset: CGSize? = nil
+    @State private var showExposurePopover: Bool = false
+    @State private var keyMonitor: Any? = nil
 
     @State private var selectedDimKey: String? = nil
     @State private var highlightedPinId: String? = nil
@@ -142,19 +153,22 @@ struct ChinesePhotoGradingWorkbenchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             wireCastCallbacks()
+            installViewfinderKeyMonitor()
             if !isShowingGrading {
                 cameraEngine.startIfAuthorized()
                 startCastSessionWithRelay()
             }
         }
         .onDisappear {
+            removeViewfinderKeyMonitor()
             castSetupTask?.cancel()
             castSetupTask = nil
             cameraEngine.stop()
             castSession.stop()
-            usbLiveImage = nil
+            resetViewfinderViewport()
         }
         .onChange(of: isShowingGrading) { _, grading in
+            resetViewfinderViewport()
             if grading {
                 castSetupTask?.cancel()
                 castSetupTask = nil
@@ -163,6 +177,14 @@ struct ChinesePhotoGradingWorkbenchView: View {
             } else {
                 cameraEngine.startIfAuthorized()
                 startCastSessionWithRelay()
+            }
+        }
+        .onChange(of: cameraEngine.selectedDeviceId) { _, _ in
+            resetViewfinderViewport()
+        }
+        .onChange(of: cameraEngine.isUsingUSBAndroidDesk) { _, usingUSB in
+            if !usingUSB {
+                castSession.resetUSBDeskRemoteControls()
             }
         }
     }
@@ -269,40 +291,182 @@ struct ChinesePhotoGradingWorkbenchView: View {
         .padding(.trailing, 8)
     }
 
-    /// Unified single viewfinder: live camera / phone preview fills 100% of frame;
-    /// Top floating overlay holds Phone QR + LAN URL (right) and compact Camera Picker / Rotate / Mirror (left);
+    /// Unified single viewfinder: live camera / phone preview fills 100% of frame with 1x-4x zoom & pan;
+    /// Top floating overlay holds compact Camera Picker / Mirror / Freeze badge (left) and collapsible Phone QR (right);
+    /// Right-edge dual-capsule rail holds Freeze / Rotate / Refocus / Exposure-Light + 1x-4x Zoom;
     /// Bottom floating glass dock holds 摄像头拍照 | 选择本机照片 | 粘贴照片.
     private var unifiedViewfinderStage: some View {
-        ZStack {
+        let activePreviewCG: CGImage? = cameraEngine.previewImage
+        let activeCastNS: NSImage? = (activePreviewCG == nil) ? castSession.livePreviewImage : nil
+        let hasLiveFeed = (activePreviewCG != nil || activeCastNS != nil)
+
+        return ZStack {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
 
-            // Primary visual feed (USB/Live Cast takes priority when actively connected, else desk camera)
-            if let usbCG = usbLiveImage {
-                Image(decorative: usbCG, scale: 1.0)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            } else if let live = castSession.livePreviewImage {
-                Image(nsImage: live)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            } else if let preview = cameraEngine.previewImage {
-                Image(decorative: preview, scale: 1.0)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            // Primary zoomable & pannable visual feed (Desk camera + Android USB live frames unified in ExamDeskCameraEngine)
+            if hasLiveFeed {
+                GeometryReader { geo in
+                    let imageSize: CGSize = {
+                        if let cg = activePreviewCG {
+                            return CGSize(width: cg.width, height: cg.height)
+                        }
+                        if let ns = activeCastNS {
+                            return ns.size
+                        }
+                        return geo.size
+                    }()
+                    let baseFitted = ExamDeskCameraViewport.fittedRect(imageSize: imageSize, in: geo.size)
+                    let activeScale = ExamDeskCameraViewport.clampedScale(stageScale * livePinchScale)
+                    let baseOffset = livePanBaseOffset ?? ExamDeskCameraViewport.clampedOffset(
+                        stagePanOffset,
+                        scale: activeScale,
+                        fitted: baseFitted,
+                        containerSize: geo.size
+                    )
+                    let rawOffset = CGSize(
+                        width: baseOffset.width + livePanDrag.width,
+                        height: baseOffset.height + livePanDrag.height
+                    )
+                    let effectiveOffset = ExamDeskCameraViewport.clampedOffset(
+                        rawOffset,
+                        scale: activeScale,
+                        fitted: baseFitted,
+                        containerSize: geo.size
+                    )
+                    let displayRect = ExamDeskCameraViewport.transformedRect(
+                        fitted: baseFitted,
+                        scale: activeScale,
+                        offset: effectiveOffset
+                    )
+                    let canPanNow = activeScale > 1.001
+
+                    ZStack {
+                        Group {
+                            if let cg = activePreviewCG {
+                                Image(decorative: cg, scale: 1.0)
+                                    .resizable()
+                                    .interpolation(.medium)
+                            } else if let ns = activeCastNS {
+                                Image(nsImage: ns)
+                                    .resizable()
+                            }
+                        }
+                        .frame(width: displayRect.width, height: displayRect.height)
+                        .clipShape(RoundedRectangle(cornerRadius: activeScale > 1.01 ? 0 : 18, style: .continuous))
+                        .position(x: displayRect.midX, y: displayRect.midY)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside && canPanNow {
+                                NSCursor.openHand.set()
+                            } else {
+                                NSCursor.arrow.set()
+                            }
+                        }
+                        .onChange(of: canPanNow) { _, allowed in
+                            if !allowed {
+                                NSCursor.arrow.set()
+                            }
+                        }
+                        .onTapGesture(count: 2) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                toggleViewfinderQuickZoom()
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 3)
+                                .onChanged { value in
+                                    guard canPanNow else { return }
+                                    if livePanBaseOffset == nil {
+                                        livePanBaseOffset = ExamDeskCameraViewport.clampedOffset(
+                                            stagePanOffset,
+                                            scale: stageScale,
+                                            fitted: baseFitted,
+                                            containerSize: geo.size
+                                        )
+                                    }
+                                    livePanDrag = value.translation
+                                }
+                                .onEnded { value in
+                                    guard canPanNow else { return }
+                                    let startOffset = livePanBaseOffset ?? ExamDeskCameraViewport.clampedOffset(
+                                        stagePanOffset,
+                                        scale: stageScale,
+                                        fitted: baseFitted,
+                                        containerSize: geo.size
+                                    )
+                                    let combined = CGSize(
+                                        width: startOffset.width + value.translation.width,
+                                        height: startOffset.height + value.translation.height
+                                    )
+                                    stagePanOffset = ExamDeskCameraViewport.clampedOffset(
+                                        combined,
+                                        scale: stageScale,
+                                        fitted: baseFitted,
+                                        containerSize: geo.size
+                                    )
+                                    livePanBaseOffset = nil
+                                    livePanDrag = .zero
+                                }
+                        )
+
+                        if cameraEngine.isRefocusing {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(brandGreen, lineWidth: 2.2)
+                                .frame(width: 78, height: 78)
+                                .overlay(
+                                    Image(systemName: "scope")
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundStyle(brandGreen)
+                                )
+                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                                .allowsHitTesting(false)
+                                .transition(.scale(scale: 1.18).combined(with: .opacity))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .simultaneousGesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                livePinchScale = value
+                            }
+                            .onEnded { value in
+                                let nextScale = ExamDeskCameraViewport.clampedScale(stageScale * value)
+                                livePinchScale = 1.0
+                                setViewfinderScale(nextScale)
+                                stagePanOffset = ExamDeskCameraViewport.clampedOffset(
+                                    stagePanOffset,
+                                    scale: stageScale,
+                                    fitted: baseFitted,
+                                    containerSize: geo.size
+                                )
+                            }
+                    )
+                    .animation(.easeOut(duration: 0.16), value: cameraEngine.isRefocusing)
+                }
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "camera.viewfinder")
                         .font(.system(size: 42, weight: .light))
                         .foregroundStyle(.white.opacity(0.45))
                     Text(cameraEngine.errorMessage ?? "请放置作业本于镜头下，或用右上角手机扫码 / 下方选图")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.75))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 36)
+                }
+            }
+
+            // Right-edge floating quick controls & 1x-4x zoom rail (spaced cleanly between QR card and bottom dock)
+            if hasLiveFeed {
+                HStack {
+                    Spacer()
+                    VStack {
+                        Spacer(minLength: qrExpanded ? 124 : 56)
+                        viewfinderRightControlRail(hasCameraEngineFeed: activePreviewCG != nil)
+                        Spacer(minLength: 74)
+                    }
+                    .padding(.trailing, 14)
                 }
             }
 
@@ -310,7 +474,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
             VStack(spacing: 0) {
                 // TOP ROW inside viewfinder: Camera controls (left) + Phone QR & URL card (right)
                 HStack(alignment: .top, spacing: 10) {
-                    // Top-left floating camera switcher + rotate + mirror capsule
+                    // Top-left floating camera switcher + mirror + frozen indicator
                     HStack(spacing: 6) {
                         if !cameraEngine.devices.isEmpty {
                             Menu {
@@ -344,17 +508,36 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             .background(Color.black.opacity(0.68), in: Capsule())
                             .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
                             .fixedSize()
+                            .xiaoyaPointerHover()
                         }
 
-                        viewfinderIconPill(symbol: "rotate.right", help: "旋转 90°") {
-                            cameraEngine.rotateClockwise()
-                        }
                         viewfinderIconPill(
                             symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
                             active: cameraEngine.calibration.isMirrored,
-                            help: "镜像"
+                            help: "水平镜像"
                         ) {
                             cameraEngine.toggleMirror()
+                        }
+
+                        if cameraEngine.isFrozen {
+                            Button {
+                                cameraEngine.setFrozen(false)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "snowflake")
+                                        .font(.system(size: 13, weight: .bold))
+                                    Text("画面已定格 · 点击恢复")
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                }
+                                .foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.65))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(Color.orange.opacity(0.36), in: Capsule())
+                                .overlay(Capsule().stroke(Color.orange.opacity(0.55), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .help("恢复实时画面 (F)")
                         }
                     }
 
@@ -455,7 +638,20 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
                 // BOTTOM FLOATING ACTION DOCK inside viewfinder: 摄像头拍照 | 选择本机照片 | 粘贴照片
                 HStack(spacing: 8) {
-                    if castSession.isUSBDeskActive {
+                    if cameraEngine.isFrozen && cameraEngine.previewImage != nil {
+                        Button {
+                            captureFromCamera()
+                        } label: {
+                            Label("拍定格画面", systemImage: "camera.fill")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(brandGreen, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    } else if cameraEngine.isUsingUSBAndroidDesk {
                         Button {
                             _ = castSession.requestUSBDeskRemoteCapture()
                         } label: {
@@ -468,7 +664,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         }
                         .buttonStyle(.plain)
                         .xiaoyaPointerHover()
-                    } else if castSession.livePreviewImage != nil {
+                    } else if castSession.livePreviewImage != nil && cameraEngine.previewImage == nil {
                         Button {
                             if let data = castSession.captureLiveFrameData(),
                                let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
@@ -538,6 +734,362 @@ struct ChinesePhotoGradingWorkbenchView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
             handleDroppedProviders(providers)
+        }
+    }
+
+    private func viewfinderRightControlRail(hasCameraEngineFeed: Bool) -> some View {
+        let effectiveScale = ExamDeskCameraViewport.clampedScale(stageScale * livePinchScale)
+        let amber = Color(red: 0.90, green: 0.56, blue: 0.14)
+        return VStack(spacing: 10) {
+            if hasCameraEngineFeed {
+                VStack(spacing: 4) {
+                    viewfinderRailButton(
+                        symbol: cameraEngine.isFrozen ? "play.fill" : "snowflake",
+                        isActive: cameraEngine.isFrozen,
+                        accent: amber,
+                        help: cameraEngine.isFrozen ? "恢复实时画面 (F)" : "定格画面，方便放大核对细节 (F)"
+                    ) {
+                        cameraEngine.toggleFreeze()
+                    }
+
+                    viewfinderRailButton(
+                        symbol: "rotate.right",
+                        isActive: cameraEngine.calibration.rotationDegrees != 0,
+                        accent: brandGreen,
+                        help: "顺时针旋转 90°（当前 \(cameraEngine.calibration.rotationDegrees)°）"
+                    ) {
+                        cameraEngine.rotateClockwise()
+                    }
+
+                    viewfinderRailButton(
+                        symbol: "scope",
+                        isActive: cameraEngine.isRefocusing,
+                        accent: brandGreen,
+                        help: cameraEngine.isUsingUSBAndroidDesk ? "触发手机与机位重新对焦" : "一键重新对焦与测光"
+                    ) {
+                        cameraEngine.triggerRefocus()
+                        if cameraEngine.isUsingUSBAndroidDesk {
+                            castSession.requestUSBDeskRefocus()
+                        }
+                    }
+
+                    viewfinderRailButton(
+                        symbol: (cameraEngine.isUsingUSBAndroidDesk && castSession.usbDeskTorchOn) ? "flashlight.on.fill" : "sun.max.fill",
+                        isActive: cameraEngine.calibration.hasCustomExposure
+                            || (cameraEngine.isUsingUSBAndroidDesk && (castSession.usbDeskTorchOn || castSession.usbDeskZoomFactor > 1.01)),
+                        accent: amber,
+                        help: cameraEngine.isUsingUSBAndroidDesk ? "曝光调节、手机补光灯与镜头变焦" : "画面曝光与亮度微调"
+                    ) {
+                        showExposurePopover.toggle()
+                    }
+                    .popover(isPresented: $showExposurePopover, arrowEdge: .leading) {
+                        viewfinderExposureAndLightPopover
+                    }
+                }
+                .padding(5)
+                .background(Color.black.opacity(0.68), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+            }
+
+            // 1x - 4x Viewport Zoom Capsule
+            VStack(spacing: 4) {
+                viewfinderRailButton(
+                    symbol: "plus",
+                    isActive: false,
+                    accent: brandGreen,
+                    disabled: effectiveScale >= ExamDeskCameraViewport.maxScale - 0.01,
+                    help: "放大取景画面 (⌘+)"
+                ) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        setViewfinderScale(ExamDeskCameraViewport.stepZoomIn(from: stageScale))
+                    }
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        toggleViewfinderQuickZoom()
+                    }
+                } label: {
+                    Text(ExamDeskCameraViewport.zoomPercentageText(for: effectiveScale))
+                        .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(effectiveScale > 1.01 ? Color(red: 0.68, green: 0.98, blue: 0.80) : .white.opacity(0.92))
+                        .frame(width: 44, height: 28)
+                        .background(
+                            effectiveScale > 1.01 ? brandGreen.opacity(0.36) : Color.white.opacity(0.10),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                .help(effectiveScale > 1.01 ? "点击恢复 100% 原始视野 (⌘0)" : "点击快速放大到 200%")
+
+                viewfinderRailButton(
+                    symbol: "minus",
+                    isActive: false,
+                    accent: brandGreen,
+                    disabled: effectiveScale <= ExamDeskCameraViewport.minScale + 0.01,
+                    help: "缩小取景画面 (⌘-)"
+                ) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        setViewfinderScale(ExamDeskCameraViewport.stepZoomOut(from: stageScale))
+                    }
+                }
+            }
+            .padding(5)
+            .background(Color.black.opacity(0.68), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+        }
+    }
+
+    private func viewfinderRailButton(
+        symbol: String,
+        isActive: Bool,
+        accent: Color,
+        disabled: Bool = false,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(disabled ? .white.opacity(0.32) : (isActive ? .white : .white.opacity(0.92)))
+                .frame(width: 36, height: 36)
+                .background(isActive ? accent.opacity(0.88) : Color.white.opacity(0.10), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+        .xiaoyaPointerHover()
+    }
+
+    private var viewfinderExposureAndLightPopover: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("曝光与灯光调节", systemImage: "sun.max.fill")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                Spacer()
+                if cameraEngine.calibration.hasCustomExposure {
+                    Button("恢复默认") {
+                        cameraEngine.resetExposureEV()
+                    }
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen))
+                    .xiaoyaPointerHover()
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("画面亮度补偿")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                    Spacer()
+                    Text(String(format: "%+.1f EV", cameraEngine.calibration.exposureEV))
+                        .font(.system(size: 13.5, weight: .bold).monospacedDigit())
+                        .foregroundStyle(cameraEngine.calibration.hasCustomExposure ? brandGreen : muted)
+                }
+
+                Slider(
+                    value: Binding(
+                        get: { cameraEngine.calibration.exposureEV },
+                        set: { cameraEngine.updateExposureEV($0) }
+                    ),
+                    in: ExamDeskCameraCalibration.minExposureEV...ExamDeskCameraCalibration.maxExposureEV,
+                    step: 0.1
+                )
+                .tint(brandGreen)
+
+                HStack(spacing: 6) {
+                    viewfinderExposureChip("压暗 -0.5", ev: -0.5)
+                    viewfinderExposureChip("标准 0", ev: 0.0)
+                    viewfinderExposureChip("提亮 +0.5", ev: 0.5)
+                    viewfinderExposureChip("更亮 +0.9", ev: 0.9)
+                }
+
+                Text("按当前机位自动记忆；纸面反光时调暗，台灯偏暗时提亮。")
+                    .font(.system(size: 13, design: .rounded))
+                    .foregroundStyle(muted)
+            }
+
+            if cameraEngine.isUsingUSBAndroidDesk {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Android USB 手机镜头遥控")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            castSession.toggleUSBDeskTorch()
+                        } label: {
+                            Label(
+                                castSession.usbDeskTorchOn ? "补光灯已开" : "开启补光灯",
+                                systemImage: castSession.usbDeskTorchOn ? "flashlight.on.fill" : "flashlight.off.fill"
+                            )
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(castSession.usbDeskTorchOn ? .white : ink)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(castSession.usbDeskTorchOn ? brandGreen : canvasBG, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+
+                        Button {
+                            cameraEngine.triggerRefocus()
+                            castSession.requestUSBDeskRefocus()
+                        } label: {
+                            Label("远程对焦", systemImage: "scope")
+                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(ink)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(canvasBG, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("手机镜头变焦")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+
+                        HStack(spacing: 6) {
+                            ForEach([1.0, 1.5, 2.0, 3.0], id: \.self) { factor in
+                                let isSelected = abs(castSession.usbDeskZoomFactor - factor) < 0.08
+                                Button {
+                                    castSession.setUSBDeskZoom(factor)
+                                } label: {
+                                    Text(factor == floor(factor) ? "\(Int(factor))×" : String(format: "%.1f×", factor))
+                                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(isSelected ? .white : ink)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 5)
+                                        .background(isSelected ? brandGreen : canvasBG, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private func viewfinderExposureChip(_ title: String, ev: Double) -> some View {
+        let isSelected = abs(cameraEngine.calibration.exposureEV - ev) < 0.06
+        return Button {
+            cameraEngine.updateExposureEV(ev)
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(isSelected ? .white : ink)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(isSelected ? brandGreen : canvasBG, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+    }
+
+    private func setViewfinderScale(_ next: CGFloat) {
+        let clamped = ExamDeskCameraViewport.clampedScale(next)
+        stageScale = clamped
+        if clamped <= 1.001 {
+            stagePanOffset = .zero
+            livePanDrag = .zero
+            livePanBaseOffset = nil
+        }
+    }
+
+    private func toggleViewfinderQuickZoom() {
+        if stageScale > 1.001 {
+            resetViewfinderViewport()
+        } else {
+            setViewfinderScale(2.0)
+        }
+    }
+
+    private func resetViewfinderViewport() {
+        stageScale = 1.0
+        livePinchScale = 1.0
+        stagePanOffset = .zero
+        livePanDrag = .zero
+        livePanBaseOffset = nil
+    }
+
+    private func installViewfinderKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let mods = event.modifierFlags.intersection([.command, .control, .option])
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let keyCode = event.keyCode
+            let eventWindowNumber = event.windowNumber
+            let consumed: Bool = MainActor.assumeIsolated {
+                guard NSApp.isActive,
+                      NSApp.modalWindow == nil,
+                      let keyWindow = NSApp.keyWindow,
+                      !(keyWindow is NSPanel),
+                      keyWindow.attachedSheet == nil,
+                      let ourWindowNum = ChinesePhotoGradingWindowController.shared.activeWindowNumber,
+                      keyWindow.windowNumber == ourWindowNum,
+                      eventWindowNumber == 0 || eventWindowNumber == ourWindowNum else {
+                    return false
+                }
+                if keyWindow.firstResponder is NSTextView {
+                    return false
+                }
+                guard !isShowingGrading, stagedImage == nil else {
+                    return false
+                }
+                let hasFeed = (cameraEngine.previewImage != nil || castSession.livePreviewImage != nil)
+                guard hasFeed else { return false }
+
+                if mods == .command {
+                    if chars == "=" || chars == "+" || keyCode == 69 {
+                        setViewfinderScale(ExamDeskCameraViewport.stepZoomIn(from: stageScale))
+                        return true
+                    }
+                    if chars == "-" || keyCode == 78 {
+                        setViewfinderScale(ExamDeskCameraViewport.stepZoomOut(from: stageScale))
+                        return true
+                    }
+                    if chars == "0" || keyCode == 82 {
+                        resetViewfinderViewport()
+                        return true
+                    }
+                    return false
+                }
+
+                guard mods.isEmpty else { return false }
+
+                if (keyCode == 3 || chars == "f"), cameraEngine.previewImage != nil {
+                    cameraEngine.toggleFreeze()
+                    return true
+                }
+
+                if keyCode == 53, stageScale > 1.001 {
+                    resetViewfinderViewport()
+                    return true
+                }
+                return false
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func removeViewfinderKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
         }
     }
 
@@ -839,21 +1391,25 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 handleIncomingImage(cg, source: "手机传图(\(name))")
             }
         }
-        castSession.onUSBDeskLiveFrame = { cgImage, _, _ in
+        castSession.onUSBDeskLiveFrame = { cgImage, deviceName, resolution in
             Task { @MainActor in
-                usbLiveImage = cgImage
+                cameraEngine.receiveUSBAndroidLiveFrame(cgImage, deviceName: deviceName, resolution: resolution)
             }
         }
         castSession.onUSBDeskDisconnected = {
             Task { @MainActor in
-                usbLiveImage = nil
+                cameraEngine.disconnectUSBAndroidDesk()
             }
         }
         castSession.onUSBDeskHighResCaptured = { data, name in
             Task { @MainActor in
                 guard stagedImage == nil, !isShowingGrading else { return }
-                guard let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else { return }
-                handleIncomingImage(cg, source: "USB 机位(\(name))")
+                switch cameraEngine.processUSBAndroidHighResCapture(jpegData: data, deviceName: name, force: true) {
+                case .captured(let snap):
+                    handleIncomingImage(snap.image, source: "USB 机位(\(name))")
+                case .duplicateWarning(let msg), .unavailable(let msg):
+                    captureErrorHint = msg
+                }
             }
         }
     }
