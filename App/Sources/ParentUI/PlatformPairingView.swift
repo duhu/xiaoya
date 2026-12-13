@@ -77,7 +77,7 @@ struct PlatformPairingView: View {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                         GridRow {
                             fieldLabel("后台地址")
-                            TextField("https://后台域名 或 http://192.168.x.x:8087", text: $address)
+                            TextField("https://后台域名 或 http://192.168.x.x:8087 / 100.x.x.x:8087", text: $address)
                                 .accessibilityLabel("后台地址")
                                 .textFieldStyle(.roundedBorder)
                         }
@@ -126,7 +126,7 @@ struct PlatformPairingView: View {
                     Text(
                         isSwitchingServer
                             ? "验证新后台并登录成功后才会替换当前连接；取消或失败不影响原有登录。"
-                            : "支持公网 HTTPS 地址，或局域网 IP（如 http://192.168.x.x:8087）。"
+                            : "支持公网 HTTPS 地址，或局域网 / Tailscale IP（如 http://192.168.x.x:8087、http://100.x.x.x:8087）。"
                     )
                     .font(.system(size: 13))
                     .foregroundStyle(muted)

@@ -211,7 +211,7 @@ struct PlatformPairingTests {
     }
 
     @Test("Confirmation cannot enable HTTP for non-private hosts or noncanonical IPv4 addresses", arguments: [
-        "http://example.invalid", "http://bam.home", "http://8.8.8.8", "http://172.32.0.1", "http://100.64.0.1",
+        "http://example.invalid", "http://bam.home", "http://8.8.8.8", "http://172.32.0.1", "http://100.63.255.255", "http://100.128.0.1",
         "http://192.168.031.248", "http://192.168.31.256", "http://3232243704", "http://[::ffff:192.168.31.248]"
     ])
     func refusesNonLocalHTTP(address: String) async {
@@ -255,6 +255,32 @@ struct PlatformPairingTests {
         #expect(signedIn == .paired(identity, url))
         let restarted = PlatformPairingClient(persistence: persistence, request: request)
         #expect(try await restarted.status() == .paired(identity, url))
+    }
+
+    @Test("Tailscale CGNAT 100.64.0.0/10 HTTP requires confirmation and pairs cleanly")
+    func pairsOverConfirmedTailscaleHTTP() async throws {
+        let address = "http://100.112.227.40:8087"
+        let url = try #require(URL(string: address))
+        let persistence = MemoryPairingStore()
+        let identity = PlatformDeviceIdentity(deviceId: "dev_ts", deviceName: "Tailscale桌面", pairedAt: "2026-12-13T00:00:00Z",
+                                              studyScope: nil)
+        let request: PlatformPairingClient.Request = { request in
+            let endpoint = try #require(request.url)
+            #expect(endpoint.host == "100.112.227.40")
+            #expect(endpoint.port == 8087)
+            let isLogin = request.httpMethod == "POST"
+            let response = try #require(HTTPURLResponse(url: endpoint, statusCode: isLogin ? 201 : 200,
+                                                          httpVersion: nil, headerFields: nil))
+            return (try JSONEncoder().encode(identity), response)
+        }
+        let client = PlatformPairingClient(persistence: persistence, request: request)
+        await #expect(throws: PlatformPairingError.localHTTPConfirmationRequired) {
+            try await client.login(address: address, username: "parent", password: "fixture-password",
+                                   deviceName: identity.deviceName, launcherVersion: "1.0")
+        }
+        let signedIn = try await client.login(address: address, username: "parent", password: "fixture-password",
+                                              deviceName: identity.deviceName, launcherVersion: "1.0", allowsLocalHTTP: true)
+        #expect(signedIn == .paired(identity, url))
     }
 
     @Test("A Hanzi lookup queued offline survives a client restart")
