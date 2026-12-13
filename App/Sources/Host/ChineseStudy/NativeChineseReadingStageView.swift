@@ -4,6 +4,11 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
+private struct ReadingObserverRemovalBox: @unchecked Sendable {
+    let player: AVPlayer
+    let token: Any
+}
+
 @MainActor
 final class ChineseReadingMediaPlayerModel: ObservableObject {
     @Published var player: AVPlayer? = nil
@@ -12,12 +17,41 @@ final class ChineseReadingMediaPlayerModel: ObservableObject {
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var playbackRate: Float = 1.0
+    @Published var errorMessage: String? = nil
 
-    private var timeObserverToken: Any? = nil
-    private var endObserver: NSObjectProtocol? = nil
+    private nonisolated(unsafe) var timeObserverToken: Any? = nil
+    private nonisolated(unsafe) var timeObserverPlayer: AVPlayer? = nil
+    private nonisolated(unsafe) var endObserver: NSObjectProtocol? = nil
+    private nonisolated(unsafe) var failedToEndObserver: NSObjectProtocol? = nil
+    private nonisolated(unsafe) var itemStatusObservation: NSKeyValueObservation? = nil
+
+    deinit {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
+        if let failedToEndObserver {
+            NotificationCenter.default.removeObserver(failedToEndObserver)
+        }
+        failedToEndObserver = nil
+        if let token = timeObserverToken, let observedPlayer = timeObserverPlayer {
+            let box = ReadingObserverRemovalBox(player: observedPlayer, token: token)
+            if Thread.isMainThread {
+                box.player.removeTimeObserver(box.token)
+            } else {
+                DispatchQueue.main.async {
+                    box.player.removeTimeObserver(box.token)
+                }
+            }
+        }
+        timeObserverToken = nil
+        timeObserverPlayer = nil
+    }
 
     func loadIfNeeded(url: URL) {
-        if activeURL == url, player != nil { return }
+        if activeURL == url, player != nil, errorMessage == nil { return }
         stopAndRelease()
         let item = AVPlayerItem(url: url)
         let newPlayer = AVPlayer(playerItem: item)
@@ -26,38 +60,78 @@ final class ChineseReadingMediaPlayerModel: ObservableObject {
         self.currentTime = 0
         self.duration = 0
         self.isPlaying = false
+        self.errorMessage = nil
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
-        timeObserverToken = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+        timeObserverPlayer = newPlayer
+        timeObserverToken = Self.addPeriodicTimeObserver(player: newPlayer, interval: interval) { [weak self] seconds in
             Task { @MainActor [weak self] in
-                guard let self, let player = self.player else { return }
-                let sec = time.seconds
-                if sec.isFinite && sec >= 0 {
-                    self.currentTime = sec
+                guard let self, let player = self.player, self.activeURL == url else { return }
+                if seconds.isFinite && seconds >= 0 {
+                    self.currentTime = seconds
                 }
                 if let dur = player.currentItem?.duration.seconds, dur.isFinite && dur > 0 {
                     self.duration = dur
                 }
-                self.isPlaying = player.timeControlStatus == .playing
+                self.isPlaying = player.timeControlStatus != .paused
             }
         }
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
+
+        itemStatusObservation = Self.observeItemStatus(item: item) { [weak self] status, errDesc, durSeconds in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeURL == url else { return }
+                switch status {
+                case .failed:
+                    self.isPlaying = false
+                    let detail = (errDesc ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.errorMessage = detail.isEmpty
+                        ? "音视频加载失败，请检查网络或稍后重试"
+                        : "音视频加载失败：\(detail)"
+                case .readyToPlay:
+                    self.errorMessage = nil
+                    if durSeconds.isFinite && durSeconds > 0 {
+                        self.duration = durSeconds
+                    }
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        endObserver = Self.addItemObserver(
+            name: .AVPlayerItemDidPlayToEndTime,
+            item: item
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.isPlaying = false
+                guard let self, self.activeURL == url else { return }
+                self.isPlaying = false
+            }
+        }
+
+        failedToEndObserver = Self.addItemObserver(
+            name: .AVPlayerItemFailedToPlayToEndTime,
+            item: item
+        ) { [weak self] errDesc in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeURL == url else { return }
+                self.isPlaying = false
+                let detail = (errDesc ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                self.errorMessage = detail.isEmpty
+                    ? "音视频播放中断，请稍后重试"
+                    : "音视频播放中断：\(detail)"
             }
         }
     }
 
     func togglePlayPause() {
         guard let player else { return }
-        if player.timeControlStatus == .playing {
+        if player.timeControlStatus != .paused {
             player.pause()
             isPlaying = false
         } else {
+            errorMessage = nil
             if duration > 0 && currentTime >= duration - 0.5 {
                 player.seek(to: .zero)
             }
@@ -75,20 +149,27 @@ final class ChineseReadingMediaPlayerModel: ObservableObject {
 
     func setRate(_ rate: Float) {
         playbackRate = rate
-        if let player, player.timeControlStatus == .playing {
+        if let player, player.timeControlStatus != .paused {
             player.rate = rate
         }
     }
 
     func stopAndRelease() {
-        if let player, let token = timeObserverToken {
-            player.removeTimeObserver(token)
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+        if let observedPlayer = timeObserverPlayer, let token = timeObserverToken {
+            observedPlayer.removeTimeObserver(token)
         }
         timeObserverToken = nil
+        timeObserverPlayer = nil
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
         endObserver = nil
+        if let failedToEndObserver {
+            NotificationCenter.default.removeObserver(failedToEndObserver)
+        }
+        failedToEndObserver = nil
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
@@ -96,6 +177,44 @@ final class ChineseReadingMediaPlayerModel: ObservableObject {
         isPlaying = false
         currentTime = 0
         duration = 0
+        errorMessage = nil
+    }
+
+    private nonisolated static func addPeriodicTimeObserver(
+        player: AVPlayer,
+        interval: CMTime,
+        onTick: @escaping @Sendable (Double) -> Void
+    ) -> Any {
+        player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            onTick(time.seconds)
+        }
+    }
+
+    private nonisolated static func observeItemStatus(
+        item: AVPlayerItem,
+        onChange: @escaping @Sendable (AVPlayerItem.Status, String?, Double) -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.status, options: [.initial, .new]) { observedItem, _ in
+            let status = observedItem.status
+            let errDesc = observedItem.error?.localizedDescription
+            let dur = observedItem.duration.seconds
+            onChange(status, errDesc, dur)
+        }
+    }
+
+    private nonisolated static func addItemObserver(
+        name: Notification.Name,
+        item: AVPlayerItem,
+        onEvent: @escaping @Sendable (String?) -> Void
+    ) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: name,
+            object: item,
+            queue: .main
+        ) { note in
+            let errDesc = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            onEvent(errDesc)
+        }
     }
 }
 
@@ -117,6 +236,10 @@ struct NativeChineseReadingStageView: View {
 
     private let rates: [Float] = [0.8, 1.0, 1.25, 1.5]
 
+    private func cleanText(_ raw: String) -> String {
+        XiaoyaTextSanitizer.clean(raw)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -130,7 +253,7 @@ struct NativeChineseReadingStageView: View {
                     if chapter.audio.available || chapter.video.available {
                         mediaCard(chapter: chapter)
                     }
-                    if !chapter.summary.isEmpty || !chapter.excerpt.isEmpty {
+                    if !cleanText(chapter.summary).isEmpty || !cleanText(chapter.excerpt).isEmpty {
                         summaryAndExcerptCard(chapter: chapter)
                     }
                     if !chapter.words.isEmpty {
@@ -198,14 +321,15 @@ struct NativeChineseReadingStageView: View {
             Text("暂时无法读取今日阅读计划")
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
-            Text(message)
+            Text(cleanText(message))
                 .font(.system(size: 14, weight: .medium, design: .rounded))
                 .foregroundStyle(muted)
+                .multilineTextAlignment(.center)
             Button("重新加载") {
                 Task { await controller.refreshReadingToday() }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(accent)
+            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+            .xiaoyaPointerHover()
         }
         .frame(maxWidth: .infinity)
         .padding(32)
@@ -217,7 +341,13 @@ struct NativeChineseReadingStageView: View {
         book: PlatformReadingBookInfo,
         chapter: PlatformReadingChapter
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let gradeTermText = cleanText(book.gradeTerm)
+        let bookTitleText = cleanText(book.title)
+        let chapterTitleText = cleanText(chapter.title)
+        let authorText = cleanText(book.author)
+        let pageRangeText = cleanText(chapter.pageRange)
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
@@ -228,8 +358,8 @@ struct NativeChineseReadingStageView: View {
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.12), in: Capsule())
 
-                        if !book.gradeTerm.isEmpty {
-                            Text(book.gradeTerm)
+                        if !gradeTermText.isEmpty {
+                            Text(gradeTermText)
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .foregroundStyle(muted)
                         }
@@ -241,12 +371,12 @@ struct NativeChineseReadingStageView: View {
                         }
                     }
 
-                    Text("《\(book.title)》\(chapter.title)")
+                    Text("《\(bookTitleText)》\(chapterTitleText)")
                         .font(.system(size: 24, weight: .black, design: .rounded))
                         .foregroundStyle(ink)
 
-                    if !book.author.isEmpty {
-                        Text(book.author)
+                    if !authorText.isEmpty {
+                        Text(authorText)
                             .font(.system(size: 14, weight: .medium, design: .rounded))
                             .foregroundStyle(muted)
                     }
@@ -255,11 +385,11 @@ struct NativeChineseReadingStageView: View {
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 6) {
-                    if !chapter.pageRange.isEmpty {
+                    if !pageRangeText.isEmpty {
                         HStack(spacing: 5) {
                             Image(systemName: "doc.text")
                                 .font(.system(size: 14, weight: .bold))
-                            Text("翻到纸书 \(chapter.pageRange)")
+                            Text("翻到纸书 \(pageRangeText)")
                                 .font(.system(size: 16, weight: .heavy, design: .rounded))
                         }
                         .foregroundStyle(ink)
@@ -300,7 +430,9 @@ struct NativeChineseReadingStageView: View {
 
             if activeMediaTab == "audio", chapter.audio.available, let rel = chapter.audio.url,
                let url = controller.resolveReadingMediaURL(rel) {
-                audioPlayerBar(url: url, filename: chapter.audio.filename ?? "伴读音频")
+                let rawFilename = chapter.audio.filename ?? "伴读音频"
+                let displayFilename = cleanText(rawFilename).isEmpty ? "伴读音频" : cleanText(rawFilename)
+                audioPlayerBar(url: url, filename: displayFilename)
             } else if activeMediaTab == "video", chapter.video.available, let rel = chapter.video.url,
                       let url = controller.resolveReadingMediaURL(rel) {
                 videoPlayerBox(url: url)
@@ -322,16 +454,21 @@ struct NativeChineseReadingStageView: View {
         } label: {
             Label(title, systemImage: symbol)
                 .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(selected ? Color.white : ink)
+                .foregroundStyle(selected ? accent : ink)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(selected ? accent : Color.white.opacity(0.7), in: Capsule())
+                .background(selected ? accent.opacity(0.14) : Color.white.opacity(0.75), in: Capsule())
+                .overlay(
+                    Capsule().stroke(selected ? accent.opacity(0.35) : Color.black.opacity(0.07), lineWidth: 1)
+                )
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func audioPlayerBar(url: URL, filename: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let sliderUpperBound = max(1, max(audioPlayer.duration, audioPlayer.currentTime))
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Button {
                     videoPlayer.stopAndRelease()
@@ -340,14 +477,9 @@ struct NativeChineseReadingStageView: View {
                     controller.readingUsedAudio = true
                 } label: {
                     Label(audioPlayer.isPlaying ? "暂停伴读" : "播放伴读音频", systemImage: audioPlayer.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(ink)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(accent.opacity(0.35), lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                .xiaoyaPointerHover()
 
                 Text(filename)
                     .font(.system(size: 14, weight: .medium, design: .rounded))
@@ -368,6 +500,7 @@ struct NativeChineseReadingStageView: View {
                         .padding(.vertical, 4)
                         .background(selected ? accent.opacity(0.14) : Color.white.opacity(0.6), in: Capsule())
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                     }
                 }
             }
@@ -379,16 +512,20 @@ struct NativeChineseReadingStageView: View {
                     .foregroundStyle(muted)
                 Slider(
                     value: Binding(
-                        get: { audioPlayer.currentTime },
+                        get: { min(max(0, audioPlayer.currentTime), sliderUpperBound) },
                         set: { audioPlayer.seek(to: $0) }
                     ),
-                    in: 0...max(1, audioPlayer.duration)
+                    in: 0...sliderUpperBound
                 )
                 .tint(accent)
                 Text(formatTime(audioPlayer.duration))
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(muted)
+            }
+
+            if let err = audioPlayer.errorMessage {
+                mediaErrorNotice(message: err)
             }
         }
     }
@@ -407,32 +544,55 @@ struct NativeChineseReadingStageView: View {
                     controller.readingUsedVideo = true
                 } label: {
                     Label("加载并播放伴读视频", systemImage: "play.rectangle.fill")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(ink)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(accent.opacity(0.35), lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                .xiaoyaPointerHover()
+            }
+
+            if let err = videoPlayer.errorMessage {
+                HStack(spacing: 10) {
+                    mediaErrorNotice(message: err)
+                    Spacer()
+                    Button("重新加载") {
+                        videoPlayer.stopAndRelease()
+                        videoPlayer.loadIfNeeded(url: url)
+                        videoPlayer.togglePlayPause()
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+                }
             }
         }
     }
 
+    private func mediaErrorNotice(message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(statusCoral)
+            Text(cleanText(message))
+                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                .foregroundStyle(statusCoral)
+        }
+    }
+
     private func summaryAndExcerptCard(chapter: PlatformReadingChapter) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !chapter.summary.isEmpty {
+        let summaryText = cleanText(chapter.summary)
+        let excerptText = cleanText(chapter.excerpt)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            if !summaryText.isEmpty {
                 Label("本章导读", systemImage: "sparkles")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
-                Text(chapter.summary)
+                Text(summaryText)
                     .font(.system(size: 16, weight: .medium, design: .rounded))
                     .foregroundStyle(ink.opacity(0.9))
                     .lineSpacing(5)
             }
-            if !chapter.excerpt.isEmpty {
+            if !excerptText.isEmpty {
                 DisclosureGroup(isExpanded: $showExcerpt) {
-                    Text(chapter.excerpt)
+                    Text(excerptText)
                         .font(.system(size: 15, weight: .regular, design: .serif))
                         .foregroundStyle(ink.opacity(0.88))
                         .lineSpacing(6)
@@ -467,12 +627,14 @@ struct NativeChineseReadingStageView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                 ForEach(words) { word in
                     let isSelected = selectedWordText == word.text
+                    let wordDisplay = cleanText(word.text)
+                    let pinyinDisplay = cleanText(word.pinyin)
                     Button {
                         selectedWordText = isSelected ? nil : word.text
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(word.text)
+                                Text(wordDisplay)
                                     .font(.custom("Kaiti SC", size: 22))
                                     .foregroundStyle(ink)
                                 Spacer()
@@ -482,8 +644,8 @@ struct NativeChineseReadingStageView: View {
                                         .foregroundStyle(accent)
                                 }
                             }
-                            if !word.pinyin.isEmpty {
-                                Text(word.pinyin)
+                            if !pinyinDisplay.isEmpty {
+                                Text(pinyinDisplay)
                                     .font(.system(size: 13, weight: .medium, design: .rounded))
                                     .foregroundStyle(muted)
                             }
@@ -497,21 +659,30 @@ struct NativeChineseReadingStageView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                 }
             }
 
             if let selected = words.first(where: { $0.text == selectedWordText }) {
+                let selectedWordText = cleanText(selected.text)
+                let selectedPinyin = cleanText(selected.pinyin)
+                let selectedKind = cleanText(selected.kindDisplayName)
+                let selectedMeaning = cleanText(selected.meaning)
+                let selectedExample = cleanText(selected.example)
+                let inBank = selected.inWordBank || controller.readingAddedWords.contains(selected.text)
+                let isAdding = controller.readingAddingWords.contains(selected.text)
+
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Text(selected.text)
+                        Text(selectedWordText)
                             .font(.custom("Kaiti SC", size: 24))
                             .foregroundStyle(ink)
-                        if !selected.pinyin.isEmpty {
-                            Text(selected.pinyin)
+                        if !selectedPinyin.isEmpty {
+                            Text(selectedPinyin)
                                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                                 .foregroundStyle(accent)
                         }
-                        Text(selected.kindDisplayName)
+                        Text(selectedKind)
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(muted)
                             .padding(.horizontal, 8)
@@ -519,30 +690,32 @@ struct NativeChineseReadingStageView: View {
                             .background(Color.black.opacity(0.05), in: Capsule())
                         Spacer()
                         Button {
-                            controller.inspectingStrokeWord = selected.text
+                            controller.inspectingStrokeWord = selectedWordText
                         } label: {
                             Label("看笔顺", systemImage: "pencil.tip")
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .xiaoyaPointerHover()
 
-                        let inBank = selected.inWordBank || controller.readingAddedWords.contains(selected.text)
                         Button {
                             Task { await controller.addReadingWordToBank(selected) }
                         } label: {
-                            Label(inBank ? "已在默写词库" : "加入默写词库", systemImage: inBank ? "checkmark" : "plus.circle")
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                            Label(
+                                inBank ? "已在默写词库" : (isAdding ? "正在加入…" : "加入默写词库"),
+                                systemImage: inBank ? "checkmark" : "plus.circle"
+                            )
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(inBank)
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: !inBank && !isAdding, compact: true))
+                        .xiaoyaPointerHover(enabled: !inBank && !isAdding)
+                        .disabled(inBank || isAdding)
                     }
-                    if !selected.meaning.isEmpty {
-                        Text("释义：\(selected.meaning)")
+                    if !selectedMeaning.isEmpty {
+                        Text("释义：\(selectedMeaning)")
                             .font(.system(size: 15, weight: .medium, design: .rounded))
                             .foregroundStyle(ink)
                     }
-                    if !selected.example.isEmpty {
-                        Text("例句：\(selected.example)")
+                    if !selectedExample.isEmpty {
+                        Text("例句：\(selectedExample)")
                             .font(.system(size: 14, weight: .regular, design: .rounded))
                             .foregroundStyle(muted)
                     }
@@ -563,39 +736,60 @@ struct NativeChineseReadingStageView: View {
         today: PlatformReadingTodayResponse,
         chapter: PlatformReadingChapter
     ) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let isAlreadyCompleted = today.status == "completed" && controller.lastReadingSubmitResponse == nil
+        let allAnswered = !chapter.questions.isEmpty && chapter.questions.allSatisfy {
+            controller.readingSelectedAnswers[$0.index] != nil
+        }
+
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Label("读完巩固小测", systemImage: "checkmark.bubble")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Spacer()
-                if !chapter.questions.isEmpty {
+                if isAlreadyCompleted {
+                    Label("今日已完成", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(accent)
+                } else if !chapter.questions.isEmpty {
                     Text("已答 \(controller.readingSelectedAnswers.count) / \(chapter.questions.count) 题")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(accent)
                 }
             }
 
-            if chapter.questions.isEmpty {
-                Text("这一章读完纸质书后，直接点击下方按钮完成今日阅读打卡。")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .foregroundStyle(muted)
-                Button {
-                    Task { await controller.submitReadingSession() }
-                } label: {
-                    Label(today.status == "completed" ? "已完成今日阅读" : "我读完这章了，完成打卡", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+            if isAlreadyCompleted {
+                alreadyCompletedSummaryBanner(session: today.session)
+            } else if chapter.questions.isEmpty {
+                if controller.lastReadingSubmitResponse == nil {
+                    Text("这一章读完纸质书后，直接点击下方按钮完成今日阅读打卡。")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                    Button {
+                        Task { await controller.submitReadingSession() }
+                    } label: {
+                        Label(
+                            controller.isSubmittingReading
+                                ? "正在提交打卡…"
+                                : (controller.readingSubmitFailed ? "重新提交打卡" : "我读完这章了，完成打卡"),
+                            systemImage: "checkmark.seal.fill"
+                        )
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    .xiaoyaPointerHover(enabled: !controller.isSubmittingReading)
+                    .disabled(controller.isSubmittingReading)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(accent)
-                .disabled(controller.isSubmittingReading || today.status == "completed")
             } else {
                 ForEach(chapter.questions) { q in
                     let selected = controller.readingSelectedAnswers[q.index]
+                    let promptText = cleanText(q.prompt)
+                    let explanationText = cleanText(q.explanation)
+                    let excerptText = cleanText(q.excerpt)
+                    let isLocked = selected != nil || today.status == "completed" || controller.lastReadingSubmitResponse != nil
+
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("\(q.index + 1). \(q.prompt)")
+                        Text("\(q.index + 1). \(promptText)")
                             .font(.system(size: 20, weight: .bold, design: .rounded))
                             .foregroundStyle(ink)
 
@@ -603,6 +797,7 @@ struct NativeChineseReadingStageView: View {
                             ForEach(Array(q.options.enumerated()), id: \.offset) { optIdx, optText in
                                 let isChosen = selected == optIdx
                                 let isCorrectOpt = optIdx == q.correctIndex
+                                let optionLetter = UnicodeScalar(65 + optIdx).map(String.init) ?? "\(optIdx + 1)"
                                 let bgColor: Color = {
                                     guard selected != nil else { return Color.white.opacity(0.9) }
                                     if isCorrectOpt { return accent.opacity(0.16) }
@@ -619,21 +814,23 @@ struct NativeChineseReadingStageView: View {
                                     controller.selectReadingAnswer(questionIndex: q.index, optionIndex: optIdx)
                                 } label: {
                                     HStack(spacing: 10) {
-                                        Text(q.isTrueFalse ? (optIdx == 0 ? "对" : "错") : String(UnicodeScalar(65 + optIdx)!))
+                                        Text(q.isTrueFalse ? (optIdx == 0 ? "对" : "错") : optionLetter)
                                             .font(.system(size: 15, weight: .heavy, design: .rounded))
                                             .foregroundStyle(selected != nil && isCorrectOpt ? accent : ink)
                                             .frame(width: 28, height: 28)
                                             .background(Color.black.opacity(0.05), in: Circle())
-                                        Text(optText)
+                                        Text(cleanText(optText))
                                             .font(.system(size: 17, weight: .semibold, design: .rounded))
                                             .foregroundStyle(ink)
                                             .multilineTextAlignment(.leading)
                                         Spacer()
                                         if selected != nil && isCorrectOpt {
                                             Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 16))
                                                 .foregroundStyle(accent)
                                         } else if isChosen {
                                             Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 16))
                                                 .foregroundStyle(statusCoral)
                                         }
                                     }
@@ -647,7 +844,8 @@ struct NativeChineseReadingStageView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(selected != nil)
+                                .xiaoyaPointerHover(enabled: !isLocked)
+                                .disabled(isLocked)
                             }
                         }
 
@@ -656,13 +854,13 @@ struct NativeChineseReadingStageView: View {
                                 Text(selected == q.correctIndex ? "答对了，读得很仔细！" : "没关系，我们再看看原文怎么写的：")
                                     .font(.system(size: 14, weight: .bold, design: .rounded))
                                     .foregroundStyle(selected == q.correctIndex ? accent : statusAmber)
-                                if !q.explanation.isEmpty {
-                                    Text(q.explanation)
+                                if !explanationText.isEmpty {
+                                    Text(explanationText)
                                         .font(.system(size: 15, weight: .medium, design: .rounded))
                                         .foregroundStyle(ink.opacity(0.9))
                                 }
-                                if !q.excerpt.isEmpty {
-                                    Text("原文依据：\(q.excerpt)")
+                                if !excerptText.isEmpty {
+                                    Text("原文依据：\(excerptText)")
                                         .font(.system(size: 14, weight: .regular, design: .serif))
                                         .foregroundStyle(muted)
                                 }
@@ -675,6 +873,23 @@ struct NativeChineseReadingStageView: View {
                     .padding(14)
                     .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
+
+                if allAnswered && today.status != "completed" && controller.lastReadingSubmitResponse == nil {
+                    Button {
+                        Task { await controller.submitReadingSession() }
+                    } label: {
+                        Label(
+                            controller.isSubmittingReading
+                                ? "正在提交打卡…"
+                                : (controller.readingSubmitFailed ? "重新提交打卡" : "完成今日阅读打卡"),
+                            systemImage: "checkmark.seal.fill"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    .xiaoyaPointerHover(enabled: !controller.isSubmittingReading)
+                    .disabled(controller.isSubmittingReading)
+                }
             }
 
             if let resp = controller.lastReadingSubmitResponse {
@@ -682,9 +897,13 @@ struct NativeChineseReadingStageView: View {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 18))
                         .foregroundStyle(accent)
-                    Text("已完成今日阅读（答对 \(resp.session.correctCount)/\(resp.session.totalQuestions) 题），作业本已自动打勾。")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(ink)
+                    Text(
+                        resp.session.totalQuestions > 0
+                            ? "已完成今日阅读（答对 \(resp.session.correctCount)/\(resp.session.totalQuestions) 题），作业本已自动打勾。"
+                            : "已完成今日阅读打卡，作业本已自动打勾。"
+                    )
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -696,6 +915,47 @@ struct NativeChineseReadingStageView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(Color.black.opacity(0.06), lineWidth: 1)
+        )
+    }
+
+    private func alreadyCompletedSummaryBanner(session: PlatformReadingSessionSummary?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("今日阅读打卡已完成")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+            }
+
+            if let session {
+                if session.totalQuestions > 0 {
+                    Text("巩固小测答对 \(session.correctCount) / \(session.totalQuestions) 题，作业本已自动打勾。")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(ink.opacity(0.9))
+                } else {
+                    Text("已完成本章纸质书伴读，作业本已自动打勾。")
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(ink.opacity(0.9))
+                }
+                if session.durationSeconds > 0 {
+                    Text("本次伴读用时 \(formatDurationSummary(session.durationSeconds))，随时可重听伴读音频或复习生字词。")
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+            } else {
+                Text("已完成本章纸质书伴读，作业本已自动打勾，随时可重听伴读音频或复习生字词。")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(ink.opacity(0.9))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(accent.opacity(0.24), lineWidth: 1)
         )
     }
 
@@ -722,17 +982,21 @@ struct NativeChineseReadingStageView: View {
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
             ForEach(items.prefix(3)) { item in
+                let dayText = cleanText(item.scheduledDay)
+                let bookText = cleanText(item.bookTitle)
+                let chapterText = cleanText(item.chapterTitle)
+                let pageText = cleanText(item.pageRange)
                 HStack {
-                    Text(item.scheduledDay)
+                    Text(dayText)
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(accent)
-                    Text("《\(item.bookTitle)》\(item.chapterTitle)")
+                    Text("《\(bookText)》\(chapterText)")
                         .font(.system(size: 14, weight: .medium, design: .rounded))
                         .foregroundStyle(ink)
                     Spacer()
-                    if !item.pageRange.isEmpty {
-                        Text(item.pageRange)
+                    if !pageText.isEmpty {
+                        Text(pageText)
                             .font(.system(size: 13, weight: .medium, design: .rounded))
                             .foregroundStyle(muted)
                     }
@@ -747,5 +1011,17 @@ struct NativeChineseReadingStageView: View {
         guard seconds.isFinite && seconds > 0 else { return "00:00" }
         let total = Int(seconds)
         return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    private func formatDurationSummary(_ seconds: Int) -> String {
+        let mins = seconds / 60
+        let secs = seconds % 60
+        if mins <= 0 {
+            return "\(secs) 秒"
+        }
+        if secs == 0 {
+            return "\(mins) 分钟"
+        }
+        return "\(mins) 分 \(secs) 秒"
     }
 }

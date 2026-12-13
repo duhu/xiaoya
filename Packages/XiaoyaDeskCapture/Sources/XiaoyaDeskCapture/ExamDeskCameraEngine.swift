@@ -10,27 +10,58 @@ import Vision
 
 // MARK: - Camera Calibration & Analysis Value Types
 
-/// Per-camera persistent framing calibration (rotation, mirror, and working-area ROI crop).
+/// Per-camera persistent framing calibration (rotation, mirror, working-area ROI crop, and exposure compensation).
 /// `roiRect` is normalized (0...1) in top-left origin coordinates of the post-rotation/mirror image.
 public struct ExamDeskCameraCalibration: Codable, Sendable, Equatable {
+    public static let minExposureEV: Double = -1.2
+    public static let maxExposureEV: Double = 1.2
+
     public var rotationDegrees: Int
     public var isMirrored: Bool
     public var roiRect: CGRect
+    public var exposureEV: Double
 
     public static let `default` = ExamDeskCameraCalibration(
         rotationDegrees: 0,
         isMirrored: false,
-        roiRect: CGRect(x: 0, y: 0, width: 1, height: 1)
+        roiRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+        exposureEV: 0.0
     )
 
-    public init(rotationDegrees: Int = 0, isMirrored: Bool = false, roiRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
+    public init(
+        rotationDegrees: Int = 0,
+        isMirrored: Bool = false,
+        roiRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
+        exposureEV: Double = 0.0
+    ) {
         self.rotationDegrees = Self.normalizedRotation(rotationDegrees)
         self.isMirrored = isMirrored
         self.roiRect = Self.clampedROI(roiRect)
+        self.exposureEV = Self.clampedExposureEV(exposureEV)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rotationDegrees
+        case isMirrored
+        case roiRect
+        case exposureEV
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rot = try container.decodeIfPresent(Int.self, forKey: .rotationDegrees) ?? 0
+        let mirrored = try container.decodeIfPresent(Bool.self, forKey: .isMirrored) ?? false
+        let roi = try container.decodeIfPresent(CGRect.self, forKey: .roiRect) ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let ev = try container.decodeIfPresent(Double.self, forKey: .exposureEV) ?? 0.0
+        self.init(rotationDegrees: rot, isMirrored: mirrored, roiRect: roi, exposureEV: ev)
     }
 
     public var hasCustomROI: Bool {
         roiRect.minX > 0.005 || roiRect.minY > 0.005 || roiRect.maxX < 0.995 || roiRect.maxY < 0.995
+    }
+
+    public var hasCustomExposure: Bool {
+        abs(exposureEV) > 0.02
     }
 
     public mutating func rotateClockwise() {
@@ -43,6 +74,10 @@ public struct ExamDeskCameraCalibration: Codable, Sendable, Equatable {
 
     public mutating func resetROI() {
         roiRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+
+    public mutating func resetExposure() {
+        exposureEV = 0.0
     }
 
     public static func normalizedRotation(_ deg: Int) -> Int {
@@ -64,6 +99,11 @@ public struct ExamDeskCameraCalibration: Codable, Sendable, Equatable {
         return CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1)
     }
 
+    public static func clampedExposureEV(_ ev: Double) -> Double {
+        guard ev.isFinite else { return 0.0 }
+        return max(minExposureEV, min(maxExposureEV, ev))
+    }
+
     // MARK: Persistence
 
     private static let keyPrefix = "xiaoya.examStudio.cameraCalibration.v1."
@@ -77,13 +117,129 @@ public struct ExamDeskCameraCalibration: Codable, Sendable, Equatable {
         return ExamDeskCameraCalibration(
             rotationDegrees: decoded.rotationDegrees,
             isMirrored: decoded.isMirrored,
-            roiRect: decoded.roiRect
+            roiRect: decoded.roiRect,
+            exposureEV: decoded.exposureEV
         )
     }
 
     public func save(for deviceId: String, defaults: UserDefaults = .standard) {
         guard !deviceId.isEmpty, let data = try? JSONEncoder().encode(self) else { return }
         defaults.set(data, forKey: Self.keyPrefix + deviceId)
+    }
+}
+
+/// Pure, unit-testable viewport zoom & pan coordinate math shared across desk camera & sheet inspection stages.
+public struct ExamDeskCameraViewport: Sendable, Equatable {
+    public static let minScale: CGFloat = 1.0
+    public static let maxScale: CGFloat = 4.0
+    public static let zoomSteps: [CGFloat] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0]
+
+    public static func clampedScale(_ scale: CGFloat) -> CGFloat {
+        guard scale.isFinite else { return minScale }
+        return max(minScale, min(maxScale, scale))
+    }
+
+    public static func stepZoomIn(from scale: CGFloat) -> CGFloat {
+        let current = clampedScale(scale)
+        return zoomSteps.first(where: { $0 > current + 0.04 }) ?? maxScale
+    }
+
+    public static func stepZoomOut(from scale: CGFloat) -> CGFloat {
+        let current = clampedScale(scale)
+        return zoomSteps.last(where: { $0 < current - 0.04 }) ?? minScale
+    }
+
+    public static func zoomPercentageText(for scale: CGFloat) -> String {
+        "\(Int((clampedScale(scale) * 100).rounded()))%"
+    }
+
+    public static func fittedRect(imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0,
+              containerSize.width > 0, containerSize.height > 0 else {
+            return CGRect(origin: .zero, size: containerSize)
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - w) / 2,
+            y: (containerSize.height - h) / 2,
+            width: w,
+            height: h
+        )
+    }
+
+    public static func clampedOffset(
+        _ offset: CGSize,
+        scale: CGFloat,
+        fitted: CGRect,
+        containerSize: CGSize
+    ) -> CGSize {
+        let s = clampedScale(scale)
+        guard s > 1.001 else { return .zero }
+        let scaledW = fitted.width * s
+        let scaledH = fitted.height * s
+        let maxX = max(0, (scaledW - containerSize.width) / 2)
+        let maxY = max(0, (scaledH - containerSize.height) / 2)
+        let dx = offset.width.isFinite ? max(-maxX, min(maxX, offset.width)) : 0
+        let dy = offset.height.isFinite ? max(-maxY, min(maxY, offset.height)) : 0
+        return CGSize(width: dx, height: dy)
+    }
+
+    public static func transformedRect(fitted: CGRect, scale: CGFloat, offset: CGSize) -> CGRect {
+        let s = clampedScale(scale)
+        let w = fitted.width * s
+        let h = fitted.height * s
+        return CGRect(
+            x: fitted.midX - w / 2 + offset.width,
+            y: fitted.midY - h / 2 + offset.height,
+            width: w,
+            height: h
+        )
+    }
+
+    public static func normalizedPoint(
+        from viewPoint: CGPoint,
+        fitted: CGRect,
+        scale: CGFloat,
+        offset: CGSize
+    ) -> CGPoint {
+        let rect = transformedRect(fitted: fitted, scale: scale, offset: offset)
+        guard rect.width > 0.5, rect.height > 0.5 else {
+            return CGPoint(x: 0.5, y: 0.5)
+        }
+        return CGPoint(
+            x: max(0, min(1, (viewPoint.x - rect.minX) / rect.width)),
+            y: max(0, min(1, (viewPoint.y - rect.minY) / rect.height))
+        )
+    }
+
+    public static func screenPoint(
+        forNormalized point: CGPoint,
+        fitted: CGRect,
+        scale: CGFloat,
+        offset: CGSize
+    ) -> CGPoint {
+        let rect = transformedRect(fitted: fitted, scale: scale, offset: offset)
+        return CGPoint(
+            x: rect.minX + point.x * rect.width,
+            y: rect.minY + point.y * rect.height
+        )
+    }
+
+    public static func screenRect(
+        forNormalized norm: CGRect,
+        fitted: CGRect,
+        scale: CGFloat,
+        offset: CGSize
+    ) -> CGRect {
+        let rect = transformedRect(fitted: fitted, scale: scale, offset: offset)
+        return CGRect(
+            x: rect.minX + norm.minX * rect.width,
+            y: rect.minY + norm.minY * rect.height,
+            width: norm.width * rect.width,
+            height: norm.height * rect.height
+        )
     }
 }
 
@@ -310,6 +466,16 @@ public enum ExamDeskCameraAnalysis {
             }
         }
 
+        // Universal GPU exposure / brightness compensation (works on macOS built-in, UVC & Android USB)
+        let ev = ExamDeskCameraCalibration.clampedExposureEV(calibration.exposureEV)
+        if abs(ev) > 0.01, let filter = CIFilter(name: "CIExposureAdjust") {
+            filter.setValue(ci, forKey: kCIInputImageKey)
+            filter.setValue(ev, forKey: kCIInputEVKey)
+            if let adjusted = filter.outputImage {
+                ci = adjusted
+            }
+        }
+
         let finalExtent = ci.extent.integral
         guard finalExtent.width >= 2 && finalExtent.height >= 2 else { return nil }
         return sharedCIContext.createCGImage(ci, from: finalExtent)
@@ -483,6 +649,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
     @Published public private(set) var isRunning: Bool = false
     @Published public private(set) var isUsingUSBAndroidDesk: Bool = false
     @Published public private(set) var isWaitingForRemoteShutter: Bool = false
+    @Published public private(set) var isFrozen: Bool = false
+    @Published public private(set) var isRefocusing: Bool = false
     @Published public private(set) var statusMessage: String = "准备连接摄像头…"
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var duplicateWarningMessage: String?
@@ -494,9 +662,11 @@ public final class ExamDeskCameraEngine: ObservableObject {
     private let usbFrameQueue = DispatchQueue(label: "cn.pang.xiaoya.exam-studio.usb-frame", qos: .userInitiated)
     private let usbAnalysisQueue = DispatchQueue(label: "cn.pang.xiaoya.exam-studio.usb-vision", qos: .utility)
     private var latestUSBAndroidRawImage: CGImage?
+    private var frozenRawImage: CGImage?
     private var usbAndroidDeviceInfo: ExamDeskCameraDeviceInfo?
     private var lastUSBFrameAt: Date?
     private var usbWatchdogTask: Task<Void, Never>?
+    private var refocusFeedbackTask: Task<Void, Never>?
     private var isProcessingUSBFrame: Bool = false
     private var lastUSBAnalysisTime: CFTimeInterval = 0
     private var isAnalyzingUSB: Bool = false
@@ -550,6 +720,11 @@ public final class ExamDeskCameraEngine: ObservableObject {
     public func stop() {
         usbWatchdogTask?.cancel()
         usbWatchdogTask = nil
+        refocusFeedbackTask?.cancel()
+        refocusFeedbackTask = nil
+        isFrozen = false
+        isRefocusing = false
+        frozenRawImage = nil
         latestUSBAndroidRawImage = nil
         bridge.clearLatestRawImage()
         bridge.stopSession()
@@ -605,6 +780,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
         bridge.updateCalibration(calibration)
         duplicateGuard.reset()
         duplicateWarningMessage = nil
+        isFrozen = false
+        frozenRawImage = nil
 
         if id == Self.usbAndroidDeviceId {
             bridge.stopSession()
@@ -654,7 +831,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
         if !resolution.isEmpty {
             resolutionLabel = resolution
         }
-        statusMessage = "\(deviceName) · USB 直连就绪"
+        statusMessage = isFrozen ? "\(deviceName) · 画面已定格" : "\(deviceName) · USB 直连就绪"
+
+        // Keep USB heartbeat alive above, but do not overwrite the frozen preview frame.
+        guard !isFrozen else { return }
 
         // Drop frame cleanly if previous background transform is still finishing (backpressure)
         guard !isProcessingUSBFrame else { return }
@@ -677,7 +857,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isProcessingUSBFrame = false
-                guard self.isUsingUSBAndroidDesk, let transformed else {
+                guard self.isUsingUSBAndroidDesk, !self.isFrozen, let transformed else {
                     if shouldAnalyze { self.isAnalyzingUSB = false }
                     return
                 }
@@ -691,7 +871,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
                         Task { @MainActor [weak self] in
                             guard let self else { return }
                             self.isAnalyzingUSB = false
-                            guard self.isUsingUSBAndroidDesk else { return }
+                            guard self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
                             self.detectedQuad = quad
                             self.sharpnessScore = score
                             self.sharpnessLevel = level
@@ -736,6 +916,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
         lastUSBFrameAt = nil
         isProcessingUSBFrame = false
         isWaitingForRemoteShutter = false
+        isFrozen = false
+        frozenRawImage = nil
         let wasActive = isUsingUSBAndroidDesk
         isUsingUSBAndroidDesk = false
         refreshDevices(autoSelectIfNeeded: false)
@@ -769,14 +951,100 @@ public final class ExamDeskCameraEngine: ObservableObject {
         return finalizeCapturedRawImage(uprightImage, deviceName: deviceName, force: force)
     }
 
-    /// Fallback capture using the latest USB preview frame if the remote shutter timed out.
+    /// Fallback capture using the latest USB preview frame (or frozen frame) if the remote shutter timed out or is frozen.
     public func captureLatestUSBPreviewFallback(force: Bool = false, applyROI: Bool = true) -> CaptureOutcome {
         isWaitingForRemoteShutter = false
-        guard let raw = latestUSBAndroidRawImage else {
+        guard let raw = (isFrozen ? frozenRawImage : nil) ?? latestUSBAndroidRawImage else {
             return .unavailable("当前尚未收到 Android USB 摄像头画面。")
         }
         let devName = usbAndroidDeviceInfo?.name ?? "Android USB 机位"
         return finalizeCapturedRawImage(raw, deviceName: devName, force: force, applyROI: applyROI)
+    }
+
+    // MARK: - Freeze, Exposure & Refocus Controls
+
+    public func toggleFreeze() {
+        setFrozen(!isFrozen)
+    }
+
+    public func setFrozen(_ frozen: Bool) {
+        if frozen {
+            guard !isFrozen else { return }
+            guard let raw = isUsingUSBAndroidDesk ? latestUSBAndroidRawImage : bridge.latestRawCGImage() else {
+                return
+            }
+            frozenRawImage = raw
+            isFrozen = true
+            previewImage = ExamDeskCameraAnalysis.transform(
+                cgImage: raw,
+                calibration: calibration,
+                applyROI: false,
+                maxLongEdge: 1280
+            ) ?? previewImage
+        } else {
+            guard isFrozen else { return }
+            isFrozen = false
+            frozenRawImage = nil
+            if isUsingUSBAndroidDesk, let raw = latestUSBAndroidRawImage {
+                previewImage = ExamDeskCameraAnalysis.transform(
+                    cgImage: raw,
+                    calibration: calibration,
+                    applyROI: false,
+                    maxLongEdge: 1280
+                )
+            } else if !isUsingUSBAndroidDesk, let raw = bridge.latestRawCGImage() {
+                previewImage = ExamDeskCameraAnalysis.transform(
+                    cgImage: raw,
+                    calibration: calibration,
+                    applyROI: false,
+                    maxLongEdge: 1280
+                )
+            }
+        }
+    }
+
+    public func updateExposureEV(_ ev: Double) {
+        calibration.exposureEV = ExamDeskCameraCalibration.clampedExposureEV(ev)
+        persistCalibration()
+    }
+
+    public func resetExposureEV() {
+        calibration.resetExposure()
+        persistCalibration()
+    }
+
+    /// Triggers a single auto-focus + auto-exposure pulse on local AVFoundation cameras (and visual refocus pulse).
+    /// `normalizedPoint` is in post-calibration preview coordinates (`0...1`, top-left origin); nil focuses center.
+    public func triggerRefocus(at normalizedPoint: CGPoint? = nil) {
+        isRefocusing = true
+        refocusFeedbackTask?.cancel()
+        refocusFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 850_000_000)
+            guard !Task.isCancelled else { return }
+            self?.isRefocusing = false
+        }
+        guard !isUsingUSBAndroidDesk else { return }
+        let sensorPoint = normalizedPoint.map { Self.inverseCalibratedPoint($0, calibration: calibration) }
+            ?? CGPoint(x: 0.5, y: 0.5)
+        bridge.triggerRefocus(at: sensorPoint)
+    }
+
+    /// Maps a normalized preview point (post-rotation & mirror, top-left origin) back to raw sensor coordinates (`0...1`).
+    /// Exact mathematical inverse of all 8 `CGImagePropertyOrientation` mappings used by `cgOrientation(rotationDegrees:mirrored:)`.
+    public nonisolated static func inverseCalibratedPoint(_ point: CGPoint, calibration: ExamDeskCameraCalibration) -> CGPoint {
+        let dx = max(0, min(1, point.x))
+        let dy = max(0, min(1, point.y))
+        switch (ExamDeskCameraCalibration.normalizedRotation(calibration.rotationDegrees), calibration.isMirrored) {
+        case (0, false):   return CGPoint(x: dx, y: dy)
+        case (0, true):    return CGPoint(x: 1.0 - dx, y: dy)
+        case (90, false):  return CGPoint(x: dy, y: 1.0 - dx)
+        case (90, true):   return CGPoint(x: 1.0 - dy, y: 1.0 - dx)
+        case (180, false): return CGPoint(x: 1.0 - dx, y: 1.0 - dy)
+        case (180, true):  return CGPoint(x: dx, y: 1.0 - dy)
+        case (270, false): return CGPoint(x: 1.0 - dy, y: dx)
+        case (270, true):  return CGPoint(x: dy, y: dx)
+        default:           return CGPoint(x: dx, y: dy)
+        }
     }
 
     // MARK: - Calibration Controls (Persisted per Device)
@@ -811,7 +1079,21 @@ public final class ExamDeskCameraEngine: ObservableObject {
         if let id = selectedDeviceId {
             calibration.save(for: id)
         }
-        if isUsingUSBAndroidDesk, let raw = latestUSBAndroidRawImage {
+        if isFrozen, let frozen = frozenRawImage {
+            previewImage = ExamDeskCameraAnalysis.transform(
+                cgImage: frozen,
+                calibration: calibration,
+                applyROI: false,
+                maxLongEdge: 1280
+            )
+        } else if isUsingUSBAndroidDesk, let raw = latestUSBAndroidRawImage {
+            previewImage = ExamDeskCameraAnalysis.transform(
+                cgImage: raw,
+                calibration: calibration,
+                applyROI: false,
+                maxLongEdge: 1280
+            )
+        } else if !isUsingUSBAndroidDesk, let raw = bridge.latestRawCGImage() {
             previewImage = ExamDeskCameraAnalysis.transform(
                 cgImage: raw,
                 calibration: calibration,
@@ -830,6 +1112,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     public func captureSnapshot(force: Bool = false, applyROI: Bool = true) -> CaptureOutcome {
+        if isFrozen, let frozen = frozenRawImage {
+            let deviceName = devices.first(where: { $0.id == selectedDeviceId })?.name ?? "工作台摄像头"
+            return finalizeCapturedRawImage(frozen, deviceName: deviceName, force: force, applyROI: applyROI)
+        }
         if isUsingUSBAndroidDesk {
             return captureLatestUSBPreviewFallback(force: force, applyROI: applyROI)
         }
@@ -886,9 +1172,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     /// Returns the latest full-resolution upright frame matching the live preview coordinate space
-    /// (rotation + mirror applied, without ROI crop so normalized stage selections align 1:1).
+    /// (rotation + mirror + exposure applied, without ROI crop so normalized stage selections align 1:1).
     public func latestUprightFrameForCompanion() -> CGImage? {
-        let raw: CGImage? = isUsingUSBAndroidDesk ? latestUSBAndroidRawImage : bridge.latestRawCGImage()
+        let raw: CGImage? = (isFrozen ? frozenRawImage : nil)
+            ?? (isUsingUSBAndroidDesk ? latestUSBAndroidRawImage : bridge.latestRawCGImage())
         guard let raw else { return previewImage }
         return ExamDeskCameraAnalysis.transform(
             cgImage: raw,
@@ -921,7 +1208,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
         bridge.onPreviewFrame = { [weak self] frame in
             Task { @MainActor [weak self] in
-                guard let self, !self.isUsingUSBAndroidDesk else { return }
+                guard let self, !self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
                 self.previewImage = frame.previewImage
                 if let res = frame.resolutionLabel {
                     self.resolutionLabel = res
@@ -936,7 +1223,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
         bridge.onAnalysisUpdate = { [weak self] quad, score, level in
             Task { @MainActor [weak self] in
-                guard let self, !self.isUsingUSBAndroidDesk else { return }
+                guard let self, !self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
                 self.detectedQuad = quad
                 self.sharpnessScore = score
                 self.sharpnessLevel = level
@@ -1087,6 +1374,63 @@ private final class CaptureBridge: NSObject, AVCaptureVideoDataOutputSampleBuffe
         sessionQueue.async {
             if captureSession.isRunning {
                 captureSession.stopRunning()
+            }
+        }
+    }
+
+    func triggerRefocus(at point: CGPoint) {
+        let clamped = CGPoint(
+            x: max(0.05, min(0.95, point.x)),
+            y: max(0.05, min(0.95, point.y))
+        )
+        sessionQueue.async { [weak self] in
+            guard let self,
+                  let input = self.session.inputs.first as? AVCaptureDeviceInput else {
+                return
+            }
+            let device = input.device
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = clamped
+                }
+                if device.isFocusModeSupported(.autoFocus) {
+                    device.focusMode = .autoFocus
+                } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusMode = .continuousAutoFocus
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = clamped
+                }
+                if device.isExposureModeSupported(.autoExpose) {
+                    device.exposureMode = .autoExpose
+                } else if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+                device.unlockForConfiguration()
+            } catch {
+                return
+            }
+
+            // Re-enable continuous tracking shortly after the single refocus pulse finishes.
+            self.sessionQueue.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+                guard let self,
+                      let currentInput = self.session.inputs.first as? AVCaptureDeviceInput else {
+                    return
+                }
+                let dev = currentInput.device
+                do {
+                    try dev.lockForConfiguration()
+                    if dev.isFocusModeSupported(.continuousAutoFocus) {
+                        dev.focusMode = .continuousAutoFocus
+                    }
+                    if dev.isExposureModeSupported(.continuousAutoExposure) {
+                        dev.exposureMode = .continuousAutoExposure
+                    }
+                    dev.unlockForConfiguration()
+                } catch {
+                    // Best-effort restore
+                }
             }
         }
     }

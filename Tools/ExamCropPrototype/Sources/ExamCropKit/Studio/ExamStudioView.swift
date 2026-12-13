@@ -16,6 +16,7 @@ public struct ExamStudioView: View {
     @StateObject private var castSession = ExamCastSession()
     @StateObject private var coordinator = ExamStudioCoordinator()
     @StateObject private var companion = ExamCompanionController()
+    @StateObject private var stageViewport = ExamStudioStageViewportController()
 
     @State private var workspaceMode: ExamStudioRightMode = .companionTutor
     @State private var showBankSheet = false
@@ -55,6 +56,7 @@ public struct ExamStudioView: View {
                             camera: camera,
                             castSession: castSession,
                             coordinator: coordinator,
+                            viewport: stageViewport,
                             isCompanionMode: workspaceMode == .companionTutor,
                             companionAnchorRect: companion.activeAnchor?.normalizedRect,
                             onCompanionRegionSelected: { normRect, image, sourceDesc in
@@ -177,6 +179,11 @@ public struct ExamStudioView: View {
             coordinator.deferAutoProcessing = (nextMode == .companionTutor)
             if nextMode == .cutAndGrade {
                 coordinator.processDeferredSheetsIfNeeded()
+            }
+        }
+        .onChange(of: camera.isUsingUSBAndroidDesk) { _, usingUSB in
+            if !usingUSB {
+                castSession.resetUSBDeskRemoteControls()
             }
         }
         .onDisappear {
@@ -709,7 +716,7 @@ public struct ExamStudioView: View {
     }
 
     private func triggerCameraCapture(force: Bool) {
-        if camera.isUsingUSBAndroidDesk {
+        if camera.isUsingUSBAndroidDesk && !camera.isFrozen {
             guard !camera.isWaitingForRemoteShutter else { return }
             remoteCaptureForceFlag = force
             camera.setWaitingForRemoteShutter(true)
@@ -783,43 +790,104 @@ public struct ExamStudioView: View {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let mods = event.modifierFlags.intersection([.command, .control, .option])
-            guard mods.isEmpty else { return event }
-            if NSApp.keyWindow?.firstResponder is NSTextView {
-                return event
-            }
-            guard !showConfigPopover && !showPrintPreview && !showBankSheet else {
-                return event
-            }
-
-            // Space (49) or Return (36) or Enter (76) -> trigger capture in Homework Grading live mode
-            if (event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76),
-               workspaceMode == .cutAndGrade,
-               coordinator.stageMode == .liveCamera,
-               camera.isRunning {
-                triggerCameraCapture(force: false)
-                return nil
-            }
-
-            // Escape (53) -> cancel active voice recording, return to live camera, or clear companion anchor
-            if event.keyCode == 53 {
-                if companion.voice.isListening || companion.isHardwarePTTHeld {
-                    companion.isHardwarePTTHeld = false
-                    companion.voice.cancelListening()
-                    coordinator.statusMessage = "已取消语音提问"
-                    return nil
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let keyCode = event.keyCode
+            let eventWindowNumber = event.windowNumber
+            let consumed: Bool = MainActor.assumeIsolated {
+                guard NSApp.isActive,
+                      NSApp.modalWindow == nil,
+                      let keyWindow = NSApp.keyWindow,
+                      !(keyWindow is NSPanel),
+                      keyWindow.attachedSheet == nil,
+                      eventWindowNumber == 0 || eventWindowNumber == keyWindow.windowNumber else {
+                    return false
                 }
-                if case .inspectSheet = coordinator.stageMode {
-                    coordinator.stageMode = .liveCamera
-                    camera.startIfAuthorized()
-                    return nil
+                if keyWindow.firstResponder is NSTextView {
+                    return false
                 }
-                if workspaceMode == .companionTutor, companion.activeAnchor != nil {
-                    companion.clearAnchor()
-                    return nil
+                guard !showConfigPopover && !showPrintPreview && !showBankSheet else {
+                    return false
                 }
-            }
 
-            return event
+                // Command zoom shortcuts (⌘+ / ⌘= / ⌘- / ⌘0) on Live Camera & Inspected Sheet
+                if mods == .command {
+                    guard !stageViewport.isEditingROI else { return false }
+                    let canZoomStage: Bool = {
+                        switch coordinator.stageMode {
+                        case .liveCamera: return camera.isRunning && camera.previewImage != nil
+                        case .inspectSheet: return true
+                        case .phoneCast: return false
+                        }
+                    }()
+                    guard canZoomStage else { return false }
+                    if chars == "=" || chars == "+" || keyCode == 69 {
+                        stageViewport.zoomIn()
+                        return true
+                    }
+                    if chars == "-" || keyCode == 78 {
+                        stageViewport.zoomOut()
+                        return true
+                    }
+                    if chars == "0" || keyCode == 82 {
+                        stageViewport.reset()
+                        return true
+                    }
+                    return false
+                }
+
+                guard mods.isEmpty else { return false }
+
+                // F (keyCode 3) -> toggle freeze on Live Camera
+                if (keyCode == 3 || chars == "f"),
+                   !stageViewport.isEditingROI,
+                   coordinator.stageMode == .liveCamera,
+                   camera.isRunning,
+                   camera.previewImage != nil {
+                    camera.toggleFreeze()
+                    coordinator.statusMessage = camera.isFrozen ? "已定格当前画面，可放心放大或圈题 (F)" : "已恢复实时画面"
+                    return true
+                }
+
+                // Space (49) or Return (36) or Enter (76) -> trigger capture in Homework Grading live mode
+                if (keyCode == 49 || keyCode == 36 || keyCode == 76),
+                   !stageViewport.isEditingROI,
+                   workspaceMode == .cutAndGrade,
+                   coordinator.stageMode == .liveCamera,
+                   camera.isRunning {
+                    triggerCameraCapture(force: false)
+                    return true
+                }
+
+                // Escape (53) -> exit ROI editing, cancel active voice recording, reset zoom, return to live camera, or clear companion anchor
+                if keyCode == 53 {
+                    if stageViewport.isEditingROI {
+                        stageViewport.isEditingROI = false
+                        return true
+                    }
+                    if companion.voice.isListening || companion.isHardwarePTTHeld {
+                        companion.isHardwarePTTHeld = false
+                        companion.voice.cancelListening()
+                        coordinator.statusMessage = "已取消语音提问"
+                        return true
+                    }
+                    if stageViewport.isZoomed {
+                        stageViewport.reset()
+                        return true
+                    }
+                    if case .inspectSheet = coordinator.stageMode {
+                        coordinator.stageMode = .liveCamera
+                        camera.startIfAuthorized()
+                        return true
+                    }
+                    if workspaceMode == .companionTutor, companion.activeAnchor != nil {
+                        companion.clearAnchor()
+                        return true
+                    }
+                }
+
+                return false
+            }
+            return consumed ? nil : event
         }
     }
 

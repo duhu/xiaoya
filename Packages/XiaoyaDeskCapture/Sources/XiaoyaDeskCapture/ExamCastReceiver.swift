@@ -106,6 +106,10 @@ public final class ExamCastLANServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "cn.pang.xiaoya.exam-crop.cast-server", qos: .userInitiated)
     private let commandLock = NSLock()
     private var captureCommandSeq: Int = 0
+    private var controlCommandSeq: Int = 0
+    private var remoteRefocusSeq: Int = 0
+    private var remoteTorch: Bool?
+    private var remoteZoom: Double?
     private var debugFramesReceived: Int = 0
     private var debugLastMode: String = ""
     private var debugLastDevice: String = ""
@@ -131,17 +135,73 @@ public final class ExamCastLANServer: @unchecked Sendable {
     var onFrameReceived: (@Sendable (Data, String, String, String) -> Void)?
     var onClientDisconnected: (@Sendable () -> Void)?
 
-    func triggerRemoteCapture() -> Int {
+    public func triggerRemoteCapture() -> Int {
         commandLock.lock()
         defer { commandLock.unlock() }
         captureCommandSeq += 1
         return captureCommandSeq
     }
 
-    private func currentCaptureCommandSeq() -> Int {
+    @discardableResult
+    public func setRemoteTorch(_ enabled: Bool) -> Int {
         commandLock.lock()
         defer { commandLock.unlock() }
-        return captureCommandSeq
+        remoteTorch = enabled
+        controlCommandSeq += 1
+        return controlCommandSeq
+    }
+
+    @discardableResult
+    public func setRemoteZoom(_ factor: Double) -> Int {
+        let clamped = factor.isFinite ? max(1.0, min(4.0, factor)) : 1.0
+        commandLock.lock()
+        defer { commandLock.unlock() }
+        remoteZoom = clamped
+        controlCommandSeq += 1
+        return controlCommandSeq
+    }
+
+    @discardableResult
+    public func triggerRemoteRefocus() -> Int {
+        commandLock.lock()
+        defer { commandLock.unlock() }
+        remoteRefocusSeq += 1
+        return remoteRefocusSeq
+    }
+
+    public func resetRemoteControls() {
+        commandLock.lock()
+        remoteTorch = nil
+        remoteZoom = nil
+        commandLock.unlock()
+    }
+
+    public func commandPayloadJSON() -> String {
+        commandLock.lock()
+        let seq = captureCommandSeq
+        let controlSeq = controlCommandSeq
+        let refocusSeq = remoteRefocusSeq
+        let torch = remoteTorch
+        let zoom = remoteZoom
+        commandLock.unlock()
+
+        var obj: [String: Any] = [
+            "ok": true,
+            "seq": seq,
+            "controlSeq": controlSeq,
+            "refocusSeq": refocusSeq,
+        ]
+        if let torch {
+            obj["torch"] = torch
+        }
+        if let zoom {
+            obj["zoom"] = (zoom * 100).rounded() / 100
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{\"ok\":true,\"seq\":\(seq)}"
+        }
+        return str
     }
 
     private func recordDebugFrame(mode: String, device: String) {
@@ -179,7 +239,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
         return str
     }
 
-    init(port: UInt16 = ExamCastLANServer.defaultPort) {
+    public init(port: UInt16 = ExamCastLANServer.defaultPort) {
         self._listenPort = port
     }
 
@@ -469,8 +529,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
             sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(payload.utf8))
 
         case ("GET", "/api/desk/command"):
-            let seq = currentCaptureCommandSeq()
-            let payload = "{\"ok\":true,\"seq\":\(seq)}"
+            let payload = commandPayloadJSON()
             sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(payload.utf8))
 
         case ("GET", "/api/desk/debug"):
@@ -492,8 +551,8 @@ public final class ExamCastLANServer: @unchecked Sendable {
             let resolution = headers["x-resolution"] ?? ""
             recordDebugFrame(mode: mode, device: deviceName)
             onFrameReceived?(body, deviceName, mode, resolution)
-            let seq = currentCaptureCommandSeq()
-            sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true,\"seq\":\(seq)}".utf8))
+            let payload = commandPayloadJSON()
+            sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data(payload.utf8))
 
         case ("POST", "/api/scan/disconnect"), ("POST", "/api/cast/disconnect"):
             onClientDisconnected?()
@@ -830,6 +889,8 @@ public final class ExamCastLANServer: @unchecked Sendable {
             let capturingHighRes = false;
             let capturedCount = 0;
             let lastCommandSeq = -1;
+            let lastControlSeq = -1;
+            let lastRefocusSeq = -1;
             let torchOn = false;
             let zoomSteps = [1.0];
             let zoomIdx = 0;
@@ -923,7 +984,60 @@ public final class ExamCastLANServer: @unchecked Sendable {
                 const r = await withTimeout(fetch('/api/desk/command', { cache: 'no-store' }), 1500, '连接工作台');
                 const j = await r.json();
                 if (typeof j.seq === 'number') lastCommandSeq = j.seq;
+                if (typeof j.controlSeq === 'number') lastControlSeq = j.controlSeq;
+                if (typeof j.refocusSeq === 'number') lastRefocusSeq = j.refocusSeq;
               } catch (_) {}
+            }
+
+            async function applyRemoteControl(payload) {
+              if (!payload || !videoTrack || !videoTrack.applyConstraints) return;
+              const caps = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+
+              if (typeof payload.refocusSeq === 'number') {
+                if (lastRefocusSeq < 0) {
+                  lastRefocusSeq = payload.refocusSeq;
+                } else if (payload.refocusSeq > lastRefocusSeq) {
+                  lastRefocusSeq = payload.refocusSeq;
+                  try {
+                    if (caps.focusMode && caps.focusMode.includes('single-shot')) {
+                      await videoTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+                      if (caps.focusMode.includes('continuous')) {
+                        setTimeout(() => {
+                          if (videoTrack && videoTrack.applyConstraints) {
+                            videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+                          }
+                        }, 650);
+                      }
+                    } else if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                      await videoTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+                    }
+                  } catch (_) {}
+                }
+              }
+
+              if (typeof payload.controlSeq === 'number') {
+                if (lastControlSeq < 0) {
+                  lastControlSeq = payload.controlSeq;
+                  return;
+                }
+                if (payload.controlSeq <= lastControlSeq) return;
+                lastControlSeq = payload.controlSeq;
+
+                if (typeof payload.torch === 'boolean' && caps.torch && payload.torch !== torchOn) {
+                  try {
+                    await videoTrack.applyConstraints({ advanced: [{ torch: payload.torch }] });
+                    torchOn = payload.torch;
+                    torchBtn.classList.toggle('active', torchOn);
+                  } catch (_) {}
+                }
+                if (typeof payload.zoom === 'number' && caps.zoom && caps.zoom.max > caps.zoom.min) {
+                  const targetZoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, payload.zoom));
+                  try {
+                    await videoTrack.applyConstraints({ advanced: [{ zoom: targetZoom }] });
+                    zoomBtn.textContent = targetZoom.toFixed(1).replace(/\\.0$/, '') + '×';
+                  } catch (_) {}
+                }
+              }
             }
 
             let startGen = 0;
@@ -995,7 +1109,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
                       torchBtn.style.display = 'inline-block';
                     }
                     if (caps.zoom && caps.zoom.max > caps.zoom.min) {
-                      const steps = [1.0, 1.5, 2.0].filter(v => v >= caps.zoom.min && v <= caps.zoom.max);
+                      const steps = [1.0, 1.5, 2.0, 3.0].filter(v => v >= caps.zoom.min && v <= caps.zoom.max);
                       if (caps.zoom.min < 0.8) steps.unshift(Number(caps.zoom.min.toFixed(1)));
                       if (steps.length > 1) {
                         zoomSteps = steps;
@@ -1131,6 +1245,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
                         sentFrames += 1;
                         try {
                           const ack = await res.json();
+                          await applyRemoteControl(ack);
                           if (handleRemoteCommandSeq(ack && ack.seq)) {
                             await captureHighResAndSend();
                           }
@@ -1207,6 +1322,7 @@ public final class ExamCastLANServer: @unchecked Sendable {
                     const r = await fetch('/api/desk/command', { cache: 'no-store' });
                     if (r.ok) {
                       const j = await r.json();
+                      await applyRemoteControl(j);
                       if (handleRemoteCommandSeq(j && j.seq)) {
                         await captureHighResAndSend();
                       }
@@ -1343,6 +1459,8 @@ public final class ExamCastSession: ObservableObject {
     @Published public private(set) var connectedDeviceName: String?
     @Published public private(set) var isUSBDeskActive = false
     @Published public private(set) var usbDeskResolution = ""
+    @Published public private(set) var usbDeskTorchOn = false
+    @Published public private(set) var usbDeskZoomFactor: Double = 1.0
     @Published public private(set) var statusText = "正在启动扫码传图服务…"
     @Published public private(set) var receivedCount = 0
 
@@ -1463,6 +1581,9 @@ public final class ExamCastSession: ObservableObject {
                 let wasUSB = self.isUSBDeskActive
                 self.isUSBDeskActive = false
                 self.usbDeskResolution = ""
+                self.usbDeskTorchOn = false
+                self.usbDeskZoomFactor = 1.0
+                self.server.resetRemoteControls()
                 self.livePreviewImage = nil
                 self.latestLiveFrameData = nil
                 self.statusText = self.isRunning ? "扫码拍卷就绪" : "服务未启动"
@@ -1518,6 +1639,9 @@ public final class ExamCastSession: ObservableObject {
         isUsingRelay = false
         activeRelayURL = nil
         isUSBDeskActive = false
+        usbDeskTorchOn = false
+        usbDeskZoomFactor = 1.0
+        server.resetRemoteControls()
         livePreviewImage = nil
         latestLiveFrameData = nil
     }
@@ -1746,6 +1870,36 @@ public final class ExamCastSession: ObservableObject {
     @discardableResult
     public func requestUSBDeskRemoteCapture() -> Int {
         server.triggerRemoteCapture()
+    }
+
+    /// Toggles the LED torch on the connected USB Android `/desk` phone.
+    public func toggleUSBDeskTorch() {
+        setUSBDeskTorch(!usbDeskTorchOn)
+    }
+
+    /// Sets the LED torch state on the connected USB Android `/desk` phone.
+    public func setUSBDeskTorch(_ enabled: Bool) {
+        usbDeskTorchOn = enabled
+        _ = server.setRemoteTorch(enabled)
+    }
+
+    /// Sets the optical/digital camera zoom factor (1.0x - 4.0x) on the connected USB Android `/desk` phone.
+    public func setUSBDeskZoom(_ factor: Double) {
+        let clamped = factor.isFinite ? max(1.0, min(4.0, factor)) : 1.0
+        usbDeskZoomFactor = clamped
+        _ = server.setRemoteZoom(clamped)
+    }
+
+    /// Triggers a single auto-focus pulse on the connected USB Android `/desk` phone.
+    public func requestUSBDeskRefocus() {
+        _ = server.triggerRemoteRefocus()
+    }
+
+    /// Resets remote torch/zoom control state (e.g. when USB heartbeat detects an abrupt cable unplug).
+    public func resetUSBDeskRemoteControls() {
+        usbDeskTorchOn = false
+        usbDeskZoomFactor = 1.0
+        server.resetRemoteControls()
     }
 
     /// Freezes the latest live camera frame and dispatches it as a captured exam sheet.

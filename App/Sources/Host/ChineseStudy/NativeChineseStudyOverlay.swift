@@ -321,7 +321,9 @@ struct NativeChineseStudyOverlay: View {
                     controller.stopVoiceNoteCapture()
                     controller.screen = .home
                 case "reading":
-                    controller.openQuickTodayReading()
+                    if controller.screen != .reading || controller.readingToday == nil {
+                        controller.openQuickTodayReading()
+                    }
                 case "recitation":
                     controller.openRecitationWorkspace()
                 case "handwriting":
