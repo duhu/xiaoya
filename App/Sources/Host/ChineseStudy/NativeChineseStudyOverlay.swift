@@ -39,6 +39,7 @@ struct NativeChineseStudyOverlay: View {
     private var skyBlue: Color { accent }
 
     private var brandGreen: Color { accent }
+    private var buttonContrast: XiaoyaAccentContrast { XiaoyaAccentContrast(accent) }
 
     private var topSegmentItems: [XiaoyaSegmentItem] {
         let dueRec = controller.recitationPendingDueCount
@@ -571,7 +572,7 @@ struct NativeChineseStudyOverlay: View {
                                     .font(.system(size: 13, weight: .semibold))
                             }
                             .font(.system(size: 14, weight: .medium, design: .rounded))
-                            .foregroundStyle(brandGreen)
+                            .foregroundStyle(buttonContrast.onPaper)
                         }
                         .buttonStyle(.plain)
                         .xiaoyaPointerHover()
@@ -873,7 +874,7 @@ struct NativeChineseStudyOverlay: View {
                                 if isDone {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(brandGreen)
+                                        .foregroundStyle(buttonContrast.onPaper)
                                 } else if isDue {
                                     Text("必背")
                                         .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -979,7 +980,7 @@ struct NativeChineseStudyOverlay: View {
                     } label: {
                         Image(systemName: fix.practicedToday ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(fix.practicedToday ? brandGreen : XiaoyaPalette.tertiaryInk)
+                            .foregroundStyle(fix.practicedToday ? buttonContrast.onPaper : XiaoyaPalette.tertiaryInk)
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
@@ -1457,7 +1458,7 @@ struct NativeChineseStudyOverlay: View {
                                     Text("\(sec.shortTitle) (\(secCount))")
                                         .font(.system(size: 15, weight: .bold, design: .rounded))
                                 }
-                                .foregroundStyle(isActive ? .white : (isPassed ? brandGreen : ink.opacity(0.74)))
+                                .foregroundStyle(isActive ? XiaoyaAccentContrast(secTint).onFill : (isPassed ? buttonContrast.onPaper : ink.opacity(0.74)))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(
@@ -1603,7 +1604,7 @@ struct NativeChineseStudyOverlay: View {
                         HStack(spacing: 8) {
                             Image(systemName: "eye.fill")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(brandGreen.opacity(0.68))
+                                .foregroundStyle(buttonContrast.onPaper.opacity(0.68))
                             Text("偷看汉字 3 秒")
                                 .font(.system(size: 14, weight: .bold, design: .rounded))
                                 .foregroundStyle(muted)
@@ -1682,7 +1683,7 @@ struct NativeChineseStudyOverlay: View {
                         HStack(spacing: 8) {
                             Image(systemName: "eye.fill")
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(skyBlue.opacity(0.75))
+                                .foregroundStyle(buttonContrast.onPaper.opacity(0.75))
                             Text("偷看拼音 3 秒")
                                 .font(.system(size: 14, weight: .bold, design: .rounded))
                                 .foregroundStyle(muted)
@@ -1694,7 +1695,7 @@ struct NativeChineseStudyOverlay: View {
                                 .foregroundStyle(coralRed)
                             Text(item?.pinyin ?? "")
                                 .font(.system(size: 36, weight: .heavy, design: .rounded))
-                                .foregroundStyle(skyBlue)
+                                .foregroundStyle(buttonContrast.onPaper)
                         }
                         .transition(.scale(scale: 0.92).combined(with: .opacity))
                     }
@@ -1905,6 +1906,7 @@ struct NativeChineseStudyOverlay: View {
                 } label: {
                     Label(nextButtonTitle, systemImage: "arrow.right")
                         .frame(minWidth: 104)
+                        .foregroundStyle(XiaoyaAccentContrast(tint).onPaper)
                 }
                 .buttonStyle(ChineseSoftPillButtonStyle(tint: tint))
             } else {
@@ -2118,7 +2120,7 @@ struct NativeChineseStudyOverlay: View {
                                         Text("对了")
                                             .font(.system(size: 15, weight: .bold, design: .rounded))
                                     }
-                                    .foregroundStyle(isRight ? .white : brandGreen)
+                                    .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
                                     .background(
@@ -2212,7 +2214,7 @@ struct NativeChineseStudyOverlay: View {
                                         } label: {
                                             Label("对了", systemImage: "checkmark")
                                                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                                                .foregroundStyle(isRight ? .white : brandGreen)
+                                                .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
                                                 .frame(maxWidth: .infinity)
                                                 .padding(.vertical, 6)
                                                 .background(isRight ? brandGreen : brandGreen.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -2298,7 +2300,7 @@ struct NativeChineseStudyOverlay: View {
                                             } label: {
                                                 Label("对了", systemImage: "checkmark")
                                                     .font(.system(size: 15, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(isRight ? .white : brandGreen)
+                                                    .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
                                                     .padding(.horizontal, 12)
                                                     .padding(.vertical, 6)
                                                     .background(isRight ? brandGreen : brandGreen.opacity(0.11), in: Capsule())
@@ -2521,7 +2523,7 @@ struct NativeChineseStudyOverlay: View {
                                     } label: {
                                         Text(label(for: tag))
                                             .font(.system(size: 14, weight: .bold, design: .rounded))
-                                            .foregroundStyle(selected ? brandGreen : ink)
+                                            .foregroundStyle(selected ? buttonContrast.onPaper : ink)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
                                     }
@@ -2595,7 +2597,7 @@ struct NativeChineseStudyOverlay: View {
         } label: {
             Text(title)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(active ? .white : muted)
+                .foregroundStyle(active ? buttonContrast.onFill : muted)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .background(active ? brandGreen : Color.white, in: Capsule())
@@ -2671,7 +2673,7 @@ struct NativeChineseStudyOverlay: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 15, weight: .heavy, design: .rounded))
-                            .foregroundStyle(active ? .white : ink.opacity(0.65))
+                            .foregroundStyle(active ? XiaoyaAccentContrast(scoreTint(val)).onFill : ink.opacity(0.65))
                             .frame(width: 40, height: 38)
                             .background(active ? scoreTint(val) : paperBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                             .overlay(
@@ -2722,7 +2724,7 @@ struct NativeChineseStudyOverlay: View {
                         } label: {
                             Label("再夸 1 个", systemImage: "plus")
                                 .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .foregroundStyle(brandGreen)
+                                .foregroundStyle(buttonContrast.onPaper)
                         }
                         .buttonStyle(.plain)
                         .xiaoyaPointerHover()
@@ -2760,7 +2762,7 @@ struct NativeChineseStudyOverlay: View {
                                 } label: {
                                     Text(tag)
                                         .font(.system(size: 14, weight: .bold, design: .rounded))
-                                        .foregroundStyle(selected ? brandGreen : ink)
+                                        .foregroundStyle(selected ? buttonContrast.onPaper : ink)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                 }
@@ -2824,7 +2826,7 @@ struct NativeChineseStudyOverlay: View {
                                 } label: {
                                     Text(phrase)
                                         .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(fix.tomorrowRule == phrase ? brandGreen : muted)
+                                        .foregroundStyle(fix.tomorrowRule == phrase ? buttonContrast.onPaper : muted)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 4)
                                 }
@@ -2862,6 +2864,7 @@ struct NativeChineseStudyOverlay: View {
                         }
                     } label: {
                         Label(recording ? "停止" : "说一句", systemImage: recording ? "stop.circle.fill" : "mic.fill")
+                            .foregroundStyle(recording ? coralRed : buttonContrast.onPaper)
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: recording ? coralRed : brandGreen))
                 }
@@ -3016,13 +3019,13 @@ struct NativeChineseStudyOverlay: View {
                                         HStack(alignment: .center, spacing: 6) {
                                             Text(item.title)
                                                 .font(.custom("STKaiti", size: 16).weight(.bold))
-                                                .foregroundStyle(isSelected ? brandGreen : ink)
+                                                .foregroundStyle(isSelected ? buttonContrast.onPaper : ink)
                                                 .lineLimit(1)
                                             Spacer(minLength: 4)
                                             if isDoneToday {
                                                 Text("今日已背")
                                                     .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(brandGreen)
+                                                    .foregroundStyle(buttonContrast.onPaper)
                                                     .padding(.horizontal, 7)
                                                     .padding(.vertical, 2.5)
                                                     .background(brandGreen.opacity(0.12), in: Capsule())
@@ -3036,7 +3039,7 @@ struct NativeChineseStudyOverlay: View {
                                             } else if isMastered {
                                                 Text("已滚瓜烂熟")
                                                     .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(skyBlue)
+                                                    .foregroundStyle(buttonContrast.onPaper)
                                                     .padding(.horizontal, 7)
                                                     .padding(.vertical, 2.5)
                                                     .background(skyBlue.opacity(0.11), in: Capsule())
@@ -3117,7 +3120,7 @@ struct NativeChineseStudyOverlay: View {
                                 } label: {
                                     Label(mode.title, systemImage: mode.icon)
                                         .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isSelected ? .white : ink.opacity(0.76))
+                                        .foregroundStyle(isSelected ? buttonContrast.onFill : ink.opacity(0.76))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
                                         .background(
@@ -3176,7 +3179,7 @@ struct NativeChineseStudyOverlay: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(isSelected ? brandGreen : muted)
+                .foregroundStyle(isSelected ? buttonContrast.onPaper : muted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
         }
@@ -3203,12 +3206,12 @@ struct NativeChineseStudyOverlay: View {
                                     if isPoem { Spacer(minLength: 0) }
                                     Text(line)
                                         .font(.custom("STKaiti", size: lineFontSize).weight(.bold))
-                                        .foregroundStyle(isSpeakingLine ? brandGreen : ink)
+                                        .foregroundStyle(isSpeakingLine ? buttonContrast.onPaper : ink)
                                         .multilineTextAlignment(isPoem ? .center : .leading)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Image(systemName: isSpeakingLine ? "speaker.wave.3.fill" : "speaker.wave.2")
                                         .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(isSpeakingLine ? brandGreen : muted.opacity(0.42))
+                                        .foregroundStyle(isSpeakingLine ? buttonContrast.onPaper : muted.opacity(0.42))
                                     if isPoem { Spacer(minLength: 0) }
                                 }
                                 .frame(maxWidth: .infinity, alignment: isPoem ? .center : .leading)
@@ -3344,7 +3347,7 @@ struct NativeChineseStudyOverlay: View {
                 HStack(spacing: 8) {
                     Image(systemName: controller.isRecitationPeeking ? "eye.fill" : "pencil.and.outline")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : brandGreen)
+                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : buttonContrast.onPaper)
                     Text(controller.isRecitationPeeking ? "正在偷看原文（3 秒后自动遮回）" : "请拿好默写纸和铅笔，看着挖空把横线处补全默写出来")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(controller.isRecitationPeeking ? warmAmber : muted)
@@ -3412,7 +3415,7 @@ struct NativeChineseStudyOverlay: View {
                 HStack(spacing: 8) {
                     Image(systemName: controller.isRecitationPeeking ? "eye.fill" : "doc.text.fill")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : skyBlue)
+                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : buttonContrast.onPaper)
                     Text(controller.isRecitationPeeking ? "正在偷看原文（3 秒后自动遮回）" : "请在默写纸上独立整篇默写《\(item.title)》，一共 \(item.bodyLines.count) 句")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(controller.isRecitationPeeking ? warmAmber : muted)
@@ -3562,7 +3565,7 @@ struct NativeChineseStudyOverlay: View {
                                 } label: {
                                     Label("对了", systemImage: "checkmark")
                                         .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isRight ? .white : brandGreen)
+                                        .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
                                         .background(isRight ? brandGreen : brandGreen.opacity(0.11), in: Capsule())
@@ -3753,7 +3756,7 @@ struct NativeChineseStudyOverlay: View {
                             } label: {
                                 Text("\(f.rawValue) \(count)")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
-                                    .foregroundStyle(isSelected ? chipAccent : ink)
+                                    .foregroundStyle(isSelected ? XiaoyaAccentContrast(chipAccent).onPaper : ink)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
                             }
@@ -3837,7 +3840,7 @@ struct NativeChineseStudyOverlay: View {
                                     } label: {
                                         Image(systemName: "speaker.wave.2.fill")
                                             .font(.system(size: 14, weight: .bold))
-                                            .foregroundStyle(brandGreen)
+                                            .foregroundStyle(buttonContrast.onPaper)
                                             .frame(width: 26, height: 26)
                                             .background(brandGreen.opacity(0.10), in: Circle())
                                     }
@@ -3969,7 +3972,7 @@ struct NativeChineseStudyOverlay: View {
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 15, weight: .heavy))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(buttonContrast.onFill)
                                 .frame(width: 28, height: 28)
                                 .background(
                                     controller.manualWordsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -4211,7 +4214,7 @@ struct NativeChineseStudyOverlay: View {
         Button(title, action: action)
             .buttonStyle(.plain)
             .font(.system(size: 14, weight: .bold, design: .rounded))
-            .foregroundStyle(selected ? .white : muted)
+            .foregroundStyle(selected ? buttonContrast.onFill : muted)
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
             .background(selected ? brandGreen : Color.clear, in: Capsule())
@@ -4352,7 +4355,7 @@ private struct ChinesePrimaryPillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(XiaoyaAccentContrast(tint).onFill)
             .padding(.horizontal, 16)
             .padding(.vertical, 8.5)
             .background(
@@ -4715,6 +4718,7 @@ private struct ChineseStudyStrokeOverlay: View {
                         onSpeak(activeChar?.char ?? wordText)
                     } label: {
                         Label("读一遍", systemImage: "speaker.wave.2.fill")
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: accent))
 
@@ -4841,6 +4845,7 @@ private struct ChineseVoiceOrbButton: View {
     }
 
     var body: some View {
+        let foreground = XiaoyaAccentContrast(ringColor).onFill
         let clampedLevel = CGFloat(min(1, max(0, audioLevel)))
 
         Button(action: action) {
@@ -4880,7 +4885,7 @@ private struct ChineseVoiceOrbButton: View {
                             let factor: CGFloat = idx == 2 ? 1.0 : (idx == 1 || idx == 3 ? 0.75 : 0.48)
                             let barH = max(9, min(34, 10 + clampedLevel * 28 * factor))
                             Capsule()
-                                .fill(Color.white)
+                                .fill(foreground)
                                 .frame(width: 4.5, height: barH)
                         }
                     }
@@ -4888,7 +4893,7 @@ private struct ChineseVoiceOrbButton: View {
                 } else {
                     Image(systemName: isActive ? "waveform" : "mic.fill")
                         .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(foreground)
                 }
             }
             .frame(width: 136, height: 136)
@@ -4988,7 +4993,7 @@ private struct ChineseStagedWordCardView: View {
                         } label: {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 14, weight: .heavy))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onFill)
                                 .frame(width: 26, height: 26)
                                 .background(accent, in: Circle())
                         }
@@ -5034,7 +5039,7 @@ private struct ChineseStagedWordCardView: View {
                         } label: {
                             Image(systemName: "speaker.wave.2.fill")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(isHovered ? accent : muted.opacity(0.65))
+                                .foregroundStyle(isHovered ? XiaoyaAccentContrast(accent).onPaper : muted.opacity(0.65))
                                 .frame(width: 22, height: 22)
                                 .background(paperBg.opacity(isHovered ? 1.0 : 0.65), in: Circle())
                         }

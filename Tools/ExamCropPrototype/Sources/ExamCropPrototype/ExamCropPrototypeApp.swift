@@ -77,7 +77,9 @@ final class ExamCropAppDelegate: NSObject, NSApplicationDelegate {
         owner = host
         ownerTermination = host.observe(\.isTerminated, options: [.initial, .new]) { runningApp, _ in
             guard runningApp.isTerminated else { return }
-            Task { @MainActor in NSApp.terminate(nil) }
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .examCropOwnerDidExit, object: nil)
+            }
         }
     }
 

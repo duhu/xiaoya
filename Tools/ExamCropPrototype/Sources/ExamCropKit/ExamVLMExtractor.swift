@@ -653,10 +653,69 @@ public enum ExamVLMExtractor {
 // MARK: - Clean Document Exporters (Markdown + High-Res Figures & Printable A4 Redo PDF)
 
 public enum ExamDocumentExporter {
+    struct MissingFigure: LocalizedError {
+        let number: String
+        var errorDescription: String? {
+            let label = number.isEmpty ? "所选题目" : "第 \(number) 题"
+            return "\(label)的配图缺失或损坏，请补齐配图后重试。"
+        }
+    }
+
     public struct ExportSheetInput: Sendable {
         public let title: String
         public let page: ExamCropPage
         public let document: ExamExtractedDocument
+
+        // Freeze the validated bank images with the draft. PDF and Markdown must
+        // use the same assets even when the disk cache changes during preview.
+        enum BankFigure: Sendable {
+            case clean(CGImage)
+            case crop(CGImage)
+        }
+        var bankFigures: [String: [BankFigure]] = [:]
+        // Non-contiguous runs from one book page can share a reading passage.
+        var bankSourceIndex: Int?
+
+        func passageKey(_ id: String, sheetIndex: Int) -> String {
+            "s\(bankSourceIndex ?? sheetIndex)_\(id)"
+        }
+
+        func figures(
+            for question: ExamExtractedQuestion, options: ExamFigureCleanOptions,
+            decodedPage: inout CGImage?
+        ) throws -> [CGImage] {
+            if let sources = bankFigures[question.id] {
+                return sources.map {
+                    switch $0 {
+                    case .clean(let image): return image
+                    case .crop(let image): return ExamFigureCleaner.clean(image, options: options)
+                    }
+                }
+            }
+            if !question.figureAssetPaths.isEmpty {
+                guard question.figureAssetPaths.count >= question.figureBoxes.count else {
+                    throw MissingFigure(number: question.number)
+                }
+                return try question.figureAssetPaths.map { path in
+                    guard let image = ExamQuestionBankStore.shared.loadNSImage(relativePath: path),
+                          let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                        throw MissingFigure(number: question.number)
+                    }
+                    return cg
+                }
+            }
+            guard !question.figureBoxes.isEmpty else { return [] }
+            let image = decodedPage ?? page.image
+            decodedPage = image
+            return try question.figureBoxes.map { box in
+                try autoreleasepool {
+                    guard let cropped = ExamDocumentExporter.cropFigure(box, from: image) else {
+                        throw MissingFigure(number: question.number)
+                    }
+                    return ExamFigureCleaner.clean(cropped, options: options)
+                }
+            }
+        }
 
         public init(title: String, page: ExamCropPage, document: ExamExtractedDocument) {
             self.title = title
@@ -718,6 +777,7 @@ public enum ExamDocumentExporter {
         let figuresDir = target.appending(path: "figures", directoryHint: .isDirectory)
         var md: [String] = ["# \(basename) · 错题重做整理", ""]
 
+        var emittedPassages: Set<String> = []
         for (sheetIndex, sheet) in activeSheets.enumerated() {
             if activeSheets.count > 1 {
                 let heading = sheet.title.isEmpty ? "第 \(sheetIndex + 1) 页" : "第 \(sheetIndex + 1) 页 · \(sheet.title)"
@@ -730,7 +790,6 @@ public enum ExamDocumentExporter {
                 sheet.document.passages.map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            var emittedPassages: Set<String> = []
             var emittedSections: Set<String> = []
             var decodedSheetImage: CGImage?
 
@@ -741,8 +800,8 @@ public enum ExamDocumentExporter {
                     md.append("### \(prefix)\(q.sectionTitle)")
                     md.append("")
                 }
-                if let pid = q.passageId, !emittedPassages.contains(pid), let passage = passageMap[pid] {
-                    emittedPassages.insert(pid)
+                if let pid = q.passageId, let passage = passageMap[pid],
+                   emittedPassages.insert(sheet.passageKey(pid, sheetIndex: sheetIndex)).inserted {
                     if !passage.title.isEmpty {
                         md.append("#### \(passage.title)")
                     }
@@ -759,28 +818,21 @@ public enum ExamDocumentExporter {
                         md.append("- \(opt)")
                     }
                 }
-                if !q.figureBoxes.isEmpty && decodedSheetImage == nil {
-                    decodedSheetImage = sheet.page.image
-                }
-                for box in q.figureBoxes {
-                    try autoreleasepool {
-                        if let sourceImg = decodedSheetImage,
-                           let rawCropped = cropFigure(box, from: sourceImg) {
-                            let cropped = ExamFigureCleaner.clean(rawCropped, options: figureOptions)
-                            if figureIndex == 0 {
-                                try fm.createDirectory(at: figuresDir, withIntermediateDirectories: true)
-                            }
-                            figureIndex += 1
-                            let filename = String(format: "fig-%02d.png", figureIndex)
-                            let figURL = figuresDir.appending(path: filename)
-                            if let sink = CGImageDestinationCreateWithURL(figURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                                CGImageDestinationAddImage(sink, cropped, nil)
-                                CGImageDestinationFinalize(sink)
-                                md.append("")
-                                md.append("![配图 \(figureIndex)](figures/\(filename))")
-                            }
-                        }
+                let images = try sheet.figures(for: q, options: figureOptions, decodedPage: &decodedSheetImage)
+                for image in images {
+                    if figureIndex == 0 {
+                        try fm.createDirectory(at: figuresDir, withIntermediateDirectories: true)
                     }
+                    figureIndex += 1
+                    let filename = String(format: "fig-%02d.png", figureIndex)
+                    let figURL = figuresDir.appending(path: filename)
+                    guard let sink = CGImageDestinationCreateWithURL(
+                        figURL as CFURL, UTType.png.identifier as CFString, 1, nil
+                    ) else { throw CocoaError(.fileWriteUnknown) }
+                    CGImageDestinationAddImage(sink, image, nil)
+                    guard CGImageDestinationFinalize(sink) else { throw CocoaError(.fileWriteUnknown) }
+                    md.append("")
+                    md.append("![配图 \(figureIndex)](figures/\(filename))")
                 }
                 md.append("")
             }

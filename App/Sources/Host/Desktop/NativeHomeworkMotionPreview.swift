@@ -810,7 +810,7 @@ struct NativeHomeworkMotionPreview: View {
             } label: {
                 Text("撤销")
                     .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3.5)
                     .background(accent.opacity(0.14), in: Capsule())

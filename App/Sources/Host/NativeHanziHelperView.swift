@@ -296,7 +296,7 @@ struct HanziDetailCardView: View {
                                 Text("高亮主笔")
                                     .font(.system(size: 14, weight: .medium, design: .rounded))
                             }
-                            .foregroundStyle(highlightMainStroke ? accent : muted)
+                            .foregroundStyle(highlightMainStroke ? XiaoyaAccentContrast(accent).onPaper : muted)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(
@@ -704,7 +704,7 @@ struct NativeHanziOverlay: View {
             Text(title)
                 .font(.system(size: 15, weight: .semibold, design: .rounded))
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(XiaoyaAccentContrast(tint).onFill)
         .frame(maxWidth: .infinity)
         .frame(height: 46)
         .background(
@@ -912,7 +912,7 @@ struct NativeGlassHanziWidget: View {
                         } label: {
                             Image(systemName: "arrow.right.circle.fill")
                                 .font(.system(size: 14))
-                                .foregroundStyle(greenDeep)
+                                .foregroundStyle(XiaoyaAccentContrast(greenDeep).onPaper)
                         }
                         .buttonStyle(.plain)
                     }
@@ -929,7 +929,7 @@ struct NativeGlassHanziWidget: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(isCur ? .white : ink)
+                            .foregroundStyle(isCur ? XiaoyaAccentContrast(greenDeep).onFill : ink)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
                             .background(isCur ? greenDeep : Color.white.opacity(0.60), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -953,7 +953,7 @@ struct NativeGlassHanziWidget: View {
                             .font(.system(size: 14, weight: .bold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(controller.isRecording ? .white : XiaoyaAccentContrast(greenDeep).onFill)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background(

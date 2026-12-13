@@ -512,6 +512,9 @@ struct LiquidGlassDesktopPrototypeView: View {
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
         .foregroundStyle(effectivePrimaryInk)
         .tint(effectiveAccent)
+        .onChange(of: effectiveAccent.xiaoyaHexString, initial: true) { _, hex in
+            examCropTool.bankAccentHex = hex
+        }
         .sheet(isPresented: $showHomeworkComposer) {
             NativeHomeworkComposer(homework: homework)
         }

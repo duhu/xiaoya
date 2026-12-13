@@ -490,7 +490,7 @@ struct NativeGlassClockWidget: View {
                         } label: {
                             Image(systemName: "location.circle")
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(accent)
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                         }
                         .buttonStyle(.plain)
                         .help("按网络重新自动定位")
@@ -511,7 +511,7 @@ struct NativeGlassClockWidget: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 5)
                         .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -549,7 +549,7 @@ struct NativeGlassClockWidget: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 13.5, weight: selected ? .bold : .medium))
-                            .foregroundStyle(selected ? accent : .primary)
+                            .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onMaterial : .primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4.5)
                             .background(

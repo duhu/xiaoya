@@ -1,6 +1,51 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Liquid Glass Environment & Modifier
+
+private struct XiaoyaGlassTintKey: EnvironmentKey {
+    static let defaultValue: Color = Color.white.opacity(0.22)
+}
+
+extension EnvironmentValues {
+    var xiaoyaGlassTint: Color {
+        get { self[XiaoyaGlassTintKey.self] }
+        set { self[XiaoyaGlassTintKey.self] = newValue }
+    }
+}
+
+private struct XiaoyaLiquidGlassModifier<S: Shape>: ViewModifier {
+    @Environment(\.xiaoyaGlassTint) private var envTint
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            let resolvedTint = tint ?? envTint
+            let base = Glass.regular.tint(resolvedTint)
+            let style = interactive ? base.interactive() : base
+            content.glassEffect(style, in: shape)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(.white.opacity(0.45), lineWidth: 1))
+        }
+    }
+}
+
+/// SwiftUI 统一液态玻璃修饰器：macOS 26+ 使用原生 Liquid Glass，macOS 15 自动平滑降级。
+extension View {
+    func xiaoyaLiquidGlass<S: Shape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(XiaoyaLiquidGlassModifier(shape: shape, tint: tint, interactive: interactive))
+    }
+}
+
 // MARK: - Xiaoya Unified Visual Design System (Apple Liquid Glass + Luminous Warm-Paper Craft v1.1)
 // Reference: docs/小芽视觉设计规范.md
 
@@ -59,6 +104,30 @@ enum XiaoyaPalette {
     static let statusAmber = Color(red: 0.706, green: 0.412, blue: 0.118)
     static let statusCoral = Color(red: 0.761, green: 0.255, blue: 0.231)
     static let statusNeutral = Color(red: 0.255, green: 0.335, blue: 0.305)
+}
+
+/// 桌面主色是用户选择的不透明 RGB。保留填色，只按相对亮度选择前景。
+struct XiaoyaAccentContrast {
+    let onFill: Color
+    let onPaper: Color
+    let onMaterial: Color
+
+    private static func luminance(_ color: Color) -> Float {
+        let rgb = color.resolve(in: EnvironmentValues())
+        return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+    }
+
+    private static let inkLuminance = luminance(XiaoyaPalette.ink)
+
+    init(_ accent: Color) {
+        let lightness = Self.luminance(accent) + 0.05
+        let whiteContrast = 1.05 / lightness
+        let inkContrast = lightness / (Self.inkLuminance + 0.05)
+        let useInk = inkContrast > whiteContrast
+        onFill = useInk ? XiaoyaPalette.ink : .white
+        onPaper = useInk ? XiaoyaPalette.ink : accent
+        onMaterial = useInk ? .primary : accent
+    }
 }
 
 // MARK: - Child-Ergonomic Typography Scale (31-inch / 60cm Viewing Distance, Zero <13pt Floor)
@@ -264,9 +333,10 @@ struct XiaoyaPrimaryButtonStyle: ButtonStyle {
         @State private var isHovered = false
 
         var body: some View {
+            let foreground = XiaoyaAccentContrast(accent).onFill
             configuration.label
                 .font(.system(size: compact ? 14.5 : 15.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(foreground)
                 .padding(.horizontal, compact ? 16 : 20)
                 .padding(.vertical, compact ? 8.5 : 10.5)
                 .background(
@@ -284,7 +354,7 @@ struct XiaoyaPrimaryButtonStyle: ButtonStyle {
                     Capsule()
                         .strokeBorder(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.35), Color.white.opacity(0.05)],
+                                colors: [foreground.opacity(0.35), foreground.opacity(0.05)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
@@ -325,7 +395,7 @@ struct XiaoyaSecondaryButtonStyle: ButtonStyle {
         @State private var isHovered = false
 
         private var fgColor: Color {
-            emphasized ? accent : XiaoyaPalette.ink
+            emphasized ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink
         }
 
         private var bgColor: Color {
@@ -337,7 +407,7 @@ struct XiaoyaSecondaryButtonStyle: ButtonStyle {
 
         private var borderColor: Color {
             if !isEnabled { return XiaoyaPalette.hairline }
-            if emphasized { return accent.opacity(isHovered ? 0.45 : 0.30) }
+            if emphasized { return fgColor.opacity(isHovered ? 0.45 : 0.30) }
             return isHovered ? XiaoyaPalette.strongHairline : XiaoyaPalette.hairline
         }
 
@@ -379,9 +449,10 @@ struct XiaoyaGlassPillButtonStyle: ButtonStyle {
         @State private var isHovered = false
 
         var body: some View {
+            let foreground = isActive ? XiaoyaAccentContrast(accent).onFill : XiaoyaPalette.ink
             configuration.label
                 .font(.system(size: compact ? 13.5 : 14.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(isActive ? .white : XiaoyaPalette.ink)
+                .foregroundStyle(foreground)
                 .padding(.horizontal, compact ? 12 : 15)
                 .padding(.vertical, compact ? 6.5 : 8)
                 .background {
@@ -398,7 +469,7 @@ struct XiaoyaGlassPillButtonStyle: ButtonStyle {
                 .overlay(
                     Capsule()
                         .strokeBorder(
-                            isActive ? Color.white.opacity(0.22) : (isHovered && isEnabled ? Color.white.opacity(0.95) : Color.white.opacity(0.70)),
+                            isActive ? foreground.opacity(0.22) : (isHovered && isEnabled ? Color.white.opacity(0.95) : Color.white.opacity(0.70)),
                             lineWidth: 0.85
                         )
                 )
@@ -499,6 +570,7 @@ struct XiaoyaSegmentedControl: View {
         @State private var isHovered = false
 
         var body: some View {
+            let contrast = XiaoyaAccentContrast(accent)
             Button(action: action) {
                 HStack(spacing: 6) {
                     Image(systemName: item.symbol)
@@ -510,7 +582,7 @@ struct XiaoyaSegmentedControl: View {
                         Text("\(item.badgeCount)")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(isSelected ? accent : .white)
+                            .foregroundStyle(isSelected ? contrast.onPaper : .white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
                             .background(
@@ -519,7 +591,7 @@ struct XiaoyaSegmentedControl: View {
                             )
                     }
                 }
-                .foregroundStyle(isSelected ? .white : (isHovered ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk))
+                .foregroundStyle(isSelected ? contrast.onFill : (isHovered ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk))
                 .padding(.horizontal, 12.5)
                 .padding(.vertical, 6)
                 .background(
@@ -528,7 +600,7 @@ struct XiaoyaSegmentedControl: View {
                 )
                 .overlay(
                     Capsule()
-                        .strokeBorder(isSelected ? Color.white.opacity(0.24) : Color.clear, lineWidth: 0.75)
+                        .strokeBorder(isSelected ? contrast.onFill.opacity(0.24) : Color.clear, lineWidth: 0.75)
                 )
                 .shadow(color: isSelected ? accent.opacity(0.22) : .clear, radius: 5, y: 1.5)
             }
@@ -697,13 +769,12 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
                     if let emblemText {
                         Text(emblemText)
                             .font(.custom("STKaiti", size: 17).weight(.bold))
-                            .foregroundStyle(accent)
                     } else {
                         Image(systemName: symbol)
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(accent)
                     }
                 }
+                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)

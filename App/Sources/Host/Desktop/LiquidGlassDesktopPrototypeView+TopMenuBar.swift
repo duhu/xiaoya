@@ -547,7 +547,7 @@ extension LiquidGlassDesktopPrototypeView {
             HStack(spacing: 10) {
                 Image(systemName: "pawprint.fill")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(effectiveAccent)
+                    .foregroundStyle(menuAccent.onMaterial)
                     .frame(width: 30, height: 30)
                     .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 

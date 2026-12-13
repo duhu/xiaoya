@@ -9,6 +9,9 @@ import XiaoyaAI
 /// - Focused Right Warm-Paper Card (Socratic Companion Tutor OR Homework Cutting & Grading)
 /// - Question Bank silently auto-synced in background & accessible discreetly from Settings menu
 public struct ExamStudioView: View {
+    private static let closeChannel = Notification.Name(
+        ProcessInfo.processInfo.environment["XIAOYA_EXAM_CLOSE_CHANNEL"] ?? UUID().uuidString
+    )
     private let initialFile: URL?
     private let revealExportsInFinder: Bool
 
@@ -20,6 +23,8 @@ public struct ExamStudioView: View {
 
     @State private var workspaceMode: ExamStudioRightMode = .companionTutor
     @State private var showBankSheet = false
+    @State private var bankSession = ExamBankSession()
+    @State private var studioSize = CGSize(width: 1360, height: 820)
     @State private var showConfigPopover = false
     @State private var revealAPIKey = false
     @State private var revealCompanionAPIKey = false
@@ -137,6 +142,7 @@ public struct ExamStudioView: View {
             }
         }
         .frame(minWidth: 1080, minHeight: 700)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { studioSize = $0 }
         .onAppear {
             coordinator.deferAutoProcessing = (workspaceMode == .companionTutor)
             coordinator.refreshBankStats()
@@ -197,6 +203,15 @@ public struct ExamStudioView: View {
         .onReceive(NotificationCenter.default.publisher(for: .examCropDidReceiveExternalFiles)) { _ in
             drainExternalInbox()
         }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Self.closeChannel)) { _ in
+            requestClose()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .examCropOwnerDidExit)) { _ in
+            requestClose()
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: ExamBankAppearance.accentChanged)) { event in
+            if let hex = event.object as? String { bankSession.accent = ExamBankAppearance.color(from: hex) }
+        }
         .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.downNotification)) { _ in
             handleHardwareVoicePTTDown()
         }
@@ -228,71 +243,70 @@ public struct ExamStudioView: View {
                 }
             )
         }
-        .sheet(isPresented: $showBankSheet) {
-            VStack(spacing: 0) {
-                HStack {
-                    Label("我的题库", systemImage: "books.vertical.fill")
-                        .font(.headline)
-                        .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
-                    Spacer()
-                    Button("关闭") {
-                        showBankSheet = false
-                    }
-                    .buttonStyle(XiaoyaStudioChipButtonStyle())
+        .sheet(isPresented: $showBankSheet, onDismiss: {
+            if bankSession.consumeExitRequest() { NSApp.terminate(nil) }
+        }) {
+            ExamQuestionBankView(
+                store: .shared,
+                session: bankSession,
+                revealExportsInFinder: revealExportsInFinder,
+                isVolcMarkConfigured: coordinator.isMarkReady,
+                refreshToken: coordinator.bankRefreshToken,
+                onStatsChanged: { coordinator.bankStats = $0 },
+                onUsageRecorded: { prompt, completion, total, cost in
+                    coordinator.sessionPromptTokens += prompt
+                    coordinator.sessionCompletionTokens += completion
+                    coordinator.sessionTotalTokens += total
+                    coordinator.sessionEstimatedCostYuan += cost
+                },
+                onSendToTutor: { bankQ, visualImage in
+                    showBankSheet = false
+                    workspaceMode = .companionTutor
+                    let ctx = ExamCompanionQuestionContext(
+                        sheetId: UUID(),
+                        sheetTitle: bankQ.sheetTitle.isEmpty ? bankQ.subject : bankQ.sheetTitle,
+                        questionId: bankQ.id,
+                        displayNumber: bankQ.displayHeader,
+                        questionKindName: bankQ.effectiveQuestionTypeLabel,
+                        stem: bankQ.stem,
+                        options: bankQ.options,
+                        passageContent: bankQ.passageContent,
+                        gradingStatus: bankQ.latestGradingStatus,
+                        handwrittenText: nil,
+                        teacherSolutionNotes: bankQ.solution,
+                        teacherAnswerSummary: bankQ.answerSummary,
+                        normalizedBox: nil
+                    )
+                    companion.bindBankQuestion(
+                        context: ctx,
+                        visualImage: visualImage,
+                        autoStart: true,
+                        apiKey: coordinator.volcConfig.apiKey,
+                        onUsage: { usage in
+                            coordinator.sessionPromptTokens += usage.promptTokens
+                            coordinator.sessionCompletionTokens += usage.completionTokens
+                            coordinator.sessionTotalTokens += usage.totalTokens
+                            coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
+                        },
+                        onStatusMessage: { msg in
+                            coordinator.statusMessage = msg
+                        }
+                    )
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(XiaoyaStudioPalette.canvasBackground)
-                Divider()
-                ExamQuestionBankView(
-                    store: .shared,
-                    revealExportsInFinder: revealExportsInFinder,
-                    isVolcMarkConfigured: coordinator.isMarkReady,
-                    refreshToken: coordinator.bankRefreshToken,
-                    onStatsChanged: { coordinator.bankStats = $0 },
-                    onUsageRecorded: { prompt, completion, total, cost in
-                        coordinator.sessionPromptTokens += prompt
-                        coordinator.sessionCompletionTokens += completion
-                        coordinator.sessionTotalTokens += total
-                        coordinator.sessionEstimatedCostYuan += cost
-                    },
-                    onSendToTutor: { bankQ, visualImage in
-                        showBankSheet = false
-                        workspaceMode = .companionTutor
-                        let ctx = ExamCompanionQuestionContext(
-                            sheetId: UUID(),
-                            sheetTitle: bankQ.sheetTitle.isEmpty ? bankQ.subject : bankQ.sheetTitle,
-                            questionId: bankQ.id,
-                            displayNumber: bankQ.displayHeader,
-                            questionKindName: bankQ.effectiveQuestionTypeLabel,
-                            stem: bankQ.stem,
-                            options: bankQ.options,
-                            passageContent: bankQ.passageContent,
-                            gradingStatus: bankQ.latestGradingStatus,
-                            handwrittenText: nil,
-                            teacherSolutionNotes: bankQ.solution,
-                            teacherAnswerSummary: bankQ.answerSummary,
-                            normalizedBox: nil
-                        )
-                        companion.bindBankQuestion(
-                            context: ctx,
-                            visualImage: visualImage,
-                            autoStart: true,
-                            apiKey: coordinator.volcConfig.apiKey,
-                            onUsage: { usage in
-                                coordinator.sessionPromptTokens += usage.promptTokens
-                                coordinator.sessionCompletionTokens += usage.completionTokens
-                                coordinator.sessionTotalTokens += usage.totalTokens
-                                coordinator.sessionEstimatedCostYuan += usage.estimatedCostYuan
-                            },
-                            onStatusMessage: { msg in
-                                coordinator.statusMessage = msg
-                            }
-                        )
-                    }
-                )
-            }
-            .frame(minWidth: 1020, minHeight: 680)
+            )
+            .frame(
+                minWidth: 1020, idealWidth: max(1020, min(1540, studioSize.width - 64)),
+                minHeight: 680, idealHeight: max(680, min(1020, studioSize.height - 72))
+            )
+            .presentationSizing(.fitted)
+        }
+    }
+
+    private func requestClose() {
+        if showBankSheet {
+            bankSession.closeRequest &+= 1
+        } else {
+            NSApp.terminate(nil)
         }
     }
 

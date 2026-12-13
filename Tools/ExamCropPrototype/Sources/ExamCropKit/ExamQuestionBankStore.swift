@@ -111,7 +111,7 @@ public actor ExamQuestionBankStore {
         if let cached = imageCache.cache.object(forKey: key) {
             return cached
         }
-        guard let img = NSImage(contentsOf: url) else { return nil }
+        guard let img = NSImage(contentsOf: url), img.isValid else { return nil }
         imageCache.cache.setObject(img, forKey: key)
         return img
     }
@@ -125,15 +125,17 @@ public actor ExamQuestionBankStore {
               Self.isValidContentAddressedAssetPath(relativePath) else {
             throw ExamQuestionBankError.openFailed("配图路径格式无效：\(relativePath)")
         }
+        guard let decoded = Self.decodeExportImage(data) else { return nil }
         let fm = FileManager.default
         let parent = destURL.deletingLastPathComponent()
         if !fm.fileExists(atPath: parent.path) {
             try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         }
-        if !fm.fileExists(atPath: destURL.path) {
+        // A failed previous download may already occupy this cache key.
+        if !fm.fileExists(atPath: destURL.path) || exportImage(at: relativePath) == nil {
             try data.write(to: destURL, options: .atomic)
         }
-        guard let img = NSImage(data: data) ?? NSImage(contentsOf: destURL) else { return nil }
+        let img = NSImage(cgImage: decoded, size: .zero)
         imageCache.cache.setObject(img, forKey: relativePath as NSString)
         return img
     }
@@ -585,6 +587,26 @@ public actor ExamQuestionBankStore {
         let url = assetURL(for: relativePath)
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
+
+    // A URL-backed CGImage can reopen its file on the next draw. The export draft
+    // must keep its own data when a cache entry disappears after preview.
+    private nonisolated func exportImage(at path: String) -> CGImage? {
+        guard let url = validatedAssetURL(for: path),
+              let bytes = try? Data(contentsOf: url),
+              let image = Self.decodeExportImage(bytes) else {
+            imageCache.cache.removeObject(forKey: path as NSString)
+            return nil
+        }
+        return image
+    }
+
+    private nonisolated static func decodeExportImage(_ bytes: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(
+                source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+              ), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        return image
     }
 
     private func findSheetId(bySourceImageSha256 sha: String) throws -> String? {
@@ -1505,28 +1527,27 @@ public actor ExamQuestionBankStore {
     /// so `ExamWorksheetPreviewSheet` can generate cross-day A4 Mistake Redo worksheets out of the box!
     public func buildExportInputs(for questions: [ExamBankQuestion]) throws -> [ExamDocumentExporter.ExportSheetInput] {
         guard !questions.isEmpty else { return [] }
-        // Group questions by sheetId preserving user selection order
-        var orderedSheetIds: [String] = []
-        var grouped: [String: [ExamBankQuestion]] = [:]
-        for q in questions {
-            if grouped[q.sheetId] == nil {
-                orderedSheetIds.append(q.sheetId)
-                grouped[q.sheetId] = []
-            }
-            grouped[q.sheetId]?.append(q)
-        }
-
+        // Only combine neighbours. Selecting A1, B1, A2 must not move A2 ahead of B1.
+        var remaining = questions[...]
+        var firstRun: [String: Int] = [:]
+        var pages: [String: ExamCropPage] = [:]
+        var decodedPages: [String: CGImage] = [:]
         var outputs: [ExamDocumentExporter.ExportSheetInput] = []
-        for sid in orderedSheetIds {
-            guard let items = grouped[sid], let first = items.first else { continue }
+        while let first = remaining.first {
+            try Task.checkCancellation()
+            let items = remaining.prefix { $0.sheetId == first.sheetId }
+            remaining = remaining.dropFirst(items.count)
+            if firstRun[first.sheetId] == nil { firstRun[first.sheetId] = outputs.count }
             let page: ExamCropPage
-            if let relPath = first.preprocessedPagePath,
-               let loaded = try? ExamCropDetector.loadFast(assetURL(for: relPath)) {
-                page = loaded
+            if let path = first.preprocessedPagePath, let cached = pages[path] {
+                page = cached
+            } else if let original = try? loadPageForQuestion(first) {
+                page = original
+                if let path = first.preprocessedPagePath { pages[path] = original }
             } else {
-                // Fallback blank 16x16 page when no source image exists
-                guard let fallbackImg = Self.makeBlankCGImage() else { continue }
-                page = ExamCropPage(image: fallbackImg, regions: [], elapsed: 0)
+                // Pure text and cached workbook figures do not require a scanned page.
+                guard let blank = Self.makeBlankCGImage() else { throw CocoaError(.fileReadUnknown) }
+                page = ExamCropPage(image: blank, regions: [], elapsed: 0)
             }
 
             var passages: [ExamExtractedPassage] = []
@@ -1547,7 +1568,32 @@ public actor ExamQuestionBankStore {
                 subjectName: first.subject.isEmpty ? nil : first.subject,
                 departmentName: first.gradeStage.isEmpty ? nil : first.gradeStage
             )
-            outputs.append(ExamDocumentExporter.ExportSheetInput(title: first.sheetTitle, page: page, document: doc))
+            var input = ExamDocumentExporter.ExportSheetInput(title: first.sheetTitle, page: page, document: doc)
+            input.bankSourceIndex = firstRun[first.sheetId]
+            for item in items where !item.figures.isEmpty {
+                try Task.checkCancellation()
+                input.bankFigures[item.id] = try item.figures.map { figure in
+                    if let path = figure.cleanAssetPath, !path.isEmpty {
+                        guard let image = exportImage(at: path) else {
+                            throw ExamDocumentExporter.MissingFigure(number: item.displayNumber)
+                        }
+                        return .clean(image)
+                    }
+                    // Never crop a placeholder or another scan from the same workbook.
+                    guard let path = item.preprocessedPagePath, !item.matchedCanonicalWorkbook else {
+                        throw ExamDocumentExporter.MissingFigure(number: item.displayNumber)
+                    }
+                    if decodedPages[path] == nil {
+                        decodedPages[path] = exportImage(at: path)
+                    }
+                    guard let source = decodedPages[path],
+                          let crop = ExamDocumentExporter.cropFigure(figure.box, from: source) else {
+                        throw ExamDocumentExporter.MissingFigure(number: item.displayNumber)
+                    }
+                    return .crop(crop)
+                }
+            }
+            outputs.append(input)
         }
         return outputs
     }

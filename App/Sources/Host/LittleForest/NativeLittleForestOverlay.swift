@@ -313,7 +313,7 @@ struct NativeLittleForestOverlay: View {
                                         Text("围巾工坊")
                                             .font(.system(size: 14, weight: .semibold, design: .rounded))
                                     }
-                                    .foregroundStyle(showScarfDrawer ? .white : ink)
+                                    .foregroundStyle(showScarfDrawer ? XiaoyaAccentContrast(brandAccent).onFill : ink)
                                     .padding(.horizontal, 9.5)
                                     .padding(.vertical, 5)
                                     .background(showScarfDrawer ? brandAccent : Color.white.opacity(0.35), in: Capsule())
@@ -369,7 +369,7 @@ struct NativeLittleForestOverlay: View {
                                 } label: {
                                     Text("喂 1 颗 (+\(LittleForestStore.energyPerStar))")
                                         .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(store.snapshot.starBalance > 0 ? brandAccent : XiaoyaPalette.tertiaryInk)
+                                        .foregroundStyle(store.snapshot.starBalance > 0 ? XiaoyaAccentContrast(brandAccent).onPaper : XiaoyaPalette.tertiaryInk)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 4.5)
                                         .background(
@@ -466,7 +466,7 @@ struct NativeLittleForestOverlay: View {
         Button(title, action: action)
             .buttonStyle(.plain)
             .font(.system(size: 14, weight: .semibold, design: .rounded))
-            .foregroundStyle(active ? .white : ink.opacity(0.86))
+            .foregroundStyle(active ? XiaoyaAccentContrast(brandAccent).onFill : ink.opacity(0.86))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(active ? brandAccent : Color.clear, in: Capsule())
@@ -501,7 +501,7 @@ struct NativeLittleForestOverlay: View {
                         Circle().fill(scarf.mainColor).frame(width: 7, height: 7)
                         Text("\(scarf.name) · \(badge)")
                             .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(isEq ? .white : ink)
+                            .foregroundStyle(isEq ? XiaoyaAccentContrast(brandAccent).onFill : ink)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
@@ -556,7 +556,7 @@ struct NativeLittleForestOverlay: View {
                         .lineLimit(1)
                     Text(statusText)
                         .font(.system(size: 13.5, weight: feedable ? .medium : .regular, design: .rounded))
-                        .foregroundStyle(feedable ? brandAccent : XiaoyaPalette.tertiaryInk)
+                        .foregroundStyle(feedable ? XiaoyaAccentContrast(brandAccent).onPaper : XiaoyaPalette.tertiaryInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
