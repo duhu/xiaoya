@@ -44,6 +44,65 @@ private actor PairingFixture {
 
 @Suite("Platform device pairing")
 struct PlatformPairingTests {
+    @Test("Reading requests bind a deferred task to the actual day and reject a different assignment")
+    func readingTaskRouting() async throws {
+        let day = "2026-12-15"
+        let deferred = "reading-plan-2026-12-14"
+        let regular = "reading-plan-\(day)"
+        let chapter = PlatformReadingChapter(id: "ch1", chapterNo: 1, title: "第一回")
+        let client = PlatformPairingClient(persistence: MemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            let status: Int
+            let data: Data
+            switch url.path {
+            case "/api/v1/device/login":
+                status = 201
+                data = Data(#"{"deviceId":"dev_reader","deviceName":"桌面","pairedAt":"2026-12-15T05:00:00Z","studyScope":"reader"}"#.utf8)
+            case "/api/v1/device/reading/today":
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                #expect(items.first { $0.name == "date" }?.value == day)
+                let task = items.first { $0.name == "taskId" }?.value
+                // Model an older server ignoring an unrecognised target.
+                let target = task == deferred ? deferred : regular
+                status = 200
+                data = try JSONEncoder().encode(PlatformReadingTodayResponse(
+                    day: day, scheduled: true, scheduleId: target == deferred ? "rs_old" : "rs_today",
+                    taskId: target, status: "pending", chapter: chapter
+                ))
+            default:
+                #expect(url.path == "/api/v1/device/reading/sessions")
+                let payload = try JSONDecoder().decode(PlatformReadingSessionRequest.self, from: #require(request.httpBody))
+                #expect(payload.scheduleId == "rs_old")
+                #expect(payload.day == day)
+                #expect(payload.sessionId == "rd-2026-12-15-rs_old-ch1")
+                status = 409
+                data = Data(#"{"error":{"code":"READING_SCHEDULE_CHANGED","message":"阅读计划已调整"}}"#.utf8)
+            }
+            return (data, try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)))
+        }
+        _ = try await client.login(address: "http://127.0.0.1:8087", username: "parent", password: "test-only",
+                                   deviceName: "桌面", launcherVersion: "1.0")
+        let old = try await client.fetchReadingToday(day: day, taskId: deferred)
+        let today = try await client.fetchReadingToday(day: day, taskId: regular)
+        #expect(old.scheduleId == "rs_old")
+        #expect(today.scheduleId == "rs_today")
+        #expect(old.submissionID != today.submissionID)
+        #expect(try await client.fetchReadingToday(day: day).submissionID == today.submissionID)
+        #expect(try await client.fetchReadingToday(day: day, taskId: deferred).submissionID == old.submissionID)
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.fetchReadingToday(day: day, taskId: "reading-plan-2026-12-13")
+        }
+        let request = PlatformReadingSessionRequest(
+            sessionId: try #require(old.submissionID), day: old.day, scheduleId: old.scheduleId,
+            bookId: "book", chapterId: chapter.id, usedAudio: false, usedVideo: false,
+            durationSeconds: 60, answers: [], addedWords: []
+        )
+        await #expect(throws: PlatformPairingError.rejected(code: "READING_SCHEDULE_CHANGED", message: "阅读计划已调整")) {
+            try await client.submitReadingSession(request)
+        }
+        #expect(try await client.fetchReadingToday(day: day, taskId: deferred).taskId == deferred)
+    }
+
     @Test("Native homework sends the local day and the current revision under the active device binding")
     func nativeHomeworkRequests() async throws {
         let address = "http://127.0.0.1:8087"

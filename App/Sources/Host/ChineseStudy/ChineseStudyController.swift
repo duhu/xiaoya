@@ -377,6 +377,8 @@ final class ChineseStudyController: ObservableObject {
     private var readingBaseURL: URL? = nil
     private var readingRefreshTask: Task<Void, Never>? = nil
     private var readingRefreshTaskId: UUID? = nil
+    private var readingHomeworkTaskId: String?
+    private var readingContext = UUID()
 
     // Shared UI sheets & voice input
     @Published var inspectingStrokeWord: String? = nil
@@ -445,6 +447,12 @@ final class ChineseStudyController: ObservableObject {
         selectedRecitationId = nil
         activeTomorrowGoal = nil
         handwritingWeeklyComparison = nil
+        resetReading(taskId: nil)
+        Task { await loadAndRefresh() }
+    }
+
+    private func resetReading(taskId: String?) {
+        readingHomeworkTaskId = taskId
         stopReadingMedia()
         readingRefreshTask?.cancel()
         readingRefreshTask = nil
@@ -452,6 +460,13 @@ final class ChineseStudyController: ObservableObject {
         isLoadingReading = false
         readingBaseURL = nil
         readingToday = nil
+        readingError = nil
+        resetReadingProgress()
+    }
+
+    private func resetReadingProgress() {
+        readingContext = UUID()
+        isSubmittingReading = false
         readingSelectedAnswers = [:]
         readingAddedWords = []
         readingAddingWords = []
@@ -460,8 +475,6 @@ final class ChineseStudyController: ObservableObject {
         readingStartedAt = nil
         readingSubmitFailed = false
         lastReadingSubmitResponse = nil
-        readingError = nil
-        Task { await loadAndRefresh() }
     }
 
     func loadAndRefresh() async {
@@ -708,13 +721,16 @@ final class ChineseStudyController: ObservableObject {
 
     // MARK: - Accompanied Reading Plan Runtime
 
-    func openQuickTodayReading() {
+    func openQuickTodayReading(taskId: String? = nil) {
         stopDictationPlayback()
         stopRecitationPlayback()
         stopVoiceNoteCapture()
         inspectingStrokeWord = nil
         showWordEntrySheet = false
         showTodayDictationReport = false
+        if readingHomeworkTaskId != taskId || (readingToday != nil && readingToday?.day != Self.localToday().rawValue) {
+            resetReading(taskId: taskId)
+        }
         screen = .reading
         startReadingRefreshIfNeeded()
     }
@@ -755,6 +771,8 @@ final class ChineseStudyController: ObservableObject {
     }
 
     private func performRefreshReadingToday(expectedScope: PlatformGrowthScope?, taskId: UUID) async {
+        guard scope == expectedScope, readingRefreshTaskId == taskId else { return }
+        let homeworkTaskId = readingHomeworkTaskId
         defer {
             if readingRefreshTaskId == taskId {
                 readingRefreshTask = nil
@@ -769,13 +787,11 @@ final class ChineseStudyController: ObservableObject {
             readingBaseURL = creds.baseURL
         }
         do {
-            let previousToday = readingToday
-            let today = try await pairing.fetchReadingToday(day: Self.localToday().rawValue)
+            let today = try await pairing.fetchReadingToday(day: Self.localToday().rawValue, taskId: homeworkTaskId)
             guard scope == expectedScope, readingRefreshTaskId == taskId else { return }
             let isSameInProgressChapter =
-                previousToday != nil &&
-                previousToday?.day == today.day &&
-                previousToday?.chapter?.id == today.chapter?.id &&
+                today.submissionID != nil &&
+                readingToday?.submissionID == today.submissionID &&
                 today.status != "completed"
             readingToday = today
             let serverAddedWords = Set(today.chapter?.words.filter(\.inWordBank).map(\.text) ?? [])
@@ -790,16 +806,15 @@ final class ChineseStudyController: ObservableObject {
                     readingStartedAt = Date()
                 }
             } else {
-                readingSelectedAnswers = [:]
+                resetReadingProgress()
                 readingAddedWords = serverAddedWords
-                readingUsedAudio = false
-                readingUsedVideo = false
-                lastReadingSubmitResponse = nil
-                readingSubmitFailed = false
                 readingStartedAt = Date()
             }
         } catch {
             guard scope == expectedScope, readingRefreshTaskId == taskId else { return }
+            if case PlatformPairingError.rejected(code: "READING_SCHEDULE_CHANGED", message: _) = error {
+                resetReading(taskId: homeworkTaskId)
+            }
             readingError = error.localizedDescription
         }
     }
@@ -809,13 +824,13 @@ final class ChineseStudyController: ObservableObject {
         guard !readingAddedWords.contains(word.text),
               !word.inWordBank,
               !readingAddingWords.contains(word.text) else { return }
-        let expectedScope = scope
+        let context = readingContext
         let effectiveDay = (readingToday?.day.isEmpty == false ? readingToday?.day : nil) ?? Self.localToday().rawValue
         let bookTitle = readingToday?.book?.title ?? ""
         let chapterTitle = readingToday?.chapter?.title ?? ""
         readingAddingWords.insert(word.text)
         defer {
-            if scope == expectedScope {
+            if readingContext == context {
                 readingAddingWords.remove(word.text)
             }
         }
@@ -829,7 +844,7 @@ final class ChineseStudyController: ObservableObject {
         )
         do {
             let resp = try await pairing.addReadingWord(req)
-            guard scope == expectedScope else { return }
+            guard readingContext == context else { return }
             readingAddedWords.insert(word.text)
             if var today = readingToday, var ch = today.chapter,
                let idx = ch.words.firstIndex(where: { $0.text == word.text }) {
@@ -845,7 +860,7 @@ final class ChineseStudyController: ObservableObject {
             }
             await loadAndRefresh()
         } catch {
-            guard scope == expectedScope else { return }
+            guard readingContext == context else { return }
             showBanner("加入词库失败：\(error.localizedDescription)")
         }
     }
@@ -861,25 +876,27 @@ final class ChineseStudyController: ObservableObject {
         let allAnswered = chapter.questions.allSatisfy { readingSelectedAnswers[$0.index] != nil }
         if allAnswered && !isSubmittingReading {
             Task { @MainActor [weak self] in
-                await self?.submitReadingSession()
+                await self?.submitReadingSession(for: today)
             }
         }
     }
 
-    func submitReadingSession() async {
-        guard !isSubmittingReading else { return }
-        guard let today = readingToday,
+    func submitReadingSession(for today: PlatformReadingTodayResponse) async {
+        guard !isSubmittingReading, lastReadingSubmitResponse == nil,
+              let sessionId = today.submissionID, readingToday?.submissionID == sessionId,
+              readingToday?.status == "pending",
               let book = today.book,
               let chapter = today.chapter else { return }
         let expectedScope = scope
+        let context = readingContext
+        let homeworkTaskId = readingHomeworkTaskId
         isSubmittingReading = true
         readingSubmitFailed = false
         defer {
-            if scope == expectedScope {
+            if readingContext == context {
                 isSubmittingReading = false
             }
         }
-        let effectiveDay = today.day.isEmpty ? Self.localToday().rawValue : today.day
         let durationSeconds = max(0, Int(Date().timeIntervalSince(readingStartedAt ?? Date())))
         let answers: [PlatformReadingAnswerInput] = chapter.questions.compactMap { q in
             guard let selected = readingSelectedAnswers[q.index] else { return nil }
@@ -889,10 +906,9 @@ final class ChineseStudyController: ObservableObject {
                 isCorrect: selected == q.correctIndex
             )
         }
-        let sessionId = "rd-\(effectiveDay)-\(chapter.id)"
         let payload = PlatformReadingSessionRequest(
             sessionId: sessionId,
-            day: effectiveDay,
+            day: today.day,
             scheduleId: today.scheduleId,
             bookId: book.id,
             chapterId: chapter.id,
@@ -905,21 +921,30 @@ final class ChineseStudyController: ObservableObject {
         do {
             let resp = try await pairing.submitReadingSession(payload)
             guard scope == expectedScope else { return }
-            lastReadingSubmitResponse = resp
-            readingSubmitFailed = false
-            if let refreshed = try? await pairing.fetchReadingToday(day: effectiveDay),
-               scope == expectedScope {
-                readingToday = refreshed
+            if readingContext == context {
+                lastReadingSubmitResponse = resp
+                if let refreshed = try? await pairing.fetchReadingToday(day: today.day, taskId: homeworkTaskId),
+                   readingContext == context, refreshed.submissionID == sessionId {
+                    readingToday = refreshed
+                }
             }
+            guard scope == expectedScope else { return }
             await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             await homework?.refresh()
+            guard readingContext == context else { return }
             if resp.growthReward.qualified && !resp.growthReward.duplicate {
                 showBanner("今日阅读完成！小芽能量 +\(resp.growthReward.energy)，星星 +\(resp.growthReward.stars)")
             } else {
                 showBanner("今日阅读打卡完成！")
             }
         } catch {
-            guard scope == expectedScope else { return }
+            guard readingContext == context else { return }
+            if case PlatformPairingError.rejected(code: "READING_SCHEDULE_CHANGED", message: let message) = error {
+                resetReading(taskId: homeworkTaskId)
+                readingError = message
+                await homework?.refresh()
+                return
+            }
             readingSubmitFailed = true
             showBanner("提交阅读打卡失败：\(error.localizedDescription)")
         }

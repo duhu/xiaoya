@@ -181,9 +181,9 @@ struct LiquidGlassDesktopPrototypeView: View {
         chineseStudy.openQuickTodayDictation()
     }
 
-    func openChineseStudyQuickReading() {
+    func openChineseStudyQuickReading(taskId: String) {
         openChineseStudy()
-        chineseStudy.openQuickTodayReading()
+        chineseStudy.openQuickTodayReading(taskId: taskId)
     }
 
     func openChineseStudyQuickWordEntry() {
@@ -300,7 +300,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     },
                     onStartFocus: { task in
                         if task.isChineseReading {
-                            openChineseStudyQuickReading()
+                            openChineseStudyQuickReading(taskId: task.id)
                         } else if task.isChineseDictation {
                             openChineseStudyQuickDictation()
                         } else {

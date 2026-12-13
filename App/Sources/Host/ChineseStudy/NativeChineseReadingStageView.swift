@@ -283,7 +283,7 @@ struct NativeChineseReadingStageView: View {
             audioPlayer.stopAndRelease()
             videoPlayer.stopAndRelease()
         }
-        .onChange(of: controller.readingToday?.chapter?.id) { _, _ in
+        .onChange(of: controller.readingToday?.submissionID) { _, _ in
             audioPlayer.stopAndRelease()
             videoPlayer.stopAndRelease()
             selectedWordText = nil
@@ -766,7 +766,7 @@ struct NativeChineseReadingStageView: View {
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                     Button {
-                        Task { await controller.submitReadingSession() }
+                        Task { await controller.submitReadingSession(for: today) }
                     } label: {
                         Label(
                             controller.isSubmittingReading
@@ -876,7 +876,7 @@ struct NativeChineseReadingStageView: View {
 
                 if allAnswered && today.status != "completed" && controller.lastReadingSubmitResponse == nil {
                     Button {
-                        Task { await controller.submitReadingSession() }
+                        Task { await controller.submitReadingSession(for: today) }
                     } label: {
                         Label(
                             controller.isSubmittingReading

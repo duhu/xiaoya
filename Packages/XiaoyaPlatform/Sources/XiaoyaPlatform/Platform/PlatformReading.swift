@@ -197,16 +197,24 @@ public struct PlatformReadingTodayResponse: Codable, Equatable, Sendable {
     public let day: String
     public let scheduled: Bool
     public let scheduleId: String?
+    public let taskId: String?
     public let status: String?
     public let book: PlatformReadingBookInfo?
     public var chapter: PlatformReadingChapter?
     public let session: PlatformReadingSessionSummary?
     public let upcoming: [PlatformReadingUpcomingItem]
 
+    /// Two assignments of the same chapter may be read on the same day.
+    public var submissionID: String? {
+        guard scheduled, !day.isEmpty, let scheduleId, let chapter else { return nil }
+        return "rd-\(day)-\(scheduleId)-\(chapter.id)"
+    }
+
     public init(
         day: String,
         scheduled: Bool,
         scheduleId: String? = nil,
+        taskId: String? = nil,
         status: String? = nil,
         book: PlatformReadingBookInfo? = nil,
         chapter: PlatformReadingChapter? = nil,
@@ -216,6 +224,7 @@ public struct PlatformReadingTodayResponse: Codable, Equatable, Sendable {
         self.day = day
         self.scheduled = scheduled
         self.scheduleId = scheduleId
+        self.taskId = taskId
         self.status = status
         self.book = book
         self.chapter = chapter
@@ -342,15 +351,17 @@ public struct PlatformReadingAddWordResponse: Codable, Equatable, Sendable {
 // MARK: - PlatformPairingClient Reading APIs
 
 extension PlatformPairingClient {
-    public func fetchReadingToday(day: String? = nil) async throws -> PlatformReadingTodayResponse {
+    public func fetchReadingToday(day: String? = nil, taskId: String? = nil) async throws -> PlatformReadingTodayResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
         var req = binding.request(path: "reading/today")
-        if let day, !day.isEmpty,
-           var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
-            comps.queryItems = [URLQueryItem(name: "date", value: day)]
-            req.url = comps.url
+        var query: [URLQueryItem] = []
+        if let day, !day.isEmpty { query.append(URLQueryItem(name: "date", value: day)) }
+        if let taskId { query.append(URLQueryItem(name: "taskId", value: taskId)) }
+        if !query.isEmpty {
+            guard let url = req.url else { throw PlatformPairingError.invalidAddress }
+            req.url = url.appending(queryItems: query)
         }
         req.httpMethod = "GET"
         let (data, response) = try await performRawRequest(req)
@@ -359,7 +370,14 @@ extension PlatformPairingClient {
             if err.needsNewPairing { try? invalidateBinding(binding) }
             throw err
         }
-        return try JSONDecoder().decode(PlatformReadingTodayResponse.self, from: data)
+        let page = try JSONDecoder().decode(PlatformReadingTodayResponse.self, from: data)
+        // Older servers ignore taskId. Never open a different assignment silently.
+        if let taskId, page.taskId != taskId || page.submissionID == nil || (day != nil && page.day != day) {
+            throw PlatformPairingError.rejected(
+                code: "READING_SCHEDULE_CHANGED", message: "无法确认所选阅读任务，请刷新作业或更新家庭后台。"
+            )
+        }
+        return page
     }
 
     public func submitReadingSession(
