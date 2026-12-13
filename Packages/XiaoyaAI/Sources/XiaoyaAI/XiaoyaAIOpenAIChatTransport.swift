@@ -232,7 +232,7 @@ public struct XiaoyaAIOpenAIChatTransport: XiaoyaAIChatTransport {
                         chatRequest: request,
                         endpoint: endpoint
                     )
-                    let sessionCfg = URLSessionConfiguration.ephemeral
+                    let sessionCfg = XiaoyaPlatformHTTP.ephemeralConfiguration(for: urlRequest.url)
                     sessionCfg.httpShouldSetCookies = false
                     sessionCfg.urlCache = nil
                     sessionCfg.timeoutIntervalForRequest = reqTimeout

@@ -162,7 +162,7 @@ public struct XiaoyaAIPlatformSpeechClient: XiaoyaAIASRTransport, XiaoyaAITTSTra
     }
 
     private func perform(_ request: URLRequest, timeout: TimeInterval) async throws -> (Data, HTTPURLResponse) {
-        let cfg = URLSessionConfiguration.ephemeral
+        let cfg = XiaoyaPlatformHTTP.ephemeralConfiguration(for: request.url)
         cfg.httpShouldSetCookies = false
         cfg.urlCache = nil
         cfg.timeoutIntervalForRequest = timeout

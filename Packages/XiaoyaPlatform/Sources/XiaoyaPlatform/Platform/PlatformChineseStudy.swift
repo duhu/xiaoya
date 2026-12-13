@@ -1,4 +1,5 @@
 import Foundation
+import XiaoyaAI
 import XiaoyaCore
 
 /// Remote response payload for `GET /api/v1/device/chinese-study/today?date=YYYY-MM-DD`.
@@ -687,8 +688,8 @@ extension PlatformPairingClient {
         }
     }
 
-    private static func makeChineseAIStreamSession() -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
+    private static func makeChineseAIStreamSession(for url: URL?) -> URLSession {
+        let config = XiaoyaPlatformHTTP.ephemeralConfiguration(for: url)
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 110
         config.httpShouldSetCookies = false
@@ -785,7 +786,7 @@ extension PlatformPairingClient {
         binding: PlatformDeviceBinding,
         onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
     ) async throws -> Result {
-        let session = Self.makeChineseAIStreamSession()
+        let session = Self.makeChineseAIStreamSession(for: request.url)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {

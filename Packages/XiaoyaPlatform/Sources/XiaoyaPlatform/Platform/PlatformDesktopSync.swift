@@ -109,8 +109,8 @@ public actor PlatformDesktopSync {
     private var liveApps: Set<String> = []
     private var launcherVersion = "1.0"
     private var feedbackInFlight = false
-    private let session: URLSession
-    private let streamSession: URLSession
+    private let sessions: PlatformRequestSessions
+    private let streamSessions: PlatformRequestSessions
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "DesktopSync")
     private let heartbeatInterval: Duration
     private let retryInterval: Duration
@@ -159,14 +159,14 @@ public actor PlatformDesktopSync {
         configuration.timeoutIntervalForResource = 60
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration, delegate: NoPlatformRedirects(), delegateQueue: nil)
+        sessions = PlatformRequestSessions(configuration: configuration)
 
         let streamConfiguration = URLSessionConfiguration.ephemeral
         streamConfiguration.timeoutIntervalForRequest = 35
         streamConfiguration.timeoutIntervalForResource = 7 * 24 * 60 * 60
         streamConfiguration.httpShouldSetCookies = false
         streamConfiguration.urlCache = nil
-        streamSession = URLSession(configuration: streamConfiguration, delegate: NoPlatformRedirects(), delegateQueue: nil)
+        streamSessions = PlatformRequestSessions(configuration: streamConfiguration)
     }
 
     public func run(launcherVersion: String) async {
@@ -253,7 +253,7 @@ public actor PlatformDesktopSync {
                 var request = binding.request(path: "events")
                 request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                 request.setValue(cursor, forHTTPHeaderField: "Last-Event-ID")
-                let (bytes, response) = try await streamSession.bytes(for: request)
+                let (bytes, response) = try await streamSessions.session(for: request).bytes(for: request)
                 guard let response = response as? HTTPURLResponse else {
                     throw PlatformPairingError.invalidResponse
                 }
@@ -799,7 +799,7 @@ public actor PlatformDesktopSync {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(payload)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await sessions.session(for: request).data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw PlatformPairingError.invalidResponse
         }
@@ -886,7 +886,7 @@ public actor PlatformDesktopSync {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard let body = try? JSONEncoder().encode(payload) else { return }
         request.httpBody = body
-        _ = try? await session.data(for: request)
+        _ = try? await sessions.session(for: request).data(for: request)
     }
 
     private func acknowledgeRemoteCommand(binding: PlatformDeviceBinding, commandId: String) async throws {
@@ -903,7 +903,7 @@ public actor PlatformDesktopSync {
     private func loadRawData(
         request: URLRequest, status: Int = 200, binding: PlatformDeviceBinding? = nil
     ) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await sessions.session(for: request).data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PlatformPairingError.invalidResponse }
         if response.statusCode != status {
             let error = Self.responseError(data)

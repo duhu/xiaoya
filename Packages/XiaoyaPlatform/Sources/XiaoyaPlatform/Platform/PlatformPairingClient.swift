@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import XiaoyaAI
 import XiaoyaCore
 
 public struct PlatformDeviceIdentity: Codable, Equatable, Sendable {
@@ -95,6 +96,24 @@ final class NoPlatformRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 
+/// A client can switch families at runtime. Only requests to a Tailscale HTTP
+/// endpoint go directly through the system route for that IP.
+struct PlatformRequestSessions: Sendable {
+    private let standard: URLSession
+    private let direct: URLSession
+
+    init(configuration: URLSessionConfiguration) {
+        standard = URLSession(configuration: configuration, delegate: NoPlatformRedirects(), delegateQueue: nil)
+        let local = configuration.copy() as! URLSessionConfiguration
+        local.connectionProxyDictionary = [:]
+        direct = URLSession(configuration: local, delegate: NoPlatformRedirects(), delegateQueue: nil)
+    }
+
+    func session(for request: URLRequest) -> URLSession {
+        XiaoyaPlatformHTTP.isTailscaleHTTP(request.url) ? direct : standard
+    }
+}
+
 struct PlatformDeviceBinding: Equatable, Sendable {
     let url: URL
     let identity: PlatformDeviceIdentity
@@ -154,17 +173,16 @@ public actor PlatformPairingClient {
         studyStore = studyDatabase.map(GRDBStudyProgressStore.init)
         hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
         chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        persistence = DeviceCredentialFile(directory: support.appending(path: "XiaoyaLauncher/FamilyDevice"))
-        studyCacheDirectory = support.appending(path: "XiaoyaLauncher/StudyProgress")
+        persistence = DeviceCredentialFile(directory: XiaoyaAppEnvironment.pairingDirectory)
+        studyCacheDirectory = XiaoyaAppEnvironment.studyCacheDirectory
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         config.timeoutIntervalForResource = 10
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        let session = URLSession(configuration: config, delegate: NoPlatformRedirects(), delegateQueue: nil)
+        let sessions = PlatformRequestSessions(configuration: config)
         request = { request in
-            let (body, response) = try await session.data(for: request)
+            let (body, response) = try await sessions.session(for: request).data(for: request)
             guard let response = response as? HTTPURLResponse else {
                 throw PlatformPairingError.invalidResponse
             }

@@ -48,7 +48,7 @@ public struct PlatformAppSync: Sendable {
     private let hostVersion: String
     private let isAlreadyInstalled: AlreadyInstalledChecker
     private let install: Installer
-    private let session: URLSession
+    private let sessions: PlatformRequestSessions
     private let logger = Logger(subsystem: "cn.pang.xiaoya.launcher", category: "AppSync")
     private let maxPackageSize = 32 * 1024 * 1024
 
@@ -67,7 +67,7 @@ public struct PlatformAppSync: Sendable {
         configuration.timeoutIntervalForResource = 60
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration, delegate: NoPlatformRedirects(), delegateQueue: nil)
+        sessions = PlatformRequestSessions(configuration: configuration)
     }
 
     public func run() async {
@@ -153,7 +153,7 @@ public struct PlatformAppSync: Sendable {
 
         var request = binding.request(path: "app-deployments/\(deployment.deploymentId)/package")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-        let (downloadedURL, rawResponse) = try await session.download(for: request)
+        let (downloadedURL, rawResponse) = try await sessions.session(for: request).download(for: request)
         let fm = FileManager.default
         var movedDownloadedFile = false
         defer {
@@ -204,7 +204,7 @@ public struct PlatformAppSync: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await sessions.session(for: request).data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PlatformPairingError.invalidResponse }
         if response.statusCode == 200 { return data }
         if let envelope = try? JSONDecoder().decode(PlatformPairingClient.ErrorEnvelope.self, from: data) {

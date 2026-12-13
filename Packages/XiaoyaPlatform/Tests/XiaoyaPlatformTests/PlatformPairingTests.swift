@@ -316,6 +316,44 @@ struct PlatformPairingTests {
         #expect(try await restarted.status() == .paired(identity, url))
     }
 
+    @Test("Only Tailscale HTTP uses the direct session, including after changing families")
+    func directSessionOnlyForTailscaleHTTP() throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 17
+        let sessions = PlatformRequestSessions(configuration: config)
+        func session(_ address: String) throws -> URLSession {
+            let url = try #require(URL(string: address))
+            return sessions.session(for: URLRequest(url: url))
+        }
+        let normal = try session("https://school.example")
+        let direct = try session("http://100.112.227.40:8087")
+        #expect(normal !== direct)
+        #expect(direct.configuration.connectionProxyDictionary?.isEmpty == true)
+        #expect(direct.configuration.timeoutIntervalForRequest == 17)
+        #expect(direct.delegate is NoPlatformRedirects)
+        #expect(normal.delegate is NoPlatformRedirects)
+        #expect(try session("http://100.64.0.1") === direct)
+        #expect(try session("http://100.127.255.254") === direct)
+        for address in ["https://100.112.227.40", "http://100.63.255.255", "http://100.128.0.0",
+                        "http://100.112.227.40.example", "http://192.168.1.2", "http://localhost"] {
+            #expect(try session(address) === normal)
+        }
+    }
+
+    @Test("Desktop and exam helper allow Tailscale HTTP without disabling ATS globally")
+    func appTransportSecurityForTailscale() throws {
+        let root = URL(fileURLWithPath: #filePath + "/../../../../../").standardizedFileURL
+        for file in ["App/Resources/Info.plist", "Tools/ExamCropPrototype/Info.plist"] {
+            let data = try Data(contentsOf: root.appending(path: file))
+            let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+            let properties = try #require(plist as? [String: Any])
+            let ats = try #require(properties["NSAppTransportSecurity"] as? [String: Any])
+            #expect(ats["NSAllowsArbitraryLoads"] as? Bool != true)
+            let domains = try #require(ats["NSExceptionDomains"] as? [String: [String: Any]])
+            #expect(domains["100.64.0.0/10"]?["NSExceptionAllowsInsecureHTTPLoads"] as? Bool == true)
+        }
+    }
+
     @Test("Tailscale CGNAT 100.64.0.0/10 HTTP requires confirmation and pairs cleanly")
     func pairsOverConfirmedTailscaleHTTP() async throws {
         let address = "http://100.112.227.40:8087"

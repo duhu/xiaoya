@@ -52,7 +52,7 @@ public actor ExamPlatformQuestionBankClient {
         if let session {
             self.session = session
         } else {
-            let cfg = URLSessionConfiguration.ephemeral
+            let cfg = XiaoyaPlatformHTTP.ephemeralConfiguration(for: baseURL)
             cfg.timeoutIntervalForRequest = 15
             cfg.timeoutIntervalForResource = 30
             self.session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)

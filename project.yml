@@ -47,6 +47,10 @@ targets:
         CFBundleVersion: "42"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # macOS 14+ requires a numeric IP exception for the Tailscale address range.
+          NSExceptionDomains:
+            "100.64.0.0/10":
+              NSExceptionAllowsInsecureHTTPLoads: true
         NSCameraUsageDescription: "小芽学习桌面仅在已授权的受控学习应用（如专注视觉检测）请求时使用摄像头。"
         NSLocalNetworkUsageDescription: "小芽学习桌面使用局域网同步学习进度，并接收同一网络上手机和平板的投屏。"
         NSBonjourServices:
@@ -226,6 +230,9 @@ targets:
         NSLocalNetworkUsageDescription: "试卷逐题切图需要局域网权限以接收手机扫码拍卷投屏，并连接小芽家庭后台调用识别模型。"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            "100.64.0.0/10":
+              NSExceptionAllowsInsecureHTTPLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.exam-crop

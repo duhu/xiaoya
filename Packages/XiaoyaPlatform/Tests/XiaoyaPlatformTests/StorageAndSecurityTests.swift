@@ -225,6 +225,8 @@ struct StorageAndSecurityTests {
         #expect(XiaoyaAppEnvironment.isDebugBuild == true)
         #expect(XiaoyaAppEnvironment.appSupportDirectoryName == "XiaoyaLauncher-Debug")
         #expect(XiaoyaAppEnvironment.userDataDirectory.lastPathComponent == "XiaoyaLauncher-Debug")
+        #expect(XiaoyaAppEnvironment.pairingDirectory.path.hasSuffix("/XiaoyaLauncher-Debug/FamilyDevice"))
+        #expect(XiaoyaAppEnvironment.studyCacheDirectory.path.hasSuffix("/XiaoyaLauncher-Debug/StudyProgress"))
         #expect(XiaoyaAppEnvironment.cachesDirectory.lastPathComponent == "XiaoyaLauncher-Debug")
         #expect(XiaoyaAppEnvironment.allowsSystemAdminPolicy == false)
         #expect(XiaoyaAppEnvironment.allowsProductionAutoUpdate == false)
