@@ -1303,8 +1303,8 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     featureHintRow(icon: "square.grid.2x2", title: "矢量汉字结构解剖图", detail: "精准挑出 1 个最值得改的字，用真实笔画库画出偏旁分区与主笔高亮")
                     featureHintRow(icon: "flag.checkered", title: "今日好字榜 + 明天目标 2–3 选 1", detail: "挑选明天重点攻克目标，下次拍照自动验收并支持 7 天复盘对比")
                 } else if activeMode == .gradeDictation {
-                    featureHintRow(icon: "text.badge.checkmark", title: "逐词比对今日默写词单", detail: "自动识别错别字、同音字、漏写与笔画失误")
-                    featureHintRow(icon: "mappin.and.ellipse", title: "左侧纸面按需高亮定位", detail: "点击错词在左侧原图定位，支持双击放大与拖拽平移核对")
+                    featureHintRow(icon: "text.badge.checkmark", title: "逐题批改听写、注音和多音字", detail: "请拍清整页。未找到的答案按漏写计，可手动改判")
+                    featureHintRow(icon: "mappin.and.ellipse", title: "左侧纸面按需高亮定位", detail: "点击错题在左侧原图定位，支持双击放大与拖拽平移核对")
                 } else {
                     featureHintRow(icon: "text.magnifyingglass", title: "课本生字词一键识取", detail: "支持自由框选识别区域，自动过滤题号与页码")
                 }

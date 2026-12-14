@@ -1446,10 +1446,10 @@ private struct DictationGenerativeBoardWidget: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        metricChip("正确 \(correctCount) 词", tint: brandGreen)
-                        metricChip("待订正 \(wrongCount) 词", tint: wrongCount > 0 ? Color.red.opacity(0.85) : muted)
+                        metricChip("正确 \(correctCount) 题", tint: brandGreen)
+                        metricChip("待订正 \(wrongCount) 题", tint: wrongCount > 0 ? Color.red.opacity(0.85) : muted)
                     }
-                    Text(state.overallComment.isEmpty ? (state.isScanning ? "正在逐词定位并比对标准词语表…" : "点击错词可在左侧纸面高亮核对") : XiaoyaTextSanitizer.clean(state.overallComment))
+                    Text(state.overallComment.isEmpty ? (state.isScanning ? "正在按题序核对纸面答案…" : "点击错题可在左侧纸面高亮核对") : XiaoyaTextSanitizer.clean(state.overallComment))
                         .font(.system(size: 14.5, weight: .medium, design: .rounded))
                         .foregroundStyle(ink.opacity(0.9))
                         .lineSpacing(4)
@@ -1473,7 +1473,7 @@ private struct DictationGenerativeBoardWidget: View {
                                 Image(systemName: item.isWrong ? "xmark.circle.fill" : (isUnmatched ? "questionmark.circle.fill" : "checkmark.circle.fill"))
                                     .font(.system(size: 15))
                                     .foregroundStyle(foreground)
-                                Text(item.text)
+                                Text(XiaoyaTextSanitizer.clean(item.text))
                                     .font(.system(size: 16.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(ink)
                                 Spacer()
@@ -1524,6 +1524,8 @@ private struct DictationGenerativeBoardWidget: View {
         case "wrong_char": return "错别字"
         case "stroke_error": return "笔画误"
         case "homophone": return "同音字"
+        case "pinyin": return "注音有误"
+        case "group": return "组词有误"
         case "unmatched": return "待核对"
         default: return isWrong ? "有误" : "正确"
         }

@@ -1,0 +1,246 @@
+{
+  "targetWords": [
+    "阵雨",
+    "湿润",
+    "轰响"
+  ],
+  "exercises": [
+    {
+      "pinyin": {
+        "item": {
+          "char": "罚",
+          "word": "责罚",
+          "pinyin": "fá"
+        }
+      }
+    },
+    {
+      "pinyin": {
+        "item": {
+          "char": "诵",
+          "word": "背诵",
+          "pinyin": "sòng"
+        }
+      }
+    },
+    {
+      "pinyin": {
+        "item": {
+          "char": "例",
+          "word": "照例",
+          "pinyin": "lì"
+        }
+      }
+    },
+    {
+      "pinyin": {
+        "item": {
+          "char": "荒",
+          "word": "荒野",
+          "pinyin": "huāng"
+        }
+      }
+    },
+    {
+      "polyphone": {
+        "mode": "sentence",
+        "item": {
+          "char": "假",
+          "readings": [
+            {
+              "pinyin": "jià",
+              "words": [
+                "放假",
+                "假期"
+              ]
+            },
+            {
+              "pinyin": "jiǎ",
+              "words": [
+                "真假",
+                "假装"
+              ]
+            }
+          ],
+          "sentence": "放假了，我开心地跳起来，可不是假装的。",
+          "answers": [
+            "jià",
+            "jiǎ"
+          ]
+        }
+      }
+    },
+    {
+      "polyphone": {
+        "mode": "sentence",
+        "item": {
+          "char": "少",
+          "readings": [
+            {
+              "pinyin": "shào",
+              "words": [
+                "少年",
+                "少女"
+              ]
+            },
+            {
+              "pinyin": "shǎo",
+              "words": [
+                "多少",
+                "很少"
+              ]
+            }
+          ],
+          "sentence": "这位少年读过很多书，写的错别字很少。",
+          "answers": [
+            "shào",
+            "shǎo"
+          ]
+        }
+      }
+    },
+    {
+      "polyphone": {
+        "mode": "charAndWords",
+        "item": {
+          "char": "系",
+          "readings": [
+            {
+              "pinyin": "xì",
+              "words": [
+                "联系",
+                "关系"
+              ]
+            },
+            {
+              "pinyin": "jì",
+              "words": [
+                "系鞋带",
+                "系扣子"
+              ]
+            }
+          ],
+          "sentence": "出门前先系好鞋带，有问题随时和我联系。",
+          "answers": [
+            "jì",
+            "xì"
+          ]
+        }
+      }
+    },
+    {
+      "polyphone": {
+        "mode": "charAndWords",
+        "item": {
+          "char": "应",
+          "readings": [
+            {
+              "pinyin": "yìng",
+              "words": [
+                "呼应",
+                "反应"
+              ]
+            },
+            {
+              "pinyin": "yīng",
+              "words": [
+                "应当",
+                "应该"
+              ]
+            }
+          ],
+          "sentence": "我们应该认真听讲，积极响应老师的号召。",
+          "answers": [
+            "yīng",
+            "yìng"
+          ]
+        }
+      }
+    }
+  ],
+  "response": {
+    "items": [
+      {
+        "text": "阵雨",
+        "isWrong": false,
+        "recognizedText": "阵雨",
+        "errorType": "correct",
+        "reason": ""
+      },
+      {
+        "text": "湿润",
+        "isWrong": false,
+        "recognizedText": "湿润",
+        "errorType": "correct",
+        "reason": ""
+      },
+      {
+        "text": "轰响",
+        "isWrong": true,
+        "recognizedText": "轰向",
+        "errorType": "homophone",
+        "reason": "把「响」写成了同音字「向」（漏了口字旁）"
+      },
+      {
+        "text": "注音·责罚（罚）",
+        "isWrong": false,
+        "recognizedText": "fá",
+        "errorType": "correct",
+        "reason": ""
+      },
+      {
+        "text": "注音·背诵（诵）",
+        "isWrong": true,
+        "recognizedText": "sóng",
+        "errorType": "pinyin",
+        "reason": "应为 sòng"
+      },
+      {
+        "text": "注音·照例（例）",
+        "isWrong": true,
+        "recognizedText": "li",
+        "errorType": "pinyin",
+        "reason": "应为 lì"
+      },
+      {
+        "text": "注音·荒野（荒）",
+        "isWrong": true,
+        "recognizedText": "未写",
+        "errorType": "missing",
+        "reason": "未找到答案，按漏写计，可手动改判"
+      },
+      {
+        "text": "语境·假·放假了，我开心地跳起来，可不是假装的。",
+        "isWrong": true,
+        "recognizedText": "jiǎ jià",
+        "errorType": "pinyin",
+        "reason": "应为 jià、jiǎ"
+      },
+      {
+        "text": "语境·少·这位少年读过很多书，写的错别字很少。",
+        "isWrong": false,
+        "recognizedText": "shào shǎo",
+        "errorType": "correct",
+        "reason": ""
+      },
+      {
+        "text": "组词·系",
+        "isWrong": false,
+        "recognizedText": "xì 联系；jì 系鞋带",
+        "errorType": "correct",
+        "reason": ""
+      },
+      {
+        "text": "组词·应",
+        "isWrong": true,
+        "recognizedText": "yīng 反应；yìng 应该",
+        "errorType": "group",
+        "reason": "「反应」和 yīng 不对应"
+      }
+    ],
+    "totalCount": 11,
+    "wrongCount": 6,
+    "correctCount": 5,
+    "overallComment": "有 1 题未找到答案，已按漏写计，请对照纸面核对。"
+  }
+}

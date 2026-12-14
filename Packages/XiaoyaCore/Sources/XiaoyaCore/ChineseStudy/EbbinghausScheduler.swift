@@ -75,111 +75,84 @@ public enum EbbinghausScheduler {
         )
     }
 
-    /// Combines active pest words, today's `.wordList` lesson words, due Ebbinghaus words,
-    /// and gentle auto-fill up to `[dailyTargetMin, dailyTargetMax]` (default 10–20 words).
     public static func buildTodayDictationQueue(
-        lessons: [DictationLesson],
-        words: [DictationWord],
-        today: StudyDay,
-        rules: DictationRules = DictationRules(),
-        activePestKeys: Set<String> = []
+        lessons: [DictationLesson], words: [DictationWord], today: StudyDay,
+        rules: DictationRules = DictationRules(), activePestKeys: Set<String> = []
     ) -> [TodayDictationPrompt] {
+        buildWorkout(lessons: lessons, words: words, today: today, rules: rules, activePestKeys: activePestKeys).words
+    }
+
+    /// Keep all lesson questions. Only additional reviews consume the shared review allowance.
+    public static func buildWorkout(
+        lessons: [DictationLesson], words: [DictationWord], today: StudyDay,
+        rules: DictationRules = DictationRules(), activePestKeys: Set<String> = []
+    ) -> DictationWorkout {
         let safe = rules.sanitized()
-        let wordByText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
-        let due = dueReviewQueue(words: words, today: today, rules: safe).active
+        let byText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
-        var result: [TodayDictationPrompt] = []
-
-        // Priority 1: Active stubborn-word caterpillars (pests)
-        if !activePestKeys.isEmpty {
-            let pestWords = words
-                .filter { $0.status == .active && activePestKeys.contains($0.text) }
-                .sorted { lhs, rhs in
-                    if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
-                    return lhs.text < rhs.text
+        var workout = DictationWorkout()
+        let scheduled = lessons.filter { $0.scheduledDay == today && $0.status != .skipped }
+            .sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
+        for lesson in scheduled {
+            if lesson.mode == .wordList {
+                for entry in lesson.words {
+                    let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty, seen.insert(text).inserted else { continue }
+                    workout.words.append(.init(text: text, poolWordId: byText[text]?.id,
+                                               lessonId: lesson.id, isSupplement: entry.isSupplement))
                 }
-            for w in pestWords {
-                guard result.count < safe.dailyTargetMax else { break }
-                guard seen.insert(w.text).inserted else { continue }
-                result.append(TodayDictationPrompt(
-                    text: w.text,
-                    poolWordId: w.id,
-                    lessonId: w.lessonId,
-                    isSupplement: false
-                ))
+            }
+            for item in lesson.pinyinItems where seen.insert(DictationExercise.pinyin(item: item).text).inserted {
+                workout.pinyin.append(item)
+            }
+            for item in lesson.polyphoneItems {
+                let question = DictationPolyphoneQuestion(item: item)
+                if seen.insert(question.id).inserted { workout.polyphones.append(question) }
             }
         }
 
-        // Priority 2: Today's scheduled wordList lessons
-        let todayWordListLessons = lessons
-            .filter { $0.scheduledDay == today && $0.mode == .wordList && $0.status != .skipped }
-            .sorted { $0.lessonNo < $1.lessonNo }
-
-        for lesson in todayWordListLessons {
-            for entry in lesson.words {
-                let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty, seen.insert(text).inserted else { continue }
-                let existingPool = wordByText[text]
-                result.append(TodayDictationPrompt(
-                    text: text,
-                    poolWordId: existingPool?.id,
-                    lessonId: lesson.id,
-                    isSupplement: entry.isSupplement
-                ))
-            }
-        }
-
-        // Priority 3: Due Ebbinghaus words (capped by dailyTargetMax)
-        for word in due {
-            guard result.count < safe.dailyTargetMax else { break }
+        // Apply the review limit after skipping vocabulary that no longer fits the word target.
+        // Otherwise a full lesson could still starve errors behind older, unused vocabulary.
+        var uncapped = safe
+        uncapped.dailyReviewLimit = 0
+        let due = dueReviewQueue(words: words.filter { !seen.contains($0.text) }, today: today, rules: uncapped)
+        var priority: [TodayDictationPrompt] = []
+        var reviews = 0
+        for word in due.active {
+            if safe.dailyReviewLimit > 0 && reviews >= safe.dailyReviewLimit { break }
             guard seen.insert(word.text).inserted else { continue }
-            result.append(TodayDictationPrompt(
-                text: word.text,
-                poolWordId: word.id,
-                lessonId: word.lessonId,
-                isSupplement: false
-            ))
+            if let exercise = word.exercise {
+                workout.append(exercise)
+            } else {
+                if word.wrongCount == 0 && workout.words.count + priority.count >= safe.dailyTargetMax { continue }
+                let prompt = TodayDictationPrompt(text: word.text, poolWordId: word.id, lessonId: word.lessonId)
+                if activePestKeys.contains(word.text) { priority.append(prompt) }
+                else { workout.words.append(prompt) }
+            }
+            reviews += 1
         }
+        workout.words.insert(contentsOf: priority, at: 0)
 
-        // Priority 4: Gentle daily auto-fill up to dailyTargetMin from remaining active words
-        // Skip words already advanced today AND words bound to future scheduled lessons (一课一天，不混课，周日不泄词)
-        if result.count < safe.dailyTargetMin {
-            let futureLessonIds = Set(
-                lessons
-                    .filter { $0.scheduledDay > today && $0.status != .completed && $0.status != .skipped }
-                    .map(\.id)
-            )
-            let remaining = words
-                .filter { word in
-                    guard word.status == .active, word.lastAdvancedDay != today, !seen.contains(word.text) else {
-                        return false
-                    }
-                    if let lid = word.lessonId, futureLessonIds.contains(lid) {
-                        return false
-                    }
-                    return true
-                }
-                .sorted { lhs, rhs in
-                    if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
-                    if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
-                    let lDay = lhs.nextReviewDay?.rawValue ?? "9999-12-31"
-                    let rDay = rhs.nextReviewDay?.rawValue ?? "9999-12-31"
-                    if lDay != rDay { return lDay < rDay }
-                    return lhs.text < rhs.text
-                }
-            for word in remaining {
-                guard result.count < safe.dailyTargetMin, result.count < safe.dailyTargetMax else { break }
-                guard seen.insert(word.text).inserted else { continue }
-                result.append(TodayDictationPrompt(
-                    text: word.text,
-                    poolWordId: word.id,
-                    lessonId: word.lessonId,
-                    isSupplement: true
-                ))
+        // Only unused, non-error vocabulary may fill a short list. Never bypass the due limit.
+        if workout.words.count < safe.dailyTargetMin {
+            let future = Set(lessons.filter {
+                $0.scheduledDay > today && $0.status != .completed && $0.status != .skipped
+            }.map(\.id))
+            let remaining = words.filter { word in
+                word.exercise == nil && word.wrongCount == 0 && word.status == .active &&
+                word.lastAdvancedDay != today && !seen.contains(word.text) &&
+                (word.nextReviewDay ?? today) > today && !future.contains(word.lessonId ?? "")
+            }.sorted { lhs, rhs in
+                if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
+                if lhs.nextReviewDay != rhs.nextReviewDay { return (lhs.nextReviewDay ?? today) < (rhs.nextReviewDay ?? today) }
+                return lhs.text < rhs.text
+            }
+            for word in remaining.prefix(safe.dailyTargetMin - workout.words.count) {
+                workout.words.append(.init(text: word.text, poolWordId: word.id,
+                                           lessonId: word.lessonId, isSupplement: true))
             }
         }
-
-        return result
+        return workout
     }
 
     /// Applies dictation grading with single-day idempotent progression and lesson-pool boundary rules.
@@ -358,6 +331,10 @@ public enum EbbinghausScheduler {
                     ))
                 }
             }
+            if let exercise = attempt.exercise {
+                sessionItems[sessionItems.count - 1].exercise = exercise
+                if let index = indexByText[text] { updated[index].exercise = exercise }
+            }
         }
 
         return DictationBatchOutcome(
@@ -412,6 +389,7 @@ public enum EbbinghausScheduler {
             )
         }
 
+        word.exercise = sessionItem.exercise
         var updatedItem = sessionItem
         updatedItem.parentOverrideWrong = true
         updatedItem.nextStage = word.srsStage

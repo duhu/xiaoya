@@ -786,6 +786,7 @@ public struct ChineseStudyLocalSnapshot: Codable, Equatable, Sendable {
     public var rules: DictationRules
     public var goal: HandwritingGoalConfig
     public var words: [DictationWord]
+    public var exerciseReviews: [DictationWord]?
     public var lessons: [DictationLesson]
     public var yesterdayFix: ChineseStudyYesterdayFixState?
     public var todaySession: ChineseStudyTodaySessionState
@@ -851,17 +852,7 @@ public struct ChineseStudyYesterdayFixPayload: Codable, Equatable, Sendable {
     }
 }
 
-public struct ChineseStudyDictationAttemptPayload: Codable, Equatable, Sendable {
-    public let text: String
-    public let isWrong: Bool
-    public let lessonId: String?
-
-    public init(text: String, isWrong: Bool, lessonId: String? = nil) {
-        self.text = text
-        self.isWrong = isWrong
-        self.lessonId = lessonId
-    }
-}
+public typealias ChineseStudyDictationAttemptPayload = DictationAttemptInput
 
 public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable {
     public let sessionId: String

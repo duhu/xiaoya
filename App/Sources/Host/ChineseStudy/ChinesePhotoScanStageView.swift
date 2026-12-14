@@ -104,7 +104,7 @@ struct ChinesePhotoScanStageView: View {
         case .gradeDictation:
             for item in state.gradedWords where item.isWrong {
                 if let rect = ChinesePhotoCalloutPin.normalizedRect(from: item.bbox) {
-                    pins.append(.init(id: "word-\(item.text)", label: item.text, kind: .wrongWord, rect: rect))
+                    pins.append(.init(id: "word-\(item.text)", label: String(XiaoyaTextSanitizer.clean(item.text).prefix(10)), kind: .wrongWord, rect: rect))
                 }
             }
         case .extractWords:
@@ -127,7 +127,7 @@ struct ChinesePhotoScanStageView: View {
         case .gradeDictation:
             return [
                 ("卷面扫描", "viewfinder", state.progress >= 0.25 || state.isComplete),
-                ("逐词核对", "text.badge.checkmark", !state.gradedWords.isEmpty || state.isComplete),
+                ("逐题核对", "text.badge.checkmark", !state.gradedWords.isEmpty || state.isComplete),
                 ("错因定位", "exclamationmark.bubble", state.isComplete),
             ]
         case .extractWords:

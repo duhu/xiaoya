@@ -6,6 +6,61 @@ import Testing
 struct ChineseStudyLogicTests {
     private let today = StudyDay(year: 2026, month: 12, day: 9)
 
+    @Test("A full lesson keeps all three overdue question types and preserves the original retry mode")
+    func mixedDictationReview() throws {
+        let sound = LessonPinyinItem(char: "假", word: "放假", pinyin: "jià")
+        let poly = LessonPolyphoneItem(char: "假", readings: [
+            .init(pinyin: "jià", words: ["假期"]), .init(pinyin: "jiǎ", words: ["真假"])
+        ], sentence: "放假了，可不是假装的。", answers: ["jià", "jiǎ"])
+        let exercises: [DictationExercise] = [
+            .pinyin(item: sound), .polyphone(item: poly, mode: .sentence), .polyphone(item: poly, mode: .charAndWords)
+        ]
+        let attempts = [DictationAttemptInput(text: "放假", isWrong: true)] + exercises.map {
+            DictationAttemptInput(text: $0.text, isWrong: true, exercise: $0)
+        }
+        let marked = EbbinghausScheduler.applyDictationResults(
+            words: [], attempts: attempts, today: today, sessionId: "first"
+        )
+        #expect(Set(marked.updatedWords.map(\.text)).count == 4)
+        #expect(marked.sessionItems.allSatisfy { $0.nextReviewDay == today.addingDays(1) })
+        let restored = try JSONDecoder().decode([DictationSessionItem].self, from: JSONEncoder().encode(marked.sessionItems))
+        let retry = DictationWorkout.replay(restored, wrongOnly: true)
+        #expect(retry.words.map(\.text) == ["放假"])
+        #expect(retry.pinyin == [sound])
+        #expect(retry.polyphones.map(\.mode) == [.sentence, .charAndWords])
+        #expect(retry.polyphones.first?.item.sentence == poly.sentence)
+        let early = EbbinghausScheduler.buildWorkout(lessons: [], words: marked.updatedWords, today: today,
+                                                      activePestKeys: ["放假"])
+        #expect(early.count == 0)
+
+        let tomorrow = today.addingDays(1)
+        let lesson = DictationLesson(id: "new", lessonNo: 1, title: "新课", scheduledDay: tomorrow,
+                                     mode: .wordList, words: (1...25).map { LessonWordEntry(text: "新词\($0)") })
+        let full = EbbinghausScheduler.buildWorkout(lessons: [lesson], words: marked.updatedWords, today: tomorrow)
+        #expect(full.words.count == 26)
+        #expect(full.pinyin == [sound])
+        #expect(full.polyphones.count == 2)
+        let oldVocabulary = DictationWord(id: "unused", text: "词库", sources: [.lessonImport], nextReviewDay: today)
+        let limited = EbbinghausScheduler.buildWorkout(lessons: [lesson], words: [oldVocabulary] + marked.updatedWords,
+                                                      today: tomorrow, rules: .init(dailyReviewLimit: 2))
+        #expect(limited.count == 27)
+        var same = lesson
+        same.pinyinItems = [sound]
+        let merged = EbbinghausScheduler.buildWorkout(lessons: [same], words: marked.updatedWords,
+                                                     today: tomorrow, rules: .init(dailyReviewLimit: 3))
+        #expect(merged.count == 29)
+        #expect(merged.pinyin == [sound])
+
+        let corrected = attempts.map { DictationAttemptInput(text: $0.text, isWrong: false, exercise: $0.exercise) }
+        let next = EbbinghausScheduler.applyDictationResults(
+            words: marked.updatedWords, attempts: corrected, today: tomorrow, sessionId: "second")
+        let later = EbbinghausScheduler.applyDictationResults(
+            words: next.updatedWords, attempts: corrected, today: tomorrow.addingDays(1), sessionId: "third")
+        #expect(later.updatedWords.allSatisfy { $0.srsStage == 2 && $0.nextReviewDay == tomorrow.addingDays(3) })
+        #expect(DictationWorkout.replay(later.sessionItems, wrongOnly: true).count == 0)
+        #expect(DictationWorkout.replay(later.sessionItems, wrongOnly: false).count == 4)
+    }
+
     @Test("StudyDay validates calendar dates and performs timezone-safe day arithmetic")
     func studyDayArithmetic() {
         #expect(StudyDay("2026-12-09") == today)
@@ -293,7 +348,11 @@ struct ChineseStudyLogicTests {
             activePestKeys: ["词语12"]
         )
         #expect(queue.count == 10)
-        #expect(queue.first?.text == "词语12")
+        #expect(!queue.contains { $0.text == "词语12" })  // A future pest still waits for its review date.
+        let duePest = EbbinghausScheduler.buildTodayDictationQueue(
+            lessons: [], words: words, today: today, rules: rules, activePestKeys: ["词语01"]
+        )
+        #expect(duePest.first?.text == "词语01")
 
         // When all 25 words are due today, capped at dailyTargetMax = 20
         let allDue = words.map { w -> DictationWord in

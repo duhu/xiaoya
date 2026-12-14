@@ -35,6 +35,85 @@ private final class LockedBox<Value>: @unchecked Sendable {
 struct ChineseStudyPlatformTests {
     private let today = StudyDay(year: 2026, month: 12, day: 9)
 
+    @Test("11-question photo replay scores 5/11 and keeps all six original mistakes on retry and tomorrow")
+    func offlineDictationSheet11() throws {
+        // Frozen output from the simulated pencil sheet. Decode the same wire data as the app,
+        // with no camera, live credentials, network access or wall clock dependency.
+        struct Sheet: Decodable {
+            let targetWords: [String]
+            let exercises: [DictationExercise]
+            let response: ChineseStudyDictationAIGradeResponse
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/dictation-sheet-11.json")
+        let sheet = try JSONDecoder().decode(Sheet.self, from: Data(contentsOf: file))
+        let result = sheet.response
+        let marks = try result.validatedMarks(targetWords: sheet.targetWords, exercises: sheet.exercises)
+        let expected = [true, true, false, true, false, false, false, false, true, true, false]
+        let keys = sheet.targetWords + sheet.exercises.map(\.text)
+        #expect(keys.count == 11)
+        #expect(keys.compactMap { marks[$0] } == expected)
+        #expect(result.totalCount == 11 && result.correctCount == 5 && result.wrongCount == 6)
+        #expect(result.items.map(\.recognizedText) == [
+            "阵雨", "湿润", "轰向", "fá", "sóng", "li", "未写", "jiǎ jià", "shào shǎo",
+            "xì 联系；jì 系鞋带", "yīng 反应；yìng 应该"
+        ])
+        #expect(throws: PlatformPairingError.self) {
+            try result.validatedMarks(targetWords: sheet.targetWords, exercises: Array(sheet.exercises.dropLast()))
+        }
+
+        let byKey = Dictionary(uniqueKeysWithValues: sheet.exercises.map { ($0.text, $0) })
+        let attempts = keys.map { DictationAttemptInput(text: $0, isWrong: marks[$0] == false, exercise: byKey[$0]) }
+        let outcome = EbbinghausScheduler.applyDictationResults(
+            words: [], attempts: attempts, today: today, sessionId: "sheet-11"
+        )
+        #expect(outcome.sessionItems.count == 11)
+        #expect(outcome.updatedWords.count == 6)
+        #expect(outcome.updatedWords.allSatisfy { $0.nextReviewDay == today.addingDays(1) })
+        let immediate = DictationWorkout.replay(outcome.sessionItems, wrongOnly: true)
+        let early = EbbinghausScheduler.buildWorkout(lessons: [], words: outcome.updatedWords, today: today)
+        #expect(early.count == 0)
+        let due = EbbinghausScheduler.buildWorkout(lessons: [], words: outcome.updatedWords, today: today.addingDays(1))
+        for workout in [immediate, due] {
+            #expect(workout.count == 6)
+            #expect(workout.words.map(\.text) == ["轰响"])
+            #expect(Set(workout.pinyin.map(\.id)) == ["诵|背诵", "例|照例", "荒|荒野"])
+            let sentence = try #require(workout.polyphones.first { $0.mode == .sentence })
+            #expect(sentence.item.char == "假")
+            #expect(sentence.item.sentence == "放假了，我开心地跳起来，可不是假装的。")
+            #expect(sentence.item.answers == ["jià", "jiǎ"])
+            let grouping = try #require(workout.polyphones.first { $0.mode == .charAndWords })
+            #expect(grouping.item.char == "应")
+            #expect(grouping.item.readings.map(\.pinyin) == ["yìng", "yīng"])
+        }
+    }
+
+    @Test("Photo request, cached mixed workout and offline submission preserve the same question")
+    func dictationExerciseWireFormat() throws {
+        let item = LessonPinyinItem(char: "假", word: "放假", pinyin: "jià")
+        let exercise = DictationExercise.pinyin(item: item)
+        let request = DictationPhotoRequest(imageBase64: "AA==", targetWords: [], exercises: [exercise])
+        let encoded = try JSONEncoder().encode(request)
+        let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let exercises = try #require(json["exercises"] as? [[String: [String: [String: String]]]])
+        #expect(exercises.first?["pinyin"]?["item"]?["pinyin"] == "jià")
+        let attempt = DictationAttemptInput(text: exercise.text, isWrong: true, exercise: exercise)
+        let result = EbbinghausScheduler.applyDictationResults(words: [], attempts: [attempt], today: today, sessionId: "mix")
+        let store = GRDBChineseStudyStore(database: try XiaoyaDatabase.openInMemory())
+        var snapshot = ChineseStudyLocalSnapshot(day: today)
+        snapshot.exerciseReviews = result.updatedWords
+        snapshot.todaySession = .init(sessionId: "mix", day: today, submitted: true, items: result.sessionItems)
+        try store.saveSnapshot(snapshot, ownerKey: "owner")
+        #expect(try store.loadSnapshot(ownerKey: "owner") == snapshot)
+        let payload = ChineseStudyDictationSessionPayload(sessionId: "mix", day: today, lessonIds: [], attempts: [attempt])
+        let data = try JSONEncoder().encode(payload)
+        try store.enqueue(.init(eventId: "mixed", kind: .submitDictationSession, payload: data), ownerKey: "owner")
+        let saved = try #require(store.pendingOutbox(ownerKey: "owner").first)
+        #expect(try JSONDecoder().decode(ChineseStudyDictationSessionPayload.self, from: saved.payload) == payload)
+        let legacy = try JSONDecoder().decode(DictationAttemptInput.self, from: Data(#"{"text":"放假","isWrong":true}"#.utf8))
+        #expect(legacy.exercise == nil)
+    }
+
     @Test("GRDBChineseStudyStore persists snapshots and FIFO outbox inside shared XiaoyaDatabase")
     func grdbSnapshotAndOutboxPersistence() throws {
         let db = try XiaoyaDatabase.openInMemory()

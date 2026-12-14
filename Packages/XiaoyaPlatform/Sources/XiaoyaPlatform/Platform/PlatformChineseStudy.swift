@@ -32,6 +32,23 @@ public struct PlatformChineseStudyPhotoUploadResponse: Codable, Equatable, Senda
     public let url: String
 }
 
+struct DictationPhotoRequest: Encodable {
+    let imageBase64: String
+    let targetWords: [String]
+    let exercises: [DictationExercise]
+}
+
+extension ChineseStudyDictationAIGradeResponse {
+    /// Reject partial or duplicate results before applying any marks to the visible sheet.
+    public func validatedMarks(targetWords: [String], exercises: [DictationExercise]) throws -> [String: Bool] {
+        let keys = Set(targetWords + exercises.map(\.text))
+        guard Set(items.map(\.text)) == keys, items.count == keys.count else {
+            throw PlatformPairingError.rejected(code: "INCOMPLETE_GRADING", message: "平台未返回全部题型，请手动核对。")
+        }
+        return Dictionary(uniqueKeysWithValues: items.map { ($0.text, !$0.isWrong) })
+    }
+}
+
 extension PlatformPairingClient {
     public static let localChineseStudyOwnerKey = "local"
 
@@ -246,19 +263,19 @@ extension PlatformPairingClient {
 
     public func aiGradeChineseDictation(
         imageData: Data,
-        targetWords: [String]
+        targetWords: [String],
+        exercises: [DictationExercise] = []
     ) async throws -> ChineseStudyDictationAIGradeResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
-        struct Req: Encodable { let imageBase64: String; let targetWords: [String] }
         var req = binding.request(path: "chinese-study/dictation/ai-grade")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 85
-        req.httpBody = try JSONEncoder().encode(Req(
+        req.httpBody = try JSONEncoder().encode(DictationPhotoRequest(
             imageBase64: imageData.base64EncodedString(),
-            targetWords: targetWords
+            targetWords: targetWords, exercises: exercises
         ))
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
@@ -731,12 +748,12 @@ extension PlatformPairingClient {
     public func streamAIGradeChineseDictation(
         imageData: Data,
         targetWords: [String],
+        exercises: [DictationExercise] = [],
         onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
     ) async throws -> ChineseStudyDictationAIGradeResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
-        struct Req: Encodable { let imageBase64: String; let targetWords: [String] }
         var req = binding.request(path: "chinese-study/dictation/ai-grade")
         if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
             comps.queryItems = [URLQueryItem(name: "stream", value: "1")]
@@ -746,9 +763,9 @@ extension PlatformPairingClient {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 100
-        req.httpBody = try JSONEncoder().encode(Req(
+        req.httpBody = try JSONEncoder().encode(DictationPhotoRequest(
             imageBase64: imageData.base64EncodedString(),
-            targetWords: targetWords
+            targetWords: targetWords, exercises: exercises
         ))
         return try await performChineseAIStream(request: req, binding: binding, onEvent: onEvent)
     }

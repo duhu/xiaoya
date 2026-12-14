@@ -91,11 +91,6 @@ enum ChineseDictationSection: Int, CaseIterable, Equatable {
     }
 }
 
-enum ChinesePolyphonePromptStyle: Equatable {
-    case sentence
-    case charAndWords
-}
-
 struct ChineseStudyDictationItem: Identifiable, Equatable {
     var id: String { text }
     let text: String
@@ -103,12 +98,6 @@ struct ChineseStudyDictationItem: Identifiable, Equatable {
     let contextWord: String
     let poolWordId: String?
     let lessonId: String?
-}
-
-struct ChineseStudyDictationSummary: Equatable {
-    let totalCount: Int
-    let rightCount: Int
-    let wrongWords: [String]
 }
 
 enum ChineseStudyStagedWordSource: String, Equatable {
@@ -294,20 +283,18 @@ final class ChineseStudyController: ObservableObject {
     @Published var currentIndex: Int = 0
     @Published var pinyinQueue: [LessonPinyinItem] = []
     @Published var pinyinIndex: Int = 0
-    @Published var polyphoneQueue: [LessonPolyphoneItem] = []
+    @Published var polyphoneQueue: [DictationPolyphoneQuestion] = []
     @Published var polyphoneIndex: Int = 0
-    @Published var polyphonePromptStyle: ChinesePolyphonePromptStyle = .sentence
+    var polyphonePromptStyle: DictationPolyphoneMode {
+        polyphoneQueue.indices.contains(polyphoneIndex) ? polyphoneQueue[polyphoneIndex].mode : .sentence
+    }
     @Published var isWordMasked: Bool = true
     @Published var isAutoPlaying: Bool = false
     @Published var isDictationSpeaking: Bool = false
     @Published var dictationReadPass: Int = 0
     @Published var pauseCountdownSeconds: Int = 0
-    @Published var wrongSelections: Set<String> = []
-    /// Per-word verification map: `nil` = unchecked (neutral), `true` = correct, `false` = wrong.
+    /// Per-question verification map: `nil` = unchecked (neutral), `true` = correct, `false` = wrong.
     @Published var gradeMarks: [String: Bool] = [:]
-    @Published var pinyinGradeMarks: [String: Bool] = [:]
-    @Published var polyphoneGradeMarks: [String: Bool] = [:]
-    @Published var lastDictationSummary: ChineseStudyDictationSummary?
     @Published var isComebackSession: Bool = false
 
     // v2 AI Vision, Word Entry & Growth Receipts
@@ -546,9 +533,7 @@ final class ChineseStudyController: ObservableObject {
             selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
         if screen == .dictation && dictationPhase == .ready && !isComebackSession {
-            dictationQueue = todayDictationItems
-            pinyinQueue = todayPinyinItems
-            polyphoneQueue = todayPolyphoneItems
+            loadWorkout(todayWorkout)
             dictationSection = availableDictationSections.first ?? .words
         }
         hasCompletedInitialLoad = true
@@ -560,15 +545,19 @@ final class ChineseStudyController: ObservableObject {
 
     // MARK: - Derived Kid-Friendly State
 
-    var todayDictationItems: [ChineseStudyDictationItem] {
-        let pestKeys = Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey))
-        let prompts = EbbinghausScheduler.buildTodayDictationQueue(
+    var todayWorkout: DictationWorkout {
+        EbbinghausScheduler.buildWorkout(
             lessons: snapshot.lessons,
-            words: snapshot.words,
+            words: snapshot.words + (snapshot.exerciseReviews ?? []),
             today: snapshot.day,
             rules: snapshot.rules,
-            activePestKeys: pestKeys
+            activePestKeys: Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey))
         )
+    }
+
+    var todayDictationItems: [ChineseStudyDictationItem] { wordItems(todayWorkout.words) }
+
+    private func wordItems(_ prompts: [TodayDictationPrompt]) -> [ChineseStudyDictationItem] {
         let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return prompts.map { prompt in
@@ -583,8 +572,8 @@ final class ChineseStudyController: ObservableObject {
                 text: prompt.text,
                 pinyin: py,
                 contextWord: ctx,
-                poolWordId: prompt.poolWordId,
-                lessonId: prompt.lessonId
+                poolWordId: prompt.poolWordId ?? pool?.id,
+                lessonId: prompt.lessonId ?? pool?.lessonId
             )
         }
     }
@@ -648,8 +637,8 @@ final class ChineseStudyController: ObservableObject {
 
     var recommendedHomeNextStep: HomeNextStep {
         if !snapshot.todaySession.submitted {
-            if !todayDictationItems.isEmpty {
-                return HomeNextStep(title: "第 1 步：开始听写（\(todayDictationItems.count) 词）", icon: "play.fill")
+            if todayWorkout.count > 0 {
+                return HomeNextStep(title: "第 1 步：开始默写（\(todayWorkout.count) 题）", icon: "play.fill")
             }
             return HomeNextStep(title: "第 1 步：语音录生词", icon: "mic.fill")
         }
@@ -674,7 +663,7 @@ final class ChineseStudyController: ObservableObject {
 
     func performRecommendedHomeNextStep() {
         if !snapshot.todaySession.submitted {
-            if !todayDictationItems.isEmpty {
+            if todayWorkout.count > 0 {
                 startDictation()
             } else {
                 prepareWordEntryStudio()
@@ -696,14 +685,11 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    /// Replays either today's wrong words or the entire today's completed dictation list from the report modal.
     func startRedictationFromTodayReport(wrongOnly: Bool) {
-        let texts: [String] = wrongOnly
-            ? todayDictationWrongTexts
-            : todaySubmittedDictationItems.map(\.text)
-        guard !texts.isEmpty else { return }
+        let workout = DictationWorkout.replay(todaySubmittedDictationItems, wrongOnly: wrongOnly)
+        guard workout.count > 0 else { return }
         showTodayDictationReport = false
-        startComebackDictation(wrongWords: texts)
+        prepareDictation(workout, isComeback: true)
     }
 
     /// Instant Dock quick-action: jump straight into today's dictation (or today's completed report if done, or word entry if empty).
@@ -725,7 +711,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     private func dispatchQuickTodayDictationNow() {
-        if !todayDictationItems.isEmpty || !todayPinyinItems.isEmpty || !todayPolyphoneItems.isEmpty {
+        if todayWorkout.count > 0 {
             startDictation()
         } else if snapshot.todaySession.submitted && !todaySubmittedDictationItems.isEmpty {
             screen = .home
@@ -1030,32 +1016,8 @@ final class ChineseStudyController: ObservableObject {
         return dictationQueue[currentIndex]
     }
 
-    var todayPinyinItems: [LessonPinyinItem] {
-        var seen = Set<String>()
-        var out: [LessonPinyinItem] = []
-        let todays = snapshot.lessons
-            .filter { $0.scheduledDay == snapshot.day && $0.status != .skipped }
-            .sorted { $0.lessonNo < $1.lessonNo }
-        for ls in todays {
-            for item in ls.pinyinItems where seen.insert(item.char).inserted {
-                out.append(item)
-            }
-        }
-        return out
-    }
-
-    var todayPolyphoneItems: [LessonPolyphoneItem] {
-        var seen = Set<String>()
-        var out: [LessonPolyphoneItem] = []
-        let todays = snapshot.lessons
-            .filter { $0.scheduledDay == snapshot.day && $0.status != .skipped }
-            .sorted { $0.lessonNo < $1.lessonNo }
-        for ls in todays {
-            for item in ls.polyphoneItems where seen.insert(item.char).inserted {
-                out.append(item)
-            }
-        }
-        return out
+    var dictationExercises: [DictationExercise] {
+        pinyinQueue.map { .pinyin(item: $0) } + polyphoneQueue.map(\.exercise)
     }
 
     var availableDictationSections: [ChineseDictationSection] {
@@ -1073,7 +1035,7 @@ final class ChineseStudyController: ObservableObject {
 
     var currentPolyphoneItem: LessonPolyphoneItem? {
         guard polyphoneQueue.indices.contains(polyphoneIndex) else { return nil }
-        return polyphoneQueue[polyphoneIndex]
+        return polyphoneQueue[polyphoneIndex].item
     }
 
     // MARK: - Task 1: Yesterday's 1 Fix Char
@@ -1108,58 +1070,27 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Task 2: Paper-Pencil Dictation
 
     func startDictation() {
-        stopDictationPlayback()
-        dictationQueue = todayDictationItems
-        pinyinQueue = todayPinyinItems
-        polyphoneQueue = todayPolyphoneItems
-        currentIndex = 0
-        pinyinIndex = 0
-        polyphoneIndex = 0
-        polyphonePromptStyle = .sentence
-        isWordMasked = true
-        wrongSelections = []
-        gradeMarks = [:]
-        pinyinGradeMarks = [:]
-        polyphoneGradeMarks = [:]
-        aiDictationGrade = nil
-        lastDictationReward = nil
-        isComebackSession = false
-        dictationSection = availableDictationSections.first ?? .words
-        isAutoPlaying = false
-        dictationPhase = .ready
-        screen = .dictation
+        prepareDictation(todayWorkout, isComeback: false)
     }
 
-    func startComebackDictation(wrongWords: [String]) {
+    private func loadWorkout(_ workout: DictationWorkout) {
+        dictationQueue = wordItems(workout.words)
+        pinyinQueue = workout.pinyin
+        polyphoneQueue = workout.polyphones
+    }
+
+    private func prepareDictation(_ workout: DictationWorkout, isComeback: Bool) {
         stopDictationPlayback()
-        let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
-        dictationQueue = wrongWords.map { text in
-            let pool = wordByText[text]
-            let py = (pool?.pinyin.isEmpty == false) ? pool!.pinyin : Self.lookupPinyin(for: text)
-            let ctx = (pool?.contextWord.isEmpty == false) ? pool!.contextWord : Self.lookupContextWord(for: text)
-            return ChineseStudyDictationItem(
-                text: text,
-                pinyin: py,
-                contextWord: ctx,
-                poolWordId: pool?.id,
-                lessonId: pool?.lessonId
-            )
-        }
-        guard !dictationQueue.isEmpty else { return }
-        pinyinQueue = []
-        polyphoneQueue = []
+        loadWorkout(workout)
         currentIndex = 0
         pinyinIndex = 0
         polyphoneIndex = 0
-        dictationSection = .words
         isWordMasked = true
-        wrongSelections = []
         gradeMarks = [:]
-        pinyinGradeMarks = [:]
-        polyphoneGradeMarks = [:]
         aiDictationGrade = nil
         lastDictationReward = nil
-        isComebackSession = true
+        isComebackSession = isComeback
+        dictationSection = availableDictationSections.first ?? .words
         isAutoPlaying = false
         dictationPhase = .ready
         screen = .dictation
@@ -1266,9 +1197,9 @@ final class ChineseStudyController: ObservableObject {
             dictationPhase = .grade
             screen = .dictation
             if succeeded, let graded = aiDictationGrade {
-                showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词，核对无误就可以交卷啦")
+                showBanner("AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 题，核对无误就可以交卷啦")
             } else if !succeeded {
-                showBanner("已切换手动批改，可直接轻点标出错词")
+                showBanner("已切换手动批改，可直接逐题改判")
             }
         case .scoreHandwriting:
             handwritingStep = 1
@@ -1411,10 +1342,8 @@ final class ChineseStudyController: ObservableObject {
             }
 
         case .gradeDictation:
-            aiStatusText = "小芽正在逐字批改你的默写纸…"
-            if dictationQueue.isEmpty {
-                dictationQueue = todayDictationItems
-            }
+            aiStatusText = "小芽正在逐题批改你的默写纸…"
+            let exercises = dictationExercises
             let targets = dictationQueue.map(\.text)
             activeAITask = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1429,6 +1358,7 @@ final class ChineseStudyController: ObservableObject {
                     let graded = try await self.pairing.streamAIGradeChineseDictation(
                         imageData: photo.jpegData,
                         targetWords: targets,
+                        exercises: exercises,
                         onEvent: { [weak self] event in
                             await MainActor.run {
                                 self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
@@ -1436,21 +1366,15 @@ final class ChineseStudyController: ObservableObject {
                         }
                     )
                     guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+                    self.gradeMarks = try graded.validatedMarks(targetWords: targets, exercises: exercises)
                     self.aiDictationGrade = graded
-                    let wrongSet = Set(graded.items.filter(\.isWrong).map(\.text))
-                    self.wrongSelections = wrongSet
-                    var aiMarks: [String: Bool] = [:]
-                    for item in self.dictationQueue {
-                        aiMarks[item.text] = !wrongSet.contains(item.text)
-                    }
-                    self.gradeMarks = aiMarks
                     if var state = self.aiGradingVisual {
                         state.isScanning = false
                         state.isComplete = true
                         state.progress = 1.0
                         state.gradedWords = graded.items
                         state.overallComment = graded.overallComment
-                        state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 词"
+                        state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 题"
                         self.aiGradingVisual = state
                     }
                 } catch is CancellationError {
@@ -1894,9 +1818,18 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    func setPolyphonePromptStyle(_ style: ChinesePolyphonePromptStyle) {
+    func setPolyphonePromptStyle(_ style: DictationPolyphoneMode) {
+        guard polyphoneQueue.indices.contains(polyphoneIndex), style != polyphonePromptStyle else { return }
+        let current = polyphoneQueue[polyphoneIndex]
+        let replacement = DictationPolyphoneQuestion(item: current.item, mode: style)
+        guard !polyphoneQueue.contains(where: { $0.id == replacement.id }) else {
+            showBanner("本次已有这道题，请按当前模式作答")
+            return
+        }
         stopDictationPlayback()
-        polyphonePromptStyle = style
+        gradeMarks[current.id] = nil
+        polyphoneQueue[polyphoneIndex] = replacement
+        aiDictationGrade = nil
         isWordMasked = true
         if dictationSection == .polyphone && dictationPhase == .speak {
             let isAuto = snapshot.rules.dictationAdvanceMode == .auto
@@ -2092,56 +2025,26 @@ final class ChineseStudyController: ObservableObject {
         dictationQueue.count + pinyinQueue.count + polyphoneQueue.count
     }
 
-    var gradedWordCount: Int {
-        dictationQueue.filter { gradeMarks[$0.text] != nil }.count
-            + pinyinQueue.filter { pinyinGradeMarks[$0.id] != nil }.count
-            + polyphoneQueue.filter { polyphoneGradeMarks[$0.char] != nil }.count
+    private var questionKeys: [String] {
+        dictationQueue.map(\.text) + dictationExercises.map(\.text)
     }
 
-    var ungradedWordCount: Int {
-        max(0, totalWorkoutCheckItems - gradedWordCount)
-    }
-
-    var allDictationWordsGraded: Bool {
-        totalWorkoutCheckItems > 0 && ungradedWordCount == 0
-    }
-
-    var totalWorkoutWrongCount: Int {
-        wrongSelections.count
-            + pinyinQueue.filter { pinyinGradeMarks[$0.id] == false }.count
-            + polyphoneQueue.filter { polyphoneGradeMarks[$0.char] == false }.count
-    }
-
-    func setPinyinGradeMark(for id: String, isCorrect: Bool) {
-        pinyinGradeMarks[id] = isCorrect
-    }
-
-    func setPolyphoneGradeMark(for char: String, isCorrect: Bool) {
-        polyphoneGradeMarks[char] = isCorrect
-    }
+    var gradedWordCount: Int { questionKeys.filter { gradeMarks[$0] != nil }.count }
+    var ungradedWordCount: Int { totalWorkoutCheckItems - gradedWordCount }
+    var allDictationWordsGraded: Bool { totalWorkoutCheckItems > 0 && ungradedWordCount == 0 }
+    var totalWorkoutWrongCount: Int { questionKeys.filter { gradeMarks[$0] == false }.count }
 
     func setGradeMark(for text: String, isCorrect: Bool) {
         gradeMarks[text] = isCorrect
-        if isCorrect {
-            wrongSelections.remove(text)
-        } else {
-            wrongSelections.insert(text)
-        }
-    }
-
-    func toggleWrongSelection(for text: String) {
-        if gradeMarks[text] == false {
-            setGradeMark(for: text, isCorrect: true)
-        } else {
-            setGradeMark(for: text, isCorrect: false)
-        }
     }
 
     func submitDictationGrading() {
         stopDictationPlayback()
         guard allDictationWordsGraded else { return }
         let attempts = dictationQueue.map {
-            DictationAttemptInput(text: $0.text, isWrong: wrongSelections.contains($0.text), lessonId: $0.lessonId)
+            DictationAttemptInput(text: $0.text, isWrong: gradeMarks[$0.text] == false, lessonId: $0.lessonId)
+        } + dictationExercises.map {
+            DictationAttemptInput(text: $0.text, isWrong: gradeMarks[$0.text] == false, exercise: $0)
         }
         // Generate a fresh sessionId when re-running dictation ("再听一遍") so the backend records the new attempt.
         let sessionId: String
@@ -2151,13 +2054,14 @@ final class ChineseStudyController: ObservableObject {
             sessionId = snapshot.todaySession.sessionId
         }
         let outcome = EbbinghausScheduler.applyDictationResults(
-            words: snapshot.words,
+            words: snapshot.words + (snapshot.exerciseReviews ?? []),
             attempts: attempts,
             today: snapshot.day,
             sessionId: sessionId,
             rules: snapshot.rules
         )
-        snapshot.words = outcome.updatedWords
+        snapshot.words = outcome.updatedWords.filter { $0.exercise == nil }
+        snapshot.exerciseReviews = outcome.updatedWords.filter { $0.exercise != nil }
         snapshot.todaySession = ChineseStudyTodaySessionState(
             sessionId: sessionId,
             day: snapshot.day,
@@ -2175,23 +2079,18 @@ final class ChineseStudyController: ObservableObject {
             }
         }
 
-        let wrongWords = attempts.filter(\.isWrong).map(\.text)
-        lastDictationSummary = ChineseStudyDictationSummary(
-            totalCount: attempts.count,
-            rightCount: attempts.count - wrongWords.count,
-            wrongWords: wrongWords
-        )
         dictationPhase = .summary
 
         if scope == nil {
-            let energy = max(1, (attempts.count - wrongWords.count) / 2)
+            let correctCount = attempts.filter { !$0.isWrong }.count
+            let energy = max(1, correctCount / 2)
             _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
                 sourceAppId: "chinese-dictation",
                 kind: "dictation_complete",
                 minutes: 8,
                 energy: energy,
                 stars: 1,
-                note: "今日听写 \(attempts.count) 词，对 \(attempts.count - wrongWords.count) 词",
+                note: "今日默写 \(attempts.count) 题，对 \(correctCount) 题",
                 eventId: "chinese-dictation-\(snapshot.day.rawValue)"
             )
             completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
@@ -2204,7 +2103,8 @@ final class ChineseStudyController: ObservableObject {
                     ChineseStudyDictationAttemptPayload(
                         text: $0.text,
                         isWrong: $0.isWrong,
-                        lessonId: ($0.lessonId?.hasPrefix("seed-") == true) ? nil : $0.lessonId
+                        lessonId: ($0.lessonId?.hasPrefix("seed-") == true) ? nil : $0.lessonId,
+                        exercise: $0.exercise
                     )
                 },
                 isComeback: isComebackSession ? true : nil

@@ -96,11 +96,12 @@ public enum DictationWordSource: String, Codable, Equatable, Hashable, CaseItera
     case homeworkPinyin = "homework_pinyin"
     case hanziLookup = "hanzi_lookup"
     case lessonImport = "lesson_import"
+    case readingBook = "reading_book"
 
     public var priorityWeight: Int {
         switch self {
         case .dictationError: return 3
-        case .homeworkPinyin: return 2
+        case .homeworkPinyin, .readingBook: return 2
         case .hanziLookup: return 1
         case .lessonImport: return 1
         }
@@ -236,6 +237,7 @@ public struct DictationWord: Codable, Equatable, Identifiable, Sendable {
     public var contextWord: String
     public var tip: String
     public var lessonId: String?
+    public var exercise: DictationExercise?
     public var sources: [DictationWordSource]
     public var status: DictationWordStatus
     public var srsStage: Int
@@ -377,6 +379,75 @@ public struct LessonPolyphoneItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public enum DictationPolyphoneMode: String, Codable, Equatable, Sendable {
+    case sentence
+    case charAndWords
+}
+
+/// A typed question survives a retry, offline sync and review even after its lesson changes.
+/// The readable text is also the review pool key. Keep it in sync with dictation.exercise_text.
+public enum DictationExercise: Codable, Equatable, Sendable {
+    case pinyin(item: LessonPinyinItem)
+    case polyphone(item: LessonPolyphoneItem, mode: DictationPolyphoneMode)
+
+    public var text: String {
+        switch self {
+        case .pinyin(let item): return "注音·\(item.word)（\(item.char)）"
+        case .polyphone(let item, .sentence): return "语境·\(item.char)·\(item.sentence)"
+        case .polyphone(let item, .charAndWords): return "组词·\(item.char)"
+        }
+    }
+
+    public var answer: String {
+        switch self {
+        case .pinyin(let item): return item.pinyin
+        case .polyphone(let item, .sentence): return item.answers.joined(separator: "、")
+        case .polyphone(let item, .charAndWords):
+            return item.readings.map { "\($0.pinyin) \($0.words.joined(separator: "、"))" }.joined(separator: "  ")
+        }
+    }
+}
+
+public struct DictationPolyphoneQuestion: Equatable, Identifiable, Sendable {
+    public let item: LessonPolyphoneItem
+    public var mode: DictationPolyphoneMode
+    public var exercise: DictationExercise { .polyphone(item: item, mode: mode) }
+    public var id: String { exercise.text }
+
+    public init(item: LessonPolyphoneItem, mode: DictationPolyphoneMode = .sentence) {
+        self.item = item
+        self.mode = mode
+    }
+}
+
+public struct DictationWorkout: Equatable, Sendable {
+    public var words: [TodayDictationPrompt] = []
+    public var pinyin: [LessonPinyinItem] = []
+    public var polyphones: [DictationPolyphoneQuestion] = []
+    public var count: Int { words.count + pinyin.count + polyphones.count }
+
+    public init() {}
+
+    public mutating func append(_ exercise: DictationExercise) {
+        switch exercise {
+        case .pinyin(let item): pinyin.append(item)
+        case .polyphone(let item, let mode): polyphones.append(.init(item: item, mode: mode))
+        }
+    }
+
+    public static func replay(_ items: [DictationSessionItem], wrongOnly: Bool) -> Self {
+        var workout = Self()
+        for item in items where !wrongOnly || item.kidWrong || item.parentOverrideWrong {
+            if let exercise = item.exercise {
+                workout.append(exercise)
+            } else {
+                workout.words.append(.init(text: item.text, poolWordId: item.wordId))
+            }
+        }
+        return workout
+    }
+}
+
 public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public var lessonNo: Int
@@ -446,19 +517,22 @@ public struct TodayDictationPrompt: Equatable, Sendable {
     }
 }
 
-public struct DictationAttemptInput: Equatable, Sendable {
+public struct DictationAttemptInput: Codable, Equatable, Sendable {
+    public let exercise: DictationExercise?
     public let text: String
     public let isWrong: Bool
     public let lessonId: String?
 
-    public init(text: String, isWrong: Bool, lessonId: String? = nil) {
-        self.text = text
+    public init(text: String, isWrong: Bool, lessonId: String? = nil, exercise: DictationExercise? = nil) {
+        self.exercise = exercise
+        self.text = exercise?.text ?? text
         self.isWrong = isWrong
         self.lessonId = lessonId
     }
 }
 
 public struct DictationSessionItem: Codable, Equatable, Sendable {
+    public var exercise: DictationExercise?
     public let wordId: String?
     public let text: String
     public var kidWrong: Bool

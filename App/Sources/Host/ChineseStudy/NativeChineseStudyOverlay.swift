@@ -535,27 +535,29 @@ struct NativeChineseStudyOverlay: View {
     }
 
     private var homeDictationHeroCard: some View {
-        let items = controller.todayDictationItems
-        let dictCount = items.count
+        let workout = controller.todayWorkout
+        let preview = workout.words.map(\.text) + workout.pinyin.map { "注音·\($0.word)" }
+            + workout.polyphones.map { "多音字·\($0.item.char)" }
+        let dictCount = workout.count
         let dictDone = controller.snapshot.todaySession.submitted
         let submittedItems = controller.todaySubmittedDictationItems
         let rightCount = controller.todayDictationCorrectCount
         let wrongCount = controller.todayDictationWrongTexts.count
-        let pests = growth.snapshot.activePests
+        let pests = growth.snapshot.activePests.filter { pest in workout.words.contains { $0.text == pest.refKey } }
         let isRec = recommendedHomeCardStep == 1
 
         return VStack(alignment: .leading, spacing: 14) {
             homeCardStepHeader(
                 step: "01",
-                title: "每日字词听写",
+                title: "每日字词默写",
                 subtitle: dictDone
-                    ? (wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日听写，错词已标出可一键复测")
-                    : (dictCount > 0 ? "拿好铅笔和本子，小芽逐词朗读给你听" : "开口说词语或拍课本，10 秒开始听写"),
+                    ? (wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日默写，错题可一键复测")
+                    : (dictCount > 0 ? "拿好铅笔和本子，按题目提示作答" : "开口说词语或拍课本，10 秒开始听写"),
                 done: dictDone,
                 recommended: isRec,
                 statusText: dictDone
-                    ? (submittedItems.isEmpty ? "已完成" : "对 \(rightCount)/\(submittedItems.count) 词")
-                    : (dictCount > 0 ? "待听写 \(dictCount) 词" : "等你加词"),
+                    ? (submittedItems.isEmpty ? "已完成" : "对 \(rightCount)/\(submittedItems.count) 题")
+                    : (dictCount > 0 ? "待默写 \(dictCount) 题" : "等你加词"),
                 statusTint: dictDone ? (wrongCount == 0 ? brandGreen : warmAmber) : (isRec ? brandGreen : muted)
             )
 
@@ -570,7 +572,7 @@ struct NativeChineseStudyOverlay: View {
                                 .font(.system(size: 28, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(wrongCount == 0 ? brandGreen : ink)
-                            Text(wrongCount == 0 ? "全对满分" : "错 \(wrongCount) 词")
+                            Text(wrongCount == 0 ? "全对满分" : "错 \(wrongCount) 题")
                                 .font(.system(size: 15, weight: .medium, design: .rounded))
                                 .foregroundStyle(wrongCount == 0 ? brandGreen : coralRed)
                         }
@@ -598,7 +600,7 @@ struct NativeChineseStudyOverlay: View {
                                 Image(systemName: isWrong ? "xmark" : "checkmark")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(isWrong ? coralRed : brandGreen.opacity(0.85))
-                                Text(entry.text)
+                                Text(XiaoyaTextSanitizer.clean(entry.text))
                                     .font(.custom("STKaiti", size: 20).weight(.bold))
                                     .foregroundStyle(isWrong ? coralRed : ink)
                                     .lineLimit(1)
@@ -610,7 +612,7 @@ struct NativeChineseStudyOverlay: View {
                     if submittedItems.count > 8 || dictCount > 0 {
                         VStack(alignment: .leading, spacing: 5) {
                             if submittedItems.count > 8 {
-                                Text("共 \(submittedItems.count) 个词，点下方默写单查看全部")
+                                Text("共 \(submittedItems.count) 题，点下方默写单查看全部")
                                     .font(.system(size: 13))
                                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                             }
@@ -619,7 +621,7 @@ struct NativeChineseStudyOverlay: View {
                                     Circle()
                                         .fill(brandGreen)
                                         .frame(width: 5.5, height: 5.5)
-                                    Text("新加了 \(dictCount) 个词，可随时继续听写")
+                                    Text("今日练习共 \(dictCount) 题，可再练习")
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(muted)
                                 }
@@ -635,7 +637,7 @@ struct NativeChineseStudyOverlay: View {
                             Image(systemName: "ant")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(coralRed)
-                            Text("含 \(pests.count) 个错字虫，已排在最前面")
+                            Text("含 \(pests.count) 个错字虫，今天一起复习")
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(coralRed)
                                 .lineLimit(1)
@@ -643,12 +645,12 @@ struct NativeChineseStudyOverlay: View {
                     }
 
                     HStack {
-                        Text("今日词单预览")
+                        Text("今日题目预览")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         Spacer()
-                        let pCount = controller.todayPinyinItems.count
-                        let poCount = controller.todayPolyphoneItems.count
+                        let pCount = workout.pinyin.count
+                        let poCount = workout.polyphones.count
                         if pCount > 0 || poCount > 0 {
                             let extraLabel = [
                                 pCount > 0 ? "注音\(pCount)字" : nil,
@@ -658,18 +660,18 @@ struct NativeChineseStudyOverlay: View {
                                 .font(.system(size: 15))
                                 .foregroundStyle(muted)
                         }
-                        Text("共 \(dictCount) 词")
+                        Text("共 \(dictCount) 题")
                             .font(.system(size: 13.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(brandGreen)
                     }
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 12) {
-                        ForEach(items.prefix(10)) { item in
+                        ForEach(Array(preview.prefix(10).enumerated()), id: \.offset) { _, text in
                             HStack(spacing: 8) {
                                 Circle()
                                     .fill(brandGreen.opacity(0.5))
                                     .frame(width: 5.5, height: 5.5)
-                                Text(XiaoyaTextSanitizer.clean(item.text))
+                                Text(XiaoyaTextSanitizer.clean(text))
                                     .font(.custom("STKaiti", size: 21).weight(.bold))
                                     .foregroundStyle(ink)
                                     .lineLimit(1)
@@ -680,12 +682,12 @@ struct NativeChineseStudyOverlay: View {
                     }
 
                     if dictCount > 10 {
-                        Text("还有 \(dictCount - 10) 个词，开始听写后自动隐藏汉字并报读拼音")
+                        Text("还有 \(dictCount - 10) 题，开始后逐题作答")
                             .font(.system(size: 13))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                             .lineLimit(2)
                     } else {
-                        Text("开始听写后将隐藏汉字，逐词报读拼音")
+                        Text("请按题目顺序在纸上作答")
                             .font(.system(size: 13))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                             .lineLimit(1)
@@ -723,7 +725,7 @@ struct NativeChineseStudyOverlay: View {
                         Button {
                             controller.startDictation()
                         } label: {
-                            Label("听写新词", systemImage: "play.fill")
+                            Label("再次练习", systemImage: "play.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: true, compact: true))
@@ -758,7 +760,7 @@ struct NativeChineseStudyOverlay: View {
                     Button {
                         controller.startDictation()
                     } label: {
-                        Label("开始听写", systemImage: "play.fill")
+                        Label("开始默写", systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: isRec, compact: true))
@@ -1098,7 +1100,7 @@ struct NativeChineseStudyOverlay: View {
                             tint: wrongCount == 0 ? brandGreen : coralRed
                         )
                     }
-                    Text("\(controller.snapshot.day.rawValue) · 点击任意词语可听读音或看动态笔顺")
+                    Text("\(controller.snapshot.day.rawValue) · 查看各题答案和下次复习日期")
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                 }
@@ -1124,9 +1126,9 @@ struct NativeChineseStudyOverlay: View {
                             ForEach(Array(items.enumerated()), id: \.offset) { _, entry in
                                 let isWrong = entry.kidWrong || entry.parentOverrideWrong
                                 let pool = wordLookup[entry.text]
-                                let pinyin = (pool?.pinyin.isEmpty == false)
+                                let pinyin = entry.exercise?.answer ?? ((pool?.pinyin.isEmpty == false)
                                     ? pool!.pinyin
-                                    : ChineseStudyController.lookupPinyin(for: entry.text)
+                                    : ChineseStudyController.lookupPinyin(for: entry.text))
 
                                 VStack(spacing: 7) {
                                     HStack {
@@ -1139,9 +1141,9 @@ struct NativeChineseStudyOverlay: View {
 
                                         Spacer()
 
-                                        HStack(spacing: 4) {
+                                        if entry.exercise == nil {
                                             Button {
-                                                controller.speakPlainText(entry.text)
+                                                controller.speakPlainText(XiaoyaTextSanitizer.clean(entry.text))
                                             } label: {
                                                 Image(systemName: "speaker.wave.2.fill")
                                                     .font(.system(size: 13.5, weight: .bold))
@@ -1170,21 +1172,21 @@ struct NativeChineseStudyOverlay: View {
 
                                     VStack(spacing: 2) {
                                         if !pinyin.isEmpty {
-                                            Text(pinyin)
+                                            Text(XiaoyaTextSanitizer.clean(pinyin))
                                                 .font(.system(size: 14, weight: .medium, design: .rounded))
                                                 .foregroundStyle(muted)
-                                                .lineLimit(1)
+                                                .lineLimit(entry.exercise == nil ? 1 : nil)
                                         }
-                                        Text(entry.text)
-                                            .font(.custom("STKaiti", size: 28).weight(.bold))
+                                        Text(XiaoyaTextSanitizer.clean(entry.text))
+                                            .font(.custom("STKaiti", size: entry.exercise == nil ? 28 : XiaoyaType.hanzi).weight(.bold))
                                             .foregroundStyle(ink)
-                                            .lineLimit(1)
+                                            .lineLimit(entry.exercise == nil ? 1 : nil)
                                             .minimumScaleFactor(0.72)
                                     }
                                     .padding(.vertical, 3)
 
                                     if let nextDay = entry.nextReviewDay {
-                                        Text(isWrong ? "明日 \(nextDay.rawValue) 复测" : "下次复习 \(nextDay.rawValue)")
+                                        Text("下次复习 \(nextDay.rawValue)")
                                             .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                                             .foregroundStyle(isWrong ? coralRed.opacity(0.85) : muted.opacity(0.85))
                                     }
@@ -1212,7 +1214,7 @@ struct NativeChineseStudyOverlay: View {
                     Button {
                         controller.startRedictationFromTodayReport(wrongOnly: true)
                     } label: {
-                        Label("只把错词再默一遍 (\(wrongCount))", systemImage: "arrow.counterclockwise")
+                        Label("只重做错题 (\(wrongCount))", systemImage: "arrow.counterclockwise")
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen, compact: true))
                 }
@@ -1286,7 +1288,7 @@ struct NativeChineseStudyOverlay: View {
                             .foregroundStyle(brandGreen)
                             .frame(width: 28, height: 28)
                             .background(brandGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Text(controller.isComebackSession ? "错词翻盘默写准备" : "今日默写准备")
+                        Text(controller.isComebackSession ? "重做练习准备" : "今日默写准备")
                             .font(.system(size: 26, weight: .black, design: .rounded))
                             .foregroundStyle(ink)
                     }
@@ -1305,14 +1307,14 @@ struct NativeChineseStudyOverlay: View {
                             readyCountPill(symbol: "character.book.closed.fill", text: "听写词语 \(wordCount) 词", tint: brandGreen)
                         }
                         if pinyinCount > 0 {
-                            readyCountPill(symbol: "textformat.abc", text: "重点注音 \(pinyinCount) 词", tint: warmAmber)
+                            readyCountPill(symbol: "textformat.abc", text: "重点注音 \(pinyinCount) 题", tint: warmAmber)
                         }
                         if polyphoneCount > 0 {
                             readyCountPill(symbol: "waveform", text: "多音字 \(polyphoneCount) 题", tint: coralRed)
                         }
                     }
 
-                    Text("请先拿好默写本和铅笔，准备好了再点击开始报词")
+                    Text("请按题序作答，注音记得写声调，拍照时把整页拍全")
                         .font(.system(size: 16, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                         .multilineTextAlignment(.center)
@@ -1959,7 +1961,7 @@ struct NativeChineseStudyOverlay: View {
     private func styledPolyphoneSentence(item: LessonPolyphoneItem, revealAnswers: Bool) -> AttributedString {
         var result = AttributedString()
         var matchIndex = 0
-        for ch in item.sentence {
+        for ch in XiaoyaTextSanitizer.clean(item.sentence) {
             let s = String(ch)
             if s == item.char {
                 var target = AttributedString(s)
@@ -1969,7 +1971,7 @@ struct NativeChineseStudyOverlay: View {
 
                 let slotText: String
                 if revealAnswers, item.answers.indices.contains(matchIndex) {
-                    slotText = "(\(item.answers[matchIndex]))"
+                    slotText = "(\(XiaoyaTextSanitizer.clean(item.answers[matchIndex])))"
                 } else {
                     slotText = "(    )"
                 }
@@ -1984,6 +1986,52 @@ struct NativeChineseStudyOverlay: View {
             }
         }
         return result
+    }
+
+    @ViewBuilder
+    private func photoFeedback(_ item: ChineseStudyDictationAIGradeItem?, mark: Bool?) -> some View {
+        if let item {
+            let changed = mark == item.isWrong
+            VStack(spacing: 3) {
+                if !item.recognizedText.isEmpty {
+                    Text("纸面识别  \(XiaoyaTextSanitizer.clean(item.recognizedText))")
+                }
+                if changed {
+                    Text("已手动改判")
+                } else if !item.reason.isEmpty {
+                    Text(XiaoyaTextSanitizer.clean(item.reason))
+                }
+            }
+            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+            .foregroundStyle(mark == false ? coralRed : muted)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func gradeStatus(_ mark: Bool?) -> some View {
+        Label(mark == nil ? "待核对" : (mark == true ? "答对了" : "答错了"),
+              systemImage: mark == nil ? "circle.dashed" : (mark == true ? "checkmark.circle.fill" : "xmark.circle.fill"))
+            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .bold))
+            .foregroundStyle(mark == nil ? muted : (mark == true ? buttonContrast.onPaper : coralRed))
+    }
+
+    private func gradeButtons(_ key: String) -> some View {
+        HStack(spacing: 6) {
+            ForEach([true, false], id: \.self) { correct in
+                let selected = controller.gradeMarks[key] == correct
+                let tint = correct ? brandGreen : coralRed
+                Button {
+                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
+                        controller.setGradeMark(for: key, isCorrect: correct)
+                    }
+                } label: {
+                    Text(correct ? "对了" : "错了").fixedSize()
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: tint, emphasized: selected, compact: true))
+                .xiaoyaPointerHover()
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 
     private var dictationGradeStage: some View {
@@ -2002,10 +2050,10 @@ struct NativeChineseStudyOverlay: View {
             // Top Action Bar: Photo AI Grade + Live Checked Counter
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isMultiSection ? "对照答案逐项核对（全部三大题）" : "逐词核对答案")
+                    Text("逐题核对答案")
                         .font(.system(size: 17, weight: .heavy, design: .rounded))
                         .foregroundStyle(ink)
-                    Text(controller.aiDictationGrade?.overallComment ?? "对照默写本逐个点「对了」或「错了」，词语也可拍照让 AI 批改")
+                    Text(controller.aiDictationGrade == nil ? "拍清整页，没找到的答案按漏写计，可手动改判" : "请核对纸面识别结果，点「对了」或「错了」可改判")
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                         .lineLimit(1)
@@ -2033,7 +2081,7 @@ struct NativeChineseStudyOverlay: View {
                     )
                 }
 
-                if !controller.dictationQueue.isEmpty {
+                if total > 0 {
                     Button {
                         controller.activeCaptureMode = .gradeDictation
                     } label: {
@@ -2054,296 +2102,100 @@ struct NativeChineseStudyOverlay: View {
                         if isMultiSection {
                             gradeSectionHeader(title: "第一题 · 听写词语", count: controller.dictationQueue.count, tint: brandGreen)
                         }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 174, maximum: 210), spacing: 12)], spacing: 12) {
-                    ForEach(controller.dictationQueue) { item in
-                        let mark = controller.gradeMarks[item.text] // nil = unchecked, true = right, false = wrong
-                        let isRight = mark == true
-                        let isWrong = mark == false
-                        let aiItem = aiItemsByText[item.text]
-                        let resolvedPinyin = item.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: item.text) : item.pinyin
-
-                        VStack(spacing: 8) {
-                            // Top status + stroke book
-                            HStack {
-                                if isRight {
-                                    Label("写对啦", systemImage: "checkmark.circle.fill")
-                                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                                        .foregroundStyle(brandGreen)
-                                } else if isWrong {
-                                    Label("写错了", systemImage: "xmark.circle.fill")
-                                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                                        .foregroundStyle(coralRed)
-                                } else {
-                                    Label("待核对", systemImage: "circle.dashed")
-                                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                                        .foregroundStyle(muted.opacity(0.85))
-                                }
-
-                                Spacer()
-
-                                Button {
-                                    controller.inspectingStrokeWord = item.text
-                                } label: {
-                                    Image(systemName: "character.book.closed.fill")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(muted)
-                                        .frame(width: 24, height: 24)
-                                        .background(paperBg, in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-                                .help("看笔顺动画")
-                            }
-
-                            // Unified Textbook Flashcard Hero: Pinyin directly above prominent KaiTi word
-                            VStack(spacing: 3) {
-                                if !resolvedPinyin.isEmpty {
-                                    Text(resolvedPinyin)
-                                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                                        .foregroundStyle(muted)
-                                        .lineLimit(1)
-                                }
-                                Text(item.text)
-                                    .font(.custom("STKaiti", size: 30).weight(.bold))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.72)
-                            }
-                            .padding(.vertical, 2)
-
-                            if let aiItem, !aiItem.reason.isEmpty {
-                                Text(aiItem.reason)
-                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(isWrong ? coralRed : muted)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                            }
-
-                            // Explicit 1-Tap Check Bar: ✓ 对了 | ✗ 错了
-                            HStack(spacing: 7) {
-                                Button {
-                                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                        controller.setGradeMark(for: item.text, isCorrect: true)
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 13.5, weight: .heavy))
-                                        Text("对了")
-                                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                                    }
-                                    .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isRight ? brandGreen : brandGreen.opacity(0.10),
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-
-                                Button {
-                                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                        controller.setGradeMark(for: item.text, isCorrect: false)
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 13.5, weight: .heavy))
-                                        Text("错了")
-                                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                                    }
-                                    .foregroundStyle(isWrong ? .white : coralRed)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isWrong ? coralRed : coralRed.opacity(0.10),
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-                            }
-                            .padding(.top, 2)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            isWrong
-                                ? coralRed.opacity(0.05)
-                                : (isRight ? brandGreen.opacity(0.05) : Color.white),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(
-                                    isWrong
-                                        ? coralRed.opacity(0.65)
-                                        : (isRight ? brandGreen.opacity(0.55) : ink.opacity(0.10)),
-                                    lineWidth: (isWrong || isRight) ? 1.8 : 1.1
-                                )
-                        )
-                        .shadow(color: ink.opacity(0.04), radius: 6, y: 2)
-                    }
-                }
-                    }
-
-                    // Part 2: Pinyin Verification Grid (重点字注音)
-                    if !controller.pinyinQueue.isEmpty {
-                        gradeSectionHeader(title: "第二题 · 重点字注音", count: controller.pinyinQueue.count, tint: skyBlue)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 174, maximum: 210), spacing: 12)], spacing: 12) {
-                            ForEach(controller.pinyinQueue) { item in
-                                let mark = controller.pinyinGradeMarks[item.id]
-                                let isRight = mark == true
-                                let isWrong = mark == false
-
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 195, maximum: 230), spacing: 12)], spacing: 12) {
+                            ForEach(controller.dictationQueue) { item in
+                                let mark = controller.gradeMarks[item.text]
+                                let reading = item.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: item.text) : item.pinyin
                                 VStack(spacing: 8) {
                                     HStack {
-                                        Label(
-                                            isRight ? "注对啦" : (isWrong ? "注错了" : "待核对"),
-                                            systemImage: isRight ? "checkmark.circle.fill" : (isWrong ? "xmark.circle.fill" : "circle.dashed")
-                                        )
-                                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isRight ? brandGreen : (isWrong ? coralRed : muted.opacity(0.85)))
+                                        gradeStatus(mark)
                                         Spacer()
-                                        Text(item.pinyin)
-                                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                            .foregroundStyle(skyBlue)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 2)
-                                            .background(skyBlue.opacity(0.11), in: Capsule())
-                                    }
-
-                                    highlightedTargetWordView(word: item.word, targetChar: item.char, fontSize: 28, highlightColor: coralRed)
-                                        .padding(.vertical, 2)
-
-                                    HStack(spacing: 7) {
-                                        Button {
-                                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                                controller.setPinyinGradeMark(for: item.id, isCorrect: true)
-                                            }
-                                        } label: {
-                                            Label("对了", systemImage: "checkmark")
-                                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                                .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
-                                                .frame(maxWidth: .infinity)
-                                                .padding(.vertical, 6)
-                                                .background(isRight ? brandGreen : brandGreen.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        Button { controller.inspectingStrokeWord = item.text } label: {
+                                            Image(systemName: "character.book.closed.fill")
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
                                         .xiaoyaPointerHover()
-
-                                        Button {
-                                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                                controller.setPinyinGradeMark(for: item.id, isCorrect: false)
-                                            }
-                                        } label: {
-                                            Label("错了", systemImage: "xmark")
-                                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                                .foregroundStyle(isWrong ? .white : coralRed)
-                                                .frame(maxWidth: .infinity)
-                                                .padding(.vertical, 6)
-                                                .background(isWrong ? coralRed : coralRed.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .xiaoyaPointerHover()
+                                        .help("看笔顺动画")
                                     }
+                                    if !reading.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(reading))
+                                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                                            .foregroundStyle(muted)
+                                    }
+                                    Text(XiaoyaTextSanitizer.clean(item.text))
+                                        .font(.custom("STKaiti", size: 26).weight(.bold))
+                                        .foregroundStyle(ink)
+                                    photoFeedback(aiItemsByText[item.text], mark: mark)
+                                    gradeButtons(item.text)
                                 }
                                 .padding(12)
                                 .frame(maxWidth: .infinity)
-                                .background(isWrong ? coralRed.opacity(0.05) : (isRight ? brandGreen.opacity(0.05) : Color.white), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(isWrong ? coralRed.opacity(0.65) : (isRight ? brandGreen.opacity(0.55) : ink.opacity(0.10)), lineWidth: (isWrong || isRight) ? 1.8 : 1.1)
-                                )
+                                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
+                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                             }
                         }
                     }
 
-                    // Part 3: Polyphone Verification Cards (多音字实战 — 同时展示语境答案 + 全部读音与组词)
-                    if !controller.polyphoneQueue.isEmpty {
-                        gradeSectionHeader(title: "第三题 · 多音字实战（语境句 + 全部读音与组词）", count: controller.polyphoneQueue.count, tint: warmAmber)
-                        VStack(spacing: 10) {
-                            ForEach(controller.polyphoneQueue) { item in
-                                let mark = controller.polyphoneGradeMarks[item.char]
-                                let isRight = mark == true
-                                let isWrong = mark == false
-
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 10) {
-                                        TianzigeBadge(char: item.char, size: 42)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(styledPolyphoneSentence(item: item, revealAnswers: true))
-                                                .font(.custom("STKaiti", size: 19).weight(.bold))
-                                                .fixedSize(horizontal: false, vertical: true)
-                                            HStack(spacing: 12) {
-                                                ForEach(item.readings) { rd in
-                                                    HStack(spacing: 3) {
-                                                        Text(rd.pinyin)
-                                                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                                            .foregroundStyle(warmAmber)
-                                                        Text(rd.words.joined(separator: "、"))
-                                                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                                            .foregroundStyle(muted)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Spacer(minLength: 8)
-                                        Button {
-                                            controller.speakPlainText(item.sentence)
-                                        } label: {
-                                            Image(systemName: "speaker.wave.2.fill")
-                                                .font(.system(size: 14, weight: .bold))
-                                                .foregroundStyle(muted)
-                                                .frame(width: 28, height: 28)
-                                                .background(paperBg, in: Circle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .xiaoyaPointerHover()
-                                        .help("再听一遍句子")
-
-                                        HStack(spacing: 6) {
-                                            Button {
-                                                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                                    controller.setPolyphoneGradeMark(for: item.char, isCorrect: true)
-                                                }
-                                            } label: {
-                                                Label("对了", systemImage: "checkmark")
-                                                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
-                                                    .padding(.horizontal, 12)
-                                                    .padding(.vertical, 6)
-                                                    .background(isRight ? brandGreen : brandGreen.opacity(0.11), in: Capsule())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .xiaoyaPointerHover()
-
-                                            Button {
-                                                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                                    controller.setPolyphoneGradeMark(for: item.char, isCorrect: false)
-                                                }
-                                            } label: {
-                                                Label("错了", systemImage: "xmark")
-                                                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(isWrong ? .white : coralRed)
-                                                    .padding(.horizontal, 12)
-                                                    .padding(.vertical, 6)
-                                                    .background(isWrong ? coralRed : coralRed.opacity(0.11), in: Capsule())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .xiaoyaPointerHover()
-                                        }
-                                    }
+                    if !controller.pinyinQueue.isEmpty {
+                        gradeSectionHeader(title: "第二题 · 重点字注音", count: controller.pinyinQueue.count, tint: brandGreen)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 195, maximum: 230), spacing: 12)], spacing: 12) {
+                            ForEach(controller.pinyinQueue) { item in
+                                let key = DictationExercise.pinyin(item: item).text
+                                let mark = controller.gradeMarks[key]
+                                VStack(spacing: 8) {
+                                    gradeStatus(mark)
+                                    Text(XiaoyaTextSanitizer.clean(item.pinyin))
+                                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                                        .foregroundStyle(ink)
+                                    highlightedTargetWordView(word: XiaoyaTextSanitizer.clean(item.word),
+                                                              targetChar: item.char, fontSize: 26, highlightColor: brandGreen)
+                                    photoFeedback(aiItemsByText[key], mark: mark)
+                                    gradeButtons(key)
                                 }
-                                .padding(14)
-                                .background(isWrong ? coralRed.opacity(0.05) : (isRight ? brandGreen.opacity(0.05) : Color.white), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(isWrong ? coralRed.opacity(0.65) : (isRight ? brandGreen.opacity(0.55) : ink.opacity(0.10)), lineWidth: (isWrong || isRight) ? 1.8 : 1.1)
-                                )
+                                .padding(12)
+                                .frame(maxWidth: .infinity)
+                                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
+                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                             }
+                        }
+                    }
+
+                    if !controller.polyphoneQueue.isEmpty {
+                        gradeSectionHeader(title: "第三题 · 多音字", count: controller.polyphoneQueue.count, tint: brandGreen)
+                        ForEach(controller.polyphoneQueue) { question in
+                            let item = question.item
+                            let mark = controller.gradeMarks[question.id]
+                            HStack(spacing: 16) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if question.mode == .sentence {
+                                        Text(styledPolyphoneSentence(item: item, revealAnswers: true))
+                                            .font(.custom("STKaiti", size: XiaoyaType.hanzi).weight(.bold))
+                                    } else {
+                                        Text("「\(XiaoyaTextSanitizer.clean(item.char))」读音与组词示例")
+                                            .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                                        Text(XiaoyaTextSanitizer.clean(question.exercise.answer))
+                                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                    }
+                                    photoFeedback(aiItemsByText[question.id], mark: mark)
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                if question.mode == .sentence {
+                                    Button { controller.speakPlainText(item.sentence) } label: {
+                                        Image(systemName: "speaker.wave.2.fill")
+                                    }
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                                    .xiaoyaPointerHover()
+                                    .help("再听一遍句子")
+                                }
+                                VStack(spacing: 8) {
+                                    gradeStatus(mark)
+                                    gradeButtons(question.id)
+                                }
+                            }
+                            .padding(14)
+                            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
+                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                         }
                     }
                 }
@@ -2370,7 +2222,7 @@ struct NativeChineseStudyOverlay: View {
                     )
                     .frame(minWidth: 216)
                 }
-                .buttonStyle(ChinesePrimaryPillButtonStyle(tint: allChecked ? brandGreen : muted))
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                 .disabled(!allChecked)
             }
         }
@@ -2396,83 +2248,87 @@ struct NativeChineseStudyOverlay: View {
     }
 
     private var dictationSummaryStage: some View {
-        let summary = controller.lastDictationSummary ?? ChineseStudyDictationSummary(totalCount: 0, rightCount: 0, wrongWords: [])
-        let perfect = summary.wrongWords.isEmpty && summary.totalCount > 0
-
-        return VStack(spacing: 18) {
-            Spacer(minLength: 4)
-
-            ChineseIconMedallion(
-                systemName: perfect ? "crown.fill" : "star.fill",
-                colors: perfect ? [warmAmber, Color(red: 0.95, green: 0.72, blue: 0.22)] : [brandGreen, Color(red: 0.24, green: 0.76, blue: 0.56)],
-                size: 68
-            )
-
-            VStack(spacing: 5) {
-                Text(perfect ? "满分通关！太厉害啦" : "听写完成啦")
-                    .font(.system(size: 24, weight: .heavy, design: .rounded))
-                    .foregroundStyle(ink)
-                Text("一共 \(summary.totalCount) 个词，写对 \(summary.rightCount) 个")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(muted)
+        let items = controller.todaySubmittedDictationItems
+        let errors = items.filter { $0.kidWrong || $0.parentOverrideWrong }
+        let right = items.count - errors.count
+        let perfect = errors.isEmpty && !items.isEmpty
+        return VStack(spacing: 16) {
+            Text(perfect ? "全部答对啦" : "默写完成啦")
+                .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
+            Text("一共 \(items.count) 题，答对 \(right) 题")
+                .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                .foregroundStyle(brandGreen)
+            HStack(spacing: 22) {
+                sectionScore("听写", items.filter { $0.exercise == nil })
+                sectionScore("注音", items.filter { if case .pinyin = $0.exercise { true } else { false } })
+                sectionScore("多音字", items.filter { if case .polyphone = $0.exercise { true } else { false } })
             }
-
             if let reward = controller.lastDictationReward {
-                growthRewardBanner(reward)
-                    .frame(maxWidth: 560)
+                growthRewardBanner(reward).frame(maxWidth: 560)
             }
-
-            if !summary.wrongWords.isEmpty {
-                VStack(spacing: 10) {
-                    Text("轻点错词看动态笔顺，然后立刻翻盘重默")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(muted)
-                    HStack(spacing: 8) {
-                        ForEach(summary.wrongWords.prefix(6), id: \.self) { w in
-                            Button {
-                                controller.inspectingStrokeWord = w
-                            } label: {
-                                Label(w, systemImage: "character.book.closed")
+            if !errors.isEmpty {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(errors.enumerated()), id: \.offset) { _, item in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(XiaoyaTextSanitizer.clean(item.text))
+                                        .font(.custom("STKaiti", size: XiaoyaType.hanzi).weight(.bold))
+                                    if let answer = item.exercise?.answer {
+                                        Text(XiaoyaTextSanitizer.clean(answer))
+                                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                            .foregroundStyle(muted)
+                                    }
+                                }
+                                Spacer()
+                                if item.exercise == nil {
+                                    Button { controller.inspectingStrokeWord = item.text } label: {
+                                        Label("笔顺", systemImage: "character.book.closed")
+                                    }
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                                    .xiaoyaPointerHover()
+                                }
+                                if let next = item.nextReviewDay {
+                                    Text("复习 \(next.rawValue)")
+                                        .foregroundStyle(muted)
+                                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+                                }
                             }
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                            XiaoyaHairlineDivider()
                         }
                     }
+                    .padding(.horizontal, 12)
                 }
+                .frame(maxWidth: 780)
             }
-
             HStack(spacing: 10) {
-                if !summary.wrongWords.isEmpty {
-                    Button {
-                        controller.startComebackDictation(wrongWords: summary.wrongWords)
-                    } label: {
-                        Label("重默这 \(summary.wrongWords.count) 个错词翻盘", systemImage: "arrow.counterclockwise")
+                if !errors.isEmpty {
+                    Button { controller.startRedictationFromTodayReport(wrongOnly: true) } label: {
+                        Label("重做 \(errors.count) 道错题", systemImage: "arrow.counterclockwise")
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-
-                    Button {
-                        controller.screen = .home
-                    } label: {
-                        Label("回到今日功课", systemImage: "house")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen))
-                } else {
-                    Button {
-                        controller.screen = .home
-                    } label: {
-                        Label("回到今日功课", systemImage: "house")
-                    }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                    .xiaoyaPointerHover()
                 }
+                Button { controller.screen = .home } label: {
+                    Label("回到今日功课", systemImage: "house")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: perfect))
+                .xiaoyaPointerHover()
             }
-            .padding(.top, 6)
-
-            Spacer(minLength: 4)
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(brandGreen.opacity(0.22), lineWidth: 1.4))
-        .shadow(color: ink.opacity(0.07), radius: 18, y: 6)
+        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 26))
+    }
+
+    @ViewBuilder
+    private func sectionScore(_ title: String, _ items: [DictationSessionItem]) -> some View {
+        if !items.isEmpty {
+            let correct = items.filter { !$0.kidWrong && !$0.parentOverrideWrong }.count
+            Text("\(title)  \(correct)/\(items.count)")
+                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                .foregroundStyle(muted)
+        }
     }
 
     // MARK: - Screen 3: 2-Step Effortless Handwriting Self-Check (Zero-Scroll Split View)
@@ -4299,7 +4155,7 @@ struct NativeChineseStudyOverlay: View {
     private func captureTitle(for mode: ChineseStudyCaptureMode) -> String {
         switch mode {
         case .extractWords: return "拍一页课本，圈出词语"
-        case .gradeDictation: return "拍下默写纸，AI 逐词批改"
+        case .gradeDictation: return "拍下默写纸，AI 逐题批改"
         case .scoreHandwriting: return "拍下作业本，AI 帮打 25 分"
         }
     }
@@ -4307,7 +4163,7 @@ struct NativeChineseStudyOverlay: View {
     private func captureSubtitle(for mode: ChineseStudyCaptureMode) -> String {
         switch mode {
         case .extractWords: return "拍好后拖框圈出词语表，小芽自动帮你放进词库"
-        case .gradeDictation: return "把刚才手写的默写纸平放拍清，小芽逐词核对"
+        case .gradeDictation: return "请拍清整页，没找到的答案按漏写计"
         case .scoreHandwriting: return "照片同步给爸爸妈妈，AI 当场给出五维打分与练字建议"
         }
     }
