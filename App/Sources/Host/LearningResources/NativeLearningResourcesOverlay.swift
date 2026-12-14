@@ -708,7 +708,9 @@ struct NativeLearningResourcesOverlay: View {
                     if schedules.isEmpty {
                         emptyDetailHint("今天还没有纸书伴读排期，可以切到「学习资料库」自由阅读或翻看课本。")
                     } else {
+                        let primaryScheduleId = schedules.first(where: { !$0.isCompleted })?.id
                         ForEach(schedules) { sched in
+                            let isPrimaryCTA = (sched.id == primaryScheduleId)
                             HStack(spacing: 14) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 8) {
@@ -729,15 +731,26 @@ struct NativeLearningResourcesOverlay: View {
                                     }
                                 }
                                 Spacer()
-                                Button(sched.isCompleted ? "再读一次" : "开始伴读") {
-                                    Task { await controller.startPaperReading(schedule: sched) }
+                                if isPrimaryCTA {
+                                    Button("开始伴读") {
+                                        Task { await controller.startPaperReading(schedule: sched) }
+                                    }
+                                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                                    .xiaoyaPointerHover()
+                                } else {
+                                    Button(sched.isCompleted ? "再读一次" : "开始伴读") {
+                                        Task { await controller.startPaperReading(schedule: sched) }
+                                    }
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                                    .xiaoyaPointerHover()
                                 }
-                                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                                .xiaoyaPointerHover()
                             }
                             .padding(16)
                             .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(isPrimaryCTA ? accent.opacity(0.32) : XiaoyaPalette.hairline, lineWidth: 1)
+                            )
                         }
                     }
                 }
