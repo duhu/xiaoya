@@ -2007,6 +2007,7 @@ struct NativeGlassMyTreeWidget: View {
                                     environment.triggerTreePulse(.fruitPicked)
                                     dabing.reactToDesktopTreeEvent(message: "在桌面摘下一颗\(picked.fruitName)啦！", xpGain: 2, moodGain: 6)
                                     XiaoyaVoicePlayer.shared.play(cue: .encourage)
+                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                 }
                             } else {
                                 // Gentle living-plant rustle on entity tap (Little Forest opens via right-click menu or top bar)
@@ -2184,18 +2185,22 @@ struct NativeGlassMyTreeWidget: View {
                         if let picked = growth.pickFruit(id: firstRipe.id) {
                             environment.triggerTreePulse(.fruitPicked)
                             dabing.reactToDesktopTreeEvent(message: "在桌面摘下一颗\(picked.fruitName)啦！", xpGain: 2, moodGain: 6)
+                            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                         }
                     }
                 } else {
                     treeMenuActionTile(
-                        title: tree.stage >= 6 ? "体验结新果" : "体验下一阶段",
-                        symbol: "wand.and.stars",
-                        highlight: false,
-                        disabled: false
+                        title: "撒肥料 \(growth.snapshot.fertilizerBalance) 袋 (+\(growth.fertilizerEnergy))",
+                        symbol: "leaf.fill",
+                        highlight: growth.snapshot.fertilizerBalance > 0,
+                        disabled: growth.snapshot.fertilizerBalance < 1
                     ) {
-                        growth.advanceTreeNextStagePreview(id: tree.id)
-                        environment.triggerTreePulse(.stageUp)
-                        dabing.reactToDesktopTreeEvent(message: "哇！小树又长大啦！", xpGain: 1, moodGain: 4)
+                        if growth.applyFertilizer(toTreeId: tree.id) {
+                            environment.triggerTreePulse(.stageUp)
+                            dabing.reactToDesktopTreeEvent(message: "给小树撒了 1 袋成长肥料，能量 +\(growth.fertilizerEnergy)！", xpGain: 2, moodGain: 6)
+                            XiaoyaVoicePlayer.shared.play(cue: .encourage)
+                            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+                        }
                     }
                 }
 

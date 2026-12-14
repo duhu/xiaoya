@@ -47,8 +47,8 @@ struct NativeLittleForestOverlay: View {
             subtitle: "与桌面小树、大饼实时同步",
             symbol: "tree",
             accent: brandAccent,
-            maxWidth: 1120,
-            maxHeight: 750,
+            maxWidth: 1380,
+            maxHeight: 880,
             isFullscreen: isFullscreen,
             usePaperStage: false,
             toastMessage: showWardrobeSheet ? nil : store.toastMessage,
@@ -198,18 +198,29 @@ struct NativeLittleForestOverlay: View {
                     HStack(alignment: .top, spacing: 8) {
                         // Top-left: Single frosted glass whisper + optional alert
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(brandAccent)
-                                    .frame(width: 5.5, height: 5.5)
-                                Text(yardWhisperText)
-                                    .font(.system(size: 14, weight: .medium, design: .rounded))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(1)
+                            Button {
+                                if let seed = store.firstFallenSeed {
+                                    activeZone = seed.groundX < 820 ? .yard : (seed.groundX < 1425 ? .plaza : .slope)
+                                    yardSim.focusOnWorldPoint(x: seed.groundX, y: seed.groundY)
+                                    pendingSeedFeed = seed
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(brandAccent)
+                                        .frame(width: 5.5, height: 5.5)
+                                    Text(yardWhisperText)
+                                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .xiaoyaFrostedHUD(in: Capsule())
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .xiaoyaFrostedHUD(in: Capsule())
+                            .buttonStyle(.plain)
+                            .disabled(store.firstFallenSeed == nil)
+                            .xiaoyaPointerHover(enabled: store.firstFallenSeed != nil)
 
                             if !store.snapshot.activePests.isEmpty {
                                 Button {
@@ -256,6 +267,14 @@ struct NativeLittleForestOverlay: View {
                         // Top-right: Translucent glass camera controls + unified single-row status strip
                         VStack(alignment: .trailing, spacing: 6) {
                             HStack(spacing: 6) {
+                                Button {
+                                    yardSim.skyAtmosphere = yardSim.skyAtmosphere.next
+                                } label: {
+                                    Label(yardSim.skyAtmosphere.label, systemImage: yardSim.skyAtmosphere.symbol)
+                                }
+                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: yardSim.skyAtmosphere != .auto, compact: true))
+                                .help("切换小果园天色（自动随时间 / 晨光 / 晴空 / 落霞 / 星夜）")
+
                                 Button {
                                     yardSim.toggleFollow()
                                 } label: {
@@ -383,8 +402,13 @@ struct NativeLittleForestOverlay: View {
                                 .padding(.leading, 10)
 
                                 Button {
+                                    let prevStage = store.primaryTree.stage
+                                    let targetSlot = store.primaryTree.slot
                                     if store.feedStarToPrimaryTree() {
+                                        let leveledUp = store.primaryTree.stage > prevStage
                                         yardSim.reactEnergyPulse()
+                                        yardSim.triggerTreeGrowthFX(slot: targetSlot, leveledUp: leveledUp)
+                                        Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                     }
                                 } label: {
                                     Text("喂 1 颗 (+\(LittleForestStore.energyPerStar))")
@@ -405,9 +429,14 @@ struct NativeLittleForestOverlay: View {
                             .xiaoyaFrostedHUD(in: Capsule())
 
                             Button {
+                                let prevStage = store.primaryTree.stage
+                                let targetSlot = store.primaryTree.slot
                                 if store.applyFertilizer() {
+                                    let leveledUp = store.primaryTree.stage > prevStage
                                     yardSim.reactEnergyPulse()
+                                    yardSim.triggerTreeGrowthFX(slot: targetSlot, leveledUp: leveledUp)
                                     dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 6)
+                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                 }
                             } label: {
                                 Label("撒肥料 \(store.snapshot.fertilizerBalance) 袋 (+\(store.fertilizerEnergy))", systemImage: "leaf.fill")
@@ -427,7 +456,7 @@ struct NativeLittleForestOverlay: View {
                 XiaoyaSectionHeader(
                     title: "我的果篮收藏",
                     symbol: "basket",
-                    trailingText: "点击有库存的果子可直接喂大饼零食"
+                    trailingText: "点有库存的果子喂大饼，点成长中果树可定位查看"
                 )
                 if isFullscreen {
                     Button {
@@ -470,6 +499,9 @@ struct NativeLittleForestOverlay: View {
     }
 
     private var yardWhisperText: String {
+        if store.fallenSeedCount > 0 {
+            return "草地上有 \(store.fallenSeedCount) 颗休眠果种，轻点定位去喂小星星破土发芽。"
+        }
         if store.ripeFruitCount > 0 {
             return store.snapshot.trees.count < LittleForestStore.maxTrees
                 ? "点一下熟果，可摘进果篮或落地育苗。"
@@ -592,27 +624,48 @@ struct NativeLittleForestOverlay: View {
     }
 
     private func atlasSpeciesSlot(_ sp: ForestTreeSpecies) -> some View {
-        let treeCnt = store.snapshot.trees.filter { $0.speciesId == sp.id }.count
+        let speciesTrees = store.snapshot.trees.filter { $0.speciesId == sp.id }
+        let locatableTree = speciesTrees.sorted { lhs, rhs in
+            let lhsGrowing = lhs.stage < 6 ? 0 : 1
+            let rhsGrowing = rhs.stage < 6 ? 0 : 1
+            if lhsGrowing != rhsGrowing { return lhsGrowing < rhsGrowing }
+            if lhs.energy != rhs.energy { return lhs.energy < rhs.energy }
+            return lhs.id < rhs.id
+        }.first
+        let treeCnt = speciesTrees.count
         let item = store.snapshot.basket[sp.id]
         let picked = item?.pickedCount ?? 0
         let avail = item?.availableCount ?? 0
         let unlocked = treeCnt > 0 || picked > 0
         let feedable = avail > 0
+        let canLocate = !feedable && locatableTree != nil
+        let clickable = feedable || canLocate
         let title = unlocked ? sp.fruitName : (sp.id == "christmas" ? "稀有圣诞树" : (sp.rare ? "稀有星光果" : "神秘果树"))
-        let statusText = feedable ? "余 \(avail) · 喂大饼" : (picked > 0 ? "累计摘 \(picked)" : (unlocked ? "成长中" : (sp.rare ? "彩蛋" : "待相遇")))
+        let statusText: String = {
+            if feedable { return "余 \(avail) · 喂大饼" }
+            if picked > 0 { return canLocate ? "累计摘 \(picked) · 查看" : "累计摘 \(picked)" }
+            if unlocked { return canLocate ? "成长中 · 去看看" : "成长中" }
+            return sp.rare ? "彩蛋" : "待相遇"
+        }()
 
         return Button {
-            guard feedable else { return }
-            if let fed = store.feedSnackToDabing(speciesId: sp.id) {
-                yardSim.reactSnack(fed)
-                dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 8, energyDelta: 12)
+            if feedable {
+                if let fed = store.feedSnackToDabing(speciesId: sp.id) {
+                    yardSim.reactSnack(fed)
+                    dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 8, energyDelta: 12)
+                }
+            } else if let tree = locatableTree {
+                showScarfDrawer = false
+                activeZone = ForestYardGeometry.zone(forSlot: tree.slot)
+                yardSim.focusOnTree(slot: tree.slot)
+                inspectedTreeId = tree.id
             }
         } label: {
             HStack(spacing: 8) {
                 ZStack {
-                    if feedable {
+                    if feedable || canLocate {
                         Circle()
-                            .fill(brandAccent.opacity(0.10))
+                            .fill(brandAccent.opacity(feedable ? 0.10 : 0.07))
                             .frame(width: 28, height: 28)
                     }
                     XiaoyaFruitGlyph(
@@ -626,12 +679,12 @@ struct NativeLittleForestOverlay: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 14, weight: feedable ? .semibold : .medium, design: .rounded))
+                        .font(.system(size: 14, weight: clickable ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(unlocked ? ink : muted)
                         .lineLimit(1)
                     Text(statusText)
-                        .font(.system(size: 13.5, weight: feedable ? .medium : .regular, design: .rounded))
-                        .foregroundStyle(feedable ? XiaoyaAccentContrast(brandAccent).onPaper : XiaoyaPalette.tertiaryInk)
+                        .font(.system(size: 13.5, weight: clickable ? .medium : .regular, design: .rounded))
+                        .foregroundStyle(feedable ? XiaoyaAccentContrast(brandAccent).onPaper : (canLocate ? muted : XiaoyaPalette.tertiaryInk))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -640,14 +693,15 @@ struct NativeLittleForestOverlay: View {
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
             .background(
-                feedable ? brandAccent.opacity(0.055) : Color.clear,
+                feedable ? brandAccent.opacity(0.055) : (canLocate ? XiaoyaPalette.ink.opacity(0.03) : Color.clear),
                 in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!feedable)
-        .xiaoyaPointerHover(enabled: feedable)
+        .disabled(!clickable)
+        .xiaoyaPointerHover(enabled: clickable)
+        .help(feedable ? "点击喂大饼一颗\(sp.fruitName)" : (canLocate ? "点击定位到「\(sp.name)」并查看成长进度" : ""))
     }
 
     // MARK: - In-Modal Dialogs (Zero Emoji, Unified Single-Accent Craft)
@@ -682,8 +736,20 @@ struct NativeLittleForestOverlay: View {
 
                     Button("摘进果篮") {
                         pendingFruitChoice = nil
-                        if store.pickFruit(id: fruit.id) != nil {
+                        let sourcePoint: CGPoint = {
+                            if let tree = store.snapshot.trees.first(where: { $0.id == fruit.treeId }) {
+                                let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
+                                let sc = ForestYardGeometry.depthScale(y: pos.y) * pos.scale
+                                let hits = ForestTreeRenderer.fruitHitPoints(x: pos.x, y: pos.y, scale: sc, tree: tree, potted: pos.potted, ripeFruits: [fruit])
+                                if let pt = hits.first?.point { return pt }
+                                return CGPoint(x: pos.x, y: pos.y - 110 * sc)
+                            }
+                            return CGPoint(x: 1120, y: 540)
+                        }()
+                        if let picked = store.pickFruit(id: fruit.id) {
+                            yardSim.triggerFruitPickedFX(fromWorldX: Double(sourcePoint.x), fromWorldY: Double(sourcePoint.y), species: picked)
                             yardSim.reactEnergyPulse()
+                            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                         }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true, compact: true))
@@ -691,7 +757,9 @@ struct NativeLittleForestOverlay: View {
                     if store.snapshot.trees.count < LittleForestStore.maxTrees {
                         Button("落地育苗") {
                             pendingFruitChoice = nil
-                            _ = store.dropFruitToSprout(id: fruit.id)
+                            if store.dropFruitToSprout(id: fruit.id) {
+                                Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+                            }
                         }
                         .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
                     }
@@ -730,7 +798,13 @@ struct NativeLittleForestOverlay: View {
                     Button("喂 1 颗小星星（+\(LittleForestStore.energyPerStar)）") {
                         pendingSeedFeed = nil
                         let sprouted = store.feedStarToSeed(id: seed.id)
-                        if sprouted != nil || store.snapshot.starBalance >= 0 {
+                        if sprouted != nil {
+                            activeZone = .plaza
+                            yardSim.focusOnTree(slot: 0)
+                            yardSim.triggerTreeGrowthFX(slot: 0, leveledUp: true)
+                            yardSim.reactEnergyPulse()
+                            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+                        } else if store.snapshot.starBalance >= 0 {
                             yardSim.reactEnergyPulse()
                         }
                     }
@@ -765,6 +839,9 @@ struct NativeLittleForestOverlay: View {
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(ink)
                             XiaoyaStatusBadge(text: "Lv.\(tree.stage) \(tree.stageName)", tint: brandAccent, showDot: false)
+                            if tree.isPrimary {
+                                XiaoyaStatusBadge(text: "桌面主树", symbol: "house", tint: brandAccent, showDot: false)
+                            }
                         }
                         Text(
                             tree.stage >= 6
@@ -801,20 +878,59 @@ struct NativeLittleForestOverlay: View {
                     }
                 }
 
+                HStack(spacing: 10) {
+                    Image(systemName: tree.isPrimary ? "house.fill" : "arrow.left.arrow.right")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(tree.isPrimary ? brandAccent : muted)
+                    Text(
+                        tree.isPrimary
+                            ? "当前种在盆栽广场花盆中，每日学习与专注能量都会自动浇给这棵树。"
+                            : "设为桌面主树后，会搬进盆栽广场花盆并自动接收每日学习能量。"
+                    )
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if !tree.isPrimary {
+                        Button("设为桌面主树") {
+                            if store.setPrimaryTree(id: tree.id) {
+                                activeZone = .plaza
+                                yardSim.focusOnTree(slot: 0)
+                                yardSim.triggerTreeGrowthFX(slot: 0, leveledUp: true)
+                                yardSim.reactEnergyPulse()
+                                Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+                            }
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true, compact: true))
+                        .fixedSize()
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(XiaoyaPalette.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
                 HStack(spacing: 8) {
+#if DEBUG
                     Button {
                         store.advanceTreeNextStagePreview(id: tree.id)
+                        yardSim.triggerTreeGrowthFX(slot: tree.slot, leveledUp: true)
                         yardSim.reactEnergyPulse()
                     } label: {
-                        Label(tree.stage >= 6 ? "结一颗新果" : "体验下一阶段", systemImage: "wand.and.stars")
+                        Label(tree.stage >= 6 ? "调试结新果" : "调试升阶段", systemImage: "wand.and.stars")
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
+#endif
 
                     Spacer()
 
                     Button {
+                        let prevStage = tree.stage
+                        let targetSlot = tree.slot
                         if store.feedStarToTree(id: tree.id) {
+                            let newStage = store.snapshot.trees.first(where: { $0.id == tree.id })?.stage ?? prevStage
+                            yardSim.triggerTreeGrowthFX(slot: targetSlot, leveledUp: newStage > prevStage)
                             yardSim.reactEnergyPulse()
+                            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                         }
                     } label: {
                         Label("喂星星 (+\(LittleForestStore.energyPerStar))", systemImage: "star")
@@ -823,8 +939,13 @@ struct NativeLittleForestOverlay: View {
                     .disabled(store.snapshot.starBalance < 1)
 
                     Button {
+                        let prevStage = tree.stage
+                        let targetSlot = tree.slot
                         if store.applyFertilizer(toTreeId: tree.id) {
+                            let newStage = store.snapshot.trees.first(where: { $0.id == tree.id })?.stage ?? prevStage
+                            yardSim.triggerTreeGrowthFX(slot: targetSlot, leveledUp: newStage > prevStage)
                             yardSim.reactEnergyPulse()
+                            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                         }
                     } label: {
                         Label("撒肥料 (+\(store.fertilizerEnergy))", systemImage: "leaf.fill")
@@ -834,7 +955,7 @@ struct NativeLittleForestOverlay: View {
                 }
             }
             .padding(18)
-            .frame(width: 450)
+            .frame(width: 472)
             .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(XiaoyaPalette.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
@@ -955,8 +1076,12 @@ struct NativeLittleForestOverlay: View {
                                             Spacer()
                                             Button("种进小森林") {
                                                 if store.plantSeed(speciesId: spId) != nil {
+                                                    activeZone = .plaza
+                                                    yardSim.focusOnTree(slot: 0)
+                                                    yardSim.triggerTreeGrowthFX(slot: 0, leveledUp: true)
                                                     yardSim.reactEnergyPulse()
                                                     showWardrobeSheet = false
+                                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                                 }
                                             }
                                             .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))

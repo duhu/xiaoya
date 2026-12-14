@@ -8,6 +8,7 @@ import XiaoyaPlatform
 @MainActor
 final class LittleForestStore: ObservableObject {
     static let maxTrees = 9
+    static let maxRipePerTree = 6
     static let sproutEnergyCost = 20
     static let energyPerStar = 3
 
@@ -368,6 +369,14 @@ final class LittleForestStore: ObservableObject {
         snapshot.fruits.filter { $0.state == .ripe }.count
     }
 
+    var fallenSeedCount: Int {
+        snapshot.fruits.filter { $0.state == .fallen }.count
+    }
+
+    var firstFallenSeed: ForestFruitInstance? {
+        snapshot.fruits.first { $0.state == .fallen }
+    }
+
     var unlockedSpeciesCount: Int {
         var ids = Set(snapshot.trees.map(\.speciesId))
         for (k, v) in snapshot.basket where v.pickedCount > 0 {
@@ -475,12 +484,12 @@ final class LittleForestStore: ObservableObject {
         guard let idx = snapshot.trees.firstIndex(where: { $0.id == id }) else { return false }
         snapshot.starBalance -= 1
         let prevStage = snapshot.trees[idx].stage
-        grantEnergy(Self.energyPerStar, toTreeAt: idx)
+        let applied = grantEnergy(Self.energyPerStar, toTreeAt: idx, respectPestSlowdown: true)
         let updated = snapshot.trees[idx]
         if updated.stage > prevStage {
             showToast("成长啦！「\(updated.species.name)」升到 Lv.\(updated.stage) \(updated.stageName)！")
         } else {
-            showToast("给「\(updated.species.name)」喂了 1 颗小星星，+\(Self.energyPerStar) 能量！")
+            showToast("给「\(updated.species.name)」喂了 1 颗小星星，+\(applied) 能量！")
         }
         enqueueEvent(kind: "feed_star", sourceAppId: "os.forest", payload: [
             "treeSlot": String(updated.slot),
@@ -489,6 +498,7 @@ final class LittleForestStore: ObservableObject {
         return true
     }
 
+#if DEBUG
     func advanceTreeNextStagePreview(id: Int) {
         guard let idx = snapshot.trees.firstIndex(where: { $0.id == id }) else { return }
         let cur = snapshot.trees[idx]
@@ -501,7 +511,7 @@ final class LittleForestStore: ObservableObject {
         case 5: delta = max(1, 300 - cur.energy)
         default: delta = max(1, 15 - cur.fruitCycleEnergy)
         }
-        grantEnergy(delta, toTreeAt: idx)
+        _ = grantEnergy(delta, toTreeAt: idx, respectPestSlowdown: false)
         let updated = snapshot.trees[idx]
         if cur.stage >= 6 {
             showToast("「\(updated.species.name)」又结出了一颗熟果，点果子即可采摘！")
@@ -510,37 +520,57 @@ final class LittleForestStore: ObservableObject {
         }
         save()
     }
+#endif
 
     private func grantEnergyToPrimaryTree(_ delta: Int) {
         guard let idx = snapshot.trees.firstIndex(where: \.isPrimary) ?? snapshot.trees.indices.first else { return }
-        grantEnergy(delta, toTreeAt: idx)
+        _ = grantEnergy(delta, toTreeAt: idx, respectPestSlowdown: true)
     }
 
-    private func grantEnergy(_ delta: Int, toTreeAt idx: Int) {
+    @discardableResult
+    private func grantEnergy(_ delta: Int, toTreeAt idx: Int, respectPestSlowdown: Bool = true) -> Int {
+        guard delta > 0 else { return 0 }
+        let slowed = respectPestSlowdown && (snapshot.pestSlowdownActive || !snapshot.activePests.isEmpty)
+        let effectiveDelta = slowed ? max(1, delta / 2) : delta
         let prevStage = snapshot.trees[idx].stage
-        snapshot.totalEnergy += delta
-        snapshot.trees[idx].energy += delta
-        if snapshot.trees[idx].stage >= 6 {
+        snapshot.totalEnergy += effectiveDelta
+        snapshot.trees[idx].energy += effectiveDelta
+        if snapshot.trees[idx].stage >= 6 && !slowed {
+            let treeId = snapshot.trees[idx].id
+            var ripeCount = snapshot.fruits.filter { $0.treeId == treeId && $0.state == .ripe }.count
             if prevStage < 6 {
-                spawnRipeFruit(on: snapshot.trees[idx])
-            } else {
-                snapshot.trees[idx].fruitCycleEnergy += delta
-                while snapshot.trees[idx].fruitCycleEnergy >= 15 {
-                    snapshot.trees[idx].fruitCycleEnergy -= 15
+                if ripeCount < Self.maxRipePerTree {
                     spawnRipeFruit(on: snapshot.trees[idx])
+                    ripeCount += 1
                 }
+                let overflow = max(0, snapshot.trees[idx].energy - 300)
+                snapshot.trees[idx].fruitCycleEnergy += overflow
+            } else {
+                snapshot.trees[idx].fruitCycleEnergy += effectiveDelta
+            }
+            while snapshot.trees[idx].fruitCycleEnergy >= 15 && ripeCount < Self.maxRipePerTree {
+                snapshot.trees[idx].fruitCycleEnergy -= 15
+                spawnRipeFruit(on: snapshot.trees[idx])
+                ripeCount += 1
+            }
+            if ripeCount >= Self.maxRipePerTree {
+                snapshot.trees[idx].fruitCycleEnergy = min(snapshot.trees[idx].fruitCycleEnergy, 14)
             }
         }
+        return effectiveDelta
     }
 
     private func spawnRipeFruit(on tree: ForestTreeInstance) {
         let existingRipe = snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }
-        guard existingRipe.count < 4 else { return }
+        guard existingRipe.count < Self.maxRipePerTree else { return }
         let usedSlots = Set(existingRipe.map(\.branchSlot))
         let nextSlot = (0..<6).first { !usedSlots.contains($0) } ?? (existingRipe.count % 6)
         let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
         let fid = snapshot.nextFruitId
         snapshot.nextFruitId += 1
+        let side: Double = (fid % 2 == 0) ? 1 : -1
+        let gx = min(2040, max(160, pos.x + side * (pos.potted ? 108 : 74)))
+        let gy = min(850, max(480, pos.y + (pos.potted ? 56 : 36)))
         snapshot.fruits.append(
             ForestFruitInstance(
                 id: fid,
@@ -549,22 +579,25 @@ final class LittleForestStore: ObservableObject {
                 branchSlot: nextSlot,
                 state: .ripe,
                 sproutEnergy: 0,
-                groundX: pos.x + (fid % 2 == 0 ? 64 : -64),
-                groundY: pos.y + 32
+                groundX: gx,
+                groundY: gy
             )
         )
     }
 
     @discardableResult
     func pickFruit(id: Int) -> ForestTreeSpecies? {
-        guard let idx = snapshot.fruits.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let idx = snapshot.fruits.firstIndex(where: { $0.id == id && $0.state == .ripe }) else { return nil }
         let fruit = snapshot.fruits.remove(at: idx)
+        let treeSlot = snapshot.trees.first(where: { $0.id == fruit.treeId })?.slot
         var entry = snapshot.basket[fruit.speciesId] ?? ForestBasketItem(pickedCount: 0, availableCount: 0)
         entry.pickedCount += 1
         entry.availableCount += 1
         snapshot.basket[fruit.speciesId] = entry
         snapshot.affection += 1
-        enqueueEvent(kind: "pick_fruit", sourceAppId: "os.forest", payload: ["speciesId": fruit.speciesId])
+        var payload: [String: String] = ["speciesId": fruit.speciesId]
+        if let treeSlot { payload["treeSlot"] = String(treeSlot) }
+        enqueueEvent(kind: "pick_fruit", sourceAppId: "os.forest", payload: payload)
         showToast("摘下一颗\(fruit.species.fruitName)，放进果篮啦！")
         return fruit.species
     }
@@ -578,13 +611,21 @@ final class LittleForestStore: ObservableObject {
         let tree = snapshot.trees.first(where: { $0.id == snapshot.fruits[idx].treeId }) ?? primaryTree
         let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
         let side: Double = (id % 2 == 0) ? 1 : -1
-        let offset = 64.0 + Double((id * 17) % 32)
+        let baseOffset = pos.potted ? 104.0 : 72.0
+        let offset = baseOffset + Double((id * 19) % 34)
         let spId = snapshot.fruits[idx].speciesId
+        let gx = min(2040, max(160, pos.x + side * offset))
+        let gy = min(850, max(480, pos.y + (pos.potted ? 56.0 : 36.0) + Double((id * 11) % 22)))
         snapshot.fruits[idx].state = .fallen
         snapshot.fruits[idx].sproutEnergy = 0
-        snapshot.fruits[idx].groundX = min(2040, max(160, pos.x + side * offset))
-        snapshot.fruits[idx].groundY = min(850, max(480, pos.y + 34 + Double((id * 7) % 18)))
-        enqueueEvent(kind: "drop_fruit", sourceAppId: "os.forest", payload: ["speciesId": spId])
+        snapshot.fruits[idx].groundX = gx
+        snapshot.fruits[idx].groundY = gy
+        enqueueEvent(kind: "drop_fruit", sourceAppId: "os.forest", payload: [
+            "speciesId": spId,
+            "treeSlot": String(tree.slot),
+            "groundX": String(format: "%.2f", gx),
+            "groundY": String(format: "%.2f", gy),
+        ])
         showToast("果子落地啦！轻点地面果种喂小星星就能破土育苗")
         return true
     }
@@ -600,8 +641,6 @@ final class LittleForestStore: ObservableObject {
 
         if snapshot.fruits[idx].sproutEnergy >= Self.sproutEnergyCost && snapshot.trees.count < Self.maxTrees {
             let fruit = snapshot.fruits.remove(at: idx)
-            let usedSlots = Set(snapshot.trees.map(\.slot))
-            let openSlot = (0..<Self.maxTrees).first { !usedSlots.contains($0) } ?? snapshot.trees.count
             let ownedSpecies = Set(snapshot.trees.map(\.speciesId))
             let nextSpeciesId: String = {
                 if !ownedSpecies.contains(fruit.speciesId) { return fruit.speciesId }
@@ -613,23 +652,13 @@ final class LittleForestStore: ObservableObject {
                 }
                 return fruit.speciesId
             }()
-            let newTree = ForestTreeInstance(
-                id: snapshot.nextTreeId,
-                speciesId: nextSpeciesId,
-                seed: 104729 + snapshot.nextTreeId * 7919,
-                energy: 45,
-                slot: openSlot,
-                isPrimary: false,
-                fruitCycleEnergy: 0
-            )
-            snapshot.nextTreeId += 1
-            snapshot.trees.append(newTree)
+            let newTree = insertNewPrimaryTree(speciesId: nextSpeciesId, energy: 45)
             snapshot.affection += 3
             enqueueEvent(kind: "feed_seed", sourceAppId: "os.forest", payload: [
                 "speciesId": fruit.speciesId,
                 "sproutedSpeciesId": nextSpeciesId,
             ])
-            showToast("新树苗破土啦！欢迎「\(newTree.species.name)」加入小森林！")
+            showToast("新树苗破土啦！「\(newTree.species.name)」已搬进花盆成为桌面主树！")
             return newTree.species
         } else {
             let remain = max(1, Self.sproutEnergyCost - snapshot.fruits[idx].sproutEnergy)
@@ -812,7 +841,7 @@ final class LittleForestStore: ObservableObject {
         snapshot.fertilizerBalance -= 1
         snapshot.affection += 2
         let prevStage = snapshot.trees[idx].stage
-        grantEnergy(boost, toTreeAt: idx)
+        _ = grantEnergy(boost, toTreeAt: idx, respectPestSlowdown: false)
         let updated = snapshot.trees[idx]
         guard enqueueEvent(kind: "apply_fertilizer", sourceAppId: "os.forest", payload: [
             "treeSlot": String(updated.slot),
@@ -870,25 +899,74 @@ final class LittleForestStore: ObservableObject {
         } else {
             snapshot.seedInventory[speciesId] = nextCount
         }
-        let usedSlots = Set(snapshot.trees.map(\.slot))
-        let openSlot = (0..<Self.maxTrees).first { !usedSlots.contains($0) } ?? snapshot.trees.count
-        let newTree = ForestTreeInstance(
-            id: snapshot.nextTreeId,
-            speciesId: speciesId,
-            seed: 104729 + snapshot.nextTreeId * 7919,
-            energy: 30,
-            slot: openSlot,
-            isPrimary: false,
-            fruitCycleEnergy: 0
-        )
-        snapshot.nextTreeId += 1
-        snapshot.trees.append(newTree)
+        let newTree = insertNewPrimaryTree(speciesId: speciesId, energy: 30)
         snapshot.affection += 4
         guard enqueueEvent(kind: "plant_seed", sourceAppId: "os.forest", payload: ["speciesId": speciesId]) else {
             return nil
         }
-        showToast("种下「\(newTree.species.name)」啦！撒肥料可以让它飞快长大！")
+        showToast("种下「\(newTree.species.name)」并搬进花盆设为桌面主树啦！")
         return newTree.species
+    }
+
+    @discardableResult
+    func setPrimaryTree(id: Int) -> Bool {
+        guard let targetIdx = snapshot.trees.firstIndex(where: { $0.id == id }) else { return false }
+        let target = snapshot.trees[targetIdx]
+        if target.isPrimary && target.slot == 0 {
+            showToast("「\(target.species.name)」已经是桌面主树啦！")
+            return false
+        }
+        let oldSlot = target.slot
+        if oldSlot != 0 {
+            var usedSlots = Set(snapshot.trees.map(\.slot))
+            let potHolderIndices = snapshot.trees.indices.filter { snapshot.trees[$0].slot == 0 && snapshot.trees[$0].id != id }
+            for (offset, holderIdx) in potHolderIndices.enumerated() {
+                if offset == 0 {
+                    snapshot.trees[holderIdx].slot = oldSlot
+                } else {
+                    let openSlot = (1..<Self.maxTrees).first { !usedSlots.contains($0) } ?? (snapshot.trees.count + offset)
+                    usedSlots.insert(openSlot)
+                    snapshot.trees[holderIdx].slot = openSlot
+                }
+            }
+            snapshot.trees[targetIdx].slot = 0
+        }
+        for i in snapshot.trees.indices {
+            snapshot.trees[i].isPrimary = (snapshot.trees[i].id == id)
+        }
+        guard enqueueEvent(kind: "set_primary_tree", sourceAppId: "os.forest", payload: [
+            "treeId": String(target.id),
+            "treeSlot": String(oldSlot),
+            "speciesId": target.speciesId,
+        ]) else {
+            return false
+        }
+        showToast("已将「\(target.species.name)」搬进花盆设为桌面主树，今后的学习能量都会浇给它！")
+        return true
+    }
+
+    private func insertNewPrimaryTree(speciesId: String, energy: Int) -> ForestTreeInstance {
+        var usedSlots = Set(snapshot.trees.map(\.slot))
+        for i in snapshot.trees.indices where snapshot.trees[i].slot == 0 {
+            let openSlot = (1..<Self.maxTrees).first { !usedSlots.contains($0) } ?? max(1, snapshot.trees.count)
+            usedSlots.insert(openSlot)
+            snapshot.trees[i].slot = openSlot
+        }
+        for i in snapshot.trees.indices {
+            snapshot.trees[i].isPrimary = false
+        }
+        let newTree = ForestTreeInstance(
+            id: snapshot.nextTreeId,
+            speciesId: speciesId,
+            seed: 104729 + snapshot.nextTreeId * 7919,
+            energy: energy,
+            slot: 0,
+            isPrimary: true,
+            fruitCycleEnergy: 0
+        )
+        snapshot.nextTreeId += 1
+        snapshot.trees.append(newTree)
+        return newTree
     }
 
     @discardableResult

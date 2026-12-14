@@ -18,6 +18,42 @@ enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ForestSkyAtmosphere: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case morning
+    case day
+    case sunset
+    case night
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "自动天色"
+        case .morning: return "晨光微亮"
+        case .day: return "午后晴空"
+        case .sunset: return "傍晚落霞"
+        case .night: return "静谧星夜"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .auto: return "clock"
+        case .morning: return "sunrise"
+        case .day: return "sun.max"
+        case .sunset: return "sunset"
+        case .night: return "moon.stars"
+        }
+    }
+
+    var next: ForestSkyAtmosphere {
+        let all = Self.allCases
+        let idx = all.firstIndex(of: self) ?? 0
+        return all[(idx + 1) % all.count]
+    }
+}
+
 enum ForestYardGeometry {
     static let worldW: Double = 2200
     static let worldH: Double = 960
@@ -26,17 +62,26 @@ enum ForestYardGeometry {
     static let groundMinX: Double = 110
     static let groundMaxX: Double = 2090
 
+    /// Staggered 9-slot orchard layout verified against worst-case Lv.6 peach canopy bounds
+    /// so front-row mature trees never occlude back-row Lv.1 sprouts or labels.
     static let treeSlots: [(x: Double, y: Double, potted: Bool, scale: Double)] = [
-        (1120, 655, true, 0.64),
-        (1580, 565, false, 0.68),
-        (1855, 555, false, 0.67),
-        (1965, 715, false, 0.72),
-        (1625, 755, false, 0.70),
-        (1315, 515, false, 0.65),
-        (875, 545, false, 0.65),
-        (195, 520, false, 0.64),
-        (1365, 805, false, 0.71),
+        (1120, 655, true, 0.64),   // 0: 盆栽广场中心（花盆主树）
+        (1555, 480, false, 0.64),  // 1: 阳光果坡左上
+        (2015, 495, false, 0.64),  // 2: 阳光果坡右上
+        (1785, 645, false, 0.65),  // 3: 阳光果坡正中品字位
+        (1520, 820, false, 0.63),  // 4: 阳光果坡左下前排
+        (1345, 480, false, 0.63),  // 5: 广场右上后排草地
+        (745, 490, false, 0.64),   // 6: 大饼院与广场之间后排草地
+        (175, 515, false, 0.64),   // 7: 大饼屋左侧草地
+        (875, 835, false, 0.64),   // 8: 广场左下前排草地
     ]
+
+    static func zone(forSlot slot: Int) -> ForestYardZone {
+        let pos = treeSlotPosition(slot)
+        if pos.x < 820 { return .yard }
+        if pos.x < 1425 { return .plaza }
+        return .slope
+    }
 
     static let fruitBranchOffsets: [(Double, Double)] = [
         (-0.30, -0.56), (0.27, -0.60), (-0.10, -0.76),
@@ -65,7 +110,7 @@ enum ForestYardGeometry {
 }
 
 struct YardParticle: Identifiable {
-    enum Kind { case heart, star, dust, crumb }
+    enum Kind { case heart, star, dust, crumb, petal }
     let id = UUID()
     let kind: Kind
     var x: Double
@@ -86,6 +131,24 @@ struct YardRipple: Identifiable {
     let y: Double
     var life: Double = 0
     let maxLife: Double = 0.65
+}
+
+struct YardGrowthRing: Identifiable {
+    let id = UUID()
+    let x: Double
+    let y: Double
+    let leveledUp: Bool
+    var life: Double = 0
+    let maxLife: Double = 1.15
+}
+
+struct YardFlyingFruit: Identifiable {
+    let id = UUID()
+    let species: ForestTreeSpecies
+    let startX: Double
+    let startY: Double
+    var life: Double = 0
+    let maxLife: Double = 0.72
 }
 
 struct YardBall {
@@ -127,6 +190,7 @@ final class LittleForestYardSim: ObservableObject {
     @Published var targetZoom: Double = 0.80
     @Published var followPet: Bool = true
     @Published var autoRoam: Bool = true
+    @Published var skyAtmosphere: ForestSkyAtmosphere = .auto
     @Published var statusText: String = "大饼正在小院巡游"
 
     // Dog kinematics
@@ -150,6 +214,9 @@ final class LittleForestYardSim: ObservableObject {
     var bird = YardBird()
     var particles: [YardParticle] = []
     var ripples: [YardRipple] = []
+    var growthRings: [YardGrowthRing] = []
+    var flyingFruits: [YardFlyingFruit] = []
+    var windmillAngle: Double = 0
 
     private var lastTick = Date()
     private var dustTimer: Double = 0
@@ -169,6 +236,19 @@ final class LittleForestYardSim: ObservableObject {
             camTargetX = 1740
             camTargetY = 635
         }
+    }
+
+    func focusOnTree(slot: Int) {
+        let pos = ForestYardGeometry.treeSlotPosition(slot)
+        followPet = false
+        camTargetX = pos.x
+        camTargetY = max(480, min(720, pos.y - 36))
+    }
+
+    func focusOnWorldPoint(x: Double, y: Double) {
+        followPet = false
+        camTargetX = min(ForestYardGeometry.groundMaxX, max(ForestYardGeometry.groundMinX, x))
+        camTargetY = max(480, min(740, y - 24))
     }
 
     func toggleFollow() {
@@ -285,6 +365,35 @@ final class LittleForestYardSim: ObservableObject {
         spawnParticles(x: 1120, y: 580, z: 40, kind: .star, count: 8, color: Color(red: 1.0, green: 0.89, blue: 0.52))
     }
 
+    func triggerTreeGrowthFX(slot: Int, leveledUp: Bool = false) {
+        let pos = ForestYardGeometry.treeSlotPosition(slot)
+        growthRings.append(YardGrowthRing(x: pos.x, y: pos.y + (pos.potted ? 12 : 2), leveledUp: leveledUp))
+        spawnParticles(
+            x: pos.x,
+            y: pos.y,
+            z: pos.potted ? 95 : 55,
+            kind: .star,
+            count: leveledUp ? 12 : 6,
+            color: leveledUp ? Color(red: 1.0, green: 0.84, blue: 0.36) : Color(red: 0.42, green: 0.86, blue: 0.62)
+        )
+        if leveledUp {
+            spawnParticles(
+                x: pos.x,
+                y: pos.y,
+                z: pos.potted ? 125 : 85,
+                kind: .petal,
+                count: 10,
+                color: Color(red: 0.99, green: 0.84, blue: 0.89)
+            )
+        }
+    }
+
+    func triggerFruitPickedFX(fromWorldX: Double, fromWorldY: Double, species: ForestTreeSpecies) {
+        flyingFruits.append(YardFlyingFruit(species: species, startX: fromWorldX, startY: fromWorldY))
+        spawnParticles(x: fromWorldX, y: fromWorldY + 18, z: 24, kind: .star, count: 7, color: species.highlightColor)
+        happyTimer = max(happyTimer, 1.4)
+    }
+
     func reactScarf(_ scarf: ForestScarfOption) {
         happyTimer = 1.6
         if dogZ <= 1 { dogVZ = 145 }
@@ -341,6 +450,8 @@ final class LittleForestYardSim: ObservableObject {
 
         if happyTimer > 0 { happyTimer = max(0, happyTimer - dt) }
         if dustTimer > 0 { dustTimer -= dt }
+        let windSpeed = 0.62 + max(0, ForestYardGeometry.meadowWind(timeSec: now.timeIntervalSinceReferenceDate, normX: 0.22)) * 1.15
+        windmillAngle += dt * windSpeed
 
         // Ball physics
         if ball.active {
@@ -541,7 +652,7 @@ final class LittleForestYardSim: ObservableObject {
         }
         clampCamera(viewSize: viewSize)
 
-        // Particles & ripples
+        // Particles, ripples, growth rings & flying picked fruits
         if !particles.isEmpty {
             particles = particles.compactMap { p in
                 var next = p
@@ -551,12 +662,30 @@ final class LittleForestYardSim: ObservableObject {
                 next.y += next.vy * dt
                 next.z = max(0, next.z + next.vz * dt)
                 if next.kind == .crumb { next.vz -= 260 * dt }
+                if next.kind == .petal {
+                    next.vx += sin(next.life * 6.0) * 18 * dt
+                    next.vz -= 42 * dt
+                }
                 return next
             }
         }
         if !ripples.isEmpty {
             ripples = ripples.compactMap { r in
                 var next = r
+                next.life += dt
+                return next.life < next.maxLife ? next : nil
+            }
+        }
+        if !growthRings.isEmpty {
+            growthRings = growthRings.compactMap { g in
+                var next = g
+                next.life += dt
+                return next.life < next.maxLife ? next : nil
+            }
+        }
+        if !flyingFruits.isEmpty {
+            flyingFruits = flyingFruits.compactMap { f in
+                var next = f
                 next.life += dt
                 return next.life < next.maxLife ? next : nil
             }
