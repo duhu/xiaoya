@@ -1,0 +1,550 @@
+import AppKit
+import Combine
+import Foundation
+import PDFKit
+import XiaoyaCore
+import XiaoyaPlatform
+
+enum LearningResourcesTab: String, CaseIterable, Identifiable {
+    case library
+    case today
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .library: return "学习资料库"
+        case .today: return "今日伴读"
+        }
+    }
+}
+
+enum LearningSidebarFilter: Equatable {
+    case all
+    case todo
+    case type(String)
+    case subject(String)
+    case folder(String)
+
+    var breadcrumbTitle: String {
+        switch self {
+        case .all: return "全部学习资料"
+        case .todo: return "今日待办与补答"
+        case .type(let t):
+            switch t {
+            case "book": return "精读伴读书"
+            case "pdf": return "PDF 课本"
+            case "image_set": return "图片集"
+            case "media": return "独立音视频"
+            default: return t
+            }
+        case .subject(let s): return s
+        case .folder(let f): return f
+        }
+    }
+}
+
+enum LearningBrowserViewMode: String {
+    case grid
+    case list
+}
+
+enum PaperReadingStagePhase: Equatable {
+    case reading
+    case confirmPages
+    case review
+}
+
+struct PaperReadingStageContext: Equatable {
+    let book: PlatformResourceHeader
+    let lesson: PlatformResourceUnit?
+    let schedule: PlatformPaperScheduleItem?
+    let activeBookmark: PlatformPaperBookmark?
+    let coveredPages: Set<Int>
+    var mode: String
+    let startedAt: Date
+    var usedAudio: Bool = false
+    var usedVideo: Bool = false
+    var phase: PaperReadingStagePhase = .reading
+
+    // Step 1 state
+    var selectedPages: Set<Int>
+    var bookmarkPageText: String = ""
+    var bookmarkNote: String = ""
+    var pendingLogId: String = "plog-\(UUID().uuidString.prefix(12).lowercased())"
+
+    // Step 2 state
+    var activeLog: PlatformPaperLog?
+    var pendingSubmitId: String = "psub-\(UUID().uuidString.prefix(12).lowercased())"
+    var selectedAnswers: [String: Int] = [:]
+    var completeScheduleChecked: Bool
+    var lastReviewResult: PlatformPaperReviewSubmitResponse?
+
+    var isFreeReading: Bool { schedule == nil }
+
+    var pageBounds: ClosedRange<Int> {
+        let start = max(1, book.bodyPageStart ?? 1)
+        let end = max(start, book.bodyPageEnd ?? max(start + 24, (lesson?.parts.map(\.pageEnd).max() ?? start + 24)))
+        return start...min(start + 299, end)
+    }
+
+    var sortedSelectedPages: [Int] {
+        selectedPages.sorted()
+    }
+
+    var newCoverageCount: Int {
+        selectedPages.filter { !coveredPages.contains($0) }.count
+    }
+
+    var repeatCount: Int {
+        selectedPages.filter { coveredPages.contains($0) }.count
+    }
+}
+
+@MainActor
+final class LearningResourcesController: ObservableObject {
+    let pairing: PlatformPairingClient
+    private weak var homework: NativeHomeworkController?
+
+    @Published var activeTab: LearningResourcesTab = .library
+    @Published var sidebarFilter: LearningSidebarFilter = .all
+    @Published var searchQuery: String = ""
+    @Published var viewMode: LearningBrowserViewMode = .grid
+
+    @Published var isLoadingLibrary = false
+    @Published var isLoadingDetail = false
+    @Published var isSubmittingStage = false
+    @Published var errorMessage: String?
+    @Published var bannerNotice: String?
+
+    @Published var resources: [PlatformLearningResourceItem] = []
+    @Published var facets: PlatformLearningLibraryFacets = .init()
+    @Published var paperToday: PlatformPaperTodayResponse?
+    @Published var openedResource: PlatformLearningResourceDetailResponse?
+    @Published var stage: PaperReadingStageContext?
+
+    // Viewers state
+    @Published var pdfPageCache: [String: Data] = [:]
+    @Published var imageDataCache: [String: NSImage] = [:]
+    @Published var addedWordTexts: Set<String> = []
+
+    let mediaPlayer = ChineseReadingMediaPlayerModel()
+
+    private var scope: PlatformGrowthScope?
+
+    init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
+        self.pairing = pairing
+        self.homework = homework
+    }
+
+    func setScope(_ newScope: PlatformGrowthScope?) {
+        guard scope != newScope else { return }
+        scope = newScope
+        mediaPlayer.stopAndRelease()
+        openedResource = nil
+        stage = nil
+        pdfPageCache.removeAll()
+        imageDataCache.removeAll()
+        resources = []
+        paperToday = nil
+        errorMessage = nil
+    }
+
+    func cleanupOnClose() {
+        mediaPlayer.stopAndRelease()
+        bannerNotice = nil
+        errorMessage = nil
+    }
+
+    var todoBadgeCount: Int {
+        let pendingScheds = paperToday?.schedules.filter { !$0.isCompleted }.count ?? 0
+        let pendingReviews = paperToday?.pendingReviewLogs.count ?? 0
+        return pendingScheds + pendingReviews
+    }
+
+    var filteredResources: [PlatformLearningResourceItem] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let todoBookIds: Set<String> = {
+            var ids = Set<String>()
+            for s in paperToday?.schedules ?? [] where !s.isCompleted { ids.insert(s.bookId) }
+            for l in paperToday?.pendingReviewLogs ?? [] { ids.insert(l.bookId) }
+            return ids
+        }()
+
+        return resources.filter { item in
+            switch sidebarFilter {
+            case .all: break
+            case .todo:
+                if !todoBookIds.contains(item.id) { return false }
+            case .type(let t):
+                if item.resourceType != t { return false }
+            case .subject(let s):
+                if item.subject != s { return false }
+            case .folder(let f):
+                if item.folder != f { return false }
+            }
+            guard !trimmed.isEmpty else { return true }
+            return item.title.lowercased().contains(trimmed)
+                || item.author.lowercased().contains(trimmed)
+                || item.subject.lowercased().contains(trimmed)
+                || item.folder.lowercased().contains(trimmed)
+                || item.gradeTerm.lowercased().contains(trimmed)
+        }
+    }
+
+    func refreshAll() async {
+        isLoadingLibrary = true
+        errorMessage = nil
+        defer { isLoadingLibrary = false }
+        do {
+            async let libTask = pairing.fetchLearningResources()
+            async let todayTask = pairing.fetchPaperReadingToday()
+            let (lib, today) = try await (libTask, todayTask)
+            resources = lib.books
+            facets = lib.facets
+            paperToday = today
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func openResource(id: String) async {
+        mediaPlayer.stopAndRelease()
+        isLoadingDetail = true
+        errorMessage = nil
+        defer { isLoadingDetail = false }
+        do {
+            let detail = try await pairing.fetchLearningResourceDetail(bookId: id)
+            openedResource = detail
+            activeTab = .library
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func closeOpenedResource() {
+        mediaPlayer.stopAndRelease()
+        openedResource = nil
+    }
+
+    func openQuickPaperReading(taskId: String) {
+        activeTab = .today
+        Task {
+            isLoadingLibrary = true
+            errorMessage = nil
+            defer { isLoadingLibrary = false }
+            do {
+                let today = try await pairing.fetchPaperReadingToday(taskId: taskId)
+                paperToday = today
+                if let matched = today.schedules.first(where: { $0.taskId == taskId }) ?? today.schedules.first {
+                    await startPaperReading(schedule: matched)
+                }
+                if resources.isEmpty {
+                    let lib = try await pairing.fetchLearningResources()
+                    resources = lib.books
+                    facets = lib.facets
+                }
+            } catch {
+                errorMessage = Self.describe(error)
+            }
+        }
+    }
+
+    func startPaperReading(schedule: PlatformPaperScheduleItem) async {
+        mediaPlayer.stopAndRelease()
+        errorMessage = nil
+        var bookHeader = schedule.book
+        var lessonUnit = schedule.lesson
+        var activeBookmark = schedule.activeBookmark
+        var covered = Set(schedule.coveredPages ?? [])
+
+        if bookHeader == nil {
+            if let detail = try? await pairing.fetchLearningResourceDetail(bookId: schedule.bookId) {
+                bookHeader = detail.resource
+                if lessonUnit == nil, let lid = schedule.lessonItemId {
+                    lessonUnit = detail.lessons?.first(where: { $0.id == lid })
+                }
+                if activeBookmark == nil { activeBookmark = detail.progress?.activeBookmark }
+                if covered.isEmpty { covered = Set(detail.progress?.coveredPages ?? []) }
+            }
+        }
+
+        guard let header = bookHeader else {
+            errorMessage = "暂时无法加载书本信息，请刷新后重试。"
+            return
+        }
+
+        var suggestedPages = Set<Int>()
+        if let lesson = lessonUnit {
+            let targetIds = Set(schedule.targetPartIds)
+            let parts = targetIds.isEmpty ? lesson.parts : lesson.parts.filter { targetIds.contains($0.id) }
+            for p in parts where p.type != "intro" {
+                for n in p.pageStart...p.pageEnd { suggestedPages.insert(n) }
+            }
+        }
+        if suggestedPages.isEmpty, let start = header.bodyPageStart {
+            suggestedPages.insert(start)
+        }
+
+        stage = PaperReadingStageContext(
+            book: header,
+            lesson: lessonUnit,
+            schedule: schedule,
+            activeBookmark: activeBookmark,
+            coveredPages: covered,
+            mode: "guided",
+            startedAt: Date(),
+            selectedPages: suggestedPages,
+            completeScheduleChecked: !schedule.isCompleted
+        )
+    }
+
+    func startFreeReading(detail: PlatformLearningResourceDetailResponse, lesson: PlatformResourceUnit? = nil) {
+        mediaPlayer.stopAndRelease()
+        errorMessage = nil
+        var suggestedPages = Set<Int>()
+        if let lesson {
+            for p in lesson.parts where p.type != "intro" {
+                for n in p.pageStart...p.pageEnd { suggestedPages.insert(n) }
+            }
+        }
+        if suggestedPages.isEmpty, let start = detail.resource.bodyPageStart {
+            suggestedPages.insert(start)
+        }
+        stage = PaperReadingStageContext(
+            book: detail.resource,
+            lesson: lesson,
+            schedule: nil,
+            activeBookmark: detail.progress?.activeBookmark,
+            coveredPages: Set(detail.progress?.coveredPages ?? []),
+            mode: "free",
+            startedAt: Date(),
+            selectedPages: suggestedPages,
+            completeScheduleChecked: false
+        )
+    }
+
+    func resumePendingReview(log: PlatformPaperLog) async {
+        mediaPlayer.stopAndRelease()
+        errorMessage = nil
+        do {
+            let detail = try await pairing.fetchLearningResourceDetail(bookId: log.bookId)
+            let matchedSchedule = log.scheduleId.flatMap { sid in
+                detail.schedules?.first(where: { $0.id == sid })
+                    ?? paperToday?.schedules.first(where: { $0.id == sid })
+            }
+            var ctx = PaperReadingStageContext(
+                book: detail.resource,
+                lesson: log.lessonItemId.flatMap { lid in detail.lessons?.first(where: { $0.id == lid }) },
+                schedule: matchedSchedule,
+                activeBookmark: detail.progress?.activeBookmark,
+                coveredPages: Set(detail.progress?.coveredPages ?? []),
+                mode: log.mode,
+                startedAt: Date(),
+                selectedPages: Set(log.pages),
+                completeScheduleChecked: matchedSchedule != nil && !(matchedSchedule?.isCompleted ?? true)
+            )
+            ctx.activeLog = log
+            ctx.phase = .review
+            stage = ctx
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func exitStage() {
+        mediaPlayer.stopAndRelease()
+        stage = nil
+    }
+
+    func proceedToConfirmPages() {
+        mediaPlayer.stopAndRelease()
+        stage?.phase = .confirmPages
+    }
+
+    func backToReadingStage() {
+        stage?.phase = .reading
+    }
+
+    func confirmActualPagesAndEnterReview() async {
+        guard var current = stage else { return }
+        let pages = current.sortedSelectedPages
+        guard !pages.isEmpty else {
+            errorMessage = "请至少勾选 1 个今天实际读完的整页。"
+            return
+        }
+
+        let trimmedBm = current.bookmarkPageText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var bmPage: Int? = nil
+        if !trimmedBm.isEmpty {
+            guard let parsed = Int(trimmedBm), parsed > 0 else {
+                errorMessage = "半页停读书签页码须为正整数。"
+                return
+            }
+            if current.selectedPages.contains(parsed) {
+                errorMessage = "第 \(parsed) 页已勾选为整页读完，无需再记为半页书签。"
+                return
+            }
+            bmPage = parsed
+        }
+
+        isSubmittingStage = true
+        errorMessage = nil
+        defer { isSubmittingStage = false }
+
+        let elapsed = max(1, Int(Date().timeIntervalSince(current.startedAt)))
+        let req = PlatformPaperLogCreateRequest(
+            logId: current.pendingLogId,
+            day: Self.todayDayString(),
+            bookId: current.book.id,
+            lessonItemId: current.lesson?.id,
+            scheduleId: current.schedule?.id,
+            pages: pages,
+            mode: current.mode,
+            usedAudio: current.usedAudio,
+            usedVideo: current.usedVideo,
+            durationSeconds: elapsed,
+            bookmarkPage: bmPage,
+            bookmarkNote: bmPage == nil ? nil : current.bookmarkNote.trimmingCharacters(in: .whitespacesAndNewlines),
+            clearBookmark: false
+        )
+
+        do {
+            let res = try await pairing.createPaperReadingLog(req)
+            current.activeLog = res.log
+            current.phase = .review
+            current.selectedAnswers = [:]
+            current.lastReviewResult = nil
+            stage = current
+            if let today = try? await pairing.fetchPaperReadingToday() {
+                paperToday = today
+            }
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func submitCurrentReview() async {
+        guard var current = stage, let log = current.activeLog else { return }
+        let questions = log.snapshot.questions
+        var answers: [PlatformPaperAnswerInput] = []
+        for q in questions {
+            guard let chosen = current.selectedAnswers[q.id] else {
+                errorMessage = "请先完成全部巩固题，再点确认交卷。"
+                return
+            }
+            answers.append(.init(questionId: q.id, selectedIndex: chosen))
+        }
+
+        isSubmittingStage = true
+        errorMessage = nil
+        defer { isSubmittingStage = false }
+
+        let wordsAdded = log.snapshot.words.filter { addedWordTexts.contains($0.text) || $0.inWordBank }.map(\.text)
+        let req = PlatformPaperReviewSubmitRequest(
+            submitId: current.pendingSubmitId,
+            answers: answers,
+            addedWords: wordsAdded,
+            completeSchedule: current.schedule != nil && current.completeScheduleChecked
+        )
+        do {
+            let res = try await pairing.submitPaperReadingReview(logId: log.id, request: req)
+            current.activeLog = res.log
+            current.lastReviewResult = res
+            stage = current
+            if res.homeworkCompleted {
+                await homework?.refresh()
+            }
+            if let today = try? await pairing.fetchPaperReadingToday() {
+                paperToday = today
+            }
+            if openedResource?.resource.id == current.book.id,
+               let refreshed = try? await pairing.fetchLearningResourceDetail(bookId: current.book.id) {
+                openedResource = refreshed
+            }
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func addWordToDictation(_ word: PlatformPaperWord, bookTitle: String, lessonTitle: String) async {
+        guard !addedWordTexts.contains(word.text) && !word.inWordBank else { return }
+        do {
+            _ = try await pairing.addReadingWord(
+                PlatformReadingAddWordRequest(
+                    text: word.text,
+                    pinyin: word.pinyin,
+                    meaning: word.meaning,
+                    bookTitle: bookTitle,
+                    chapterTitle: lessonTitle,
+                    day: Self.todayDayString()
+                )
+            )
+            addedWordTexts.insert(word.text)
+            bannerNotice = "已将「\(word.text)」加入默写词本"
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func loadBookPreviewPDFPage(bookId: String, pdfPage: Int, revision: String?) async throws -> Data {
+        let key = "book:\(bookId):\(revision ?? ""):\(pdfPage)"
+        if let cached = pdfPageCache[key] { return cached }
+        let data = try await pairing.fetchBookPreviewPDFPage(bookId: bookId, pdfPage: pdfPage, revision: revision)
+        pdfPageCache[key] = data
+        return data
+    }
+
+    func loadQuestionPDFPage(logId: String, questionId: String, revision: String, pdfPage: Int) async throws -> Data {
+        let key = "log:\(logId):\(questionId):\(revision):\(pdfPage)"
+        if let cached = pdfPageCache[key] { return cached }
+        let data = try await pairing.fetchPaperLogQuestionPDFPage(
+            logId: logId, questionId: questionId, revision: revision, pdfPage: pdfPage
+        )
+        pdfPageCache[key] = data
+        return data
+    }
+
+    func loadImage(path: String) async throws -> NSImage {
+        if let cached = imageDataCache[path] { return cached }
+        let data = try await pairing.fetchReadingMediaData(path)
+        guard let image = NSImage(data: data) else {
+            throw PlatformPairingError.invalidResponse
+        }
+        imageDataCache[path] = image
+        return image
+    }
+
+    func loadAndToggleMedia(path: String, isVideo: Bool? = nil) {
+        Task {
+            guard let url = await pairing.resolveReadingMediaURL(path) else { return }
+            mediaPlayer.loadIfNeeded(url: url)
+            mediaPlayer.togglePlayPause()
+            if let isVideo {
+                if isVideo { stage?.usedVideo = true }
+                else { stage?.usedAudio = true }
+            }
+        }
+    }
+
+    func preloadMedia(path: String) {
+        Task {
+            guard let url = await pairing.resolveReadingMediaURL(path) else { return }
+            mediaPlayer.loadIfNeeded(url: url)
+        }
+    }
+
+    static func todayDayString() -> String {
+        let fmt = DateFormatter()
+        fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt.string(from: Date())
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let pairErr = error as? PlatformPairingError {
+            return pairErr.localizedDescription
+        }
+        return error.localizedDescription
+    }
+}

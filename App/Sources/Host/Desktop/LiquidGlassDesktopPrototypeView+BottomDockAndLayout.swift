@@ -58,6 +58,42 @@ extension LiquidGlassDesktopPrototypeView {
                 .frame(width: 34, height: 34)
             }
 
+            // Independent OS entry: 学习资料 (Finder-style Learning Resources & Paper Reading)
+            dockTile(
+                id: "xiaoya-learning-resources",
+                title: "学习资料",
+                dotColor: showLearningResources ? effectiveAccent : .clear,
+                isRunning: showLearningResources
+            ) {
+                openLearningResources(initialTab: .library)
+            } icon: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.16, green: 0.56, blue: 0.44),
+                                    Color(red: 0.09, green: 0.39, blue: 0.31)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+                        )
+                    Image(systemName: "books.vertical.fill")
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 34, height: 34)
+            }
+            .contextMenu {
+                Button("打开学习资料库") { openLearningResources(initialTab: .library) }
+                Button("今日纸书伴读") { openLearningResources(initialTab: .today) }
+            }
+
             if !hasChineseStudyPlugin && canUseNativeChineseStudy {
                 dockTile(
                     id: "native-chinese-study-core",

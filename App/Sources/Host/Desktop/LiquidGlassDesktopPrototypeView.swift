@@ -37,6 +37,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
     @ObservedObject var chineseStudy: ChineseStudyController
+    @ObservedObject var learningResources: LearningResourcesController
     @ObservedObject var examCropTool: ExamCropTool
     let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
@@ -65,6 +66,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             && !showLittleForest
             && !showFootprints
             && !showChineseStudy
+            && !showLearningResources
     }
     enum ControlCenterPage { case main, wallpaper, addWidget }
     enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
@@ -75,6 +77,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showHanziHelper = false
     @State var hanziOpenedInImmersive = false
     @State var showChineseStudy = false
+    @State var showLearningResources = false
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
     @State var homeworkPreviewUndoTask: Task<Void, Never>?
@@ -147,7 +150,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     private var canShowHomeworkOnDesktop: Bool {
         !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
-            && !showHanziHelper && !showChineseStudy && !showLittleForest && !showFootprints && !showCastReceiver
+            && !showHanziHelper && !showChineseStudy && !showLearningResources && !showLittleForest && !showFootprints && !showCastReceiver
             && !isImmersiveFocusVisible
             && !showFallbackRestPromptOverlay
             && !focusService.isRestAlarmActive
@@ -173,8 +176,31 @@ struct LiquidGlassDesktopPrototypeView: View {
         if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
         if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
         if showCastReceiver { withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false } }
+        if showLearningResources {
+            learningResources.cleanupOnClose()
+            withAnimation(.easeInOut(duration: 0.18)) { showLearningResources = false }
+        }
         if showLittleForest { closeLittleForest() }
         withAnimation(.easeOut(duration: 0.24)) { showChineseStudy = true }
+    }
+
+    func openLearningResources(initialTab: LearningResourcesTab = .library) {
+        closeTopMenus()
+        dockQuickMenuCloseTask?.cancel()
+        hoveredDockQuickMenuId = nil
+        hoveredDockAppId = nil
+        if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
+        if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+        if showCastReceiver { withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false } }
+        if showChineseStudy { withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false } }
+        if showLittleForest { closeLittleForest() }
+        learningResources.activeTab = initialTab
+        withAnimation(.easeOut(duration: 0.24)) { showLearningResources = true }
+    }
+
+    func openLearningResourcesQuickPaperReading(taskId: String) {
+        openLearningResources(initialTab: .today)
+        learningResources.openQuickPaperReading(taskId: taskId)
     }
 
     func openChineseStudyQuickDictation() {
@@ -300,7 +326,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homework.undoPendingComplete()
                     },
                     onStartFocus: { task in
-                        if task.isChineseReading {
+                        if task.id.hasPrefix("reading-plan-paper-") {
+                            openLearningResourcesQuickPaperReading(taskId: task.id)
+                        } else if task.isChineseReading {
                             openChineseStudyQuickReading(taskId: task.id)
                         } else if task.isChineseDictation {
                             openChineseStudyQuickDictation()
@@ -393,6 +421,23 @@ struct LiquidGlassDesktopPrototypeView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 .zIndex(67)
+            }
+
+            if showLearningResources {
+                NativeLearningResourcesOverlay(
+                    controller: learningResources,
+                    accent: effectiveAccent,
+                    onOpenChineseStudy: {
+                        openChineseStudy()
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showLearningResources = false
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(68)
             }
 
             if showCastReceiver {

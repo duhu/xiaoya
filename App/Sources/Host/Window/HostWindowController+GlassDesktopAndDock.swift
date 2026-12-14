@@ -68,6 +68,7 @@ extension HostWindowController {
             updateController: updateController,
             homework: homeworkController,
             chineseStudy: chineseStudyController,
+            learningResources: learningResourcesController,
             examCropTool: examCropTool,
             allowsHomeworkMotionPreview: isDevFeaturesEnabled && !isKioskMode,
             onOpenApp: { [weak self] appId, taskId in
