@@ -364,7 +364,19 @@ final class ChineseStudyController: ObservableObject {
     @Published var readingToday: PlatformReadingTodayResponse? = nil
     @Published var isLoadingReading: Bool = false
     @Published var readingError: String? = nil
-    @Published var readingSelectedAnswers: [Int: Int] = [:]
+    @Published var readingQuiz = PlatformReadingQuizDraft()
+    @Published private(set) var readingQuizPresented = false
+
+    var readingSubmitted: Bool {
+        lastReadingSubmitResponse != nil || readingToday?.status == "completed"
+    }
+
+    var activeReadingQuiz: PlatformReadingTodayResponse? {
+        guard screen == .reading, readingQuizPresented, readingLibraryRoute == nil,
+              let today = readingToday, today.submissionID != nil, let chapter = today.chapter,
+              !chapter.questions.isEmpty, chapter.questions == readingQuiz.questions else { return nil }
+        return today
+    }
     @Published var readingAddedWords: Set<String> = []
     @Published var readingAddingWords: Set<String> = []
     @Published var readingUsedAudio: Bool = false
@@ -379,6 +391,11 @@ final class ChineseStudyController: ObservableObject {
     private var readingRefreshTaskId: UUID? = nil
     private var readingHomeworkTaskId: String?
     private var readingContext = UUID()
+    @Published private(set) var readingLibraryRoute: PlatformReadingLibraryRoute?
+    @Published private(set) var readingLibraryPage: PlatformReadingLibraryPage?
+    @Published private(set) var readingLibraryError: String?
+    private var readingLibraryTask: Task<Void, Never>?
+    private var readingLibraryOpenedAt: Date?
 
     // Shared UI sheets & voice input
     @Published var inspectingStrokeWord: String? = nil
@@ -467,7 +484,8 @@ final class ChineseStudyController: ObservableObject {
     private func resetReadingProgress() {
         readingContext = UUID()
         isSubmittingReading = false
-        readingSelectedAnswers = [:]
+        readingQuizPresented = false
+        readingQuiz = PlatformReadingQuizDraft(questions: readingToday?.chapter?.questions ?? [])
         readingAddedWords = []
         readingAddingWords = []
         readingUsedAudio = false
@@ -722,6 +740,7 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Accompanied Reading Plan Runtime
 
     func openQuickTodayReading(taskId: String? = nil) {
+        showReadingLibrary(nil)
         stopDictationPlayback()
         stopRecitationPlayback()
         stopVoiceNoteCapture()
@@ -736,7 +755,41 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func stopReadingMedia() {
+        showReadingLibrary(nil)
         readingMediaStopSignal &+= 1
+    }
+
+    /// A library visit never replaces the assignment, its answers or its submission ID.
+    func showReadingLibrary(_ route: PlatformReadingLibraryRoute?) {
+        guard route != nil || readingLibraryRoute != nil else { return }
+        readingLibraryTask?.cancel()
+        readingLibraryTask = nil
+        readingLibraryPage = nil
+        readingLibraryError = nil
+        readingLibraryRoute = route
+        guard let route else {
+            // The assignment may have finished loading after the child entered the library.
+            if let opened = readingLibraryOpenedAt, let started = readingStartedAt {
+                let pausedSeconds = Date().timeIntervalSince(max(opened, started))
+                readingStartedAt = started.addingTimeInterval(max(0, pausedSeconds))
+            }
+            readingLibraryOpenedAt = nil
+            return
+        }
+        if readingLibraryOpenedAt == nil { readingLibraryOpenedAt = Date() }
+        let expectedScope = scope
+        readingLibraryTask = Task { [weak self, pairing] in
+            do {
+                let page = try await pairing.fetchReadingLibrary(route)
+                let baseURL = await pairing.activeDeviceRelayCredentials()?.baseURL
+                guard !Task.isCancelled, let self, scope == expectedScope, readingLibraryRoute == route else { return }
+                readingBaseURL = baseURL
+                readingLibraryPage = page
+            } catch {
+                guard !Task.isCancelled, let self, scope == expectedScope, readingLibraryRoute == route else { return }
+                readingLibraryError = error.localizedDescription
+            }
+        }
     }
 
     func resolveReadingMediaURL(_ path: String) -> URL? {
@@ -789,19 +842,14 @@ final class ChineseStudyController: ObservableObject {
         do {
             let today = try await pairing.fetchReadingToday(day: Self.localToday().rawValue, taskId: homeworkTaskId)
             guard scope == expectedScope, readingRefreshTaskId == taskId else { return }
-            let isSameInProgressChapter =
-                today.submissionID != nil &&
-                readingToday?.submissionID == today.submissionID &&
-                today.status != "completed"
+            let keepDraft = today.submissionID != nil
+                && readingToday?.submissionID == today.submissionID
+                && today.chapter?.questions == readingQuiz.questions
+                && (today.status == "pending" || (readingSubmitted && today.status == "completed"))
             readingToday = today
             let serverAddedWords = Set(today.chapter?.words.filter(\.inWordBank).map(\.text) ?? [])
-            if isSameInProgressChapter {
+            if keepDraft {
                 readingAddedWords.formUnion(serverAddedWords)
-                if let validQuestionIndices = today.chapter.map({ Set($0.questions.map(\.index)) }) {
-                    readingSelectedAnswers = readingSelectedAnswers.filter { validQuestionIndices.contains($0.key) }
-                } else {
-                    readingSelectedAnswers = [:]
-                }
                 if readingStartedAt == nil {
                     readingStartedAt = Date()
                 }
@@ -820,7 +868,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func addReadingWordToBank(_ word: PlatformReadingWord) async {
-        guard !word.text.isEmpty else { return }
+        guard readingLibraryRoute == nil, !word.text.isEmpty else { return }
         guard !readingAddedWords.contains(word.text),
               !word.inWordBank,
               !readingAddingWords.contains(word.text) else { return }
@@ -865,28 +913,54 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    func selectReadingAnswer(questionIndex: Int, optionIndex: Int) {
-        guard let today = readingToday,
-              today.status != "completed",
-              lastReadingSubmitResponse == nil else { return }
-        guard readingSelectedAnswers[questionIndex] == nil else { return }
-        readingSelectedAnswers[questionIndex] = optionIndex
-        guard let chapter = today.chapter,
-              !chapter.questions.isEmpty else { return }
-        let allAnswered = chapter.questions.allSatisfy { readingSelectedAnswers[$0.index] != nil }
-        if allAnswered && !isSubmittingReading {
-            Task { @MainActor [weak self] in
-                await self?.submitReadingSession(for: today)
-            }
+    func openReadingQuiz() {
+        guard !isSubmittingReading, readingLibraryRoute == nil, let today = readingToday,
+              today.submissionID != nil, let chapter = today.chapter, !chapter.questions.isEmpty else { return }
+        if readingQuiz.questions != chapter.questions {
+            readingQuiz = PlatformReadingQuizDraft(questions: chapter.questions)
         }
+        stopReadingMedia()
+        readingQuizPresented = true
+        // A parent may have bound or replaced the original while the child was reading.
+        // Refresh the page references without discarding choices for unchanged questions.
+        startReadingRefreshIfNeeded()
+    }
+
+    func readingPage(_ page: PlatformReadingSourcePage) async throws -> Data {
+        guard let day = activeReadingQuiz, let chapter = day.chapter,
+              chapter.sourcePages?.contains(page) == true else { throw CancellationError() }
+        let context = readingContext
+        let data = try await pairing.fetchReadingPage(chapterID: chapter.id, page: page)
+        try Task.checkCancellation()
+        guard context == readingContext, activeReadingQuiz?.submissionID == day.submissionID,
+              activeReadingQuiz?.chapter?.sourcePages?.contains(page) == true else { throw CancellationError() }
+        return data
+    }
+
+    func pauseReadingQuiz() {
+        guard !isSubmittingReading else { return }
+        readingQuizPresented = false
+    }
+
+    func selectReadingAnswer(questionIndex: Int, optionIndex: Int) {
+        guard activeReadingQuiz?.status == "pending", !readingSubmitted, !isSubmittingReading else { return }
+        readingQuiz.choose(questionIndex: questionIndex, optionIndex: optionIndex)
     }
 
     func submitReadingSession(for today: PlatformReadingTodayResponse) async {
-        guard !isSubmittingReading, lastReadingSubmitResponse == nil,
+        guard readingLibraryRoute == nil, !isSubmittingReading, lastReadingSubmitResponse == nil,
               let sessionId = today.submissionID, readingToday?.submissionID == sessionId,
               readingToday?.status == "pending",
               let book = today.book,
-              let chapter = today.chapter else { return }
+              let chapter = today.chapter, chapter.questions == readingToday?.chapter?.questions else { return }
+        let answers: [PlatformReadingAnswerInput]
+        if chapter.questions.isEmpty {
+            answers = []
+        } else {
+            guard activeReadingQuiz?.submissionID == sessionId,
+                  let checked = readingQuiz.checkedAnswers else { return }
+            answers = checked
+        }
         let expectedScope = scope
         let context = readingContext
         let homeworkTaskId = readingHomeworkTaskId
@@ -898,14 +972,6 @@ final class ChineseStudyController: ObservableObject {
             }
         }
         let durationSeconds = max(0, Int(Date().timeIntervalSince(readingStartedAt ?? Date())))
-        let answers: [PlatformReadingAnswerInput] = chapter.questions.compactMap { q in
-            guard let selected = readingSelectedAnswers[q.index] else { return nil }
-            return PlatformReadingAnswerInput(
-                questionIndex: q.index,
-                selectedIndex: selected,
-                isCorrect: selected == q.correctIndex
-            )
-        }
         let payload = PlatformReadingSessionRequest(
             sessionId: sessionId,
             day: today.day,
@@ -2886,6 +2952,7 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func cleanupOnClose() {
+        readingQuizPresented = false
         cancelActiveAITask()
         stopDictationPlayback()
         stopRecitationPlayback()

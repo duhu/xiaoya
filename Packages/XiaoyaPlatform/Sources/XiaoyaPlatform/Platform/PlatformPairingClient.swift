@@ -58,6 +58,16 @@ protocol PlatformPairingPersistence: Sendable {
     func save(_ data: Data) throws
 }
 
+#if DEBUG
+/// A local preview must never read or replace an existing device binding.
+private final class PreviewPairingStore: PlatformPairingPersistence, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Data?
+    func load() -> Data? { lock.withLock { value } }
+    func save(_ data: Data) { lock.withLock { value = data } }
+}
+#endif
+
 struct DeviceCredentialFile: PlatformPairingPersistence {
     let directory: URL
 
@@ -201,6 +211,24 @@ public actor PlatformPairingClient {
         self.chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
         self.request = request
     }
+
+    #if DEBUG
+    public static func localPreview(port: UInt16) -> PlatformPairingClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 10
+        let sessions = PlatformRequestSessions(configuration: config)
+        return PlatformPairingClient(persistence: PreviewPairingStore()) { request in
+            guard let url = request.url, url.scheme == "http", url.host == "127.0.0.1",
+                  url.port == Int(port) else { throw PlatformPairingError.invalidAddress }
+            let (body, response) = try await sessions.session(for: request).data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw PlatformPairingError.invalidResponse }
+            return (body, http)
+        }
+    }
+    #endif
 
     public func status() async throws -> PlatformPairingStatus {
         guard !inFlight else { throw PlatformPairingError.busy }

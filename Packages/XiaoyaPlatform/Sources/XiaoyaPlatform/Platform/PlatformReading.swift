@@ -7,12 +7,14 @@ public struct PlatformReadingBookInfo: Codable, Equatable, Sendable, Identifiabl
     public let title: String
     public let author: String
     public let gradeTerm: String
+    public let chapterCount: Int?
 
-    public init(id: String, title: String, author: String = "", gradeTerm: String = "") {
+    public init(id: String, title: String, author: String = "", gradeTerm: String = "", chapterCount: Int? = nil) {
         self.id = id
         self.title = title
         self.author = author
         self.gradeTerm = gradeTerm
+        self.chapterCount = chapterCount
     }
 }
 
@@ -105,6 +107,14 @@ public struct PlatformReadingQuestion: Codable, Equatable, Sendable, Identifiabl
     }
 }
 
+/// Version-bound references only. Paths and the full book never leave the family service.
+public struct PlatformReadingSourcePage: Codable, Hashable, Sendable {
+    public let questionIndex: Int
+    public let printed: Int
+    public let pdf: Int
+    public let revision: String
+}
+
 public struct PlatformReadingChapter: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let chapterNo: Int
@@ -117,6 +127,7 @@ public struct PlatformReadingChapter: Codable, Equatable, Sendable, Identifiable
     public let video: PlatformReadingMediaInfo
     public var words: [PlatformReadingWord]
     public let questions: [PlatformReadingQuestion]
+    public let sourcePages: [PlatformReadingSourcePage]?
 
     public init(
         id: String,
@@ -129,7 +140,8 @@ public struct PlatformReadingChapter: Codable, Equatable, Sendable, Identifiable
         audio: PlatformReadingMediaInfo = PlatformReadingMediaInfo(available: false),
         video: PlatformReadingMediaInfo = PlatformReadingMediaInfo(available: false),
         words: [PlatformReadingWord] = [],
-        questions: [PlatformReadingQuestion] = []
+        questions: [PlatformReadingQuestion] = [],
+        sourcePages: [PlatformReadingSourcePage]? = nil
     ) {
         self.id = id
         self.chapterNo = chapterNo
@@ -142,6 +154,7 @@ public struct PlatformReadingChapter: Codable, Equatable, Sendable, Identifiable
         self.video = video
         self.words = words
         self.questions = questions
+        self.sourcePages = sourcePages
     }
 }
 
@@ -242,6 +255,75 @@ public struct PlatformReadingAnswerInput: Codable, Equatable, Sendable {
         self.questionIndex = questionIndex
         self.selectedIndex = selectedIndex
         self.isCorrect = isCorrect
+    }
+}
+
+/// A draft never grades or submits on selection. The child must reach the check screen first.
+public struct PlatformReadingQuizDraft: Equatable, Sendable {
+    public let questions: [PlatformReadingQuestion]
+    public private(set) var selections: [Int: Int] = [:]
+    public private(set) var position = 0
+    public private(set) var isChecking = false
+    public private(set) var editingFromCheck = false
+
+    public init(questions: [PlatformReadingQuestion] = []) {
+        self.questions = questions
+    }
+
+    public var current: PlatformReadingQuestion? {
+        questions.indices.contains(position) ? questions[position] : nil
+    }
+
+    public var canAdvance: Bool {
+        guard let question = current else { return false }
+        return !isChecking && selections[question.index] != nil
+    }
+
+    public var goesToCheck: Bool { editingFromCheck || position + 1 == questions.count }
+
+    public mutating func choose(questionIndex: Int, optionIndex: Int) {
+        guard !isChecking, let q = current, q.index == questionIndex,
+              q.options.indices.contains(optionIndex) else { return }
+        selections[q.index] = optionIndex
+    }
+
+    public mutating func advance() {
+        guard canAdvance else { return }
+        if goesToCheck {
+            guard selections.count == questions.count else { return }
+            isChecking = true
+            editingFromCheck = false
+        } else {
+            position += 1
+        }
+    }
+
+    public mutating func back() {
+        if isChecking {
+            isChecking = false
+            position = max(questions.count - 1, 0)
+        } else if editingFromCheck {
+            editingFromCheck = false
+            isChecking = true
+        } else {
+            position = max(0, position - 1)
+        }
+    }
+
+    public mutating func edit(at index: Int) {
+        guard isChecking, questions.indices.contains(index) else { return }
+        position = index
+        editingFromCheck = true
+        isChecking = false
+    }
+
+    public var checkedAnswers: [PlatformReadingAnswerInput]? {
+        guard isChecking, !questions.isEmpty, selections.count == questions.count else { return nil }
+        return questions.compactMap { q in
+            guard let selected = selections[q.index] else { return nil }
+            return PlatformReadingAnswerInput(questionIndex: q.index, selectedIndex: selected,
+                                              isCorrect: selected == q.correctIndex)
+        }
     }
 }
 
@@ -348,9 +430,113 @@ public struct PlatformReadingAddWordResponse: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Read-only family library
+
+public struct PlatformReadingChapterSummary: Decodable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let chapterNo: Int
+    public let title: String
+    public let pageRange: String
+    public let hasAudio: Bool
+    public let hasVideo: Bool
+}
+
+public enum PlatformReadingLibraryRoute: Hashable, Sendable {
+    case books
+    case contents(bookId: String)
+    case chapter(bookId: String, chapterId: String)
+
+    public var parent: Self? {
+        switch self {
+        case .books: nil
+        case .contents: .books
+        case .chapter(let bookId, _): .contents(bookId: bookId)
+        }
+    }
+
+    fileprivate var query: [URLQueryItem] {
+        switch self {
+        case .books: []
+        case .contents(let id): [URLQueryItem(name: "bookId", value: id)]
+        case .chapter(let bookId, let chapterId):
+            [URLQueryItem(name: "bookId", value: bookId), URLQueryItem(name: "chapterId", value: chapterId)]
+        }
+    }
+}
+
+public enum PlatformReadingLibraryPage: Equatable, Sendable {
+    case books([PlatformReadingBookInfo])
+    case contents(PlatformReadingBookInfo, [PlatformReadingChapterSummary])
+    case chapter(PlatformReadingBookInfo, PlatformReadingChapter)
+}
+
 // MARK: - PlatformPairingClient Reading APIs
 
 extension PlatformPairingClient {
+    public func fetchReadingPage(chapterID: String, page: PlatformReadingSourcePage) async throws -> Data {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "reading/page")
+        request.url = request.url?.appending(queryItems: [
+            URLQueryItem(name: "chapterId", value: chapterID),
+            URLQueryItem(name: "revision", value: page.revision),
+            URLQueryItem(name: "questionIndex", value: String(page.questionIndex)),
+            URLQueryItem(name: "pdf", value: String(page.pdf)),
+        ])
+        let (data, response) = try await performRawRequest(request)
+        guard response.statusCode == 200 else {
+            let error = Self.decodeError(data)
+            if error.needsNewPairing { try? invalidateBinding(binding) }
+            throw error
+        }
+        guard try deviceBinding() == binding, response.mimeType == "application/pdf",
+              data.count <= 24 * 1024 * 1024, data.starts(with: "%PDF-".utf8) else {
+            throw PlatformPairingError.invalidResponse
+        }
+        return data
+    }
+
+    public func fetchReadingLibrary(_ route: PlatformReadingLibraryRoute) async throws -> PlatformReadingLibraryPage {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "reading/library")
+        if !route.query.isEmpty {
+            request.url = request.url?.appending(queryItems: route.query)
+        }
+        let (data, response) = try await performRawRequest(request)
+        guard (200...299).contains(response.statusCode) else {
+            let error = Self.decodeError(data)
+            if error.needsNewPairing { try? invalidateBinding(binding) }
+            if case .books = route, response.statusCode == 404 {
+                throw PlatformPairingError.rejected(code: "LIBRARY_UNAVAILABLE", message: "请家长更新家庭后台后再打开书库。")
+            }
+            throw error
+        }
+        let decoder = JSONDecoder()
+        switch route {
+        case .books:
+            struct Shelf: Decodable { let books: [PlatformReadingBookInfo] }
+            return .books(try decoder.decode(Shelf.self, from: data).books)
+        case .contents(let bookId):
+            struct Contents: Decodable {
+                let book: PlatformReadingBookInfo
+                let chapters: [PlatformReadingChapterSummary]
+            }
+            let page = try decoder.decode(Contents.self, from: data)
+            if page.book.id == bookId { return .contents(page.book, page.chapters) }
+        case .chapter(let bookId, let chapterId):
+            struct Detail: Decodable {
+                let book: PlatformReadingBookInfo
+                let chapter: PlatformReadingChapter
+            }
+            let page = try decoder.decode(Detail.self, from: data)
+            if page.book.id == bookId && page.chapter.id == chapterId { return .chapter(page.book, page.chapter) }
+        }
+        throw PlatformPairingError.rejected(code: "READING_LIBRARY_CHANGED", message: "书库内容已更新，请重新选书。")
+    }
+
     public func fetchReadingToday(day: String? = nil, taskId: String? = nil) async throws -> PlatformReadingTodayResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")

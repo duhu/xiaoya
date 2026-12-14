@@ -72,7 +72,7 @@ struct NativeChineseStudyOverlay: View {
         }
     }
 
-    var body: some View {
+    private var workspace: some View {
         XiaoyaOverlayShell(
             title: "小芽语文",
             subtitle: "字词 · 诗文 · 练字",
@@ -153,6 +153,17 @@ struct NativeChineseStudyOverlay: View {
                 EmptyView()
             }
         )
+    }
+
+    var body: some View {
+        Group {
+            if let day = controller.activeReadingQuiz {
+                NativeReadingQuizView(controller: controller, day: day, accent: brandGreen)
+                    .id(day.submissionID)
+            } else {
+                workspace
+            }
+        }
         .onChange(of: controller.activeCaptureMode) { _, mode in
             if let mode {
                 ChinesePhotoGradingWindowController.shared.present(

@@ -44,6 +44,143 @@ private actor PairingFixture {
 
 @Suite("Platform device pairing")
 struct PlatformPairingTests {
+    @Test("Original pages use the paired host and reject non-PDF responses, even after a successful HTTP status")
+    func readingPageDownload() async throws {
+        let ref = PlatformReadingSourcePage(questionIndex: 1, printed: 9, pdf: 15, revision: "abc")
+        let old = PlatformReadingChapter(id: "c1", chapterNo: 1, title: "旧书")
+        let encoded = try JSONEncoder().encode(old)
+        #expect(try JSONDecoder().decode(PlatformReadingChapter.self, from: encoded).sourcePages == nil)
+        let client = PlatformPairingClient(persistence: MemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            if url.path == "/api/v1/device/login" {
+                let body = Data(#"{"deviceId":"dev_reader","deviceName":"桌面","pairedAt":"2026-12-14T00:00:00Z"}"#.utf8)
+                return (body, try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)))
+            }
+            #expect(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
+            #expect(url.host == "127.0.0.1" && url.path == "/api/v1/device/reading/page")
+            #expect(request.httpMethod == "GET")
+            let valid = url.query == "chapterId=c1&revision=abc&questionIndex=1&pdf=15"
+            let mime = valid ? "application/pdf" : "text/html"
+            return (Data("%PDF-1.4".utf8), try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": mime])))
+        }
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.fetchReadingPage(chapterID: "c1", page: ref)
+        }
+        _ = try await client.login(address: "http://127.0.0.1:8087", username: "parent", password: "test-only",
+                                   deviceName: "桌面", launcherVersion: "1.0", allowsLocalHTTP: true)
+        #expect(try await client.fetchReadingPage(chapterID: "c1", page: ref) == Data("%PDF-1.4".utf8))
+        await #expect(throws: PlatformPairingError.invalidResponse) {
+            try await client.fetchReadingPage(chapterID: "stale", page: ref)
+        }
+    }
+
+    @Test("Reading answers are editable and can only be sent from the completed check sheet")
+    func readingQuizCheckAndEdit() {
+        let first = PlatformReadingQuestion(index: 4, type: "single_choice", prompt: "第一题",
+                                            options: ["甲", "乙", "丙"], correctIndex: 1)
+        let second = PlatformReadingQuestion(index: 9, type: "true_false", prompt: "第二题",
+                                             options: ["对", "错"], correctIndex: 0)
+        var draft = PlatformReadingQuizDraft(questions: [first, second])
+        draft.choose(questionIndex: 9, optionIndex: 0)
+        draft.choose(questionIndex: 4, optionIndex: 3)
+        draft.advance()
+        #expect(draft.position == 0 && draft.selections.isEmpty)
+        #expect(draft.checkedAnswers == nil)
+        draft.choose(questionIndex: 4, optionIndex: 2)
+        draft.choose(questionIndex: 4, optionIndex: 0)
+        draft.advance()
+        #expect(draft.position == 1 && draft.selections[4] == 0)
+        draft.back()
+        #expect(draft.current == first)
+        draft.advance()
+        draft.choose(questionIndex: 9, optionIndex: 1)
+        #expect(!draft.isChecking && draft.checkedAnswers == nil)
+        draft.advance()
+        #expect(draft.isChecking)
+        #expect(draft.checkedAnswers?.map(\.selectedIndex) == [0, 1])
+        draft.choose(questionIndex: 9, optionIndex: 0)
+        draft.edit(at: 99)
+        #expect(draft.isChecking && draft.selections[9] == 1)
+        draft.edit(at: 0)
+        #expect(draft.editingFromCheck && draft.checkedAnswers == nil)
+        draft.choose(questionIndex: 4, optionIndex: 1)
+        draft.advance()
+        #expect(draft.checkedAnswers?.map(\.questionIndex) == [4, 9])
+        #expect(draft.checkedAnswers?.map(\.isCorrect) == [true, false])
+        draft.back()
+        #expect(draft.position == 1 && !draft.isChecking && draft.checkedAnswers == nil)
+        var empty = PlatformReadingQuizDraft()
+        empty.advance()
+        #expect(empty.checkedAnswers == nil && !empty.canAdvance)
+    }
+
+    #if DEBUG
+    @Test("A reading preview starts unpaired and refuses endpoints outside its own loopback port")
+    func localReadingPreviewIsolation() async throws {
+        for address in ["http://127.0.0.1:46382", "https://example.invalid:46381"] {
+            let client = PlatformPairingClient.localPreview(port: 46381)
+            #expect(try await client.status() == .unpaired)
+            await #expect(throws: PlatformPairingError.invalidAddress) {
+                try await client.login(address: address, username: "preview", password: "local-only",
+                                       deviceName: "试读", launcherVersion: "1.0", allowsLocalHTTP: true)
+            }
+        }
+    }
+    #endif
+
+    @Test("Family library uses authenticated reads without opening a scheduled task")
+    func readingLibraryNavigation() async throws {
+        let book = #"{"id":"b1","title":"三年级语文","author":"","gradeTerm":"三上","chapterCount":1}"#
+        let chapter = PlatformReadingChapter(id: "c1", chapterNo: 1, title: "花的学校", excerpt: "节选")
+        let client = PlatformPairingClient(persistence: MemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            let data: Data
+            let status: Int
+            if url.path == "/api/v1/device/login" {
+                status = 201
+                data = Data(#"{"deviceId":"dev_reader","deviceName":"桌面","pairedAt":"2026-12-15T05:00:00Z","studyScope":"reader"}"#.utf8)
+            } else {
+                #expect(url.path == "/api/v1/device/reading/library")
+                #expect(request.httpMethod == "GET")
+                #expect(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
+                status = 200
+                switch url.query {
+                case nil:
+                    data = Data(#"{"books":[\#(book)]}"#.utf8)
+                case "bookId=b1":
+                    data = Data(#"{"book":\#(book),"chapters":[{"id":"c1","chapterNo":1,"title":"花的学校","pageRange":"P7","hasAudio":true,"hasVideo":false}]}"#.utf8)
+                default:
+                    #expect(["bookId=b1&chapterId=c1", "bookId=b1&chapterId=other"].contains(url.query))
+                    let value = String(decoding: try JSONEncoder().encode(chapter), as: UTF8.self)
+                    data = Data(#"{"book":\#(book),"chapter":\#(value)}"#.utf8)
+                }
+            }
+            return (data, try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)))
+        }
+        await #expect(throws: PlatformPairingError.self) { try await client.fetchReadingLibrary(.books) }
+        _ = try await client.login(address: "http://127.0.0.1:8087", username: "parent", password: "test-only",
+                                   deviceName: "桌面", launcherVersion: "1.0")
+        let route = PlatformReadingLibraryRoute.chapter(bookId: "b1", chapterId: "c1")
+        let contents = try #require(route.parent)
+        #expect(contents.parent == .books)
+        guard case .books(let books) = try await client.fetchReadingLibrary(.books),
+              case .contents(let info, let rows) = try await client.fetchReadingLibrary(contents),
+              case .chapter(let detail, let opened) = try await client.fetchReadingLibrary(route) else {
+            Issue.record("Unexpected library page")
+            return
+        }
+        #expect(books.first?.chapterCount == 1)
+        #expect(info.id == books.first?.id)
+        #expect(detail.id == info.id)
+        #expect(rows.first?.hasAudio == true)
+        #expect(rows.first?.id == opened.id)
+        #expect(opened == chapter)
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.fetchReadingLibrary(.chapter(bookId: "b1", chapterId: "other"))
+        }
+    }
+
     @Test("Reading requests bind a deferred task to the actual day and reject a different assignment")
     func readingTaskRouting() async throws {
         let day = "2026-12-15"

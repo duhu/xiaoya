@@ -240,65 +240,227 @@ struct NativeChineseReadingStageView: View {
         XiaoyaTextSanitizer.clean(raw)
     }
 
+    private var isBrowsing: Bool { controller.readingLibraryRoute != nil }
+
+    private var displayedChapter: PlatformReadingChapter? {
+        if case let .chapter(_, chapter) = controller.readingLibraryPage { return chapter }
+        return isBrowsing ? nil : controller.readingToday?.chapter
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if controller.isLoadingReading && controller.readingToday == nil {
-                    loadingCard
-                } else if let error = controller.readingError, controller.readingToday == nil {
-                    errorCard(message: error)
-                } else if let today = controller.readingToday, today.scheduled,
-                          let book = today.book, let chapter = today.chapter {
-                    headerCard(today: today, book: book, chapter: chapter)
-                    if chapter.audio.available || chapter.video.available {
-                        mediaCard(chapter: chapter)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                XiaoyaSegmentedControl(items: [
+                    XiaoyaSegmentItem(id: "today", title: "今日阅读", symbol: "calendar"),
+                    XiaoyaSegmentItem(id: "library", title: "家庭书库", symbol: "books.vertical"),
+                ], selectedId: isBrowsing ? "library" : "today", accent: accent) { selection in
+                    guard (selection == "library") != isBrowsing else { return }
+                    controller.showReadingLibrary(selection == "library" ? .books : nil)
+                }
+                if let route = controller.readingLibraryRoute {
+                    Text("自由查阅，完成打卡请回「今日阅读」")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+                        .foregroundStyle(muted)
+                    Spacer()
+                    if let parent = route.parent {
+                        Button {
+                            controller.showReadingLibrary(parent)
+                        } label: {
+                            Label(parent == .books ? "返回书架" : "返回目录", systemImage: "chevron.left")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .xiaoyaPointerHover()
                     }
-                    if !cleanText(chapter.summary).isEmpty || !cleanText(chapter.excerpt).isEmpty {
-                        summaryAndExcerptCard(chapter: chapter)
+                    Button {
+                        controller.showReadingLibrary(route)
+                    } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
                     }
-                    if !chapter.words.isEmpty {
-                        wordPreviewCard(words: chapter.words)
-                    }
-                    quizAndCompletionCard(today: today, chapter: chapter)
-                    if !today.upcoming.isEmpty {
-                        upcomingCard(items: today.upcoming)
-                    }
-                } else {
-                    emptyScheduledCard(upcoming: controller.readingToday?.upcoming ?? [])
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
                 }
             }
-            .padding(.bottom, 16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if isBrowsing {
+                        libraryContent
+                    } else {
+                        todayContent
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 16)
+            }
+            .id(controller.readingLibraryRoute)
         }
         .onAppear {
             if controller.readingToday == nil && !controller.isLoadingReading {
                 Task { await controller.refreshReadingToday() }
             }
-            syncDefaultMediaTab()
+            resetChapterView()
         }
-        .onDisappear {
-            audioPlayer.stopAndRelease()
-            videoPlayer.stopAndRelease()
-        }
-        .onChange(of: controller.readingMediaStopSignal) { _, _ in
-            audioPlayer.stopAndRelease()
-            videoPlayer.stopAndRelease()
+        .onDisappear { stopPlayers() }
+        .onChange(of: controller.readingMediaStopSignal) { _, _ in stopPlayers() }
+        .onChange(of: controller.readingLibraryRoute) { _, _ in resetChapterView() }
+        .onChange(of: displayedChapter?.id) { _, _ in
+            if isBrowsing { resetChapterView() }
         }
         .onChange(of: controller.readingToday?.submissionID) { _, _ in
-            audioPlayer.stopAndRelease()
-            videoPlayer.stopAndRelease()
-            selectedWordText = nil
-            showExcerpt = false
-            syncDefaultMediaTab()
+            if !isBrowsing { resetChapterView() }
         }
     }
 
-    private func syncDefaultMediaTab() {
-        guard let ch = controller.readingToday?.chapter else { return }
-        if ch.audio.available {
-            activeMediaTab = "audio"
-        } else if ch.video.available {
-            activeMediaTab = "video"
+    private func stopPlayers() {
+        audioPlayer.stopAndRelease()
+        videoPlayer.stopAndRelease()
+    }
+
+    private func resetChapterView() {
+        stopPlayers()
+        selectedWordText = nil
+        showExcerpt = isBrowsing
+        activeMediaTab = displayedChapter?.audio.available == false ? "video" : "audio"
+    }
+
+    @ViewBuilder private var todayContent: some View {
+        if controller.isLoadingReading && controller.readingToday == nil {
+            loadingCard
+        } else if let error = controller.readingError, controller.readingToday == nil {
+            errorCard(message: error)
+        } else if let today = controller.readingToday, today.scheduled,
+                  let book = today.book, let chapter = today.chapter {
+            chapterContent(book: book, chapter: chapter, completed: controller.readingSubmitted)
+            quizAndCompletionCard(today: today, chapter: chapter)
+            if !today.upcoming.isEmpty { upcomingCard(items: today.upcoming) }
+        } else {
+            emptyScheduledCard(upcoming: controller.readingToday?.upcoming ?? [])
         }
+    }
+
+    @ViewBuilder private func chapterContent(
+        book: PlatformReadingBookInfo, chapter: PlatformReadingChapter, completed: Bool = false
+    ) -> some View {
+        headerCard(completed: completed, book: book, chapter: chapter)
+        if chapter.audio.available || chapter.video.available {
+            mediaCard(chapter: chapter)
+        }
+        if !cleanText(chapter.summary).isEmpty || !cleanText(chapter.excerpt).isEmpty {
+            summaryAndExcerptCard(chapter: chapter)
+        }
+        if !chapter.words.isEmpty { wordPreviewCard(words: chapter.words) }
+    }
+
+    @ViewBuilder private var libraryContent: some View {
+        if let error = controller.readingLibraryError {
+            libraryNote("暂时无法打开书库", detail: cleanText(error))
+        } else if let page = controller.readingLibraryPage {
+            switch page {
+            case .books(let books):
+                if books.isEmpty {
+                    libraryNote("书架上还没有书", detail: "请家长在后台「学习资源 → 学习资料」添加书本。")
+                } else {
+                    Text("选一本书")
+                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                        .foregroundStyle(ink)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 14)], spacing: 14) {
+                        ForEach(books) { book in libraryBookTile(book) }
+                    }
+                }
+            case .contents(let book, let chapters):
+                Text("《\(cleanText(book.title))》目录")
+                    .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
+                    .foregroundStyle(ink)
+                if chapters.isEmpty {
+                    libraryNote("这本书还没有章节", detail: "请家长在后台「学习资料」里为这本书添加章节。")
+                } else {
+                    LazyVStack(spacing: 8) {
+                        ForEach(chapters) { chapter in
+                            libraryChapterRow(book: book, chapter: chapter)
+                        }
+                    }
+                }
+            case .chapter(let book, let chapter):
+                chapterContent(book: book, chapter: chapter)
+                if cleanText(chapter.summary).isEmpty && cleanText(chapter.excerpt).isEmpty &&
+                    !chapter.audio.available && !chapter.video.available && chapter.words.isEmpty {
+                    libraryNote("翻开纸质书，读一读这一章", detail: "这一章暂时没有配套的导读或音视频。")
+                }
+            }
+        } else {
+            ProgressView("正在打开书库…")
+                .font(XiaoyaType.rounded(XiaoyaType.body))
+                .frame(maxWidth: .infinity)
+                .padding(32)
+        }
+    }
+
+    private func libraryNote(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold)).foregroundStyle(ink)
+            Text(detail).font(XiaoyaType.rounded(XiaoyaType.body)).foregroundStyle(muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(warmPaper, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func libraryBookTile(_ book: PlatformReadingBookInfo) -> some View {
+        let details = [cleanText(book.author), cleanText(book.gradeTerm)].filter { !$0.isEmpty }
+        return Button {
+            controller.showReadingLibrary(.contents(bookId: book.id))
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("\(book.chapterCount ?? 0) 章")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }
+                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                .foregroundStyle(muted)
+                Text(cleanText(book.title))
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                    .foregroundStyle(ink)
+                    .lineLimit(2, reservesSpace: true)
+                Text(details.joined(separator: " · "))
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(muted)
+                    .lineLimit(1, reservesSpace: true)
+            }
+            .padding(18)
+            .background(warmPaper, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: accent, cornerRadius: 16))
+        .xiaoyaPointerHover()
+    }
+
+    private func libraryChapterRow(
+        book: PlatformReadingBookInfo, chapter: PlatformReadingChapterSummary
+    ) -> some View {
+        Button {
+            controller.showReadingLibrary(.chapter(bookId: book.id, chapterId: chapter.id))
+        } label: {
+            HStack(spacing: 14) {
+                Text("第 \(chapter.chapterNo) 章")
+                    .foregroundStyle(accent)
+                Text(cleanText(chapter.title))
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                    .foregroundStyle(ink)
+                Spacer()
+                Text(cleanText(chapter.pageRange))
+                if chapter.hasAudio { Image(systemName: "headphones").accessibilityLabel("有音频") }
+                if chapter.hasVideo { Image(systemName: "play.rectangle").accessibilityLabel("有视频") }
+                Image(systemName: "chevron.right")
+            }
+            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+            .foregroundStyle(muted)
+            .padding(16)
+            .background(warmPaper, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: accent, cornerRadius: 14))
+        .xiaoyaPointerHover()
     }
 
     private var loadingCard: some View {
@@ -337,7 +499,7 @@ struct NativeChineseReadingStageView: View {
     }
 
     private func headerCard(
-        today: PlatformReadingTodayResponse,
+        completed: Bool,
         book: PlatformReadingBookInfo,
         chapter: PlatformReadingChapter
     ) -> some View {
@@ -364,7 +526,7 @@ struct NativeChineseReadingStageView: View {
                                 .foregroundStyle(muted)
                         }
 
-                        if today.status == "completed" {
+                        if completed {
                             Label("今日已完成", systemImage: "checkmark.seal.fill")
                                 .font(.system(size: 13, weight: .bold, design: .rounded))
                                 .foregroundStyle(accent)
@@ -474,7 +636,7 @@ struct NativeChineseReadingStageView: View {
                     videoPlayer.stopAndRelease()
                     audioPlayer.loadIfNeeded(url: url)
                     audioPlayer.togglePlayPause()
-                    controller.readingUsedAudio = true
+                    if !isBrowsing { controller.readingUsedAudio = true }
                 } label: {
                     Label(audioPlayer.isPlaying ? "暂停伴读" : "播放伴读音频", systemImage: audioPlayer.isPlaying ? "pause.fill" : "play.fill")
                 }
@@ -541,7 +703,7 @@ struct NativeChineseReadingStageView: View {
                     audioPlayer.stopAndRelease()
                     videoPlayer.loadIfNeeded(url: url)
                     videoPlayer.togglePlayPause()
-                    controller.readingUsedVideo = true
+                    if !isBrowsing { controller.readingUsedVideo = true }
                 } label: {
                     Label("加载并播放伴读视频", systemImage: "play.rectangle.fill")
                 }
@@ -598,7 +760,7 @@ struct NativeChineseReadingStageView: View {
                         .lineSpacing(6)
                         .padding(.top, 8)
                 } label: {
-                    Text("展开原文精彩摘录（可选）")
+                    Text(isBrowsing ? "原文摘录" : "展开原文精彩摘录（可选）")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(accent)
                 }
@@ -619,7 +781,7 @@ struct NativeChineseReadingStageView: View {
                     .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
                 Spacer()
-                Text("点击词语看释义、笔顺或加入默写词库")
+                Text(isBrowsing ? "点击词语看释义和笔顺" : "点击词语看释义、笔顺或加入默写词库")
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(muted)
             }
@@ -638,7 +800,7 @@ struct NativeChineseReadingStageView: View {
                                     .font(.custom("Kaiti SC", size: 22))
                                     .foregroundStyle(ink)
                                 Spacer()
-                                if word.inWordBank || controller.readingAddedWords.contains(word.text) {
+                                if word.inWordBank || (!isBrowsing && controller.readingAddedWords.contains(word.text)) {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 14))
                                         .foregroundStyle(accent)
@@ -697,17 +859,19 @@ struct NativeChineseReadingStageView: View {
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         .xiaoyaPointerHover()
 
-                        Button {
-                            Task { await controller.addReadingWordToBank(selected) }
-                        } label: {
-                            Label(
-                                inBank ? "已在默写词库" : (isAdding ? "正在加入…" : "加入默写词库"),
-                                systemImage: inBank ? "checkmark" : "plus.circle"
-                            )
+                        if !isBrowsing {
+                            Button {
+                                Task { await controller.addReadingWordToBank(selected) }
+                            } label: {
+                                Label(
+                                    inBank ? "已在默写词库" : (isAdding ? "正在加入…" : "加入默写词库"),
+                                    systemImage: inBank ? "checkmark" : "plus.circle"
+                                )
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: !inBank && !isAdding, compact: true))
+                            .xiaoyaPointerHover(enabled: !inBank && !isAdding)
+                            .disabled(inBank || isAdding)
                         }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: !inBank && !isAdding, compact: true))
-                        .xiaoyaPointerHover(enabled: !inBank && !isAdding)
-                        .disabled(inBank || isAdding)
                     }
                     if !selectedMeaning.isEmpty {
                         Text("释义：\(selectedMeaning)")
@@ -733,189 +897,53 @@ struct NativeChineseReadingStageView: View {
     }
 
     private func quizAndCompletionCard(
-        today: PlatformReadingTodayResponse,
-        chapter: PlatformReadingChapter
+        today: PlatformReadingTodayResponse, chapter: PlatformReadingChapter
     ) -> some View {
-        let isAlreadyCompleted = today.status == "completed" && controller.lastReadingSubmitResponse == nil
-        let allAnswered = !chapter.questions.isEmpty && chapter.questions.allSatisfy {
-            controller.readingSelectedAnswers[$0.index] != nil
-        }
-
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Label("读完巩固小测", systemImage: "checkmark.bubble")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(ink)
-                Spacer()
-                if isAlreadyCompleted {
-                    Label("今日已完成", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(accent)
-                } else if !chapter.questions.isEmpty {
-                    Text("已答 \(controller.readingSelectedAnswers.count) / \(chapter.questions.count) 题")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(accent)
-                }
-            }
-
-            if isAlreadyCompleted {
+        let finished = controller.readingSubmitted
+        let count = chapter.questions.count
+        let answered = controller.readingQuiz.selections.count
+        let busy = controller.isSubmittingReading
+        return VStack(alignment: .leading, spacing: 14) {
+            if finished {
                 alreadyCompletedSummaryBanner(session: today.session)
-            } else if chapter.questions.isEmpty {
-                if controller.lastReadingSubmitResponse == nil {
-                    Text("这一章读完纸质书后，直接点击下方按钮完成今日阅读打卡。")
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .foregroundStyle(muted)
-                    Button {
-                        Task { await controller.submitReadingSession(for: today) }
-                    } label: {
-                        Label(
-                            controller.isSubmittingReading
-                                ? "正在提交打卡…"
-                                : (controller.readingSubmitFailed ? "重新提交打卡" : "我读完这章了，完成打卡"),
-                            systemImage: "checkmark.seal.fill"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                    .xiaoyaPointerHover(enabled: !controller.isSubmittingReading)
-                    .disabled(controller.isSubmittingReading)
-                }
-            } else {
-                ForEach(chapter.questions) { q in
-                    let selected = controller.readingSelectedAnswers[q.index]
-                    let promptText = cleanText(q.prompt)
-                    let explanationText = cleanText(q.explanation)
-                    let excerptText = cleanText(q.excerpt)
-                    let isLocked = selected != nil || today.status == "completed" || controller.lastReadingSubmitResponse != nil
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("\(q.index + 1). \(promptText)")
-                            .font(.system(size: 20, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-
-                        VStack(spacing: 8) {
-                            ForEach(Array(q.options.enumerated()), id: \.offset) { optIdx, optText in
-                                let isChosen = selected == optIdx
-                                let isCorrectOpt = optIdx == q.correctIndex
-                                let optionLetter = UnicodeScalar(65 + optIdx).map(String.init) ?? "\(optIdx + 1)"
-                                let bgColor: Color = {
-                                    guard selected != nil else { return Color.white.opacity(0.9) }
-                                    if isCorrectOpt { return accent.opacity(0.16) }
-                                    if isChosen { return statusCoral.opacity(0.16) }
-                                    return Color.white.opacity(0.55)
-                                }()
-                                let borderColor: Color = {
-                                    guard selected != nil else { return Color.black.opacity(0.08) }
-                                    if isCorrectOpt { return accent }
-                                    if isChosen { return statusCoral }
-                                    return Color.black.opacity(0.06)
-                                }()
-                                Button {
-                                    controller.selectReadingAnswer(questionIndex: q.index, optionIndex: optIdx)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text(q.isTrueFalse ? (optIdx == 0 ? "对" : "错") : optionLetter)
-                                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                            .foregroundStyle(selected != nil && isCorrectOpt ? accent : ink)
-                                            .frame(width: 28, height: 28)
-                                            .background(Color.black.opacity(0.05), in: Circle())
-                                        Text(cleanText(optText))
-                                            .font(.system(size: 17, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(ink)
-                                            .multilineTextAlignment(.leading)
-                                        Spacer()
-                                        if selected != nil && isCorrectOpt {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .font(.system(size: 16))
-                                                .foregroundStyle(accent)
-                                        } else if isChosen {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.system(size: 16))
-                                                .foregroundStyle(statusCoral)
-                                        }
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(bgColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .stroke(borderColor, lineWidth: 1.2)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover(enabled: !isLocked)
-                                .disabled(isLocked)
-                            }
-                        }
-
-                        if selected != nil {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(selected == q.correctIndex ? "答对了，读得很仔细！" : "没关系，我们再看看原文怎么写的：")
-                                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                                    .foregroundStyle(selected == q.correctIndex ? accent : statusAmber)
-                                if !explanationText.isEmpty {
-                                    Text(explanationText)
-                                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                                        .foregroundStyle(ink.opacity(0.9))
-                                }
-                                if !excerptText.isEmpty {
-                                    Text("原文依据：\(excerptText)")
-                                        .font(.system(size: 14, weight: .regular, design: .serif))
-                                        .foregroundStyle(muted)
-                                }
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                    .padding(14)
-                    .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-
-                if allAnswered && today.status != "completed" && controller.lastReadingSubmitResponse == nil {
-                    Button {
-                        Task { await controller.submitReadingSession(for: today) }
-                    } label: {
-                        Label(
-                            controller.isSubmittingReading
-                                ? "正在提交打卡…"
-                                : (controller.readingSubmitFailed ? "重新提交打卡" : "完成今日阅读打卡"),
-                            systemImage: "checkmark.seal.fill"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                    .xiaoyaPointerHover(enabled: !controller.isSubmittingReading)
-                    .disabled(controller.isSubmittingReading)
-                }
-            }
-
-            if let resp = controller.lastReadingSubmitResponse {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(accent)
-                    Text(
-                        resp.session.totalQuestions > 0
-                            ? "已完成今日阅读（答对 \(resp.session.correctCount)/\(resp.session.totalQuestions) 题），作业本已自动打勾。"
-                            : "已完成今日阅读打卡，作业本已自动打勾。"
-                    )
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+            } else if count > 0 {
+                Label("读完巩固小测 · \(count) 题", systemImage: "checkmark.bubble")
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                     .foregroundStyle(ink)
+                Text(answered == 0 ? "一次答一题，可以回看原文。检查交卷后一起看解析。" : "已选 \(answered) / \(count) 题，可以继续作答或修改。")
+                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                    .foregroundStyle(muted)
+            } else {
+                Text("这一章读完纸质书后，点下方按钮完成今日阅读打卡。")
+                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                    .foregroundStyle(muted)
+            }
+            if count > 0 {
+                let title = finished ? "查看全部解析" : (answered == 0 ? "读完了，去答题" : "继续答题")
+                Button(action: controller.openReadingQuiz) {
+                    Label(title, systemImage: finished ? "text.book.closed" : "arrow.right.circle")
+                        .frame(maxWidth: .infinity)
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                .disabled(busy)
+                .xiaoyaPointerHover(enabled: !busy)
+                .accessibilityIdentifier("begin-quiz")
+            } else if !finished {
+                Button {
+                    Task { await controller.submitReadingSession(for: today) }
+                } label: {
+                    Label(busy ? "正在提交打卡…" : (controller.readingSubmitFailed ? "重新提交打卡" : "我读完这章了，完成打卡"),
+                          systemImage: "checkmark.seal")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                .disabled(busy)
+                .xiaoyaPointerHover(enabled: !busy)
             }
         }
         .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(warmPaper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.black.opacity(0.06), lineWidth: 1)
-        )
     }
 
     private func alreadyCompletedSummaryBanner(session: PlatformReadingSessionSummary?) -> some View {
@@ -964,7 +992,14 @@ struct NativeChineseReadingStageView: View {
             Text("今天还没有安排阅读任务")
                 .font(.system(size: 20, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
-            Text("家长可以在家长后台「语文 → 阅读书库与计划」中导入书本并安排每日伴读章节。")
+            Button {
+                controller.showReadingLibrary(.books)
+            } label: {
+                Label("去家庭书库选书", systemImage: "books.vertical")
+            }
+            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+            .xiaoyaPointerHover()
+            Text("家长可以在后台「学习资源 → 学习资料」添加书本，再到「语文 → 阅读计划与记录」安排每日阅读。")
                 .font(.system(size: 15, weight: .medium, design: .rounded))
                 .foregroundStyle(muted)
             if !upcoming.isEmpty {
