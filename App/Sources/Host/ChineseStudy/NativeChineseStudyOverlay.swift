@@ -98,11 +98,12 @@ struct NativeChineseStudyOverlay: View {
                         .help("成长肥料 \(g.fertilizerBalance) 袋")
                     XiaoyaHairlineDivider(vertical: true)
                         .frame(height: 11)
-                    Label("\(g.outfitTickets)", systemImage: "ticket")
+                    let balance = g.cardsOnly ? (g.learningCards?.wallet.available ?? 0) : g.outfitTickets
+                    Label("\(balance)", systemImage: g.cardsOnly ? "rectangle.stack" : "ticket")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(ink)
-                        .help("大饼装扮礼券 \(g.outfitTickets) 张")
+                        .help(g.cardsOnly ? "可用卡片 \(balance) 张" : "大饼装扮礼券 \(balance) 张")
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
