@@ -496,6 +496,17 @@ extension LiquidGlassDesktopPrototypeView {
         .frame(maxWidth: .infinity)
     }
 
+    private func openGrowthDashboard(_ tab: GrowthDashboardTab) {
+        closeTopMenus()
+        if showLittleForest { closeLittleForest() }
+        withAnimation(XiaoyaMotion.panel) {
+            showHanziHelper = false
+            showChineseStudy = false
+            growthDashboardTab = tab
+            showFootprints = true
+        }
+    }
+
     var growthSpacePopoverContent: some View {
         let tree = littleForestStore.primaryTree
         let ripe = littleForestStore.ripeFruitCount
@@ -527,17 +538,25 @@ extension LiquidGlassDesktopPrototypeView {
 
             menuActionRow(
                 title: "成长看板",
-                subtitle: "能量 \(littleForestStore.snapshot.totalEnergy) · 肥料 \(littleForestStore.snapshot.fertilizerBalance) 袋 · 礼券 \(littleForestStore.snapshot.outfitTickets) 张",
+                subtitle: littleForestStore.snapshot.cardsOnly
+                    ? "能量 \(littleForestStore.snapshot.totalEnergy) · 肥料 \(littleForestStore.snapshot.fertilizerBalance) 袋"
+                    : "能量 \(littleForestStore.snapshot.totalEnergy) · 肥料 \(littleForestStore.snapshot.fertilizerBalance) 袋 · 礼券 \(littleForestStore.snapshot.outfitTickets) 张",
                 symbol: "chart.bar.doc.horizontal.fill",
                 tint: effectiveAccent,
                 trailingBadge: littleForestStore.dashboardBadgeCount > 0 ? "\(littleForestStore.dashboardBadgeCount)" : nil
             ) {
-                closeTopMenus()
-                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
-                if showChineseStudy { withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false } }
-                if showLittleForest { closeLittleForest() }
-                withAnimation(.easeOut(duration: 0.24)) {
-                    showFootprints = true
+                openGrowthDashboard(.overview)
+            }
+
+            if let album = littleForestStore.snapshot.learningCards {
+                menuActionRow(
+                    title: "我的卡册",
+                    subtitle: "可用 \(album.wallet.available) 张 · 已点亮 \(album.catalog.filter(\.isLit).count) / \(album.catalog.count) 种",
+                    symbol: "rectangle.stack",
+                    tint: effectiveAccent,
+                    trailingBadge: nil
+                ) {
+                    openGrowthDashboard(.cards)
                 }
             }
 

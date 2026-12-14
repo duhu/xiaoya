@@ -533,6 +533,7 @@ struct XiaoyaSegmentItem: Identifiable, Equatable {
     let title: String
     let symbol: String
     var badgeCount: Int = 0
+    var badgeTint: Color = XiaoyaPalette.statusCoral
 }
 
 /// 统一顶栏液态玻璃胶囊分段器（0 Emoji、细腻镜面微高光、纯平单主色选中态）。
@@ -586,7 +587,7 @@ struct XiaoyaSegmentedControl: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
                             .background(
-                                isSelected ? Color.white.opacity(0.94) : XiaoyaPalette.statusCoral,
+                                isSelected ? Color.white.opacity(0.94) : item.badgeTint,
                                 in: Capsule()
                             )
                     }
@@ -625,6 +626,7 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
     let isFullscreen: Bool
     let usePaperStage: Bool
     let stagePadding: CGFloat
+    let headerBackground: Color
     let toastMessage: String?
     let closeHelp: String
     let onClose: () -> Void
@@ -644,6 +646,7 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
         isFullscreen: Bool = false,
         usePaperStage: Bool = true,
         stagePadding: CGFloat = 22,
+        headerBackground: Color = .clear,
         toastMessage: String? = nil,
         closeHelp: String = "关闭窗口",
         onClose: @escaping () -> Void,
@@ -662,6 +665,7 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
         self.isFullscreen = isFullscreen
         self.usePaperStage = usePaperStage
         self.stagePadding = stagePadding
+        self.headerBackground = headerBackground
         self.toastMessage = toastMessage
         self.closeHelp = closeHelp
         self.onClose = onClose
@@ -682,6 +686,9 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
 
             VStack(spacing: 0) {
                 unifiedHeaderBar
+                    .background(headerBackground, in: UnevenRoundedRectangle(
+                        topLeadingRadius: outerCorner, topTrailingRadius: outerCorner
+                    ))
 
                 if usePaperStage {
                     ZStack {
@@ -1078,6 +1085,29 @@ struct XiaoyaFruitGlyph: View {
     }
 }
 
+/// Keep collection marks monochrome and aligned with adjacent text.
+struct XiaoyaOutfitGlyph: View {
+    let outfitId: String
+
+    var body: some View {
+        Image(systemName: XiaoyaCollectionSymbols.outfitSymbol(for: outfitId))
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: 20, height: 20)
+            .accessibilityHidden(true)
+    }
+}
+
+struct XiaoyaGiftGlyph: View {
+    let costType: String
+
+    var body: some View {
+        Image(systemName: XiaoyaCollectionSymbols.giftSymbol(for: costType))
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: 20, height: 20)
+            .accessibilityHidden(true)
+    }
+}
+
 /// 装扮与心愿礼物的单色 SF Symbol 映射（零 Emoji）。
 enum XiaoyaCollectionSymbols {
     static func outfitSymbol(for outfitId: String) -> String {
@@ -1092,6 +1122,7 @@ enum XiaoyaCollectionSymbols {
 
     static func giftSymbol(for costType: String) -> String {
         switch costType {
+        case "cards": return "rectangle.stack"
         case "tickets": return "ticket"
         case "fruits": return "leaf"
         case "stars": return "star"
@@ -1102,6 +1133,7 @@ enum XiaoyaCollectionSymbols {
 
     static func cleanCostText(costType: String, amount: Int) -> String {
         switch costType {
+        case "cards": return "\(amount) 张守护兽卡"
         case "tickets": return "\(amount) 张礼券"
         case "fruits": return "\(amount) 颗熟果"
         case "stars": return "\(amount) 颗小星星"

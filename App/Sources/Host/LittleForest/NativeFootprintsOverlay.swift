@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
+import XiaoyaPlatform
 
 // MARK: - Editorial Luminous Growth Dashboard & Footprints Overlay (成长看板)
 
 enum GrowthDashboardTab: String, CaseIterable, Identifiable {
     case overview
+    case cards
     case gifts
     case rules
     case footprints
@@ -14,15 +16,27 @@ enum GrowthDashboardTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .overview: return "资产与进度"
+        case .cards: return "我的卡册"
         case .gifts: return "礼物与心愿"
         case .rules: return "规则说明"
         case .footprints: return "足迹与勋章"
         }
     }
 
+    var compactTitle: String {
+        switch self {
+        case .overview: return "总览"
+        case .cards: return "卡册"
+        case .gifts: return "礼物"
+        case .rules: return "规则"
+        case .footprints: return "足迹"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .overview: return "square.grid.2x2"
+        case .cards: return "rectangle.stack"
         case .gifts: return "gift"
         case .rules: return "doc.text"
         case .footprints: return "rosette"
@@ -32,6 +46,7 @@ enum GrowthDashboardTab: String, CaseIterable, Identifiable {
 
 @MainActor
 struct NativeFootprintsOverlay: View {
+    @Binding var selectedTab: GrowthDashboardTab
     @ObservedObject var store: LittleForestStore
     let accent: Color
     var onOpenLittleForest: (() -> Void)? = nil
@@ -39,7 +54,9 @@ struct NativeFootprintsOverlay: View {
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selectedTab: GrowthDashboardTab = .overview
+    @State private var selectedCardID: String?
+    @State private var expandedTopic: String?
+    @State private var describedGiftID: String?
     @State private var pendingConfirmGift: ForestGiftItem? = nil
     @State private var redeemingGiftId: String? = nil
 
@@ -47,43 +64,51 @@ struct NativeFootprintsOverlay: View {
     private var ink: Color { XiaoyaPalette.ink }
     private var muted: Color { XiaoyaPalette.secondaryInk }
 
-    private var segmentItems: [XiaoyaSegmentItem] {
-        GrowthDashboardTab.allCases.map { tab in
+    private func segmentItems(compact: Bool) -> [XiaoyaSegmentItem] {
+        GrowthDashboardTab.allCases.filter { $0 != .cards || store.snapshot.learningCards != nil }.map { tab in
             let badge: Int = {
                 switch tab {
                 case .overview: return store.dashboardBadgeCount
                 case .gifts: return store.pendingGiftCount
-                case .rules, .footprints: return 0
+                case .rules, .cards, .footprints: return 0
                 }
             }()
-            return XiaoyaSegmentItem(id: tab.rawValue, title: tab.title, symbol: tab.symbol, badgeCount: badge)
+            return XiaoyaSegmentItem(
+                id: tab.rawValue, title: compact ? tab.compactTitle : tab.title,
+                symbol: tab.symbol, badgeCount: badge,
+                badgeTint: tab == .gifts ? XiaoyaPalette.statusAmber : XiaoyaPalette.statusCoral
+            )
+        }
+    }
+
+    private func tabs(compact: Bool) -> some View {
+        XiaoyaSegmentedControl(items: segmentItems(compact: compact), selectedId: selectedTab.rawValue, accent: brandAccent) { nextId in
+            if let tab = GrowthDashboardTab(rawValue: nextId) {
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                    selectedTab = tab
+                }
+            }
         }
     }
 
     var body: some View {
         XiaoyaOverlayShell(
             title: "成长看板",
-            subtitle: store.snapshot.streakDays > 0 ? "已连续坚持 \(store.snapshot.streakDays) 天" : "资产与进度实时同步",
+            subtitle: store.snapshot.streakDays > 0 ? "已连续坚持 \(store.snapshot.streakDays) 天" : nil,
             symbol: "chart.bar.doc.horizontal",
             accent: brandAccent,
-            maxWidth: 1060,
-            maxHeight: 720,
+            maxWidth: 1120,
+            maxHeight: 718,
             usePaperStage: true,
             stagePadding: 22,
+            headerBackground: XiaoyaPalette.stagePaper.opacity(0.76),
             toastMessage: store.toastMessage,
             closeHelp: "关闭成长看板",
             onClose: onClose,
             center: {
-                XiaoyaSegmentedControl(
-                    items: segmentItems,
-                    selectedId: selectedTab.rawValue,
-                    accent: brandAccent
-                ) { nextId in
-                    if let tab = GrowthDashboardTab(rawValue: nextId) {
-                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
-                            selectedTab = tab
-                        }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    tabs(compact: false).fixedSize(horizontal: true, vertical: false)
+                    tabs(compact: true)
                 }
             },
             trailing: {
@@ -95,26 +120,57 @@ struct NativeFootprintsOverlay: View {
                 }
             },
             content: {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        switch selectedTab {
-                        case .overview:
-                            overviewTabContent
-                        case .gifts:
-                            giftsTabContent
-                        case .rules:
-                            rulesTabContent
-                        case .footprints:
-                            footprintsTabContent
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 18) {
+                            switch selectedTab {
+                            case .overview:
+                                overviewTabContent
+                            case .cards:
+                                if let album = store.snapshot.learningCards {
+                                    ForestCardAlbum(
+                                        album: album, accent: brandAccent, isOffline: store.cardSyncUnavailable,
+                                        selection: $selectedCardID,
+                                        showGifts: { selectedTab = .gifts },
+                                        refresh: { await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform() }
+                                    )
+                                }
+                            case .gifts:
+                                giftsTabContent
+                            case .rules:
+                                rulesTabContent
+                            case .footprints:
+                                footprintsTabContent
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                    .id(selectedTab)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onChange(of: expandedTopic) { _, title in
+                        guard let title else { return }
+                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                            proxy.scrollTo(title)
                         }
                     }
-                    .padding(.bottom, 8)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         )
+        .onChange(of: selectedTab) { _, _ in
+            expandedTopic = nil
+            describedGiftID = nil
+        }
+        .task(id: selectedTab) {
+            await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
+            await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+        }
+        .onChange(of: store.snapshot.cardOwnerKey) { _, owner in
+            pendingConfirmGift = nil
+            selectedCardID = nil
+            if owner == nil && selectedTab == .cards { selectedTab = .overview }
+        }
         .alert(
-            "向爸妈申请兑换心愿？",
+            pendingConfirmGift?.isRepeatRequest == true ? "再申请一份？" : "向爸妈申请礼物？",
             isPresented: Binding(
                 get: { pendingConfirmGift != nil },
                 set: { if !$0 { pendingConfirmGift = nil } }
@@ -124,7 +180,7 @@ struct NativeFootprintsOverlay: View {
             Button("取消", role: .cancel) {
                 pendingConfirmGift = nil
             }
-            Button("确认申请") {
+            Button(gift.isRepeatRequest ? "确认再申请" : "确认申请") {
                 let chosen = gift
                 pendingConfirmGift = nil
                 redeemingGiftId = chosen.id
@@ -136,12 +192,20 @@ struct NativeFootprintsOverlay: View {
         } message: { gift in
             let title = XiaoyaTextSanitizer.clean(gift.title)
             let cost = XiaoyaCollectionSymbols.cleanCostText(costType: gift.costType, amount: gift.costAmount)
-            if gift.costType == "energy" {
-                Text("即将申请「\(title)」（\(cost)），不会扣除小树能量，提交后请等爸妈在后台确认兑现。")
+            if gift.costType == "cards" {
+                let remaining = max(0, store.currentBalance(forCostType: "cards") - gift.costAmount)
+                if gift.isRepeatRequest {
+                    Text("「\(title)」已有 \(gift.pendingCount) 份等爸妈确认。\n再锁定 \(gift.costAmount) 张，还能用 \(remaining) 张。")
+                } else {
+                    Text("「\(title)」\n先锁定 \(gift.costAmount) 张，还能用 \(remaining) 张。\n爸妈退回，卡就还给你。")
+                }
+            } else if gift.costType == "energy" {
+                Text("「\(title)」\n达到 \(gift.costAmount) 能量就能申请，不扣能量。")
             } else {
-                Text("即将申请「\(title)」，会先锁定扣除 \(cost)；如果爸妈退回，资产会自动原路退还。")
+                Text("「\(title)」\n先锁定 \(cost)。爸妈退回，就还给你。")
             }
         }
+        .tint(brandAccent)
     }
 
     // MARK: - Tab 1: 资产与进度 (Editorial Growth Journal Layout — Zero Box-in-Box Clutter)
@@ -222,13 +286,18 @@ struct NativeFootprintsOverlay: View {
                         )
                         XiaoyaHairlineDivider(vertical: true, inset: 6)
                             .frame(height: 52)
-                        ledgerCell(
-                            symbol: "ticket",
-                            title: "装扮与心愿礼券",
-                            value: "\(s.outfitTickets)",
-                            unit: "张",
-                            caption: "可换大饼装扮或心愿"
-                        )
+                        if let album = s.learningCards {
+                            Button { selectedTab = .cards } label: {
+                                ledgerCell(
+                                    symbol: "rectangle.stack", title: "我的卡册", value: "\(album.wallet.available)",
+                                    unit: "张可用", caption: "已点亮 \(album.catalog.filter(\.isLit).count) 种 · 查看进度"
+                                )
+                            }
+                            .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: brandAccent))
+                        } else {
+                            ledgerCell(symbol: "ticket", title: "装扮与心愿礼券", value: "\(s.outfitTickets)",
+                                       unit: "张", caption: "可换大饼装扮或心愿")
+                        }
                     }
                     .padding(.bottom, 14)
 
@@ -240,7 +309,7 @@ struct NativeFootprintsOverlay: View {
                             title: "专注小星星",
                             value: "\(s.starBalance)",
                             unit: "颗",
-                            caption: "喂树 +\(LittleForestStore.energyPerStar) 能量 · 可兑礼物"
+                            caption: s.cardsOnly ? "每颗给树加 \(LittleForestStore.energyPerStar) 能量" : "喂树 +\(LittleForestStore.energyPerStar) 能量 · 可兑礼物"
                         )
                         XiaoyaHairlineDivider(vertical: true, inset: 6)
                             .frame(height: 52)
@@ -558,28 +627,28 @@ struct NativeFootprintsOverlay: View {
 
     private var giftsTabContent: some View {
         let s = store.snapshot
-        let activeGifts = s.gifts.filter(\.isActive)
+        let activeGifts = s.gifts.filter { $0.isActive && ($0.costType == "cards") == s.cardsOnly }
         return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 XiaoyaSectionHeader(
-                    title: "爸爸妈妈的现实心愿礼物墙",
+                    title: "心愿单",
                     symbol: "gift",
-                    trailingText: "攒够条件可申请兑换，由爸妈在后台确认兑现",
+                    trailingText: s.cardsOnly
+                        ? "\(store.cardSyncUnavailable ? "上次可用" : "可用") \(s.learningCards?.wallet.available ?? 0) 张卡"
+                        : "挑好礼物，等爸妈确认",
                     tint: brandAccent
                 )
 
                 if activeGifts.isEmpty {
-                    Text("爸爸妈妈还没有添加心愿礼物，可以在管理后台「今日成长」里添加。")
+                    Text("和爸妈一起选一份礼物吧。")
                         .font(.system(size: 15))
                         .foregroundStyle(muted)
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
                 } else {
-                    LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)],
-                        spacing: 16
-                    ) {
+                    LazyVStack(spacing: 0) {
                         ForEach(activeGifts) { gift in
+                            if gift.id != activeGifts.first?.id { XiaoyaHairlineDivider() }
                             wishGiftRow(gift)
                         }
                     }
@@ -588,71 +657,72 @@ struct NativeFootprintsOverlay: View {
             .xiaoyaPaperCard(cornerRadius: 20, padding: 20)
 
             if !s.giftRedemptions.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    XiaoyaSectionHeader(title: "心愿兑换记录", symbol: "tray.full")
+                let pending = store.pendingGiftCount
+                topic(symbol: "tray.full", title: "申请记录",
+                      answer: pending > 0 ? "\(pending) 份等爸妈确认" : "看看换过的礼物") {
                     VStack(spacing: 0) {
                         ForEach(Array(s.giftRedemptions.prefix(12).enumerated()), id: \.element.id) { idx, red in
                             if idx > 0 { XiaoyaHairlineDivider() }
                             HStack(spacing: 12) {
-                                Image(systemName: XiaoyaCollectionSymbols.giftSymbol(for: red.costType))
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(brandAccent)
-                                    .frame(width: 26, height: 26)
-                                    .background(brandAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                XiaoyaGiftGlyph(costType: red.costType).foregroundStyle(muted)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(XiaoyaTextSanitizer.clean(red.giftTitle))
                                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                                         .foregroundStyle(ink)
+                                    if red.costType == "cards" {
+                                        Text("\(red.costAmount) 张卡 · \(red.status == "pending" ? "已锁定" : red.status == "fulfilled" ? "已使用" : "已退回")")
+                                            .font(XiaoyaType.rounded(XiaoyaType.subhead)).foregroundStyle(muted)
+                                    }
                                     if !red.parentNote.isEmpty {
-                                        Text("爸妈留言：\(XiaoyaTextSanitizer.clean(red.parentNote))")
-                                            .font(.system(size: 14))
+                                        Text("爸妈留言  \(XiaoyaTextSanitizer.clean(red.parentNote))")
+                                            .font(XiaoyaType.rounded(XiaoyaType.body))
+                                            .lineSpacing(4)
                                             .foregroundStyle(muted)
                                     }
                                 }
                                 Spacer()
+                                if red.requestedAt > 0 {
+                                    let time = Date(timeIntervalSince1970: TimeInterval(red.requestedAt))
+                                    Text(time, format: .dateTime.month(.defaultDigits).day().hour().minute().second())
+                                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                                        .monospacedDigit()
+                                        .foregroundStyle(muted)
+                                        .fixedSize()
+                                        .accessibilityLabel("申请时间 \(time.formatted(date: .numeric, time: .standard))")
+                                }
                                 redemptionStatusPill(red.status)
                             }
                             .padding(.vertical, 10)
                         }
                     }
                 }
-                .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
+                .xiaoyaPaperCard(cornerRadius: 20, padding: 16)
             }
 
-            // Virtual Collections: Outfits & Rare Seeds separated by a hairline
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    XiaoyaSectionHeader(title: "虚拟装扮与稀有树苗收藏", symbol: "sparkles")
-                    if let onOpenLittleForest {
-                        Button("去小森林换装 / 种树", action: onOpenLittleForest)
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true, compact: true))
-                    }
-                }
-
+            topic(symbol: "sparkles", title: "我的收藏",
+                  answer: "\(s.unlockedOutfits.count) 件装扮  ·  \(store.totalSeedCount) 棵树苗") {
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("大饼装扮（\(s.unlockedOutfits.count)/\(s.outfitCatalog.count)）")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(muted)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 8)], alignment: .leading, spacing: 8) {
-                            ForEach(s.outfitCatalog) { o in
-                                let unlocked = s.unlockedOutfits.contains(o.id)
+                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                            .foregroundStyle(ink)
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+                            ForEach(s.outfitCatalog) { outfit in
+                                let unlocked = s.unlockedOutfits.contains(outfit.id)
                                 HStack(spacing: 6) {
-                                    Image(systemName: XiaoyaCollectionSymbols.outfitSymbol(for: o.id))
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(unlocked ? brandAccent : XiaoyaPalette.tertiaryInk)
-                                    Text(XiaoyaTextSanitizer.clean(o.name))
-                                        .font(.system(size: 14, weight: unlocked ? .medium : .regular, design: .rounded))
+                                    XiaoyaOutfitGlyph(outfitId: outfit.id)
+                                        .foregroundStyle(unlocked ? brandAccent : muted)
+                                    Text(XiaoyaTextSanitizer.clean(outfit.name))
+                                        .font(XiaoyaType.rounded(XiaoyaType.body))
                                         .foregroundStyle(unlocked ? ink : muted)
-                                        .lineLimit(1)
+                                    if unlocked {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(brandAccent)
+                                            .accessibilityLabel("已拥有")
+                                    }
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    unlocked ? brandAccent.opacity(0.07) : XiaoyaPalette.subtleSurface,
-                                    in: Capsule()
-                                )
                             }
                         }
                     }
@@ -662,28 +732,24 @@ struct NativeFootprintsOverlay: View {
                         .frame(minHeight: 72)
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("稀有树苗背包（共 \(store.totalSeedCount) 棵）")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(muted)
+                        Text("稀有树苗（共 \(store.totalSeedCount) 棵）")
+                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                            .foregroundStyle(ink)
                         if s.seedInventory.isEmpty {
-                            Text("完成节日奇遇任务即可赢取稀有树苗")
-                                .font(.system(size: 14))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                .padding(.top, 4)
+                            Text("完成节日奇遇任务，就能获得稀有树苗。")
+                                .font(XiaoyaType.rounded(XiaoyaType.body))
+                                .foregroundStyle(muted)
                         } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 8)], alignment: .leading, spacing: 8) {
-                                ForEach(Array(s.seedInventory.keys.sorted()), id: \.self) { spId in
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 10)], alignment: .leading, spacing: 12) {
+                                ForEach(s.seedInventory.keys.sorted(), id: \.self) { spId in
                                     let sp = ForestTreeSpecies.resolve(spId)
                                     HStack(spacing: 6) {
-                                        XiaoyaFruitGlyph(speciesId: sp.id, unlocked: true, tint: brandAccent, size: 15)
+                                        XiaoyaFruitGlyph(speciesId: sp.id, unlocked: true, tint: brandAccent, size: 20)
                                         Text("\(sp.name) ×\(s.seedInventory[spId] ?? 0)")
-                                            .font(.system(size: 14, weight: .medium, design: .rounded))
+                                            .font(XiaoyaType.rounded(XiaoyaType.body))
                                             .foregroundStyle(ink)
-                                            .lineLimit(1)
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(brandAccent.opacity(0.07), in: Capsule())
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
                         }
@@ -691,70 +757,93 @@ struct NativeFootprintsOverlay: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
+            .xiaoyaPaperCard(cornerRadius: 20, padding: 16)
         }
     }
 
     private func wishGiftRow(_ gift: ForestGiftItem) -> some View {
-        let cur = store.currentBalance(forCostType: gift.costType)
-        let frac = min(1.0, Double(cur) / Double(max(1, gift.costAmount)))
+        let current = store.currentBalance(forCostType: gift.costType)
         let canRedeem = store.canRedeemGift(gift)
-        let costText = XiaoyaCollectionSymbols.cleanCostText(costType: gift.costType, amount: gift.costAmount)
+        let isCardGift = gift.costType == "cards"
+        let cost = XiaoyaCollectionSymbols.cleanCostText(costType: gift.costType, amount: gift.costAmount)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: XiaoyaCollectionSymbols.giftSymbol(for: gift.costType))
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(canRedeem ? brandAccent : muted)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        (canRedeem ? brandAccent : ink).opacity(0.07),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(XiaoyaTextSanitizer.clean(gift.title))
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+        return HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 5) {
+                let title = XiaoyaTextSanitizer.clean(gift.title)
+                let description = XiaoyaTextSanitizer.clean(gift.description)
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
+                        .lineSpacing(4)
                         .foregroundStyle(ink)
-                    Text(costText)
-                        .font(.system(size: 14, weight: .medium, design: .rounded))
-                        .foregroundStyle(canRedeem ? brandAccent : muted)
-                    if !gift.description.isEmpty {
-                        Text(XiaoyaTextSanitizer.clean(gift.description))
-                            .font(.system(size: 14))
-                            .foregroundStyle(muted)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                XiaoyaProgressTrack(value: frac, total: 1.0, accent: brandAccent, height: 3.5)
-                HStack {
-                    Text("\(cur) / \(gift.costAmount)")
-                        .font(.system(size: 14, weight: .medium, design: .monospaced))
-                        .foregroundStyle(canRedeem ? brandAccent : muted)
-                    Spacer()
-                    if gift.isSoldOut {
-                        XiaoyaStatusBadge(text: "已达上限", symbol: "checkmark", tint: muted)
-                    } else {
-                        let isBusy = redeemingGiftId == gift.id
-                        if canRedeem {
-                            Button(isBusy ? "申请中…" : "申请兑换") {
-                                pendingConfirmGift = gift
+                    if !description.isEmpty {
+                        Button {
+                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                                describedGiftID = describedGiftID == gift.id ? nil : gift.id
                             }
-                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
-                            .disabled(isBusy)
-                        } else {
-                            Text("还差 \(max(1, gift.costAmount - cur))")
-                                .font(.system(size: 14, weight: .medium, design: .rounded))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        } label: {
+                            Image(systemName: "info.circle").font(.system(size: 15, weight: .medium))
                         }
+                        .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: true))
+                        .accessibilityLabel("「\(title)」的说明")
+                        .accessibilityValue(describedGiftID == gift.id ? "已展开" : "已收起")
+                    }
+                }
+                if gift.isRepeatRequest {
+                    Text("已有 \(gift.pendingCount) 份等爸妈确认")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.statusAmber)
+                }
+                if describedGiftID == gift.id && !description.isEmpty {
+                    Text(description)
+                        .font(XiaoyaType.rounded(XiaoyaType.body))
+                        .lineSpacing(4)
+                        .foregroundStyle(muted)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 7) {
+                XiaoyaGiftGlyph(costType: gift.costType)
+                Text(isCardGift ? "\(gift.costAmount) 张卡" : cost)
+                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(ink)
+            .frame(width: isCardGift ? 106 : 182, alignment: .leading)
+
+            Group {
+                if gift.isSoldOut {
+                    XiaoyaStatusBadge(text: "已达上限", symbol: "checkmark", tint: muted)
+                } else if canRedeem {
+                    if redeemingGiftId != nil || store.cardPurchaseInFlight {
+                        Text(redeemingGiftId == gift.id ? "申请中…" : "请稍候")
+                            .font(XiaoyaType.rounded(XiaoyaType.body))
+                            .foregroundStyle(muted)
+                            .frame(minHeight: 39)
+                    } else {
+                        let action = gift.isRepeatRequest ? "再申请一份" : "申请"
+                        Button(action) { pendingConfirmGift = gift }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
+                            .fixedSize()
+                            .accessibilityLabel("\(action)，\(XiaoyaTextSanitizer.clean(gift.title))，\(cost)")
+                            .accessibilityHint(gift.isRepeatRequest ? "已有 \(gift.pendingCount) 份待确认" : "查看确认信息")
+                    }
+                } else {
+                    let shortfall = max(0, gift.costAmount - current)
+                    VStack(spacing: 7) {
+                        Text(isCardGift ? "还差 \(shortfall) 张" : "还差 \(shortfall)")
+                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                            .foregroundStyle(muted)
+                            .monospacedDigit()
+                        XiaoyaProgressTrack(value: Double(current), total: Double(gift.costAmount), accent: brandAccent)
+                            .frame(width: 86)
                     }
                 }
             }
+            .frame(width: 124)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 12)
     }
 
     private func redemptionStatusPill(_ status: String) -> some View {
@@ -770,105 +859,172 @@ struct NativeFootprintsOverlay: View {
 
     // MARK: - Tab 3: 规则说明
 
-    private var rulesTabContent: some View {
-        let r = store.snapshot.growthRules
-        let minPct = Int(round(r.dictationMinAccuracy * 100))
-        let excPct = Int(round(r.dictationExcellentAccuracy * 100))
-        let goodScore = min(r.handwritingExcellentScore, max(r.handwritingMinScore, 18))
-        let hwBullet: String = goodScore < r.handwritingExcellentScore
-            ? "写字 25 分打卡：≥ \(r.handwritingMinScore) 分（且涂改 ≥ 2 分）拿 1 袋肥料；≥ \(goodScore) 分或比上次进步额外 +1 张礼券；≥ \(r.handwritingExcellentScore) 分直接拿 2 袋肥料 + 2 张礼券。"
-            : "写字 25 分打卡：≥ \(r.handwritingMinScore) 分（且涂改 ≥ 2 分）拿 1 袋肥料；比上次进步额外 +1 张礼券；≥ \(r.handwritingExcellentScore) 分直接拿 2 袋肥料 + 2 张礼券。"
-
-        let card3Bullets: [String] = {
-            var items: [String] = []
-            if r.enablePests {
-                items.append("顽固错字毛毛虫：同一个词累计写错满 \(r.pestWrongThreshold) 次，主树上就会出现错字毛毛虫，新获得的树能量暂时减速 50% 并暂停结新果（绝不会删掉已经长大的树）。")
-                items.append("捉虫奖励：错字虫会自动排在今日听写最前面，默写正确后毛毛虫立即消失、果园恢复全速，额外奖励 +2 袋肥料 + 2 张礼券 + 5 能量。")
-            } else {
-                items.append("错字毛毛虫保护：爸爸妈妈当前暂时关闭了错字毛毛虫减速功能。")
+    // One short answer per topic. Open the row to see the current targets and exceptions.
+    private func topic<Details: View>(
+        symbol: String, title: String, answer: String, @ViewBuilder details: () -> Details
+    ) -> some View {
+        let open = expandedTopic == title
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                    expandedTopic = open ? nil : title
+                }
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
+                        .frame(width: 26)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(title)
+                            .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                            .foregroundStyle(ink)
+                        Text(answer)
+                            .font(XiaoyaType.rounded(XiaoyaType.body))
+                            .foregroundStyle(muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 10)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(muted)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 16)
+                .padding(.vertical, selectedTab == .rules ? 18 : 5)
+                .contentShape(Rectangle())
             }
-            items.append(
-                r.enableThirsty
-                    ? "果园缺水提醒：连续 \(r.thirstyDaysThreshold) 天未完成任意 1 次达标学习，小森林会变干渴、大饼会打盹；认真完成 1 次达标学习即可立刻恢复生机。"
-                    : "果园缺水提醒：爸爸妈妈当前暂时关闭了缺水提醒。"
-            )
-            return items
-        }()
+            .buttonStyle(XiaoyaMenuRowButtonStyle(accent: brandAccent, baseFillOpacity: 0, subtleHover: true))
+            .accessibilityLabel("\(title)\(selectedTab == .rules ? "" : "，")\(answer)")
+            .accessibilityValue(open ? "已展开" : "已收起")
+            .accessibilityHint(open ? "收起详情" : "展开详情")
+            if open {
+                details()
+                    .padding(.top, selectedTab == .rules ? 0 : 12)
+                    .transition(.opacity)
+            }
+        }
+        .id(title)
+    }
 
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("以下规则与家庭后台最新配置实时同步，认真完成每一项学习都有清晰回报。")
-                .font(.system(size: 15))
+    private func ruleLine(_ label: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(label)
+                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: 108, alignment: .leading)
+            Text(text)
+                .font(XiaoyaType.rounded(XiaoyaType.body))
                 .foregroundStyle(muted)
-                .padding(.horizontal, 4)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
 
-            VStack(alignment: .leading, spacing: 20) {
-                ruleSection(
-                    symbol: "sparkles",
-                    title: "一、怎么赚能量、肥料与礼券",
-                    indicatorTint: brandAccent,
-                    bullets: [
-                        "字词默写：正确率 ≥ \(minPct)% 达标，获得基础能量 + 1 袋肥料 + 节日任务进度 +1 天；达到 \(excPct)% 获得 2 袋肥料 + 1 张礼券；全对满分直接获得 2 袋肥料 + 2 张礼券。",
-                        hwBullet,
-                        "专注时钟：每次专注攒能量与小星星，喂给小树长大，满级 Lv.6 后结出熟果。",
-                        "成长肥料：在小森林点「撒肥料」，每袋直接给小树 +\(r.fertilizerEnergy) 能量（不受毛毛虫减速影响）。"
-                    ]
-                )
-
-                XiaoyaHairlineDivider()
-
-                ruleSection(
-                    symbol: "shield",
-                    title: "二、防敷衍门槛与翻盘机会",
-                    indicatorTint: XiaoyaPalette.statusAmber,
-                    bullets: [
-                        "默写门槛：若本次默写正确率低于 \(minPct)%，暂不发放肥料与礼券，也不计入节日任务天数。",
-                        "错词翻盘：先看笔顺复习错字，点「只重默错词」翻盘——正确率 ≥ 80% 即可拿回奖励；错词全对直接赢得 2 袋肥料 + 2 张礼券。",
-                        "写字门槛：若总分低于 \(r.handwritingMinScore) 分，或「卷面涂改」仅 1 分，本次暂不发奖；当天认真慢写一页重新打卡达标后照常发奖。",
-                        "心愿礼物：用礼券 / 熟果 / 小星星兑换时，提交会先锁定对应数量；若爸妈退回申请，系统自动原路退还。累计能量里程碑礼物不扣除能量。"
-                    ]
-                )
-
-                XiaoyaHairlineDivider()
-
-                ruleSection(
-                    symbol: "leaf",
-                    title: "三、错字毛毛虫与果园浇水规则",
-                    indicatorTint: XiaoyaPalette.statusCoral,
-                    bullets: card3Bullets
-                )
-            }
-            .xiaoyaPaperCard(cornerRadius: 20, padding: 22)
+    private func ruleTopic<Details: View>(
+        _ symbol: String, _ title: String, _ answer: String, @ViewBuilder details: () -> Details
+    ) -> some View {
+        topic(symbol: symbol, title: title, answer: answer) {
+            VStack(alignment: .leading, spacing: 12, content: details)
+                .padding(.leading, 46)
+                .padding(.trailing, 32)
+                .padding(.bottom, 22)
         }
     }
 
-    private func ruleSection(symbol: String, title: String, indicatorTint: Color, bullets: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(indicatorTint)
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(ink)
+    private func collectionRules(_ album: PlatformLearningCards) -> some View {
+        let active = album.catalog.filter { album.isActive($0) }
+        let subjects = active.filter { $0.id != "010" }.map { XiaoyaTextSanitizer.clean($0.subject) }
+        return ruleTopic("rectangle.stack", "卡片怎么攒？",
+                         active.isEmpty ? "集卡暂停了，进度还在。" : "每项每天记一次，攒满进度就得卡。") {
+            if !subjects.isEmpty {
+                ruleLine("可以练", subjects.joined(separator: "、"))
             }
+            if active.contains(where: { $0.id == "010" }) {
+                ruleLine("坚持卡", "做完一项练习或作业就记一天，不用连续。")
+            }
+            ForEach(active.filter { $0.bonusCondition != nil }) { card in
+                if let condition = card.bonusCondition {
+                    ruleLine("\(XiaoyaTextSanitizer.clean(card.subject))加分", "\(condition)，多记 1 格。每轮一次。")
+                }
+            }
+            if !active.isEmpty {
+                ruleLine("看进度", "在「我的卡册」点科目看目标。多攒的进度留到下一轮。")
+            }
+            ruleLine("果园和卡册", "分开算。没拿到果园奖励，完成集卡任务也能攒卡。")
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(bullets, id: \.self) { line in
-                    HStack(alignment: .top, spacing: 9) {
-                        Circle()
-                            .fill(indicatorTint.opacity(0.45))
-                            .frame(width: 4, height: 4)
-                            .padding(.top, 6.5)
-                        Text(line)
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(ink.opacity(0.84))
-                            .lineSpacing(2)
-                            .fixedSize(horizontal: false, vertical: true)
+    private var rulesTabContent: some View {
+        let s = store.snapshot
+        let r = s.growthRules
+        let minPct = Int(round(r.dictationMinAccuracy * 100))
+        let excPct = Int(round(r.dictationExcellentAccuracy * 100))
+        let goodScore = max(r.handwritingMinScore, 18)
+        return VStack(alignment: .leading, spacing: 0) {
+            if let album = s.learningCards {
+                collectionRules(album)
+                XiaoyaHairlineDivider()
+            }
+            ruleTopic("gift", "礼物怎么换？", s.cardsOnly
+                      ? "攒够卡，选好礼物，点「申请」等爸妈确认。"
+                      : "选好礼物，点「申请」等爸妈确认。") {
+                if s.cardsOnly {
+                    ruleLine("一起用", "不同的卡可以一起用。第一张也能换，图鉴一直亮着。")
+                    ruleLine("等确认", "申请时先锁定卡片。爸妈兑现才花掉，退回就能再用。")
+                    ruleLine("换装扮", "在小森林用卡换围巾和衣服。穿回已有的装扮免费。")
+                } else {
+                    ruleLine("等确认", "礼券、熟果或星星会先锁定。爸妈退回，就能再用。")
+                    ruleLine("能量礼物", "攒够能量就能申请，不扣能量。")
+                    if s.learningCards != nil {
+                        ruleLine("用卡换", "现在先攒卡，等爸妈开启卡片兑换。")
                     }
                 }
             }
-            .padding(.leading, 4)
+            XiaoyaHairlineDivider()
+            ruleTopic("pencil.line", "默写怎么拿肥料？", "正确率达到 \(minPct)% 就能拿到肥料。") {
+                ruleLine("达标", "至少 1 袋肥料，还能给小树加能量，节日默写任务记一天。")
+                if s.cardsOnly {
+                    ruleLine(excPct == 100 ? "全对" : "达到 \(excPct)%", "2 袋肥料。")
+                } else if excPct < 100 {
+                    ruleLine("达到 \(excPct)%", "2 袋肥料和 1 张礼券。")
+                }
+                if !s.cardsOnly { ruleLine("全对", "2 袋肥料和 2 张礼券。") }
+                ruleLine("没达标", "先看笔顺，再点「只重默错词」。重默达到 80% 就能拿回奖励。")
+            }
+            XiaoyaHairlineDivider()
+            ruleTopic("pencil.tip", "练字怎么拿肥料？",
+                      "总分至少 \(r.handwritingMinScore) 分，卷面也要有 2 分。") {
+                ruleLine("达标", "至少 1 袋肥料。当天还可以再练一次。")
+                if !s.cardsOnly {
+                    ruleLine("有进步", goodScore < r.handwritingExcellentScore
+                             ? "达标后，比上次有进步或达到 \(goodScore) 分，能多拿 1 张礼券。"
+                             : "达标后，比上次有进步，能多拿 1 张礼券。")
+                }
+                ruleLine("达到 \(r.handwritingExcellentScore) 分", s.cardsOnly
+                         ? "卷面也达标，就能拿到 2 袋肥料。"
+                         : "卷面也达标，就能拿到 2 袋肥料和 2 张礼券。")
+            }
+            XiaoyaHairlineDivider()
+            ruleTopic("leaf", "小树怎么长大？", "做专注攒星星，再去小森林喂小树。") {
+                ruleLine("喂星星", "每颗加 \(LittleForestStore.energyPerStar) 点能量。小树长到 6 级就能结果。")
+                ruleLine("撒肥料", "每袋加 \(r.fertilizerEnergy) 点能量，有虫也不减。")
+                if r.enablePests {
+                    ruleLine("毛毛虫", "同一个词写错 \(r.pestWrongThreshold) 次就会来虫。小树得到的新能量减半，暂停结果。")
+                    ruleLine("捉虫", s.cardsOnly
+                             ? "把那个词默写对，小树就恢复了。捉虫奖励有 2 袋肥料和 5 点能量。"
+                             : "把那个词默写对，小树就恢复了。捉虫奖励有 2 袋肥料、2 张礼券和 5 点能量。")
+                } else {
+                    ruleLine("毛毛虫", "爸妈已关闭毛毛虫减速。")
+                }
+                ruleLine("小树口渴", r.enableThirsty
+                         ? "连续 \(r.thirstyDaysThreshold) 天没达标，小树就会渴。再达标一次就好。"
+                         : "爸妈已关闭缺水提醒。")
+            }
         }
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 20)
     }
 
     // MARK: - Tab 4: 足迹与勋章

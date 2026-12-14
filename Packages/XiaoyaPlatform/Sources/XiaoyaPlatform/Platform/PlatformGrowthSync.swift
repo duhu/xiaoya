@@ -76,7 +76,13 @@ public struct PlatformGrowthSyncResponse: Codable, Equatable, Sendable {
     public let appliedEventIds: [String]
     public let skippedEventIds: [String]
 
-    public init(appliedEventIds: [String], skippedEventIds: [String]) {
+    public let eventErrors: [String: String]?
+    public let snapshot: PlatformGrowthSnapshot?
+
+    public init(appliedEventIds: [String], skippedEventIds: [String],
+                eventErrors: [String: String]? = nil, snapshot: PlatformGrowthSnapshot? = nil) {
+        self.eventErrors = eventErrors
+        self.snapshot = snapshot
         self.appliedEventIds = appliedEventIds
         self.skippedEventIds = skippedEventIds
     }
@@ -421,6 +427,42 @@ public struct PlatformGrowthGiftRedeemResponse: Codable, Equatable, Sendable {
     public let snapshot: PlatformGrowthSnapshot
 }
 
+/// The platform owns the spendable balance. Collection counts never decrease on redemption.
+public struct PlatformLearningCards: Codable, Equatable, Sendable {
+    public struct Wallet: Codable, Equatable, Sendable {
+        public let available, locked, spent, earned: Int
+        public let auto, manual, opening: Int
+    }
+
+    public struct Rule: Codable, Equatable, Sendable {
+        public let on, bonus: Bool
+        public let goal, qty: Int
+    }
+
+    public struct Card: Codable, Equatable, Sendable, Identifiable {
+        public let id, name, subject, description: String
+        public let earned, points: Int
+        public let round: Rule
+        public let bonusUsed: Bool
+        public var isLit: Bool { earned > 0 }
+        public var remaining: Int { max(0, round.goal - points) }
+    }
+
+    public let wallet: Wallet
+    public let catalog: [Card]
+    public let rules: [String: Rule]
+    public let prices: [String: Int]
+    public let cardsOnly: Bool
+    public let revision: Int
+
+    public func price(for product: String) -> Int? {
+        guard cardsOnly, let amount = prices[product], (1...999).contains(amount) else { return nil }
+        return amount
+    }
+
+    public func isActive(_ card: Card) -> Bool { rules[card.id]?.on ?? card.round.on }
+}
+
 public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
     public let familyId: String
     public let starBalance: Int
@@ -444,6 +486,7 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
     public let outfitCatalog: [PlatformGrowthOutfitDTO]
     public let campaigns: [PlatformGrowthCampaignDTO]
     public let growthRules: PlatformGrowthRulesDTO
+    public let learningCards: PlatformLearningCards?
     public let gifts: [PlatformGrowthGiftDTO]
     public let giftRedemptions: [PlatformGrowthGiftRedemptionDTO]
     public let trees: [PlatformGrowthTreeDTO]
@@ -456,7 +499,7 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
         case streakDays, affection, equippedScarf, unlockedScarves, hasStudyActivity
         case fertilizerBalance, outfitTickets, equippedOutfit, unlockedOutfits, seedInventory
         case activePests, pestSlowdownActive, isThirsty, daysInactive, outfitCatalog, campaigns
-        case growthRules, gifts, giftRedemptions
+        case growthRules, gifts, giftRedemptions, learningCards
         case trees, fruits, basket, weekDays
     }
 
@@ -484,6 +527,7 @@ public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {
         outfitCatalog = try c.decodeIfPresent([PlatformGrowthOutfitDTO].self, forKey: .outfitCatalog) ?? []
         campaigns = try c.decodeIfPresent([PlatformGrowthCampaignDTO].self, forKey: .campaigns) ?? []
         growthRules = try c.decodeIfPresent(PlatformGrowthRulesDTO.self, forKey: .growthRules) ?? .default
+        learningCards = try c.decodeIfPresent(PlatformLearningCards.self, forKey: .learningCards)
         gifts = try c.decodeIfPresent([PlatformGrowthGiftDTO].self, forKey: .gifts) ?? []
         giftRedemptions = try c.decodeIfPresent([PlatformGrowthGiftRedemptionDTO].self, forKey: .giftRedemptions) ?? []
         trees = try c.decodeIfPresent([PlatformGrowthTreeDTO].self, forKey: .trees) ?? []

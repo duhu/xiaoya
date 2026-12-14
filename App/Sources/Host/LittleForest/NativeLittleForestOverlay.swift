@@ -22,6 +22,7 @@ struct NativeLittleForestOverlay: View {
     @State private var pendingFruitChoice: ForestFruitInstance? = nil
     @State private var pendingSeedFeed: ForestFruitInstance? = nil
     @State private var inspectedTreeId: Int? = nil
+    @State private var pendingPurchase: ForestCardPurchase?
 
     private var brandAccent: Color { accent }
     private var ink: Color { XiaoyaPalette.ink }
@@ -50,9 +51,11 @@ struct NativeLittleForestOverlay: View {
             maxHeight: 750,
             isFullscreen: isFullscreen,
             usePaperStage: false,
-            toastMessage: store.toastMessage,
+            toastMessage: showWardrobeSheet ? nil : store.toastMessage,
             closeHelp: "关闭小森林（大饼将回到桌面）",
-            onClose: onClose,
+            onClose: {
+                if showWardrobeSheet { showWardrobeSheet = false } else { onClose() }
+            },
             center: {
                 XiaoyaSegmentedControl(
                     items: zoneSegments,
@@ -122,11 +125,30 @@ struct NativeLittleForestOverlay: View {
             }
         )
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: isFullscreen)
-        .onAppear {
-            if !store.snapshot.unlockedScarves.contains(dabingPet.profile.scarfId) {
-                store.snapshot.unlockedScarves.append(dabingPet.profile.scarfId)
+        .task {
+            await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
+            await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+        }
+        .alert("用卡片解锁装扮？", isPresented: Binding(
+            get: { pendingPurchase != nil },
+            set: { if !$0 { pendingPurchase = nil } }
+        ), presenting: pendingPurchase) { purchase in
+            Button("取消", role: .cancel) {}
+            Button("确认兑换") {
+                Task { await confirmPurchase(purchase) }
             }
-            store.snapshot.equippedScarf = dabingPet.profile.scarfId
+        } message: { purchase in
+            Text("「\(purchase.title)」需要 \(purchase.amount) 张卡。换好后还可用 \(max(0, store.currentBalance(forCostType: "cards") - purchase.amount)) 张，之后换穿免费。")
+        }
+        .onAppear {
+            if store.snapshot.cardsOnly {
+                dabingPet.applyLittleForestInteraction(scarfId: store.snapshot.equippedScarf)
+            } else {
+                if !store.snapshot.unlockedScarves.contains(dabingPet.profile.scarfId) {
+                    store.snapshot.unlockedScarves.append(dabingPet.profile.scarfId)
+                }
+                store.snapshot.equippedScarf = dabingPet.profile.scarfId
+            }
             if store.snapshot.equippedOutfit != dabingPet.profile.outfitId {
                 dabingPet.applyLittleForestInteraction(outfitId: store.snapshot.equippedOutfit)
             }
@@ -311,15 +333,13 @@ struct NativeLittleForestOverlay: View {
                                             .fill(activeScarf.main)
                                             .frame(width: 7, height: 7)
                                         Text("围巾工坊")
-                                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
                                     }
-                                    .foregroundStyle(showScarfDrawer ? XiaoyaAccentContrast(brandAccent).onFill : ink)
+                                    .foregroundStyle(showScarfDrawer ? XiaoyaAccentContrast(brandAccent).onPaper : ink)
                                     .padding(.horizontal, 9.5)
                                     .padding(.vertical, 5)
-                                    .background(showScarfDrawer ? brandAccent : Color.white.opacity(0.35), in: Capsule())
                                 }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
+                                .buttonStyle(XiaoyaMenuRowButtonStyle(accent: brandAccent, baseFillOpacity: 0))
 
                                 XiaoyaHairlineDivider(vertical: true)
                                     .frame(height: 13)
@@ -473,47 +493,102 @@ struct NativeLittleForestOverlay: View {
             .xiaoyaPointerHover()
     }
 
+    private func offer(_ product: ForestCardPurchase.Product, cost: Int?) {
+        guard !store.cardPurchaseInFlight else { return }
+        guard let cost, let album = store.snapshot.learningCards, album.cardsOnly else {
+            store.showToast("暂时没有卡片价格，请稍后再试。")
+            return
+        }
+        guard album.wallet.available >= cost else {
+            store.showToast("还差 \(cost - album.wallet.available) 张卡，再攒一攒吧。")
+            return
+        }
+        pendingPurchase = ForestCardPurchase(product: product, amount: cost)
+    }
+
+    private func confirmPurchase(_ purchase: ForestCardPurchase) async {
+        guard await XiaoyaOSKernel.shared.redeemForestAsset(purchase) else { return }
+        switch purchase.product {
+        case .scarf(let scarf):
+            yardSim.reactScarf(scarf)
+            dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 6, scarfId: scarf.id)
+        case .outfit(let outfit):
+            yardSim.reactEnergyPulse()
+            dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 8, outfitId: outfit.id)
+        }
+    }
+
     private var scarfWorkshopDrawer: some View {
-        HStack(spacing: 5) {
-            Text("果染围巾")
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(muted)
-                .padding(.leading, 4)
-
-            ForEach(ForestScarfOption.all) { scarf in
-                let isEq = dabingPet.profile.scarfId == scarf.id
-                let isUnl = store.snapshot.unlockedScarves.contains(scarf.id)
-                let avail = scarf.speciesId.flatMap { store.snapshot.basket[$0]?.availableCount } ?? 0
-                let badge = isEq ? "已戴" : (isUnl ? "换戴" : (avail > 0 ? "可染" : "需1果"))
-
-                Button {
-                    let result = store.selectOrDyeScarf(scarf)
-                    if result.equipped {
-                        yardSim.reactScarf(scarf)
-                        dabingPet.applyLittleForestInteraction(
-                            bondDelta: result.unlockedNow ? 3 : 1,
-                            moodDelta: 6,
-                            scarfId: scarf.id
-                        )
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle().fill(scarf.mainColor).frame(width: 7, height: 7)
-                        Text("\(scarf.name) · \(badge)")
-                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(isEq ? XiaoyaAccentContrast(brandAccent).onFill : ink)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4.5)
-                    .background(isEq ? brandAccent : XiaoyaPalette.subtleSurface, in: Capsule())
+        VStack(alignment: .leading, spacing: 8) {
+            XiaoyaSectionHeader(
+                title: store.snapshot.cardsOnly ? "卡片换围巾" : "果染围巾",
+                symbol: "paintbrush",
+                trailingText: store.snapshot.cardsOnly
+                    ? "可用 \(store.currentBalance(forCostType: "cards")) 张卡" : nil
+            )
+            XiaoyaHairlineDivider()
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())], spacing: 3) {
+                ForEach(ForestScarfOption.all) { scarf in
+                    scarfChoice(scarf)
                 }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .xiaoyaFrostedHUD(in: Capsule())
+        .padding(14)
+        .frame(width: 392)
+        .xiaoyaFrostedHUD(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func scarfChoice(_ scarf: ForestScarfOption) -> some View {
+        let wearing = dabingPet.profile.scarfId == scarf.id
+        let unlocked = store.snapshot.unlockedScarves.contains(scarf.id)
+        let count = scarf.speciesId.flatMap { store.snapshot.basket[$0]?.availableCount } ?? 0
+        let price = store.snapshot.learningCards?.price(for: "scarf")
+        let cost = store.snapshot.cardsOnly ? price.map { "\($0) 张卡" } ?? "待定价" : (count > 0 ? "可染" : "需 1 果")
+
+        return Group {
+            if store.cardPurchaseInFlight {
+                scarfLabel(scarf, wearing: wearing, unlocked: unlocked, cost: cost)
+            } else {
+                Button {
+                    selectScarf(scarf, unlocked: unlocked, price: price)
+                } label: {
+                    scarfLabel(scarf, wearing: wearing, unlocked: unlocked, cost: cost)
+                }
+                .buttonStyle(XiaoyaMenuRowButtonStyle(accent: brandAccent, baseFillOpacity: 0))
+            }
+        }
+    }
+
+    private func selectScarf(_ scarf: ForestScarfOption, unlocked: Bool, price: Int?) {
+        if !unlocked && store.snapshot.cardsOnly {
+            offer(.scarf(scarf), cost: price)
+            return
+        }
+        let result = store.selectOrDyeScarf(scarf)
+        if result.equipped {
+            yardSim.reactScarf(scarf)
+            dabingPet.applyLittleForestInteraction(
+                bondDelta: result.unlockedNow ? 3 : 1,
+                moodDelta: 6,
+                scarfId: scarf.id
+            )
+        }
+    }
+
+    private func scarfLabel(_ scarf: ForestScarfOption, wearing: Bool, unlocked: Bool, cost: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(scarf.mainColor).frame(width: 7, height: 7)
+            Text(scarf.name)
+                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                .foregroundStyle(ink)
+            Spacer(minLength: 2)
+            Text(wearing ? "已戴" : unlocked ? "换戴" : cost)
+                .font(XiaoyaType.rounded(XiaoyaType.body, weight: wearing ? .semibold : .medium))
+                .monospacedDigit()
+                .foregroundStyle(wearing ? XiaoyaAccentContrast(brandAccent).onPaper : muted)
+        }
+        .padding(7)
+        .contentShape(Rectangle())
     }
 
     private func atlasSpeciesSlot(_ sp: ForestTreeSpecies) -> some View {
@@ -592,7 +667,9 @@ struct NativeLittleForestOverlay: View {
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(ink)
                 }
-                Text("摘进果篮可以喂大饼零食或染围巾；落地育苗后攒满 \(LittleForestStore.sproutEnergyCost) 点能量就能长出新果树。")
+                Text(store.snapshot.cardsOnly
+                     ? "摘进果篮可以给大饼喂零食。落地育苗后攒满 \(LittleForestStore.sproutEnergyCost) 点能量就能长出新果树。"
+                     : "摘进果篮可以喂大饼零食或染围巾。落地育苗后攒满 \(LittleForestStore.sproutEnergyCost) 点能量就能长出新果树。")
                     .font(.system(size: 15))
                     .foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -765,62 +842,39 @@ struct NativeLittleForestOverlay: View {
     }
 
     private var wardrobeAndQuestsDialog: some View {
-        ZStack {
-            Color.black.opacity(0.24)
-                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
-                .onTapGesture { showWardrobeSheet = false }
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(brandAccent)
-                        .frame(width: 28, height: 28)
-                        .background(brandAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("奇遇任务与大饼衣橱")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                        Text("完成学习赚取肥料与礼券，解锁装扮与稀有树苗")
-                            .font(.system(size: 14))
-                            .foregroundStyle(muted)
-                    }
-                    Spacer()
-
-                    HStack(spacing: 8) {
-                        Label("\(store.snapshot.fertilizerBalance)", systemImage: "leaf")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(ink)
-                            .help("成长肥料 \(store.snapshot.fertilizerBalance) 袋")
-                        Divider().frame(height: 11).opacity(0.35)
-                        Label("\(store.snapshot.outfitTickets)", systemImage: "ticket")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(ink)
-                            .help("装扮礼券 \(store.snapshot.outfitTickets) 张")
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(XiaoyaPalette.subtleSurface, in: Capsule())
-                    .overlay(Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 1))
-
-                    Button {
-                        showWardrobeSheet = false
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: true))
+        let useCards = store.snapshot.cardsOnly
+        let balance = store.currentBalance(forCostType: useCards ? "cards" : "tickets")
+        return XiaoyaOverlayShell(
+            title: "奇遇任务与大饼衣橱",
+            subtitle: useCards ? "学习攒卡换装扮，完成任务赢树苗" : "完成学习赚取肥料与礼券，解锁装扮与稀有树苗",
+            symbol: "sparkles",
+            accent: brandAccent,
+            maxWidth: 764,
+            maxHeight: store.snapshot.campaigns.contains(where: \.isActive) || !store.snapshot.seedInventory.isEmpty ? 648 : 412,
+            stagePadding: 18,
+            toastMessage: store.toastMessage,
+            closeHelp: "关闭衣橱",
+            onClose: { showWardrobeSheet = false },
+            center: { EmptyView() },
+            trailing: {
+                HStack(spacing: 12) {
+                    Label("肥料 \(store.snapshot.fertilizerBalance) 袋", systemImage: "leaf")
+                    XiaoyaHairlineDivider(vertical: true).frame(height: 16)
+                    Label(useCards ? "可用 \(balance) 张卡" : "礼券 \(balance) 张",
+                          systemImage: useCards ? "rectangle.stack" : "ticket")
                 }
-
+                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(ink)
+            },
+            content: {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         ForEach(store.snapshot.campaigns.filter(\.isActive)) { camp in
-                            VStack(alignment: .leading, spacing: 9) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(XiaoyaTextSanitizer.clean(camp.title))
-                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                                         .foregroundStyle(ink)
                                     Spacer()
                                     Text("\(camp.startDate) ~ \(camp.endDate)")
@@ -829,7 +883,7 @@ struct NativeLittleForestOverlay: View {
                                 }
                                 if !camp.subtitle.isEmpty {
                                     Text(XiaoyaTextSanitizer.clean(camp.subtitle))
-                                        .font(.system(size: 14))
+                                        .font(XiaoyaType.rounded(XiaoyaType.body))
                                         .foregroundStyle(muted)
                                 }
                                 ForEach(camp.quests) { q in
@@ -839,7 +893,7 @@ struct NativeLittleForestOverlay: View {
                                                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ink)
                                             Text(XiaoyaTextSanitizer.clean(q.description))
-                                                .font(.system(size: 14))
+                                                .font(XiaoyaType.rounded(XiaoyaType.body))
                                                 .foregroundStyle(muted)
                                             XiaoyaProgressTrack(
                                                 value: Double(min(q.currentValue, q.targetValue)),
@@ -864,21 +918,19 @@ struct NativeLittleForestOverlay: View {
                                                     }
                                                 }
                                             }
-                                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
+                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
                                         } else {
-                                            Text("\(q.currentValue)/\(q.targetValue)")
-                                                .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                                                .foregroundStyle(ink)
-                                                .padding(.horizontal, 9)
-                                                .padding(.vertical, 4)
-                                                .background(XiaoyaPalette.cardSurface, in: Capsule())
+                                            Text("\(q.currentValue) / \(q.targetValue)")
+                                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                                .monospacedDigit()
+                                                .foregroundStyle(muted)
+                                                .frame(minWidth: 60, alignment: .trailing)
                                         }
                                     }
-                                    .padding(11)
-                                    .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .padding(.vertical, 3)
                                 }
                             }
-                            .xiaoyaPaperCard(cornerRadius: 14, padding: 13)
+                            XiaoyaHairlineDivider()
                         }
 
                         if !store.snapshot.seedInventory.isEmpty {
@@ -897,7 +949,7 @@ struct NativeLittleForestOverlay: View {
                                                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                     .foregroundStyle(ink)
                                                 Text("种进小森林开启 6 阶段成长")
-                                                    .font(.system(size: 14))
+                                                    .font(XiaoyaType.rounded(XiaoyaType.body))
                                                     .foregroundStyle(muted)
                                             }
                                             Spacer()
@@ -907,46 +959,51 @@ struct NativeLittleForestOverlay: View {
                                                     showWardrobeSheet = false
                                                 }
                                             }
-                                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
+                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
                                         }
-                                        .padding(10)
-                                        .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .padding(.vertical, 8)
                                     }
                                 }
                             }
-                            .xiaoyaPaperCard(cornerRadius: 14, padding: 13)
+                            XiaoyaHairlineDivider()
                         }
 
-                        VStack(alignment: .leading, spacing: 9) {
+                        VStack(alignment: .leading, spacing: 5) {
                             XiaoyaSectionHeader(title: "大饼装扮衣橱", symbol: "tshirt")
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            VStack(spacing: 0) {
                                 ForEach(store.snapshot.outfitCatalog) { outfit in
+                                    if outfit.id != store.snapshot.outfitCatalog.first?.id { XiaoyaHairlineDivider() }
                                     let isEq = store.snapshot.equippedOutfit == outfit.id
                                     let isUnl = store.snapshot.unlockedOutfits.contains(outfit.id)
-                                    let btnLabel = isEq ? "已穿戴" : (isUnl ? "换上" : "\(outfit.ticketCost) 券兑换")
+                                    let price = store.snapshot.learningCards?.price(for: outfit.id)
+                                    let cost = store.snapshot.cardsOnly ? price.map { "\($0) 张卡兑换" } ?? "待定价" : "\(outfit.ticketCost) 券兑换"
+                                    let btnLabel = isEq ? "已穿戴" : (isUnl ? "换上" : cost)
                                     HStack(spacing: 9) {
-                                        Image(systemName: XiaoyaCollectionSymbols.outfitSymbol(for: outfit.id))
-                                            .font(.system(size: 14, weight: .semibold))
+                                        XiaoyaOutfitGlyph(outfitId: outfit.id)
                                             .foregroundStyle(isEq ? brandAccent : muted)
-                                            .frame(width: 28, height: 28)
-                                            .background(
-                                                (isEq ? brandAccent : ink).opacity(0.08),
-                                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(XiaoyaTextSanitizer.clean(outfit.name))
                                                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                                                 .foregroundStyle(ink)
                                             Text(XiaoyaTextSanitizer.clean(outfit.description))
-                                                .font(.system(size: 13.5))
+                                                .font(XiaoyaType.rounded(XiaoyaType.subhead))
                                                 .foregroundStyle(muted)
-                                                .lineLimit(2)
+                                                .lineSpacing(4)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                         Spacer(minLength: 4)
                                         if isEq {
                                             XiaoyaStatusBadge(text: "已穿戴", symbol: "checkmark", tint: brandAccent)
+                                        } else if store.cardPurchaseInFlight {
+                                            Text(btnLabel)
+                                                .font(XiaoyaType.rounded(XiaoyaType.body))
+                                                .foregroundStyle(muted)
                                         } else {
                                             Button(btnLabel) {
+                                                if !isUnl && store.snapshot.cardsOnly {
+                                                    offer(.outfit(outfit), cost: price)
+                                                    return
+                                                }
                                                 let res = store.buyOrEquipOutfit(outfit)
                                                 if res.equipped {
                                                     dabingPet.applyLittleForestInteraction(
@@ -957,28 +1014,17 @@ struct NativeLittleForestOverlay: View {
                                                     yardSim.reactEnergyPulse()
                                                 }
                                             }
-                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: isUnl, compact: true))
+                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
+                                            .fixedSize()
                                         }
                                     }
-                                    .padding(10)
-                                    .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(isEq ? brandAccent.opacity(0.28) : XiaoyaPalette.hairline, lineWidth: 1)
-                                    )
+                                    .padding(.vertical, 8)
                                 }
                             }
                         }
-                        .xiaoyaPaperCard(cornerRadius: 14, padding: 13)
                     }
                 }
-                .frame(maxHeight: 460)
             }
-            .padding(18)
-            .frame(width: 660)
-            .background(XiaoyaPalette.stagePaper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(XiaoyaPalette.whiteHighlight, lineWidth: 1))
-            .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
-        }
+        )
     }
 }

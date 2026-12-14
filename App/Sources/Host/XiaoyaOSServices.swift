@@ -1324,6 +1324,7 @@ final class XiaoyaOSKernel: ObservableObject {
 
     private var platformSync: PlatformDesktopSync?
     private var flushInFlight = false
+    private var growthRefreshGeneration = 0
     private var focusStateReportTask: Task<Void, Never>?
     private var growthRetryTask: Task<Void, Never>?
 
@@ -1648,8 +1649,56 @@ final class XiaoyaOSKernel: ObservableObject {
 
     func hydrateGrowthFromPlatform() async {
         guard let sync = platformSync, let scope = growth.growthScope else { return }
-        if let remote = try? await sync.fetchGrowthSnapshot(scope: scope) {
-            _ = growth.hydrateFromPlatform(remote, scope: scope)
+        growthRefreshGeneration += 1
+        let generation = growthRefreshGeneration
+        let remote = try? await sync.fetchGrowthSnapshot(scope: scope)
+        guard scope == growth.growthScope, generation == growthRefreshGeneration, !Task.isCancelled else { return }
+        if let remote, growth.hydrateFromPlatform(remote, scope: scope) {
+            growth.cardSyncUnavailable = false
+        } else if remote == nil {
+            growth.cardSyncUnavailable = true
+        }
+    }
+
+    /// Card unlocks require the server's receipt, so no offline event can spend the same balance twice.
+    func redeemForestAsset(_ purchase: ForestCardPurchase) async -> Bool {
+        guard !growth.cardPurchaseInFlight else { return false }
+        guard let sync = platformSync, let scope = growth.growthScope, growth.snapshot.cardsOnly else {
+            growth.showToast("请先连接家庭后台，再用卡片兑换。")
+            return false
+        }
+        growth.cardPurchaseInFlight = true
+        defer { growth.cardPurchaseInFlight = false }
+        await flushPendingGrowthEvents()
+        guard growth.growthScope == scope, growth.pendingEvents(for: scope).isEmpty else {
+            growth.showToast("还有进度正在同步，请稍后再试。")
+            return false
+        }
+        do {
+            guard let response = try await sync.syncGrowthEvents([purchase.event], scope: scope),
+                  growth.growthScope == scope else { return false }
+            growthRefreshGeneration += 1
+            if let remote = response.snapshot {
+                _ = growth.hydrateFromPlatform(remote, scope: scope)
+            }
+            if let code = response.eventErrors?[purchase.id] {
+                growth.showToast(code == "INSUFFICIENT_CARDS" ? "可用卡片不够了，再攒几张吧。" : "兑换条件有变化，请重新核对价格。")
+                return false
+            }
+            guard let remote = response.snapshot, purchase.isUnlocked(in: remote),
+                  response.appliedEventIds.contains(purchase.id) else {
+                await hydrateGrowthFromPlatform()
+                growth.showToast("请先查看最新的衣橱和卡片余额。")
+                return false
+            }
+            growth.cardSyncUnavailable = false
+            growth.showToast("已解锁「\(purchase.title)」，还可用 \(remote.learningCards?.wallet.available ?? 0) 张卡。")
+            return true
+        } catch {
+            guard growth.growthScope == scope else { return false }
+            await hydrateGrowthFromPlatform()
+            growth.showToast("未收到兑换回执，请先核对衣橱和卡片余额。")
+            return false
         }
     }
 
@@ -1773,16 +1822,30 @@ final class XiaoyaOSKernel: ObservableObject {
         }
     }
 
-    /// Redeems a parent wish gift online via the idempotent direct endpoint (so exact server error messages surface
-    /// immediately), falling back to the local offline event queue only when unpaired or temporarily offline.
+    /// Only legacy currencies support local reservations. The server locks cards at the confirmed price.
     func redeemWishGift(_ gift: ForestGiftItem) async {
+        let usingCards = gift.costType == "cards"
+        guard !growth.cardPurchaseInFlight, usingCards == growth.snapshot.cardsOnly else { return }
+        growth.cardPurchaseInFlight = usingCards
+        defer { if usingCards { growth.cardPurchaseInFlight = false } }
         let idemKey = "gred-\(UUID().uuidString.lowercased())"
         if let sync = platformSync, let scope = growth.growthScope, !gift.id.hasSuffix("_local") {
             await flushPendingGrowthEvents()
+            guard growth.growthScope == scope else { return }
+            if usingCards && !growth.pendingEvents(for: scope).isEmpty {
+                growth.showToast("还有进度正在同步，请稍后再试。")
+                return
+            }
             do {
-                if let resp = try await sync.redeemGrowthGift(giftId: gift.id, idempotencyKey: idemKey, scope: scope) {
+                if let resp = try await sync.redeemGrowthGift(
+                    giftId: gift.id, idempotencyKey: idemKey, scope: scope,
+                    cardCost: usingCards ? gift.costAmount : nil
+                ) {
+                    guard growth.growthScope == scope else { return }
+                    growthRefreshGeneration += 1
+                    growth.cardSyncUnavailable = false
                     _ = growth.hydrateFromPlatform(resp.snapshot, scope: scope)
-                    growth.showToast("已向爸妈申请兑换「\(XiaoyaTextSanitizer.clean(gift.title))」，等爸妈在后台确认兑现哦！")
+                    growth.showToast("已申请「\(XiaoyaTextSanitizer.clean(gift.title))」，等爸妈确认。")
                     return
                 }
             } catch let error as PlatformPairingError {
@@ -1791,8 +1854,17 @@ final class XiaoyaOSKernel: ObservableObject {
                 await hydrateGrowthFromPlatform()
                 return
             } catch {
-                // Network/offline error: fall back cleanly to local optimistic lock + offline queue with same idemKey
+                guard growth.growthScope == scope else { return }
+                if usingCards {
+                    await hydrateGrowthFromPlatform()
+                    growth.showToast("还没收到回复，先看看「申请记录」。")
+                    return
+                }
             }
+        }
+        if usingCards {
+            growth.showToast("连接家庭后台后才能用卡片兑换。")
+            return
         }
         _ = growth.requestGiftRedemption(gift, eventId: idemKey)
     }

@@ -184,13 +184,15 @@ struct XiaoyaMenuRowButtonStyle: ButtonStyle {
     let accent: Color
     var cornerRadius: CGFloat = 11
     var baseFillOpacity: Double = 0.045
+    var subtleHover = false
 
     func makeBody(configuration: Configuration) -> some View {
         MenuRowBody(
             configuration: configuration,
             accent: accent,
             cornerRadius: cornerRadius,
-            baseFillOpacity: baseFillOpacity
+            baseFillOpacity: baseFillOpacity,
+            subtleHover: subtleHover
         )
     }
 
@@ -202,6 +204,7 @@ struct XiaoyaMenuRowButtonStyle: ButtonStyle {
         let accent: Color
         let cornerRadius: CGFloat
         let baseFillOpacity: Double
+        let subtleHover: Bool
 
         @State private var isHovered = false
 
@@ -212,14 +215,14 @@ struct XiaoyaMenuRowButtonStyle: ButtonStyle {
         private var backgroundColor: Color {
             guard isEnabled else { return Color.primary.opacity(baseFillOpacity) }
             if configuration.isPressed { return accent.opacity(0.19) }
-            if isHovered { return accent.opacity(0.12) }
+            if isHovered { return subtleHover ? XiaoyaPalette.ink.opacity(0.035) : accent.opacity(0.12) }
             return Color.primary.opacity(baseFillOpacity)
         }
 
         private var borderColor: Color {
             guard isEnabled else { return .clear }
             if configuration.isPressed { return accent.opacity(0.36) }
-            if isHovered { return accent.opacity(0.24) }
+            if isHovered && !subtleHover { return accent.opacity(0.24) }
             return .clear
         }
 
@@ -228,8 +231,8 @@ struct XiaoyaMenuRowButtonStyle: ButtonStyle {
                 .background(backgroundColor, in: shape)
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
                 .contentShape(shape)
-                .scaleEffect(!reduceMotion && isEnabled ? (configuration.isPressed ? 0.978 : (isHovered ? 1.01 : 1.0)) : 1.0)
-                .offset(x: !reduceMotion && isEnabled && isHovered && !configuration.isPressed ? 1.5 : 0)
+                .scaleEffect(!subtleHover && !reduceMotion && isEnabled ? (configuration.isPressed ? 0.978 : (isHovered ? 1.01 : 1.0)) : 1.0)
+                .offset(x: !subtleHover && !reduceMotion && isEnabled && isHovered && !configuration.isPressed ? 1.5 : 0)
                 .opacity(isEnabled ? 1.0 : 0.52)
                 .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
                 .animation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)

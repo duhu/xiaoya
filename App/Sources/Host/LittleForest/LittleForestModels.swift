@@ -1,5 +1,6 @@
 import SwiftUI
 import XiaoyaCore
+import XiaoyaPlatform
 
 // MARK: - Xiaomi Growth Native Little Forest (小米的小森林 · 坚持足迹 + 2.5D 大饼大院子)
 
@@ -126,6 +127,46 @@ struct ForestPestItem: Identifiable, Codable, Equatable, Sendable {
     let wrongCount: Int
 }
 
+/// Quoted at the time the child opens the confirmation. Never derive a new price on confirm.
+struct ForestCardPurchase: Identifiable {
+    enum Product {
+        case scarf(ForestScarfOption)
+        case outfit(ForestOutfitOption)
+    }
+
+    let product: Product
+    let amount: Int
+    let id = UUID().uuidString.lowercased()
+
+    var title: String {
+        switch product {
+        case .scarf(let scarf): return scarf.name + "围巾"
+        case .outfit(let outfit): return XiaoyaTextSanitizer.clean(outfit.name)
+        }
+    }
+
+    var event: PlatformGrowthSyncEvent {
+        let kind: String
+        var payload: [String: String] = ["cardCost": String(amount)]
+        switch product {
+        case .scarf(let scarf):
+            kind = "dye_scarf"
+            payload["scarfId"] = scarf.id
+        case .outfit(let outfit):
+            kind = "buy_outfit"
+            payload["outfitId"] = outfit.id
+        }
+        return PlatformGrowthSyncEvent(eventId: id, kind: kind, sourceAppId: "os.forest", payload: payload)
+    }
+
+    func isUnlocked(in snapshot: PlatformGrowthSnapshot) -> Bool {
+        switch product {
+        case .scarf(let scarf): return snapshot.unlockedScarves.contains(scarf.id)
+        case .outfit(let outfit): return snapshot.unlockedOutfits.contains(outfit.id)
+        }
+    }
+}
+
 struct ForestOutfitOption: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let name: String
@@ -193,7 +234,7 @@ struct ForestGiftItem: Identifiable, Codable, Equatable, Sendable {
     let title: String
     let description: String
     let emoji: String
-    let costType: String // tickets | fruits | stars | energy
+    let costType: String // cards | tickets | fruits | stars | energy
     let costAmount: Int
     let stockLimit: Int
     let isActive: Bool
@@ -201,17 +242,12 @@ struct ForestGiftItem: Identifiable, Codable, Equatable, Sendable {
     var fulfilledCount: Int
     var redeemedCount: Int
 
+    var isRepeatRequest: Bool { costType == "cards" && pendingCount > 0 }
     var isMilestone: Bool { costType == "energy" }
     var isSoldOut: Bool { stockLimit > 0 && redeemedCount >= stockLimit }
 
     var costDisplayText: String {
-        switch costType {
-        case "tickets": return "🎟️ \(costAmount) 张礼券"
-        case "fruits": return "🍎 \(costAmount) 颗熟果"
-        case "stars": return "⭐ \(costAmount) 颗小星星"
-        case "energy": return "⚡ 累计 \(costAmount) 能量（不扣减）"
-        default: return "\(costAmount)"
-        }
+        XiaoyaCollectionSymbols.cleanCostText(costType: costType, amount: costAmount)
     }
 
     static let defaultExamples: [ForestGiftItem] = [
@@ -285,6 +321,9 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var outfitCatalog: [ForestOutfitOption] = ForestOutfitOption.defaultCatalog
     var campaigns: [ForestCampaignItem] = []
     var growthRules: ForestGrowthRules = .default
+    var learningCards: PlatformLearningCards?
+    var cardOwnerKey: String?
+    var cardsOnly: Bool { learningCards?.cardsOnly == true }
     var gifts: [ForestGiftItem] = ForestGiftItem.defaultExamples
     var giftRedemptions: [ForestGiftRedemption] = []
 
@@ -293,7 +332,7 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         case streakDays, affection, equippedScarf, unlockedScarves, weekDays, nextTreeId, nextFruitId, hasStudyActivity
         case fertilizerBalance, outfitTickets, equippedOutfit, unlockedOutfits, seedInventory
         case activePests, pestSlowdownActive, isThirsty, daysInactive, outfitCatalog, campaigns
-        case growthRules, gifts, giftRedemptions
+        case growthRules, gifts, giftRedemptions, learningCards, cardOwnerKey
     }
 
     init(
@@ -324,6 +363,7 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         outfitCatalog: [ForestOutfitOption] = ForestOutfitOption.defaultCatalog,
         campaigns: [ForestCampaignItem] = [],
         growthRules: ForestGrowthRules = .default,
+        learningCards: PlatformLearningCards? = nil,
         gifts: [ForestGiftItem] = ForestGiftItem.defaultExamples,
         giftRedemptions: [ForestGiftRedemption] = []
     ) {
@@ -354,6 +394,7 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         self.outfitCatalog = outfitCatalog
         self.campaigns = campaigns
         self.growthRules = growthRules
+        self.learningCards = learningCards
         self.gifts = gifts
         self.giftRedemptions = giftRedemptions
     }
@@ -387,6 +428,8 @@ struct LittleForestSnapshot: Codable, Equatable, Sendable {
         outfitCatalog = try c.decodeIfPresent([ForestOutfitOption].self, forKey: .outfitCatalog) ?? ForestOutfitOption.defaultCatalog
         campaigns = try c.decodeIfPresent([ForestCampaignItem].self, forKey: .campaigns) ?? []
         growthRules = try c.decodeIfPresent(ForestGrowthRules.self, forKey: .growthRules) ?? .default
+        learningCards = try c.decodeIfPresent(PlatformLearningCards.self, forKey: .learningCards)
+        cardOwnerKey = try c.decodeIfPresent(String.self, forKey: .cardOwnerKey)
         gifts = try c.decodeIfPresent([ForestGiftItem].self, forKey: .gifts) ?? ForestGiftItem.defaultExamples
         giftRedemptions = try c.decodeIfPresent([ForestGiftRedemption].self, forKey: .giftRedemptions) ?? []
     }

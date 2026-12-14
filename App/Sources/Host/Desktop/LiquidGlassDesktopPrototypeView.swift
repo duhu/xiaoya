@@ -71,6 +71,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     @State var showLittleForest = false
     @State var showFootprints = false
+    @State var growthDashboardTab: GrowthDashboardTab = .overview
     @State var showHanziHelper = false
     @State var hanziOpenedInImmersive = false
     @State var showChineseStudy = false
@@ -413,6 +414,7 @@ struct LiquidGlassDesktopPrototypeView: View {
 
             if showFootprints {
                 NativeFootprintsOverlay(
+                    selectedTab: $growthDashboardTab,
                     store: littleForestStore,
                     accent: effectiveAccent,
                     onOpenLittleForest: {
@@ -433,6 +435,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                         }
                     }
                 )
+                .onDisappear { growthDashboardTab = .overview }
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 .zIndex(65)
             }

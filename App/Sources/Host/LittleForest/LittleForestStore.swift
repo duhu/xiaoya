@@ -18,9 +18,27 @@ final class LittleForestStore: ObservableObject {
     private var legacyPendingEvents: [QueuedGrowthEvent] = []
     private var growthStore: GRDBGrowthStore?
     private var committedSnapshot: LittleForestSnapshot?
+    private var startupCardSnapshot: LittleForestSnapshot?
     @Published var toastMessage: String? = nil
 
-    var growthScope: PlatformGrowthScope?
+    @Published var cardPurchaseInFlight = false
+    @Published var cardSyncUnavailable = false
+    var growthScope: PlatformGrowthScope? {
+        didSet {
+            guard oldValue != growthScope || startupCardSnapshot != nil else { return }
+            if let cache = startupCardSnapshot, let scope = growthScope, cache.cardOwnerKey == scope.ownerKey {
+                snapshot.learningCards = cache.learningCards
+                snapshot.cardOwnerKey = cache.cardOwnerKey
+                snapshot.gifts = cache.gifts
+                snapshot.giftRedemptions = cache.giftRedemptions
+                cardSyncUnavailable = true
+            } else if growthScope == nil || growthScope?.ownerKey != snapshot.cardOwnerKey {
+                clearCardData()
+            }
+            startupCardSnapshot = nil
+            committedSnapshot = snapshot
+        }
+    }
     private var toastTask: Task<Void, Never>?
 
     private static var ledgerFileURL: URL? {
@@ -44,13 +62,37 @@ final class LittleForestStore: ObservableObject {
            let evList = try? JSONDecoder().decode([QueuedGrowthEvent].self, from: evData) {
             self.legacyPendingEvents = evList
         }
+        isolateCachedCards()
+    }
+
+    // Pairing arrives asynchronously. Never expose another household's balance during startup,
+    // including when the app starts unpaired or an earlier snapshot has no owner information.
+    private func isolateCachedCards() {
+        startupCardSnapshot = nil
+        if let owner = snapshot.cardOwnerKey, snapshot.learningCards != nil {
+            if owner == growthScope?.ownerKey {
+                cardSyncUnavailable = true
+                return
+            }
+            if growthScope == nil { startupCardSnapshot = snapshot }
+        }
+        clearCardData()
+    }
+
+    private func clearCardData() {
+        snapshot.learningCards = nil
+        snapshot.cardOwnerKey = nil
+        snapshot.gifts.removeAll { $0.costType == "cards" }
+        snapshot.giftRedemptions.removeAll { $0.costType == "cards" }
+        cardSyncUnavailable = false
     }
 
     func attachGrowthStore(_ store: GRDBGrowthStore) {
         do {
-            let initial = try JSONEncoder().encode(snapshot)
+            let initial = try JSONEncoder().encode(startupCardSnapshot ?? snapshot)
             let saved = try store.loadOrMigrate(snapshot: initial, events: legacyPendingEvents)
             snapshot = try JSONDecoder().decode(LittleForestSnapshot.self, from: saved)
+            isolateCachedCards()
             committedSnapshot = snapshot
             legacyPendingEvents.removeAll()
             growthStore = store
@@ -288,17 +330,19 @@ final class LittleForestStore: ObservableObject {
             outfitCatalog: mappedOutfits,
             campaigns: mappedCampaigns,
             growthRules: mappedRules,
+            learningCards: remote.learningCards,
             gifts: mappedGifts,
             giftRedemptions: mappedRedemptions
         )
+        snapshot.cardOwnerKey = remote.learningCards == nil ? nil : scopeKey
+        guard commit() else { return false }
         UserDefaults.standard.set(scopeKey, forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
-        save()
         return true
     }
 
     func showToast(_ message: String) {
         toastTask?.cancel()
-        toastMessage = message
+        toastMessage = XiaoyaTextSanitizer.clean(message)
         toastTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.8))
             guard let self, !Task.isCancelled else { return }
@@ -617,6 +661,7 @@ final class LittleForestStore: ObservableObject {
             showToast("大饼换上「\(scarf.name)」围巾啦！")
             return (true, false)
         }
+        guard !snapshot.cardsOnly else { return (false, false) }
         guard let spId = scarf.speciesId,
               var item = snapshot.basket[spId],
               item.availableCount > 0 else {
@@ -672,6 +717,7 @@ final class LittleForestStore: ObservableObject {
 
     func currentBalance(forCostType costType: String) -> Int {
         switch costType {
+        case "cards": return snapshot.learningCards?.wallet.available ?? 0
         case "tickets": return snapshot.outfitTickets
         case "fruits": return totalAvailableFruits
         case "stars": return snapshot.starBalance
@@ -681,12 +727,14 @@ final class LittleForestStore: ObservableObject {
     }
 
     func canRedeemGift(_ gift: ForestGiftItem) -> Bool {
-        guard gift.isActive, !gift.isSoldOut else { return false }
+        guard gift.isActive, !gift.isSoldOut, gift.costAmount > 0,
+              (gift.costType == "cards") == snapshot.cardsOnly else { return false }
         return currentBalance(forCostType: gift.costType) >= gift.costAmount
     }
 
     @discardableResult
     func requestGiftRedemption(_ gift: ForestGiftItem, eventId: String? = nil) -> Bool {
+        guard !snapshot.cardsOnly, gift.costType != "cards" else { return false }
         guard gift.isActive else {
             showToast("这份心愿礼物暂未开放哦")
             return false
@@ -748,7 +796,7 @@ final class LittleForestStore: ObservableObject {
         guard enqueueEvent(kind: "request_gift", sourceAppId: "os.forest", payload: ["giftId": gift.id], eventId: eventId) else {
             return false
         }
-        showToast("已向爸妈申请兑换「\(gift.emoji) \(gift.title)」，等爸妈在后台确认兑现哦！")
+        showToast("已申请「\(XiaoyaTextSanitizer.clean(gift.title))」，等爸妈确认。")
         return true
     }
 
@@ -790,6 +838,7 @@ final class LittleForestStore: ObservableObject {
             showToast("大饼换上「\(outfit.name)」啦！")
             return (true, false)
         }
+        guard !snapshot.cardsOnly else { return (false, false) }
         guard snapshot.outfitTickets >= outfit.ticketCost else {
             showToast("装扮礼券还差 \(outfit.ticketCost - snapshot.outfitTickets) 张，默写优秀或完成圣诞任务可赚礼券！")
             return (false, false)
@@ -851,7 +900,7 @@ final class LittleForestStore: ObservableObject {
                 snapshot.campaigns[cIdx].quests[qIdx].claimable = false
                 let reward = quest.reward
                 snapshot.fertilizerBalance += max(0, reward.fertilizer)
-                snapshot.outfitTickets += max(0, reward.tickets)
+                if !snapshot.cardsOnly { snapshot.outfitTickets += max(0, reward.tickets) }
                 if let oid = reward.outfitId, !oid.isEmpty, !snapshot.unlockedOutfits.contains(oid) {
                     snapshot.unlockedOutfits.append(oid)
                 }

@@ -35,6 +35,9 @@ targets:
       - path: App/Resources/PetVoices
         type: folder
         buildPhase: resources
+      - path: App/Resources/GrowthCards
+        type: folder
+        buildPhase: resources
       - path: App/Resources/HanziData
         type: folder
         buildPhase: resources

@@ -152,3 +152,57 @@ private actor CompletionFixture {
         return (try JSONEncoder().encode(data), response)
     }
 }
+
+@Suite("Learning card snapshots")
+struct LearningCardSnapshotTests {
+    private let sample = """
+        {
+          "familyId":"demo",
+          "learningCards":{
+            "wallet":{"available":0,"locked":2,"spent":7,"earned":9,"manual":2,"opening":5,"auto":2},
+            "catalog":[{"id":"001","name":"星海书鲸","subject":"阅读","description":"读完一章",
+              "points":2,"earned":4,"bonusUsed":false,"round":{"on":true,"goal":3,"qty":1,"bonus":false}}],
+            "rules":{"001":{"on":false,"goal":5,"qty":2,"bonus":false}},
+            "cardsOnly":true,"revision":3,"prices":{"scarf":2,"winter_cape":4}
+          }
+        }
+        """
+
+    @Test("Spending everything preserves the collection and the previous round")
+    func cardProgress() throws {
+        let snapshot = try JSONDecoder().decode(PlatformGrowthSnapshot.self, from: Data(sample.utf8))
+        let album = try #require(snapshot.learningCards)
+        let whale = try #require(album.catalog.first)
+        #expect(whale.isLit)
+        #expect(whale.remaining == 1)
+        #expect(!album.isActive(whale))
+        #expect(album.wallet.available == 0)
+        #expect(album.wallet.earned == album.wallet.spent + album.wallet.locked)
+        #expect(album.price(for: "scarf") == 2)
+        #expect(album.price(for: "unknown") == nil)
+        let data = try JSONEncoder().encode(snapshot)
+        #expect(try JSONDecoder().decode(PlatformGrowthSnapshot.self, from: data).learningCards == album)
+    }
+
+    @Test("Legacy snapshots and collecting-only mode never offer card prices")
+    func compatibility() throws {
+        let legacy = try JSONDecoder().decode(PlatformGrowthSnapshot.self, from: Data(#"{"familyId":"demo"}"#.utf8))
+        #expect(legacy.learningCards == nil)
+        let collecting = sample.replacingOccurrences(of: #""cardsOnly":true"#, with: #""cardsOnly":false"#)
+        let snapshot = try JSONDecoder().decode(PlatformGrowthSnapshot.self, from: Data(collecting.utf8))
+        #expect(snapshot.learningCards?.price(for: "winter_cape") == nil)
+    }
+
+    @Test("A refused purchase returns the authoritative balance alongside accepted events")
+    func receipt() throws {
+        let body = """
+        {"appliedEventIds":["study"],"skippedEventIds":["asset"],
+         "eventErrors":{"asset":"INSUFFICIENT_CARDS"},"snapshot":\(sample)}
+        """
+        let receipt = try JSONDecoder().decode(PlatformGrowthSyncResponse.self, from: Data(body.utf8))
+        #expect(receipt.snapshot?.learningCards?.wallet.available == 0)
+        #expect(receipt.eventErrors?["asset"] == "INSUFFICIENT_CARDS")
+        let old = Data(#"{"appliedEventIds":["study"],"skippedEventIds":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(PlatformGrowthSyncResponse.self, from: old).snapshot == nil)
+    }
+}

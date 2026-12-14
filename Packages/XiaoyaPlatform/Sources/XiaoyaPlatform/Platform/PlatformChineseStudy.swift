@@ -420,7 +420,8 @@ extension PlatformPairingClient {
     public func redeemGrowthGift(
         giftId: String,
         idempotencyKey: String,
-        scope: PlatformGrowthScope
+        scope: PlatformGrowthScope,
+        cardCost: Int? = nil
     ) async throws -> PlatformGrowthGiftRedeemResponse {
         guard let binding = try deviceBinding(), binding.growthScope == scope else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -430,6 +431,9 @@ extension PlatformPairingClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        if let cardCost {
+            req.setValue(String(cardCost), forHTTPHeaderField: "X-Xiaoya-Card-Cost")
+        }
         req.httpBody = Data("{}".utf8)
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {

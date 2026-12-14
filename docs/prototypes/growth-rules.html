@@ -1,0 +1,1828 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>小芽 · 成长激励图谱</title>
+<style>
+:root{--ink:#16382f;--soft:#526b61;--sub:#60776e;--green:#126947;--moss:#23805b;--mint:#e7f4ec;--edge:#dae5dd;--sand:#f6f8f4;--paper:#fff;--amber:#955415;--radius:22px;--shadow:0 8px 32px #23453206;font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--sand);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,figure,ol,ul{margin:0}
+button,input,select{font:inherit;color:inherit;accent-color:var(--green);min-width:0}
+button,select,input[type=range],label:has(input[type=checkbox]){cursor:pointer}
+button{background:transparent;border:0;padding:0;transition:background .17s,color .17s,transform .17s}
+button:active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #70b79b;outline-offset:3px}
+button:disabled{opacity:.46;cursor:default}
+button:hover:not(:disabled),a{color:var(--green)}
+h1,h2,h3,strong,b{font-weight:640}
+h1{font-size:clamp(29px,3vw,39px);line-height:1.28;letter-spacing:.02em}
+h2{font-size:21px;line-height:1.4}
+h3{font-size:17px;line-height:1.5}
+small,.minor{font-size:14px;color:var(--soft);line-height:1.58}
+em{font-style:normal;color:var(--green)}
+[hidden]{display:none!important}
+.wrap{width:min(1160px,92%);margin:auto}
+header{background:#fffffff2;border-bottom:1px solid var(--edge)}
+.top,.row,.brand,.tabs,.assets,.switch,.inline{display:flex;align-items:center}
+.top,.row{justify-content:space-between;gap:14px}
+.brand{gap:10px;font-size:18px;letter-spacing:.025em;font-weight:650;white-space:nowrap}
+.brand svg{color:var(--green);width:29px;height:29px}
+.brand i{height:15px;width:1px;background:#cadace;margin:0 3px}
+.brand span{font-size:15px;font-weight:500;color:var(--soft)}
+.tabs{gap:30px}
+.tabs button{position:relative;height:68px;color:var(--soft);font-weight:520;white-space:nowrap}
+.tabs button[aria-current]{color:var(--green);font-weight:660}
+.tabs button[aria-current]:after{content:"";position:absolute;height:3px;background:var(--moss);border-radius:3px;inset:auto 4px -1px}
+.local{display:flex;align-items:center;gap:7px;color:var(--soft);font-size:14px}
+.local:before{content:"";width:7px;height:7px;border-radius:50%;background:#359367;box-shadow:0 0 0 4px var(--mint)}
+.intro{margin:36px 0 24px;align-items:flex-end}
+.intro p{margin-top:8px;color:var(--soft)}
+.intro aside{text-align:right;color:var(--sub);font-size:14px}
+.sheet{background:var(--paper);border:1px solid var(--edge);border-radius:var(--radius);box-shadow:var(--shadow)}
+.pad{padding:25px 28px}
+.ic{width:20px;height:20px;display:inline-block;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.assets{gap:6px;justify-content:space-between;padding:15px 23px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+.assets button,.softbtn,.mainbtn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:11px;min-height:44px;font-size:15px;padding:9px 14px;font-weight:560}
+.assets button{flex:auto;white-space:nowrap;padding-inline:9px}
+.assets button:hover,.softbtn:hover{background:#edf6ef}
+.assets [aria-pressed=true],.mainbtn,.assets button[aria-pressed=true]:hover,.mainbtn:hover:not(:disabled){color:white;background:var(--green)}
+#earnedNote{margin-top:12px}
+.mainbtn:hover:not(:disabled){background:#0d543a}
+.softbtn{background:var(--mint);color:var(--green)}
+.switch{gap:8px;font-size:15px;flex:none;color:var(--soft)}
+.switch input{appearance:none;display:block;margin:0;width:39px;height:23px;border-radius:15px;background:#c2cec6;transition:background .15s}
+.switch input:before{content:"";display:block;margin:3px;background:#fff;width:17px;height:17px;border-radius:100%;box-shadow:0 1px 4px #16382f29;transition:transform .16s}
+.switch input:checked{background:var(--green)}
+.switch input:checked:before{transform:translateX(16px)}
+.mapbody{background:radial-gradient(ellipse 33% 85% at 50% 52%,#f1f8ee 10%,#f6fbf500 100%);padding:21px 30px 22px}
+.fhead{display:grid;grid-template-columns:30% 40% 30%;align-items:center;font-size:14px;color:var(--soft)}
+.fhead>span{display:flex;gap:8px;align-items:center}
+.fhead>span:before,.tagline:before{content:"";width:16px;height:2px;background:#83b399;display:inline-block}
+.fhead label{justify-self:center}
+.diagram{position:relative;display:grid;grid-template-columns:30% 40% 30%;align-items:center;min-height:358px;padding:14px 0 4px;isolation:isolate}
+.connectors{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:visible}
+.branch{display:grid;gap:12px}
+.item{display:flex;align-items:center;gap:13px;min-height:74px;background:#fff;border:1px solid var(--edge);padding:12px 15px;border-radius:15px;box-shadow:0 3px 9px #17332004}
+.item .icon{height:38px;width:38px;border-radius:11px;display:grid;place-items:center;background:#edf5ee;color:var(--green);flex:none}
+.item .icon .ic{height:22px;width:22px}
+.item b{font-size:16px;display:block}
+.item small{display:block;margin-top:2px;line-height:1.45}
+.item strong{flex:none;white-space:nowrap;color:var(--green);font-size:16px;margin-left:auto}
+.focus{justify-self:center;display:flex;flex-direction:column;align-items:center;text-align:center;position:relative;width:clamp(190px,20vw,238px);aspect-ratio:1;border:1px solid #b9d9c3;border-radius:100%;background:linear-gradient(145deg,#fff,#f2f9ef);justify-content:center;box-shadow:0 14px 46px #24563812,0 0 0 9px #ffffffb0,0 0 0 10px #d7e7d9}
+.focus:before{content:"";position:absolute;inset:-25px;border:1px dashed #9ec7ac;border-radius:100%;pointer-events:none}
+.focus h2{font-size:25px;margin:1px 0 5px;letter-spacing:.04em}
+.focus small{font-weight:500;max-width:86%;color:var(--green)}
+.focus .emblem{width:45%;height:auto;display:block;overflow:visible}
+.note{padding:16px 30px;border-top:1px solid var(--edge);background:#fcfdfb;border-radius:0 0 var(--radius) var(--radius);display:flex;gap:10px;align-items:center;color:#415e51;font-size:15px}
+.note .ic{color:var(--green);width:18px}
+.strip{display:grid;grid-template-columns:repeat(3,1fr);padding:21px 0;margin-top:18px}
+.strip button{padding:0 24px;text-align:left;display:grid;gap:5px;grid-template-columns:1fr auto;align-items:center}
+.strip button+button{border-left:1px solid var(--edge)}
+.strip small{grid-column:1/-1;color:var(--soft)}
+.strip b{font-size:18px}
+.strip .ic{color:var(--moss)}
+.cols{display:grid;grid-template-columns:1.17fr 1fr;gap:20px;align-items:start}
+.controls{display:grid;gap:19px}
+.ruleline{padding-top:18px;border-top:1px solid var(--edge)}
+.fields{display:grid;gap:15px;grid-template-columns:1fr 1fr}
+.fields label,.range{font-size:15px;display:grid;gap:6px}
+select,input[type=number]{appearance:auto;background:#f9fbf8;border:1px solid #cfdfd5;padding:8px 11px;min-height:43px;border-radius:10px;width:100%}
+input[type=range]{width:100%;margin:0;height:25px}
+.inline{flex-wrap:wrap;gap:9px}
+.inline label{display:inline-flex;align-items:center;gap:6px;min-height:32px;font-size:15px}
+.inline input[type=checkbox]{width:17px;height:17px;margin:0}
+.link{color:var(--green);font-size:15px;font-weight:560;text-underline-offset:4px}
+.link:hover{text-decoration:underline}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border-radius:15px;background:var(--mint);padding:16px 4px;margin:20px 0}
+.stats div{text-align:center;line-height:1.4}
+.stats b{font:650 30px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;display:block;color:var(--green)}
+.stats small{display:block;margin-bottom:4px}
+.stats div+div{border-left:1px solid #c9e1d1}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.58}
+th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--edge);vertical-align:top}
+th{color:var(--soft);font-size:14px;background:#f6f8f4;font-weight:590}
+.mini th,.mini td{text-align:right;padding:9px 6px}
+.mini th:first-child,.mini td:first-child{text-align:left}
+.mini td:not(:first-child){font-variant-numeric:tabular-nums}
+td small{font-size:13px;display:block}
+.warning{color:var(--amber);font-size:14px}
+.timing{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin:16px 0;gap:8px}
+.timing b{display:block;font-size:19px}
+.preset{display:flex;flex-wrap:wrap;gap:8px}
+.preset button{font-size:14px;border:1px solid var(--edge);background:#fff;min-height:36px;padding:5px 13px;border-radius:9px}
+.preset button:hover{background:var(--mint)}
+.ledger{display:flex;flex-direction:column;gap:14px}
+.result .row{align-items:baseline}
+.result h2{display:flex;align-items:center;gap:8px}
+.result h2 svg,.controls h2 svg{color:var(--green)}
+.result p+button,.result .row:last-child,.result table+div{margin-top:16px}
+.controls h2{display:flex;align-items:center;gap:8px}
+.status{color:var(--green);font-size:14px;line-height:1.55}
+.stages{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;text-align:center;margin:15px 0 20px;font-size:14px;color:var(--sub)}
+.stages div{display:grid;gap:4px}
+.stages div:before{content:"";display:block;width:100%;height:5px;background:#e4ece5;border-radius:5px}
+.stages .reached:before{background:#85bd9c}
+.stages .now:before{background:var(--green)}
+.stages .now{color:var(--green);font-weight:640}
+.stages span{font-size:14px}
+.life{display:flex;align-items:center;gap:12px;min-height:140px;background:linear-gradient(108deg,#e9f4e9,#f6faf4);border-radius:16px;padding:8px 16px;margin:18px 0}
+.life svg{width:44%;height:146px;flex:none}
+.big{font-size:34px;line-height:1.25;font-weight:630;color:var(--green)}
+.big small{font-weight:450}
+.pathrow{padding:12px 0;display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--edge);font-size:15px}
+.pathrow b{text-align:right}
+.pathrow:last-of-type{border:0}
+.foot{margin:23px 0 26px;font-size:13px;color:var(--sub)}
+.guide{display:grid;grid-template-columns:245px minmax(0,1fr);gap:18px;align-items:start}
+.index{display:grid;gap:6px;position:sticky;top:16px}
+.index button{display:flex;align-items:center;text-align:left;font-size:15px;min-height:47px;padding:9px 12px;border-radius:10px;gap:12px}
+.index button[aria-pressed=true]{color:var(--green);background:#e0eee4;font-weight:600}
+.index span{font:500 13px/1.5 ui-monospace,monospace;color:var(--soft)}
+.article{min-width:0;overflow-wrap:anywhere}
+.article h2{font-size:23px;margin:0 0 20px}
+.article h3{margin-top:24px;font-size:18px}
+.article p,.article .scroll,.article ul,.article ol{margin:15px 0;line-height:1.87}
+.article ul,.article ol{padding-left:23px}
+.article li+li{margin-top:9px}
+.article tr td:first-child{font-weight:560}
+.article tr:hover td{background:#f7faf7}
+.article th{white-space:nowrap}
+.article code{font:14px/1.68 ui-monospace,monospace;color:#31694d}
+.article .row{border-top:1px solid var(--edge);padding-top:15px;margin-top:24px;flex-wrap:wrap}
+#chapterSelect,.mobileHead{display:none}
+@media(min-width:851px) and (max-width:1140px){
+ .assets button{gap:4px;font-size:14px;padding-inline:5px}.assets button .ic{width:16px}
+}
+@media(max-width:1040px){
+ .wrap{width:94%}.pad{padding:22px}.mapbody{padding:18px 22px}.diagram,.fhead{grid-template-columns:32% 36% 32%}
+ .assets{padding:12px}.assets button{padding:7px 4px}.item{padding:11px;gap:9px}.item .icon{width:32px;height:32px}.item b,.item strong{font-size:15px}
+ .strip button{padding:0 16px}.strip b{font-size:16px}.cols{grid-template-columns:1.05fr 1fr}.tabs{gap:22px}.guide{grid-template-columns:213px minmax(0,1fr)}
+}
+@media(max-width:850px){
+ .top .local,.intro aside,.item .icon{display:none}.top{justify-content:space-between}.intro{margin:24px 0 18px}
+ .focus{width:166px}.focus:before{inset:-17px}.focus h2{font-size:21px}.assets button{flex-basis:21%}
+ .strip b{font-size:15px}.cols{grid-template-columns:1fr}.guide{display:block}.index{display:none}#chapterSelect{display:block;margin-bottom:16px}
+ .strip .ic{width:16px}.strip button{padding:0 10px}.mapbody{padding:18px}.fhead{grid-template-columns:32% 36% 32%}
+}
+@media(max-width:690px){
+ :root{--radius:17px}.wrap{width:calc(100% - 28px)}.top{flex-wrap:wrap;gap:0;padding-top:14px}.top .local{display:flex}
+ .tabs{order:3;width:100%;gap:0;justify-content:space-between}.tabs button{font-size:15px;height:49px;flex:auto}.intro p{font-size:14px}
+ .assets{gap:4px;padding:10px}.assets button{font-size:14px;padding:5px 3px;gap:4px}.assets button svg{width:17px;height:17px}
+ .mapbody{padding:16px;background:linear-gradient(#fff,#f5faf5,#fff)}.fhead{display:flex;justify-content:flex-end}.fhead span,.connectors{display:none}
+ .diagram{display:flex;flex-direction:column;gap:8px;padding:0;min-height:0}.branch{width:100%;gap:7px}.focus{order:-1;flex-direction:row;justify-content:start;gap:12px;width:100%;aspect-ratio:auto;background:none;box-shadow:none;border:0;text-align:left;min-height:92px;margin:-12px 0 0}
+ .focus .emblem{width:80px}.focus:before{display:none}.focus h2{font-size:22px}.focus small{max-width:none}
+ .item .icon{display:grid}.item{padding:10px 12px;min-height:62px}.mobileHead{display:flex;align-self:start;gap:7px;font-size:14px;color:var(--soft);margin:6px 0 2px}
+ .strip{grid-template-columns:1fr;padding:3px 16px}.strip button{padding:13px 0;gap:2px}
+ .strip button+button{border-left:0;border-top:1px solid var(--edge)}.note{padding:14px 16px;align-items:flex-start;font-size:14px}.note svg{margin-top:3px}
+ .pad{padding:18px 16px}.foot{flex-wrap:wrap;gap:4px}.fields{gap:12px}.stats b{font-size:25px}
+ .article table{font-size:14px}.article td,.article th{min-width:72px}.article td:first-child{min-width:107px}.article td:nth-child(2){min-width:145px}
+ .article .scroll{background:linear-gradient(90deg,transparent,#b2cbb766) right center/8px 100% no-repeat}
+ .life{padding:5px 9px}.life svg{width:38%;height:118px}.life .big{font-size:28px}
+ .inline{gap:12px}.controls .row{flex-wrap:wrap;gap:8px}.controls{gap:14px}.row h2{font-size:19px}.result .row{flex-wrap:wrap}
+}
+@media(max-width:490px){.assets button .ic{display:none}}
+@media(max-width:410px){
+ .fields{grid-template-columns:1fr}.brand{font-size:17px}.brand span,.tabs button,.local,.stats small,.timing small,.mini th,.mini td,.stages span{font-size:13px}
+ .mini th,.mini td{padding:9px 4px}.assets button .ic{display:none}.item .icon{display:none}.top .local{font-size:13px}
+ .pad{padding:16px 12px}.stats b{font-size:22px}.article h2{font-size:20px}.stages{gap:3px}.switch{font-size:14px}
+}
+.proposal{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:560;color:var(--amber)}
+.proposal:before{content:"";width:7px;height:7px;border-radius:50%;background:#c88735}
+.focus .fan{position:relative;width:105px;height:76px;flex:none;display:flex;justify-content:center;margin:0 auto 8px}
+.focus .openBook{display:flex;flex-direction:column;gap:4px;justify-content:center;align-items:center}
+.openBook small{max-width:none}
+@media(min-width:851px) and (max-width:960px){.assets button .ic{display:none}}
+@media(max-width:850px){.assets button{flex:1 1 29%}.focus .fan{height:55px;width:80px;margin-bottom:1px}}
+@media(max-width:850px){.assets:not(.future) button{flex-basis:21%}}
+@media(max-width:690px){.focus .openBook{flex-direction:row;text-align:left;gap:15px}}
+.fan img{display:block;position:absolute;height:100%;border-radius:5px;box-shadow:0 3px 8px #18312318}
+.fan img:first-child{transform:translateX(-21px) rotate(-10deg)}
+.fan img:nth-child(2){transform:translateX(21px) rotate(10deg)}
+.shelf{display:grid;align-items:start;grid-template-columns:minmax(0,1.74fr) minmax(330px,1fr);gap:18px}
+.collection{padding:19px 22px 22px;min-width:0}
+.collection h2{font-size:18px}
+.albumGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px 13px;margin:19px 0}
+.collectible{text-align:left;display:block;position:relative;border-radius:9px}
+.collectible .cover{position:relative;display:block;transition:transform .18s ease}
+.cover img,.zoomCard img,#fullCard{display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:contain;border-radius:8px;box-shadow:0 3px 10px #12243922}
+.collectible[aria-pressed=true] .cover{outline:3px solid var(--green);outline-offset:3px;border-radius:8px}
+.collectible .row{margin:9px 0 6px;font-size:15px;gap:3px}
+.collectible .row small{font-size:13px;font-weight:580}
+.collectible .row .held{color:var(--green)}
+.collectible .row .held:before{content:"✓ ";font-weight:bold}
+.collectible progress,.cardDetails progress{display:block;width:100%;height:5px;border:none;appearance:none;overflow:hidden;background:#e5ede7;border-radius:8px;accent-color:var(--green)}
+progress::-webkit-progress-bar{background:#e5ede7}
+progress::-webkit-progress-value{background:var(--moss);border-radius:8px;transition:width .24s ease}
+progress::-moz-progress-bar{background:var(--moss);border-radius:8px}
+.demoRow{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.demoRow .softbtn{margin-left:auto}
+.demoDay{border-top:1px solid var(--edge);padding-top:16px}
+#todayLog{font-size:14px;margin-top:9px;color:var(--soft)}
+#albumNotice{color:var(--green);font-weight:560;font-size:15px}
+.cardDetails{padding:22px;min-width:0}
+.portrait{display:flex;gap:20px;align-items:center}
+.portrait h2{font-size:25px;margin:4px 0}
+.portrait h3{color:var(--green);font-size:15px}
+.portrait .readout{flex:1}
+.portrait progress{height:7px;margin:13px 0 8px}
+.zoomCard{width:38%;flex:none;position:relative;cursor:zoom-in}
+.zoomCard span{background:#102d38db;color:#fff;border-radius:8px;padding:4px 6px;position:absolute;bottom:5px;right:5px;display:grid;place-items:center}
+.zoomCard .ic{width:16px;height:16px}
+.relation{margin-top:18px;border-top:1px solid var(--edge);padding-top:15px;font-size:15px;line-height:1.65}
+.relation b{display:block;margin-bottom:4px}
+.relation small{display:block;margin-top:6px}
+#simulate{margin-top:15px;display:grid;gap:9px}
+#simulate .mainbtn{width:100%}
+.requestDeck{margin-top:15px;font-size:15px}
+.requestDeck p{margin:7px 0}
+.requestDeck .row{flex-wrap:wrap;gap:10px}
+.deckRules{margin:16px 0 0;padding:18px 23px}
+.deckRules summary{cursor:pointer;font-weight:620;font-size:17px}
+.deckRules p{margin:14px 0}
+.deckRules table{min-width:840px}
+.deckRules td:first-child{min-width:130px;font-weight:570}
+.deckRules td:nth-child(2){width:120px}
+.deckRules td:nth-child(3){width:36%}
+.deckRules td small{display:block}
+dialog{border:0;padding:0;background:transparent;color:var(--ink);max-width:calc(100% - 24px);overflow:visible}
+dialog::backdrop{background:#0d1b28d9;backdrop-filter:blur(6px)}
+dialog .sheet{padding:10px 10px 8px;border-radius:16px;width:min(512px,calc((100dvh - 118px)/1.5),calc(100vw - 24px))}
+dialog .row{margin-top:6px;gap:6px}
+dialog button{min-width:44px;min-height:44px;border-radius:8px;color:var(--green)}
+dialog button:hover{background:var(--mint)}
+dialog .close{position:absolute;top:14px;right:14px;background:#ffffffed;border-radius:50%;font-size:22px}
+@media(hover:hover){.collectible:hover .cover{transform:translateY(-3px)}}
+@media(max-width:1100px){
+ .shelf{grid-template-columns:minmax(0,1.65fr) minmax(322px,1fr);gap:13px}.collection,.cardDetails{padding:17px}.albumGrid{gap:15px 11px}.collectible .row{font-size:14px}.portrait{gap:13px}
+}
+@media(max-width:950px){
+ .shelf{grid-template-columns:1fr}.collection{padding:20px}.portrait{max-width:450px}.zoomCard{max-width:140px}
+ .collectible .row{font-size:15px}.cardDetails{display:grid;grid-template-columns:1fr 1fr;gap:10px 23px;align-items:start}
+ .cardDetails .portrait{grid-row:span 2}.cardDetails .relation{margin-top:0;border:none;padding:0}#simulate{grid-column:1/-1}
+ .tabs{gap:17px}
+}
+@media(max-width:690px){
+ .tabs{gap:0}.collection,.cardDetails,.deckRules{padding:16px}.albumGrid{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px 10px}
+ .cover img,.collectible[aria-pressed=true] .cover{border-radius:5px}.collectible[aria-pressed=true] .cover{outline-width:2px;outline-offset:2px}
+ .collectible .row{flex-direction:column;line-height:1.3;gap:0;margin:7px 0 4px;font-size:14px}
+ .fan img:first-child{transform:translateX(-14px) rotate(-9deg)}.fan img:nth-child(2){transform:translateX(14px) rotate(9deg)}
+ .cardDetails{display:block}.cardDetails .relation{margin-top:14px}.demoRow{gap:10px}.demoRow button{font-size:14px}.proposal{font-size:13px}
+}
+@media(max-width:490px){
+ .tabs button{font-size:14px}.albumGrid{gap:12px 7px;margin:15px 0}.collection{padding:13px 11px}.collectible .row small{font-size:13px}.collectible .row .held:before{content:""}
+ .collection h2{font-size:16px}.portrait h2{font-size:22px}
+}
+@media(max-width:365px){.tabs button{font-size:13px}.collection .row{gap:3px}.collectible .row{gap:0}.collectible .row small{letter-spacing:-.03em}.albumGrid{gap:10px 6px}}
+@media(max-width:355px){.collection>.row{align-items:start;flex-direction:column}.demoRow{display:grid;grid-template-columns:1fr 1fr}.demoRow .softbtn{margin:0}#dayLabel{grid-column:1/-1}.demoRow #emptyAlbum{grid-column:1;grid-row:2}.demoRow #demoAlbum{grid-column:1;grid-row:3}.demoRow #nextCardDay{grid-column:2;grid-row:2/4}}
+.scenario{margin-bottom:17px;flex-wrap:wrap;gap:10px}
+.scenario .choice{display:flex;gap:3px;border-radius:13px;padding:4px;background:#e5eee6}
+.choice button{padding:7px 15px;border-radius:10px;font-size:15px;font-weight:590}
+.choice button[aria-pressed=true]{color:var(--green);background:white;box-shadow:0 1px 5px #18312312}
+.wallet{display:flex;align-items:center;gap:22px;padding:13px 20px;margin-bottom:16px}
+.balance{display:grid;grid-template-columns:repeat(4,1fr);flex:1 1 auto;align-items:center;gap:10px}
+.balance div{display:flex;align-items:center;gap:12px;justify-content:center}
+.balance div+div{border-left:1px solid var(--edge)}
+.balance b{color:var(--green);font-size:23px;line-height:1.3}
+.balance span{font-size:14px;color:var(--soft)}
+.balance div:first-child b{font-size:28px}
+.storeLayout{display:grid;grid-template-columns:1.15fr 1fr;gap:18px;align-items:start}
+.shopList{display:grid;gap:10px;margin:18px 0}
+.shopItem{display:flex;align-items:center;text-align:left;gap:13px;padding:13px 15px;border:1px solid var(--edge);border-radius:14px}
+.shopItem>span:first-child{display:grid;place-items:center;width:36px;height:36px;color:var(--green);background:var(--mint);border-radius:10px}
+.shopItem[aria-pressed=true]{border-color:#529872;background:#f2f9f2}
+.shopItem small{display:block}
+.shopItem strong{color:var(--green);font-size:17px;margin-left:auto;white-space:nowrap}
+.costForm{display:flex;gap:9px;align-items:center;font-size:15px}
+.costForm input{width:86px}
+.checkout{background:#eff7ee;padding:15px 18px;border-radius:14px;margin:16px 0}
+.checkout p{font-size:15px;margin-top:5px}
+.shopAction .mainbtn{width:100%}
+.orderLine{border-top:1px solid var(--edge);padding:12px 0 0;margin-top:14px;font-size:15px}
+.orderLine .row,.storeLayout .row{flex-wrap:wrap;gap:8px}
+.orderLine .actions{display:flex;gap:12px;margin-top:8px}
+.orderLine small{display:block}
+#shopMessage{color:var(--green);font-size:15px;margin-top:12px}
+.weekPreview{margin-top:16px}
+.weekPreview .row{flex-wrap:wrap}
+.weekPreview p{margin:10px 0}
+.weekPreview .scroll table{min-width:515px}
+.weekPreview td:last-child{color:var(--green);font-weight:600}
+.weekPreview .row .softbtn{font-size:14px}
+.twoWays{padding:28px;display:grid;grid-template-columns:16fr 84fr;align-items:center;gap:16px;background:radial-gradient(ellipse at 25% 65%,#edf7ed,#fff 69%);border-radius:0 0 var(--radius) var(--radius)}
+.lesson{text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 5px;border-radius:14px}
+.lesson .ic{width:48px;height:48px;stroke-width:1.4;color:var(--green)}
+.lesson b{font-size:20px}.lesson small{color:var(--green)}
+.routes{display:grid;gap:18px;position:relative;padding-left:38px}
+.routes:before{content:"";position:absolute;left:0;top:25%;bottom:25%;width:26px;border:2px solid #8cb79c;border-right:none;border-radius:18px 0 0 18px}
+.lane{display:grid;grid-template-columns:minmax(0,1fr) 25px minmax(0,1fr) 25px minmax(0,1fr);align-items:center;gap:8px;position:relative;border-radius:16px;border:1px solid var(--edge);padding:16px;background:#ffffffef}
+.lane:before{content:"";position:absolute;left:-18px;top:calc(50% - 4px);border:5px solid transparent;border-left:9px solid #71a68a}
+.lane .ic{color:var(--green)}
+.lane button{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.5;gap:5px;border-radius:12px;padding:8px 2px}
+.lane button:hover,.lesson:hover{background:#f1f7f3}
+.lane .symbol{height:68px;display:flex;align-items:center;justify-content:center;width:100%}
+.lane .symbol .ic{width:34px;height:34px;stroke-width:1.6}.lane .symbol svg:not(.ic){height:100%;width:auto}.lane .symbol .fan{height:62px;width:86px;display:flex;position:relative;justify-content:center}
+.lane .symbol .emblem{width:60px;height:60px}.lane b{font-size:17px}.lane small{font-size:14px}
+@media(max-width:1040px){.twoWays{padding:15px;grid-template-columns:14fr 86fr;gap:6px}.lane{padding:12px 6px;gap:4px}.lane b{font-size:15px}.lesson b{font-size:17px}}
+@media(max-width:850px){.twoWays{display:block}.lesson{flex-direction:row;justify-content:center;margin:0 auto 5px;padding:12px}.lesson .ic{height:25px;width:25px}.routes{padding-left:0}.routes:before,.lane:before{display:none}.lane{gap:2px;grid-template-columns:1fr 16px 1fr 16px 1fr}}
+@media(max-width:560px){.twoWays{padding:9px}.lane{padding:10px 5px}.lane .symbol{height:51px}.lane .symbol .fan{height:45px;width:64px}.lane .symbol .ic{height:26px;width:26px}.lane small{font-size:13px}.lane b{font-size:14px}.lane>.ic{width:15px}.lesson small{font-size:13px}.lesson{padding:9px 0}.routes{gap:10px}}
+@media(min-width:691px) and (max-width:970px){.tabs{gap:12px}.tabs button{font-size:14px}.top .local{display:none}}
+@media(max-width:900px){.balance div{flex-direction:column;gap:3px}.wallet{gap:12px}.storeLayout{grid-template-columns:1fr}}
+@media(max-width:690px){
+ .wallet{flex-direction:column;align-items:stretch;padding:12px;gap:9px}.balance b,.balance div:first-child b{font-size:21px}.balance span{font-size:13px}.balance{gap:3px}.wallet button{min-height:40px}
+ .shopItem{gap:10px;padding:11px 9px}.shopItem .ic{height:18px}.shopItem>span:first-child{width:27px;height:30px}
+ .shopItem strong{font-size:15px}.shopItem b{font-size:15px}.shopItem small{font-size:13px}.choice button{font-size:14px;padding:7px 10px}
+}
+@media(max-width:536px){.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:0 4px}.tabs button{height:41px;font-size:14px}.tabs button[aria-current]{background:var(--mint);border-radius:9px}.tabs button[aria-current]:after{display:none}.top{gap:7px;padding-bottom:6px}.scenario{gap:7px}.scenario .choice{width:100%}.choice button{flex:1}.intro{margin-top:16px}}
+.adminTabs{display:flex;gap:6px;padding:6px;margin:16px 0;border-radius:15px}
+.adminTabs button{flex:1;border-radius:11px;min-height:43px;color:var(--soft);font-weight:560}
+.adminTabs [aria-pressed=true]{background:var(--mint);color:var(--green)}
+.adminCols{display:grid;grid-template-columns:1.12fr 1fr;gap:18px;align-items:start}
+.adminCols>*{min-width:0}
+.adminForm{display:grid;gap:15px}
+.adminForm label:not(.switch){display:grid;gap:6px;font-size:15px;min-width:0}
+.adminForm .row{flex-wrap:wrap;gap:9px}
+.adminForm .checkout{margin:0}
+.adminForm input[type=text],.adminForm input[type=date]{font:inherit;box-sizing:border-box;width:100%;border:1px solid #cfdfd5;border-radius:10px;min-height:43px;padding:8px 11px;color:var(--ink);background:#f9fbf8}
+.adminForm .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.adminNote{display:block;color:var(--green);font-size:15px;overflow-wrap:anywhere}
+.adminNote:empty{display:none}
+.adminNote.error{color:var(--amber)}
+.autoList{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:17px}
+.autoList button,.taskButton{border:1px solid var(--edge);border-radius:11px;display:flex;gap:12px;align-items:center;padding:9px 11px;text-align:left;min-width:0}
+.autoList button[aria-pressed=true],.taskButton[aria-pressed=true]{border-color:#529872;background:#f2f9f2}
+.autoList img,.slimArt{display:block;width:42px;height:63px;border-radius:5px;flex:none}
+.autoList small,.taskButton small{display:block;font-size:13px}
+.autoList b{font-size:15px}
+.autoList .autoAmt{color:var(--green);font-weight:560}
+.simpleList{display:grid;gap:9px}
+.taskButton b,.adminLog td,.adminForm h2{overflow-wrap:anywhere}
+.taskButton .ic{margin-left:auto;color:var(--moss);flex:none}
+.taskButton .thumb{width:42px;height:63px;display:grid;place-items:center;color:var(--green)}
+.taskButton .thumb .ic{margin:auto}
+.adminLog .row{flex-wrap:wrap}
+.adminLog select{width:auto;max-width:100%}
+.adminLog table{min-width:615px;margin-top:15px}
+.adminLog th:last-child,.adminLog td:last-child{text-align:right;white-space:nowrap;color:var(--green)}
+.adminLog td:first-child{white-space:nowrap}
+.adminTip{line-height:1.8;margin:6px 0 0;color:var(--soft);font-size:15px}
+.adminArt{display:flex;align-items:center;gap:14px}
+.adminArt span{display:block;color:var(--soft);font-size:14px}
+@media(min-width:971px) and (max-width:1110px){.tabs{gap:17px}.tabs button{font-size:15px}.top .local{display:none}}
+@media(min-width:691px) and (max-width:827px){.brand span,.brand i{display:none}.tabs{gap:10px}}
+@media(max-width:950px){.adminCols{grid-template-columns:1fr}.adminForm label:not(.switch){font-size:16px}}
+@media(max-width:690px){.adminTabs{gap:3px;padding:4px}.adminTabs button{font-size:14px}.adminForm .fields{grid-template-columns:1fr}.autoList button{gap:7px;padding:7px}.autoList img{width:32px;height:48px}.autoList{gap:6px}.autoList b{font-size:14px}}
+@media(max-width:536px){.tabs{grid-template-columns:repeat(4,1fr);gap:0}.tabs button{font-size:14px}.adminTabs{display:grid;grid-template-columns:1fr 1fr}}
+@media(max-width:405px){.tabs button{font-size:13px}.autoList button{display:grid;grid-template-columns:1fr;gap:4px}.autoList img{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M15 28C15 19 14 8 30 4c1 11-4 16-13 17v7zM14 20C5 20 2 16 2 8c9 0 12 5 12 12Z"/><path d="M8 26q8 4 16 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>小芽<i></i><span>成长激励</span></div>
+<nav class="tabs" aria-label="页面"><button data-page="map" aria-current="page">资产关系</button><button data-page="earn">一天结算</button><button data-page="garden">养树换算</button><button data-page="cards">守护兽卡册</button><button data-page="shop">卡片兑换</button><button data-page="admin">发卡管理</button><button data-page="rules">现行规则</button></nav>
+<span class="local">离线试算</span>
+</div></header>
+<main class="wrap">
+<div class="intro row"><div><h1 id="heading">成长奖励关系图</h1><p id="deck">选择一项奖励，查看它从哪里来、可以怎么用。</p></div><aside id="ruleScope">小芽果园<br>按系统默认规则展示</aside></div>
+<div id="scenario" class="row scenario"><div class="choice" role="group" aria-label="对照两种方案"><button data-model="future" aria-pressed="true">双线方案草案</button><button data-model="live" aria-pressed="false">现行规则</button></div><small id="modelHint"></small></div>
+<section id="map" aria-label="资产关系">
+<div class="sheet">
+<div class="assets" id="assets" role="group" aria-label="选择资产"></div>
+<div class="twoWays" id="twoWays" hidden>
+ <button class="lesson" data-open="earn"><i data-ic="book"></i><b>同一次学习</b><small>试算一天收入 →</small></button>
+ <div class="routes">
+  <div class="lane">
+   <button data-pick="star"><span class="symbol" id="routeStar"></span><b>小星星</b><small id="routeRate">每颗给树加 3 点</small></button><b style="color:var(--green);text-align:center">＋</b>
+   <button data-pick="bag"><span class="symbol"><i data-ic="energy"></i><i data-ic="bag"></i></span><b>能量和肥料</b><small>每袋 15 点</small></button><i data-ic="next"></i>
+   <button data-open="garden"><span class="symbol" id="routeTree"></span><b>果园养护</b><small>结果与育苗</small></button>
+  </div>
+  <div class="lane">
+   <button data-pick="album"><span class="symbol"><i data-ic="medal"></i></span><b>练习和进步</b><small>按天累计</small></button><i data-ic="next"></i>
+   <button data-open="cards"><span class="symbol"><span class="fan" id="routeArt"></span></span><b>守护兽卡</b><small>按规则发卡</small></button><i data-ic="next"></i>
+   <button data-open="shop"><span class="symbol"><i data-ic="gift"></i></span><b>礼物和装扮</b><small>所有卡等值</small></button>
+  </div>
+ </div>
+</div>
+<div class="mapbody">
+<div class="fhead"><span class="fromTitle">获得途径</span><label class="switch"><input type="checkbox" id="mapPest" role="switch">模拟错字虫</label><span class="toTitle">用途与换算</span></div>
+<div class="diagram" id="diagram">
+<svg class="connectors" id="lines" aria-hidden="true"></svg>
+<div class="mobileHead fromTitle">获得途径</div><div class="branch" id="sources"></div>
+<div class="focus" id="focus" aria-live="polite"></div>
+<div class="mobileHead toTitle">用途与换算</div><div class="branch" id="uses"></div>
+</div>
+</div>
+<div class="note" id="note"></div>
+</div>
+<div class="strip sheet" id="shortcuts"></div>
+</section>
+<section id="earn" hidden aria-label="学习奖励">
+<div class="cols">
+<form class="sheet pad controls" id="activities">
+<div class="row"><h2><i data-ic="book"></i>当天学习</h2><button class="link" type="reset">还原示例</button></div>
+<div class="fields">
+<label>起始星星余额<input type="number" id="initial" value="0" min="0" max="999"></label>
+<label>普通作业完成数<input type="number" id="jobs" value="2" min="0" max="99"></label>
+<label>全清状态<select id="all"><option value="early">按时全清 · 含早鸟</option><option value="late">超时全清</option><option value="open">未全清或已领奖</option></select></label>
+<label>阅读计划<select id="read"><option value="0">未完成或已领过</option><option value="1">完成当天首次阅读</option></select></label>
+<label>单轮有效专注（秒）<input id="secs" type="number" min="0" max="86400" value="1200"></label>
+<label>诗文背默（同一篇）<select id="poem"><option value="off">无新奖励</option><option value="write">填空或全文写全对</option><option value="listen">听读，零漏句</option><option value="miss">有漏句</option></select></label>
+</div>
+<small id="clock"></small>
+<div class="fields ruleline">
+<label>默写方式<select id="dict"><option value="normal">普通默写</option><option value="again">只重默错词</option><option value="skip">未做或已领过</option></select></label>
+<label>默对词数（共 10 词）<input id="correct" type="number" value="9" min="0" max="10"></label>
+<label>写字自评（5–25 分）<select id="writing"><option value="0">未交或已领过</option></select></label>
+<label>上次写字最终分<select id="prev"><option value="0">无记录</option></select></label>
+</div>
+<div class="inline"><label><input type="checkbox" id="mess">涂改仅 1 分</label><label><input type="checkbox" id="fix">练了昨日待改字</label></div>
+<div class="row ruleline"><label class="switch"><input type="checkbox" id="earnPest" role="switch">持续有错字虫</label><label class="switch"><input type="checkbox" id="sync" role="switch" checked>关联作业</label></div>
+<small>按首次有效提交试算。普通作业项数不含自动勾选项。开启关联后，假设达标的默写、写字及完成的阅读都有对应作业。此处不模拟捉虫和节日领奖。</small>
+</form>
+<div class="ledger">
+<section class="sheet pad result">
+<div class="row"><h2>今天能拿多少</h2><span id="incomeLabel" class="status"></span></div>
+<div id="income" aria-live="polite"></div>
+<div class="scroll"><table class="mini"><thead><tr><th>来源</th><th>能量</th><th>星星</th><th>肥料</th><th id="ticketCol">礼券</th></tr></thead><tbody id="breakdown"></tbody></table></div>
+<div id="earnedNote" class="minor"></div>
+<div class="row"><button class="link" data-ch="1">核对发奖规则</button><button class="mainbtn" id="transfer">用这笔收入养树 <i data-ic="next"></i></button></div>
+</section>
+<section class="sheet pad"><h2>同一天的三种时间</h2><div id="times" aria-live="polite"></div><small>单轮按全程专注计算，阅读按预计 15 分钟。作业折算每项 10 分钟，默写和写字只计入小花的时间。</small></section>
+<section class="sheet pad requestDeck"><div class="row"><h2>今天能推进哪些卡</h2><span class="proposal">集卡草案</span></div><p id="dayCardList" aria-live="polite"></p><div class="row"><small>同一张卡每天只记一次练习。</small><button class="softbtn" id="transferCards">带入卡册试算 <i data-ic="next"></i></button></div></section>
+</div>
+</div>
+</section>
+<section id="garden" hidden aria-label="果园换算">
+<div class="cols">
+<form class="sheet pad controls" id="trees">
+<div class="row"><h2><i data-ic="tree"></i>果园起点</h2><button type="reset" class="link">还原示例</button></div>
+<div class="preset" id="presets"><button type="button" data-case="new">从嫩芽起步</button><button type="button" data-case="near">即将成熟</button><button type="button" data-case="full">挂满熟果</button><button type="button" data-case="bug">有虫对照</button></div>
+<div class="fields">
+<label>单树当前能量<input type="number" value="285" min="0" max="100000" id="base"></label>
+<label>枝头已有熟果（0–4）<input type="number" value="0" min="0" max="4" id="hanging"></label>
+<label>成熟后本轮已攒能量<input type="number" value="0" min="0" max="14" id="cycle"></label>
+<label>每袋肥料能量（5–60）<input type="number" value="15" min="5" max="60" id="perBag"></label>
+</div>
+<div class="fields">
+<label>可用星星（颗）<input id="pocket" type="number" min="0" max="999" value="11"></label>
+<label>可用肥料（袋）<input id="stock" type="number" min="0" max="999" value="2"></label>
+</div>
+<label class="range ruleline"><span class="row">给树喂星<b id="starVal"></b></span><input type="range" min="0" max="11" value="5" id="feed"></label>
+<label class="range"><span class="row">给树施肥<b id="bagVal"></b></span><input type="range" min="0" max="2" value="1" id="bags"></label>
+<div class="row"><label class="switch"><input type="checkbox" role="switch" id="gardenPest">有错字虫</label><button type="button" class="link" data-ch="3">查看虫害与缺水</button></div>
+<small id="gardenHelp">先逐颗喂星，再逐袋施肥，期间不采摘。新果种从零开始，和单树能量分开计算。</small>
+</form>
+<div class="ledger">
+<section class="sheet pad result">
+<div class="row"><h2>果树变化</h2><span class="status" id="stageLabel"></span></div>
+<div id="treeResult" aria-live="polite"></div>
+<div id="stages" class="stages"></div>
+<div id="forestCosts"></div>
+</section>
+<section class="sheet pad">
+<div class="row"><h2>枝头熟果的去向</h2><button class="link" data-ch="2">规则明细</button></div>
+<div id="fruitResult"></div>
+</section>
+</div>
+</div>
+</section>
+<section id="cards" hidden aria-label="星芽守护兽集卡草案">
+<div class="sheet wallet"><div class="balance" aria-live="polite"></div><button class="softbtn" data-open="shop">用卡兑换 <i data-ic="next"></i></button></div>
+<div class="shelf">
+ <section class="sheet collection">
+  <div class="row"><h2 id="cardCount"></h2><span class="proposal">第一辑 · 模拟进度</span></div>
+  <div class="albumGrid" id="albumGrid" role="group" aria-label="选择一张卡查看获取条件"></div>
+  <div class="demoDay">
+   <div class="demoRow"><b id="dayLabel"></b><button id="emptyAlbum" class="link">从零开始</button><button id="demoAlbum" class="link">还原示例</button><button id="nextCardDay" class="softbtn">下一天 <i data-ic="next"></i></button></div>
+   <p id="todayLog"></p><p id="albumNotice" role="status"></p><small>从零开始会清空模拟发卡和兑换记录，保留自动规则与事项。还原示例还会恢复默认设置。</small>
+  </div>
+ </section>
+ <section class="sheet cardDetails" id="cardDetails" aria-label="选中卡牌的学习条件与试算">
+  <div class="portrait"><button class="zoomCard" id="zoomCard"><img id="activeArt" alt=""><span><i data-ic="zoom"></i></span></button>
+   <div class="readout"><small id="cardID"></small><h2 id="beastName"></h2><h3 id="beastStatus"></h3><progress id="beastProgress" aria-label="当前卡片进度"></progress><small id="beastTotal"></small></div>
+  </div>
+  <div class="relation"><b id="goal"></b><p id="goalText"></p><small id="extraGoal"></small></div>
+  <div class="relation"><b>和现有奖励的关系</b><p id="existing"></p></div>
+  <div id="simulate"><button class="mainbtn" id="practice"></button><button class="softbtn" id="progressDay"></button><button class="link" data-open="earn">用一天的学习记录试算</button></div>
+ </section>
+</div>
+<details class="sheet deckRules" id="deckRules">
+ <summary>查看十种守护兽卡的自动发放规则</summary>
+ <p>同一次学习同时养树和集卡。各科每天最多记 1 个练习日，同一天做多科也只给「坚持」加 1 天。每轮按家长设置的张数发卡，余下进度留给下一轮。首次拿到就点亮图鉴，所有卡等值，第一张也能用。消费后图鉴继续保留。</p>
+ <div class="scroll"><table><thead><tr><th>守护兽</th><th>每张所需</th><th>什么算一次</th><th>和果园的关系</th></tr></thead><tbody id="collectionRules"></tbody></table></div>
+ <p>默写和练字默认每轮各有一次进步加成，家长可调整。成绩不提高也能靠练习攒满。星星、果实和卡片不能互换，休息、错字虫、缺水和消费不影响集卡进度。</p>
+ <small>口算与科学按对应任务标记试算。试算只保留在本次打开的页面中，刷新后恢复示例。</small>
+</details>
+</section>
+<section id="shop" hidden aria-label="卡片兑换试算">
+ <div class="sheet wallet"><div class="balance" aria-live="polite"></div><button class="softbtn" data-open="cards">回卡册攒卡 <i data-ic="next"></i></button></div>
+ <div class="storeLayout">
+  <section class="sheet pad">
+   <div class="row"><h2>想用卡换什么</h2><span class="proposal">示例价格 · 可调整</span></div>
+   <div id="shopList" class="shopList" role="group" aria-label="选择礼物或装扮"></div>
+   <small>任意卡都能一起用，不用指定品种。礼物由家长兑现，装扮立即获得。试算不会发送真实申请。</small>
+  </section>
+  <div class="ledger">
+   <section class="sheet pad shopAction">
+    <div class="row"><h2 id="shopName"></h2><label class="costForm">价格<input id="price" type="number" min="1" max="999" step="1"> 张</label></div>
+    <div class="checkout" id="checkout" aria-live="polite"></div>
+    <button class="mainbtn" id="buy"></button>
+    <p role="status" id="shopMessage"></p>
+   </section>
+   <section class="sheet pad">
+    <div class="row"><h2>兑换记录</h2><span class="status" id="kept"></span></div>
+    <div id="orders"></div>
+   </section>
+  </div>
+ </div>
+ <section class="sheet pad weekPreview">
+  <div class="row"><h2>这样学一周，能攒几张卡</h2><button id="weekPlus" class="softbtn">模拟再练一周 <i data-ic="next"></i></button></div>
+  <p id="weekSummary"></p>
+  <details><summary>查看这 7 天的练习和发卡明细</summary><div class="scroll"><table><thead><tr><th>日期</th><th>练习内容</th><th>新获得的卡</th></tr></thead><tbody id="weekRows"></tbody></table></div></details>
+  <small>以当前卡册进度为起点，从明天起模拟 7 天。单价用于感受兑换节奏，非实际定价。</small>
+ </section>
+</section>
+<section id="admin" hidden aria-label="家长后台发卡管理试算">
+ <div class="sheet wallet"><div class="balance" aria-live="polite"></div><button class="softbtn" data-open="shop">试算兑换 <i data-ic="next"></i></button></div>
+ <div class="adminTabs sheet" role="group" aria-label="发卡方式">
+  <button data-panel="autoPanel" aria-pressed="true">自动规则</button>
+  <button data-panel="manualPanel" aria-pressed="false">手动结算</button>
+  <button data-panel="openingPanel" aria-pressed="false">实体卡录入</button>
+  <button data-panel="logPanel" aria-pressed="false">发卡明细</button>
+ </div>
+ <div class="adminCols" id="autoPanel">
+  <section class="sheet pad"><div class="row"><h2>自动发卡规则</h2><span class="status" id="activeRules"></span></div><div class="autoList" id="autoList" role="group" aria-label="选择卡种"></div></section>
+  <section class="sheet pad adminForm">
+   <div class="adminArt"><img class="slimArt" id="editArt" alt=""><div><h2 id="ruleName"></h2><span id="ruleProgress"></span></div></div>
+   <label class="switch"><input type="checkbox" id="ruleOn" role="switch">开启自动发卡</label>
+   <div class="fields">
+    <label><span id="unitLabel">每轮练习天数</span><input id="ruleGoal" type="number" min="1" value="3" step="1"></label>
+    <label>每轮发卡张数<input id="ruleCount" type="number" min="1" value="1" step="1"></label>
+   </div>
+   <label class="switch" id="bonusSetting"><input type="checkbox" id="ruleBonus" role="switch">每轮首次进步加 1 格</label>
+   <div class="checkout" id="rulePreview" aria-live="polite"></div>
+   <small>新门槛和张数从下一轮开始，尚未起步的卡立即使用。暂停期间不累计，重新开启后接着原进度。已发卡不变，家长随时可以手动发。</small>
+   <div class="row"><button class="link" id="ruleDefault">填入默认值</button><button class="mainbtn" id="saveAuto">保存模拟规则</button></div>
+   <p class="adminNote" id="ruleStatus" role="status"></p>
+  </section>
+ </div>
+ <div class="adminCols" id="manualPanel" hidden>
+  <section class="sheet pad adminForm">
+   <div class="row"><h2>家长维护的事项</h2><button class="softbtn" id="addTask">新增事项</button></div>
+   <div class="simpleList" id="manualList" role="group" aria-label="选择待结算事项"></div>
+   <small>选择常用事项，或临时填写一条。每次结算都由家长确认，系统不会自动发放。</small>
+  </section>
+  <section class="sheet pad adminForm" id="taskEditor" hidden>
+   <h2 id="editorTitle"></h2>
+   <label>事项名称<input id="taskName" type="text" maxlength="70" placeholder="例如，独立整理书桌"></label>
+   <label>默认卡种<select id="taskKind"></select></label>
+   <label>每次默认发几张<input id="taskQty" type="number" min="1" value="1"></label>
+   <div class="row"><button class="link" id="cancelTask">取消</button><button class="link" id="retireTask">停用事项</button><button class="mainbtn" id="saveTask">保存事项</button></div>
+   <p class="adminNote" id="editorStatus" role="status"></p>
+  </section>
+  <section class="sheet pad adminForm" id="settlement">
+   <div class="row"><h2 id="settleTitle">手动结算</h2><button class="link" id="editTask">编辑默认值</button></div>
+   <label id="customLine">临时发卡原因<input type="text" id="customReason" maxlength="100" placeholder="写下这次奖励的原因"></label>
+   <div class="fields"><label>完成日期<input type="date" id="taskDate"></label><label>完成次数<input type="number" id="manualTimes" min="1" value="1"></label></div>
+   <label>本次发哪种卡<select id="manualKind"></select></label>
+   <label>每次发几张<input type="number" id="manualQty" min="1" value="1"></label>
+   <label>备注（选填）<input id="manualNote" type="text" maxlength="150" placeholder="记录孩子做得好的地方"></label>
+   <div class="checkout" id="settleSummary" aria-live="polite"></div>
+   <small>本次修改只影响这次发放。手动发放点亮对应图鉴，不占自动练习进度，也不触发果园奖励。</small>
+   <button class="mainbtn" id="manualSend">确认发卡</button>
+   <p class="adminNote" id="manualStatus" role="status"></p>
+   <button class="link" data-panel="logPanel">查看发卡明细</button>
+  </section>
+ </div>
+ <div class="adminCols" id="openingPanel" hidden>
+  <section class="sheet pad adminForm">
+   <h2>把手上的实体卡记进来</h2>
+   <p>只数孩子现在还能花的实体卡。每张折算 1 张可用卡，不指定守护兽，也不点亮图鉴。</p>
+   <label>实体卡可用总张数<input id="openingQty" type="number" min="0" step="1" placeholder="输入当前还没花掉的张数"></label>
+   <div id="openingPreview" class="checkout" aria-live="polite"></div>
+   <label class="switch"><input type="checkbox" id="openingCheck">本次按转入处理，实体卡不重复使用</label>
+   <button id="openingSave" class="mainbtn">确认录入期初余额</button>
+   <p class="adminNote" id="openingStatus" role="status"></p>
+  </section>
+  <section class="sheet pad adminForm">
+   <h2>余额从哪里来</h2><div id="originList"></div>
+   <p class="adminTip">同一批卡只录一次。发现数错时，填入更正后的总数，只调整差额。已花和已锁定的卡不能被冲掉。</p>
+   <button class="link" data-panel="logPanel">核对发卡明细</button>
+  </section>
+ </div>
+ <section id="logPanel" class="sheet pad adminLog" hidden>
+  <div class="row"><h2>发卡明细</h2><select id="logSource" aria-label="按来源查看"><option value="all">全部来源</option><option value="auto">自动发卡</option><option value="manual">家长发卡</option><option value="opening">实体卡期初</option></select></div>
+  <p class="adminTip" id="logTotals"></p>
+  <div class="scroll"><table><thead><tr><th>日期</th><th>来源</th><th>发放内容</th><th>事项和说明</th><th>变动</th></tr></thead><tbody id="logBody"></tbody></table></div>
+ </section>
+ <p class="adminTip">这里只演示家长操作。刷新后恢复示例，所有变动都留在当前页面，不写入真实后台。</p>
+</section>
+<section id="rules" hidden aria-label="完整规则">
+<div class="guide">
+<nav class="index" id="toc" aria-label="规则章节"></nav>
+<div style="min-width:0"><select id="chapterSelect" aria-label="切换章节"></select><article class="sheet pad article" id="article"></article></div>
+</div>
+</section>
+<footer class="row foot"><span>小芽学习桌面　·　2026.12.13 规则快照</span><span>本地演示，未连接家庭账号，试算不会改变资产。</span></footer>
+</main>
+<dialog id="lightbox" aria-label="查看完整卡面"><div class="sheet"><button id="hideCard" class="close" aria-label="关闭大图">×</button><img id="fullCard" alt=""><div class="row"><button id="prevCard" aria-label="上一张卡">←</button><b id="fullCaption"></b><button id="nextCard" aria-label="下一张卡">→</button></div></div></dialog>
+<script type="text/plain" id="source">
+# 小芽成长激励现行规则
+
+2026 年 12 月 13 日 · 小芽桌面 `ab555c7` · 小芽家庭后台 `573497e`
+
+[打开成长激励交互页](prototypes/growth-rules.html) · 可切换奖励关系图、试算一天收入、模拟果树成长和查阅本表。
+
+本文以配对家庭后台后的原生桌面为主，记录当前代码的默认值和实际结算方式。家长可以改动部分数值。未读取任何家庭线上配置、孩子记录或余额。文末另列本机独立模式和旧版应用的区别。
+
+## 1. 一眼看懂奖励去向
+
+**学习后，能量直接进入主树，星星、肥料和礼券可以留着自己决定怎么用。** 树上结出的果子可以摘走，也可以留下育苗。除了这些资产，还有学习足迹、活动任务、勋章和大饼的陪伴反馈。
+
+| 收到什么 | 怎么得到 | 可以做什么 | 使用后 |
+| --- | --- | --- | --- |
+| 成长能量 | 专注、作业、阅读、默写、练字、背默等，或给树喂星、施肥 | 推动指定树生长，累计总量可达到心愿礼物门槛 | 家庭累计值保留 |
+| 小星星 | 专注、学习、作业单项与全清等奖励 | 1 星给树加 3 能量，或给地上果种加 3 发芽能量，也可换礼物 | 扣余额，普通奖励入账上限 20 颗 |
+| 成长肥料 | 达标默写、写字、捉虫、活动 | 1 袋给树加 15 能量，虫害期间也全额生效 | 扣 1 袋 |
+| 装扮礼券 | 高档默写、写字进步、翻盘、捉虫、活动 | 买大饼套装或换现实礼物 | 扣礼券，已解锁的装扮保留 |
+| 树上熟果 | 单棵树长到 300 能量，之后按周期结果 | 摘进果篮或落地育苗，二选一 | 离开枝头，每棵树最多挂 4 颗 |
+| 果篮熟果 | 摘果 | 喂大饼、染围巾、换礼物 | 扣可用数，保留累计采摘数 |
+| 主题树苗 | 活动领奖 | 有空位时种指定品种的树 | 扣 1 棵树苗 |
+| 亲密度、足迹与勋章 | 互动、打卡、学习记录、达到条件 | 看陪伴等级和学习进展 | 无兑换扣减，部分勋章会随当周或连续天数变化 |
+
+**换算只比较给树增加的能量。** 默认 1 袋肥料增加 15 点，相当于无虫时喂 5 星或有虫时喂 15 星。有虫时只有施肥能推动结果，喂星仍可育苗。星星、肥料、礼券和果实不能按这个比例互换。
+
+**家里只有一个孩子。** 阅读、字词、写字、诗文、作业和专注的奖励都汇入同一个果园。星星、肥料、礼券和果篮各有一份余额。大饼的桌宠等级另存于本机。
+
+**孩子从哪里看。** 桌面小树可以喂星、摘果。小森林里可以育苗、施肥、染围巾和换装。成长看板分为「资产与进度」「礼物与心愿」「规则说明」「足迹与勋章」四页。看板角标把可领取的活动任务数和活动中的错字虫数加在一起。
+
+### 一天的真实结算示例
+
+用空白测试家庭、默认配置、无虫害、活动期内的一个周二复算。当天只有两项普通必做作业，每项实际填 6 分钟。
+
+| 当天依次发生 | 能量变化 | 星星变化 | 肥料 | 礼券 |
+| --- | ---: | ---: | ---: | ---: |
+| 完成两项普通作业 | +8 | +2 | 0 | 0 |
+| 最后一项在 21:00 这一分钟完成，得到全清和早鸟奖 | 0 | +6 | 0 | 0 |
+| 一轮 20 分钟有效专注，获得 20 格 | +20 | +2 | 0 | 0 |
+| 默写 10 词对 9 词 | +10 | +1 | +2 | +1 |
+| **合计** | **38** | **11** | **2** | **1** |
+
+这一天，专注记录显示 **1 轮、20 分钟**，成长档案的累计专注增加 **40 分钟**，本周小花增加 **4 轮、50 分钟**，节日活动的学习天数只加 **1 天**。差别来自各处使用的计数方式，详见第 5 节。
+
+如果再给主树喂 1 星、撒 1 袋肥料，主树和家庭累计能量就从 38 增至 **56**，手上剩 **10 星、1 袋肥料、1 张礼券**。所以累计能量也包含孩子养树时投入的资源。
+
+## 2. 每项学习怎么发奖
+
+下表是未触及星星余额上限、没有错字虫时的标准发放量。各档只取一档，捉虫和作业全清可以另外叠加。
+
+| 行为 | 达成条件 | 能量 | 星星 | 肥料 | 礼券 | 发放频率 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 专注时钟 | 有效专注至少 30 秒 | 1–60 | 1 或 2 | 0 | 0 | 每轮 |
+| 普通作业 | 设备端完成一项 | 4 | 1 | 0 | 0 | 每个任务一次 |
+| 作业全清 | 当天有必做项且全部完成 | 0 | 3 | 0 | 0 | 每天一次 |
+| 早鸟全清 | 全清时未超过目标分钟，默认 21:00 | 0 | 3 | 0 | 0 | 每天另一次 |
+| 计划阅读 | 有效排期章节提交完成，无正确率门槛 | 4 | 1 | 0 | 0 | 每天一次 |
+| 诗文背默 | 填空写或全文写，零漏句 | 3 | 1 | 0 | 0 | 每篇每天一次 |
+| 诗文其他提交 | 听读或有漏句 | 2 | 零漏句 1，否则 0 | 0 | 0 | 与上一行共用 |
+| 昨日待改字 | 完成该条练写 | 3 | 1 | 0 | 0 | 每条记录一次 |
+| 字词默写达标 | 60% 至不足 90% | 6 | 1 | 1 | 0 | 每天一份默写主奖 |
+| 字词默写优秀 | 90% 至不足 99.9% | 10 | 1 | 2 | 1 | 同上 |
+| 字词默写满分档 | 至少 99.9% | 12 | 1 | 2 | 2 | 同上 |
+| 只重默错词 | 至少 80%，未达满分档 | 10 | 1 | 1 | 1 | 与当天默写主奖共用 |
+| 只重默错词满分档 | 至少 99.9% | 10 | 1 | 2 | 2 | 同上 |
+| 写字自检达标 | 满足基础门槛，未进更高档 | 5 | 1 | 1 | 0 | 每天一份写字主奖 |
+| 写字良好或进步 | 达标后，至少 18 分或比上次进步，未到优秀档 | 8 | 1 | 1 | 1 | 同上 |
+| 写字优秀 | 达标后至少 22 分 | 12 | 1 | 2 | 2 | 同上 |
+| 捉虫英雄奖 | 默对有活动错字虫的词 | 5 | 0 | 2 | 2 | 同词每天一次，全家每天最多 3 份 |
+
+### 专注与作业
+
+- **专注按有效时间结算。** 排除走神和中断后，满 30 秒才向果园发奖。有效分钟四舍五入，至少记 1 分钟。取整后满 10 分钟得 2 星，较短得 1 星，因此 9 分 30 秒也能得 2 星。计时器本机今日统计从总时长 10 秒起记录，可能比果园轮数多。
+- **能量按时间段计算。** 从开始起每 60 秒一段，最多核算前 60 段。每段至少长 25 秒，其中专注时长大于零，且分别不短于走神和中断时长，得 1 格。满足发奖条件的整轮入账至少 1 能量。
+- **作业全清看当天必做清单。** 平日看分配给当天的单次和每日任务，周日还包括当天到期的周任务。已归档的排除，空清单不发奖。重开后再完成同一任务不会重复发单项奖或当天的两种全清奖。早鸟按结算时钟的小时和分钟判断。
+- **自动勾选的处理。** 默写、写字、阅读默认开启作业联动。学习模块自动完成关联作业时，会检查全清和早鸟条件，该路径不再调用普通作业单项奖励。若手工在作业本完成，走普通作业路径。仅排课打卡的默写可关联勾选，不直接获得分档默写奖。默写、写字达标时还可能自动新建并完成当天关联作业，因此原先清单为空也可能拿全清奖。阅读需有对应待办。
+- **提醒不扣分。** 桌面用当前时间加剩余必做任务的预计耗时和休息时间，预计完成时间进入截止前 60 分钟时开始提醒。截止后仍可拿单项和当日全清奖。
+
+### 默写、写字和复习
+
+- **默写与翻盘共享一个名额。** 空提交、普通默写未达标、翻盘低于 80% 都不占主奖。一次最多提交 300 词，所以表中 99.9% 档在有效提交中须全对。第一次达标后，同日再拿高分不补差额。主奖已领仍可捉虫。活动中“默对词数”采用获得主奖的那次提交。
+- **写字有两道门槛。** 占格、字距、结构、主笔、涂改各 1–5 分。默认总分至少 12/25 且涂改至少 2/5。以本次提交的自评分与今天以前最近一次有效记录的最终分比较。AI 可以预填自评，家长终审可以改最终分。后续终审或默写改判未见追扣或重发主奖。
+- **已有奖励进步的例子。** 上次最终分 13，本次自评 14 且涂改至少 2 分，直接进入进步档，可得 8 能量、1 星、1 袋肥料和 1 张礼券。若上次也是 14 分，本次只进入基础档。
+- **阅读与诗文的去重不同。** 同日完成多章阅读只发一次。背默按篇计，先听后写同一篇不重复发奖。诗文提交回执会显示当次计算值，入账仍按首次事件去重。
+
+## 3. 能量怎样变成果实和收藏
+
+初始有一棵 0 能量的苹果主树，全园最多 9 棵。一般学习收入自动加给主树。喂星和施肥可以指向树，家庭累计能量增加实际加到树上的量。
+
+| 单树能量 | 0 | 30 | 80 | 150 | 230 | 300 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 阶段 | 破土嫩芽 | 舒展小苗 | 枝繁小树 | 满树开花 | 青涩挂果 | 硕果成熟 |
+
+1. **结果。** 正常成长首次跨过 300 时结 1 颗，跨级多出的能量不转入下一轮。成熟后每新增 15 点有效周期能量再结 1 颗。每树最多挂 4 颗，挂满时已消耗的结果周期不会留到采摘后补发。
+2. **采摘。** 摘 1 颗，果篮的累计采摘和可用各加 1。喂大饼用 1 颗。首次染果色围巾消耗 1 颗对应果实，以后换回免费。心愿礼物可使用可用果实，树上未摘的果实不能抵扣。
+3. **落地育苗。** 熟果直接落地成为果种，发芽进度从 0 开始。每投 1 星加 3 点，达到 20 点需 7 星。发芽后新树起始 45 能量。桌面优先补齐未拥有的普通树种，已有至少 5 棵且普通树种齐全时可补星光果树，之后可以种出重复品种。
+4. **活动树苗。** 背包里有对应树苗时可直接种植，起始 30 能量，无需再喂 7 星。两种新树的起始能量以及育苗期间投入的发芽能量都不直接计入家庭累计能量。
+
+**已有收藏内容**包括苹果、蜜桃、甜橙、雪梨、樱桃、星光果和圣诞星愿果 7 种果实。原生围巾工坊有默认灰蓝和前 6 种果色。装扮衣橱有默认外观、冬日雪花斗篷（5 券）、星光小皇冠（6 券）、圣诞小红帽套装（8 券）。已拥有的装扮再次穿戴免费。
+
+## 4. 错字虫和缺水分别影响什么
+
+| 情况 | 触发 | 影响及恢复 |
+| --- | --- | --- |
+| 错字虫 | 同一词累计错误达到 3 次，家长改判也可能触发 | 有活动虫时，全园普通加树能量按一半向下取整，正数至少加 1，普通加能量不结新果。多只虫不重复减半，已长成的树和已有果实保留 |
+| 除虫 | 有虫的活跃词优先排进默写，默对即清掉相应虫 | 全部清掉恢复全速。符合条件的捉虫另发英雄奖，主奖未达标或已领也能拿。若仍有其他虫，奖励中的能量也受减速影响。家长手动除虫不发奖 |
+| 施肥 | 消耗 1 袋 | 默认完整加 15 点，跳过虫害减速，也可触发结果。喂 1 颗星给有虫的树则只加 1 点 |
+| 缺水 | 默认与最近达标日期相差至少 2 个自然日，首次学习前不触发 | 显示干渴提醒。结算中没有额外扣能量、减速或扣资产。达标默写、写字、有效专注会刷新达标日期 |
+
+缺水优先看最近达标日期，仅在没有该日期时才回退到最近亮花日期。阅读、普通作业等能点亮小花，但在已有达标日期后，单靠它们不一定解除缺水。
+
+虫害减速按每次入账分别计算。一次默写中的主奖和捉虫能量会先合并，再按剩余虫害结算。若有虫时普通成长刚好让树跨过 300 点，这次没有首颗熟果。之后在无虫时增加能量或直接施肥，按成熟后每 15 点结果的规则计算。
+
+## 5. 小花、连续天数、勋章与节日活动
+
+### 为什么几个地方显示的学习时间不同
+
+| 收到的记录 | 后台专注记录 | 成长档案累计专注 | 本周小花的分钟数 | 节日活动学习日 |
+| --- | --- | --- | --- | --- |
+| 有效专注 | 计 1 轮，按有效分钟取整 | 同左的分钟数 | 同左的分钟数 | 计入 |
+| 普通作业单项 | 不计 | 固定 10 分钟 | 10 | 不计 |
+| 计划阅读首次奖励 | 不计 | 章节预计分钟，至少 5，缺省 15 | 同左 | 不计 |
+| 背默首次奖励、昨日待改字 | 不计 | 分别 5、3 分钟 | 分别 5、3 | 不计 |
+| 默写达标主奖 | 不计 | 不计 | 词数与 5 取较大值 | 计入 |
+| 写字达标主奖 | 不计 | 不计 | 5 | 计入 |
+| 纯全清加星、单独捉虫、养树、兑换 | 不计 | 不计 | 不计 | 不计 |
+
+每次写入小花的记录加一轮。同一天仅点亮一朵，本周按周一到周日展示。当天首次亮花时，如果上次亮花是昨天，连续天数加 1，否则从 1 重新计。中断后到下一次亮花才重新计算。给树喂星本身不会点亮小花。数据库预留了连续天数保护次数字段，当前未找到补签或消耗保护次数的逻辑。
+
+### 现有 8 枚成长勋章
+
+| 名称 | 实际点亮条件 | 名称 | 实际点亮条件 |
+| --- | --- | --- | --- |
+| 初露新芽 | 有 1 轮专注或累计能量达到 1 | 连学 3 天小达人 | 当前连续天数至少 3 |
+| 第一颗熟果 | 累计采摘至少 1 颗 | 小森林园丁 | 已种树种和曾采摘品种合并去重至少 2 种 |
+| 字词小能手 | 家庭学习活动标记已点亮，普通作业等也可触发 | 一周满花奖 | 本周 7 天都点亮小花 |
+| 果篮满满 | 累计采摘至少 10 颗 | 专注小达人 | 成长档案累计专注至少 300 分钟，含折算时间 |
+
+勋章墙按当前数据即时判断。换周后“一周满花奖”会随新周进度变化，连学中断并重新计数后，连学勋章也可能变暗。没有单独的永久获奖记录，也不额外发放资产。
+
+### 节日活动
+
+后台支持 6 类任务指标，分别为达标默写天数、主奖计入的默对词数、达标写字天数、达标学习天数、获得英雄奖的捉虫数、有效专注分钟。只在活动启用且事件日期处于活动起止日内推进。同一日期只计一天，允许中间休息。同一天达标默写、写字、专注可分别推动对应任务，合并的学习天数只算一天。
+
+默认活动为 **2026 年 12 月 1 日至 31 日「圣诞奇遇冲刺」**。达到条件后在成长看板或小森林手动领取，各任务可领一次。
+
+| 任务条件 | 到账内容 |
+| --- | --- |
+| 累计 3 天达标默写 | 圣诞小红帽套装、1 袋肥料、1 张礼券 |
+| 累计 6 天达标默写 | 1 棵圣诞星愿树苗、2 袋肥料、2 张礼券 |
+| 累计 12 天达标学习 | 5 袋肥料、5 张礼券。活动配置还标有“圣诞满星小英雄”徽章标识，领奖代码未将其写入独立徽章收藏 |
+
+### 各科已有的进步反馈
+
+- **字词**有错词库、复习阶段、连对次数和掌握状态。默认复习间隔为 1、2、4、7、15、30 天，答错默认回到起点。诗文听读能留记录，填空写和全文写会推动复习阶段。
+- **练字**有最佳字、待改字、明日目标、每周对比和薄弱项。默认三周从 12 分走到 22.5 分，周目标依次为 15.5、19、22.5。连续两周同一项最弱时提示换练法。这些目标和每日结算门槛分开。
+- **阅读**记录章节完成、实际时长、巩固答题、加入词库等。答对更多题不会提高当天阅读主奖。
+- **数学错题**能记录重做和掌握状态。错题本自评“还要练”约 1 天后再看，“模糊”约 2 天后再看，“掌握”停止排期。没找到独立的订正加星逻辑。数学口算、英语、科学作为普通作业时走同一单项规则，英语词汇插件另有完成奖励。
+
+## 6. 大饼的两种亲密值
+
+| 项目 | 保存位置 | 如何增加 | 用途 |
+| --- | --- | --- | --- |
+| 果园亲密度 | 家庭成长档案 | 摘果 +1，喂果或施肥 +2，果种发芽、首次染围巾、首次买套装各 +3，种活动树苗 +4 | 记录家庭果园互动 |
+| 桌宠亲密经验 | 本机大饼档案 | 打卡、专注结束、任务完成、陪玩、照顾和部分果园互动 | 每 25 点升一级，获得称号及庆祝反馈 |
+
+两者独立计算。同一次操作可能同时影响两处，数值也可能不同。例如在桌面摘果，家庭亲密度加 1，大饼在响应这次互动时可加 2 点本机亲密经验。
+
+- **等级。** 默认从 12 点经验、1 级开始。称号依次为暖心小伴、针织好友、贴心大饼、伴学小队长、森林挚友、星光守护犬。6 级后仍可升级，沿用最后一个称号。
+- **打卡。** 第一次打卡加 15 点，每多连续一天加 2 点，第 6 天起每天加 25 点。中断后从首日算。同日重复打卡的互动仍可加 1 点。桌宠打卡连续天数与果园亮花天数独立。
+- **陪学。** 原生专注结束时，有效时间满 30 秒加 10 点，较短也有 4 点陪伴反馈。今日任务组件单项完成发出 4 点、全部完成发出 6 点的互动事件。作业积木界面普通消块为 4 点，最后一块为 12 点。各入口按自身事件触发。
+- **日常照顾。** 摸头、散步、扔毛线球等通常加 2 点，桌宠菜单喂零食、喝水、梳毛各加 3 点。大饼还有心情、体力、水分和毛发状态，它们不消耗树的成长能量。通过果篮喂果会另扣 1 颗果实。
+- **家长鼓励。** 手机遥控页可查看星星、累计能量和连续天数，并向孩子发一句鼓励。大饼可见且不在专注中时，响应这条鼓励可加 1 点亲密经验。
+
+## 7. 心愿礼物和家长能改的规则
+
+孩子申请心愿礼物，家长在「成长激励 → 兑换审批」确认兑现或退回。每件礼物选择一种条件。默认示例为 5 张礼券换周末点心，或家庭累计 300 能量申请一次圣诞心愿礼物。
+
+| 条件 | 可设数量 | 申请时怎么处理 |
+| --- | ---: | --- |
+| 小星星 | 1–20 | 先扣星，退回时返还 |
+| 装扮礼券 | 1–999 | 先扣券，退回时返还 |
+| 果篮可用果实 | 1–999 | 先从库存最多的品种开始扣，退回时按原品种返还 |
+| 家庭累计成长能量 | 1–100000 | 只检查门槛，申请和兑现均不扣能量 |
+
+待审批和已兑现都占名额，退回释放名额。家长确认兑现时不再扣第二次。数量上限为 0 时，普通礼物不限次，能量礼物按 1 次处理。退回星星时按原数返还，如果期间又攒满了星，返还后可能暂时超过 20。普通发星时按 20 封顶，**实际可能让余额下降**。测试中先用 5 星申请，重新攒满 20 星，再退回得到 25 星，下一次发 1 星后余额变成 20。
+
+**家长后台有五个入口。** 果园看板查看资产、树和状态并能手动除虫。兑换审批处理申请。心愿礼物可设置条件、库存和上下架。节日活动可查看任务与进度、启停活动。成长规则页的可调项如下。
+
+| 可调项 | 默认 | 当前页面可填范围 |
+| --- | --- | --- |
+| 默写达标正确率 | 60% | 20%–95%，步长 5 个百分点 |
+| 写字达标分 | 12/25 | 5–23 分 |
+| 每袋肥料能量 | 15 | 5–60 |
+| 错字虫 | 开启，累计错 3 次 | 可关闭，2–10 次 |
+| 缺水提醒 | 开启，间隔 2 天 | 可关闭，1–14 天 |
+| 作业目标完成时间 | 21:00 | 时、分 |
+| 全清奖、早鸟奖 | 各 3 星 | 分别 0–20，0 关闭该项 |
+
+默写优秀线默认 90%、写字优秀线默认 22 分，服务端规则支持这两个字段，当前成长规则页没有单列输入框。翻盘 80%、涂改至少 2 分、各档奖励数量、树的成长阶段和 20 星入账上限均未在该页开放设置。
+
+## 8. 哪些地方容易误读
+
+| 容易看到的说法或现象 | 现行实现 |
+| --- | --- |
+| 后台果园看板写“每天最多获得 3 颗” | 常规发星时限制的是手持余额 20 颗。未见每日统一限领 3 颗的判断。默认全清和早鸟两项就能加 6 星 |
+| 看板上的“专注分钟” | 专注记录、成长档案、本周小花使用第 5 节的三套算法，作业关联计时也可能与单项折算同时累计 |
+| 缺水时果园停滞 | 缺水会改变显示。实际影响普通能量和结果的是错字虫。肥料可绕过虫害影响 |
+| 今日有阅读或作业，活动天数却没涨 | 这些行为能亮花和增加资产。当前推进节日学习日的是有效专注、达标默写和达标写字 |
+| 昨日待改字提示加 1 能量 | 未配对时确为 1 能量，配对后平台按每条 3 能量、1 星结算，桌面提示仍写加 1 |
+| 成长勋章、活动徽章和集卡 | 勋章墙按快照计算，活动能配置徽章标识。尚未发现能按编号永久收藏的学习卡册 |
+| 显示的奖额与余额变化不同 | 可能碰到 20 星上限、虫害减半、重复提交、桌面本地预先显示后再同步等情况。桌面“体验下一阶段”只改本机快照，不产生相应的后台养树事件 |
+| 关掉错字虫又重新开启 | 关闭时隐藏虫并暂停减速。未清除的虫可能在重开时恢复。手动清除、忽略或移除对应词条不会发英雄奖 |
+| 早鸟与补交 | 全清按关联作业的日期去重，早鸟比较服务端结算时的时、分。离线补传或跨日联动时，这个时间可能与实际完成时间不同 |
+| 作业中的阅读、科学 | 原生作业列表把这两类归入“其他”，可用标题保留原学科。普通阅读作业和书库计划阅读走不同结算入口 |
+| 活动已结束但仍能看到 | 进度只在起止日期内累计。原生端按启用状态展示，后台领取时检查是否达标和已领取，未再次检查活动日期 |
+| 多台设备同时操作果园 | 桌面可先显示本地变化。后台摘果按同品种处理，给果种喂星优先处理最早的落果，可能和桌面所点对象不同。现行摘果、喂果等事件对库存的二次核对不完整，异常同步时显示和余额可能有偏差 |
+
+### 独立模式和其他应用
+
+- **未配对独立运行。** 语文默写本地按答对词数除以 2 向下取整、至少 1 能量，另加 1 星。写字自检为 2 能量、1 星。昨日待改字为 1 能量、0 星。已配对但临时断网时，默写、写字可排队补传，不能套用未配对数值。
+- **插件学习进度。** 词汇训练答完 5 题，发 3–5 能量（答对题数，最低 3）、1 星，折算 8 分钟。旧版语文听写走完 4 步，发 4 能量、1 星，折算 8 分钟。旧作业插件完成单项按 4 能量、1 星、10 分钟处理。按应用和记录编号防重。
+- **应用主动上报。** 获授权的应用通过桌面桥接接口单次最多上报 180 分钟、60 能量、10 星。外部应用触发的桌宠亲密事件另有每次 5 点、每个应用滚动 60 秒内 15 点的限制。
+- **旧 Web 专注示例。** 保留独立的星星服务、自检、小惊喜游戏和超时判断，星星配置占位值为每天 4 颗。它使用独立接口，不能当作当前原生家庭后台的每日上限。
+
+## 核对记录
+
+在临时副本中用 Python 3.13 运行成长、远程同步、作业、阅读、学习进度、语文六个测试模块，共 67 项通过。桌面 XiaoyaCore 的 67 项测试也通过。另在空白测试库复算第 1 节示例，核对分档边界、联动作业、同篇先听后写、昨日待改字去重、捉虫上限、施肥结果、果篮、育苗、缺水及退星超额。原生桌面的显示和互动按源码核对，未做实机端到端验收。
+
+交互页在浏览器中与临时后台的实际返回值对照，22 组默写、111 组写字和 252 组果树计算均一致。一天结算只模拟所选项目首次奖励，按单轮全程专注、10 词默写、预计 15 分钟阅读计算，不自动模拟捉虫、节日领奖或多台设备同步。
+
+| 要复核的内容 | 主要源码位置 |
+| --- | --- |
+| 记账、长树、结果、小花 | 后台 `xiaoya_platform/orchard_service.py` 中的 `record_focus_session`、`record_learning_activity`、`apply_app_growth`、`apply_device_growth_events`、`_grant_energy_to_tree` |
+| 门槛、虫害、活动、礼物 | 后台 `xiaoya_platform/growth_engine.py` 与 `xiaoya_platform/web/admin.js` 的成长页面 |
+| 各学习模块的发放时机 | 后台 `xiaoya_platform/` 下的 `homework.py`、`reading.py`、`dictation.py`、`handwriting.py`、`recitation.py`、`study_progress.py` |
+| 题库与错题状态 | 后台 `xiaoya_platform/question_bank.py`、`xiaoya_platform/math_mistakes.py` |
+| 计时和奖励触发 | [专注计算](../Packages/XiaoyaCore/Sources/XiaoyaCore/OS/OSKernelLogic.swift)、[桌面服务](../App/Sources/Host/XiaoyaOSServices.swift)、[应用桥接](../Packages/XiaoyaCore/Sources/XiaoyaCore/Bridge/BridgeRouter.swift) |
+| 果园、勋章与陪伴 | [小森林](../App/Sources/Host/LittleForest/LittleForestStore.swift)、[成长看板](../App/Sources/Host/LittleForest/NativeFootprintsOverlay.swift)、[大饼互动](../App/Sources/Host/DabingPet/NativeDabingPetController.swift)、[大饼等级](../App/Sources/Host/DabingPet/DabingPetModels.swift) |
+| 语文本地规则与旧版示例 | [小芽语文](../App/Sources/Host/ChineseStudy/ChineseStudyController.swift)、[独立 Web 示例](../Web/apps/focus-timer/main.js) |
+</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const each=(sel,fn)=>document.querySelectorAll(sel).forEach(fn)
+const paths={
+zoom:'M15 15l6 6M3 10a7 7 0 1 1 14 0 7 7 0 1 1-14 0M7 10h6m-3-3v6',
+album:'M5 5H3v16h14v-2M7 2h14v15H7zM14 5l1.4 2.7 3 .5-2.2 2.1.5 3.1-2.7-1.5-2.7 1.5.5-3.1-2.2-2.1 3-.5Z',
+star:'M12 2 15 8.5 22 9.3 17 14.4 18.3 21.4 12 18 5.7 21.4 7 14.4 2 9.3 9 8.5Z',
+energy:'M14 2 4 14h7l-1 8 10-12h-7Z',
+bag:'M8 7 6 3l4 1 2-2 2 2 4-1-2 4M7 8h10M9 8C2 13 1 21 7 21h10c6 0 5-8-2-13M10 16q1-4 5-4 0 4-5 4l-1 2',
+ticket:'M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2',
+fruit:'M12 8c-9-5-13 7-6 13 2 2 4 0 6 0s4 2 6 0c7-6 3-18-6-13ZM12 8q0-4-3-6M13 6q1-5 6-4-1 4-6 4',
+seed:'M12 21V12M9 21h6M12 14Q4 14 3 7q8-1 9 7ZM12 11Q12 2 21 3q0 8-9 8',
+heart:'M12 21 3.9 13a6 6 0 1 1 8.1-8 6 6 0 1 1 8.1 8Z',
+time:'M12 2a10 10 0 1 0 .01 0M12 6v6l4 2',
+book:'M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15',
+task:'M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M8 11l4 4 10-11',
+gift:'M3 12v9h18v-9M2 8h20v4H2ZM12 8v13M12 8C12 0 2 0 5 6c1 2 4 2 7 2s6 0 7-2c3-6-7-6-7 2',
+tree:'M12 22v-9l-3-3m3 6 4-4M9 18H7a5 5 0 0 1-2-10 7 7 0 0 1 14 0 5 5 0 0 1-2 10h-2',
+next:'M4 12h16m-7-7 7 7-7 7',info:'M12 2a10 10 0 1 0 .01 0M12 11v5M12 7v.5',
+pencil:'M15 5l4 4M3 21l5-1L21 7q2-2-3-5L4 16Z',
+medal:'M8 13 5 21l4-1 2 2 1-6 1 6 2-2 4 1-3-8M12 2a6.5 6.5 0 1 0 .01 0',
+bug:'M7 9h10v6a5 5 0 0 1-10 0ZM8 9q0-8 8 0M9 5 7 2m8 3 2-3M7 11 3 9m4 5H3m4 3-4 2m14-8 4-2m-4 5h4m-4 3 4 2M12 11v9'
+}
+const icon=name=>'<svg aria-hidden="true" class="ic" viewBox="0 0 24 24"><path d="'+paths[name]+'"/></svg>'
+each('[data-ic]',e=>e.outerHTML=icon(e.dataset.ic))
+const pageNames={map:['成长奖励关系图','选择一项奖励，查看它从哪里来、可以怎么用。'],earn:['一天能攒多少奖励','改动学习记录，查看各项收入、余额上限与三种计时方式。'],garden:['从一颗星到一座果园','试着喂星、施肥或切换虫害，看看树能长到哪一阶段。'],rules:['现行规则全表','对照配对后的家庭后台和原生桌面，按章节查阅发放细则。']}
+pageNames.cards=['星芽守护兽','每攒满一轮，按家长设定的张数发卡。首张也能用，花掉后图鉴依然亮着。']
+pageNames.shop=['用守护兽卡换奖励','所有卡等值。花卡换礼物和装扮，星星继续用来养树和育苗。']
+let proposed=true
+pageNames.admin=['家长发卡管理','配置自动规则，结算线下事项，或把现有实体卡录入同一份可用余额。']
+function updateScope(){
+ const split=!$('map').hidden||!$('earn').hidden
+ const future=split?proposed:!$('cards').hidden||!$('shop').hidden||!$('admin').hidden
+ $('scenario').hidden=!split
+ $('ruleScope').innerHTML=future?'双线方案 · 尚未上线<br>星星养果园，卡片换奖励':'小芽果园<br>按现行默认规则展示'
+ $('modelHint').textContent=proposed?'星星用于养树和育苗，卡片是唯一的兑换货币。':'当前版本支持星星、礼券、果实和累计能量四种条件。'
+ each('[data-model]',e=>e.setAttribute('aria-pressed',(e.dataset.model==='future')===proposed))
+}
+function showPage(id){
+ for(const key of Object.keys(pageNames)) $(key).hidden=key!==id
+ each('[data-page]',b=>{if(b.dataset.page===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')})
+ $('heading').textContent=pageNames[id][0];$('deck').textContent=pageNames[id][1]
+ updateScope()
+ if(id==='map')updateMap()
+ if(id==='admin')refreshAdmin()
+ window.scrollTo(0,0)
+}
+const assets={routes:'双线总览',star:'小星星',energy:'成长能量',bag:'成长肥料',ticket:'装扮礼券',fruit:'熟果',seed:'果种与树苗',heart:'亲密度',album:'守护兽卡',gift:'心愿礼物'}
+let current='routes'
+const relate=p=>({
+ star:{cap:'普通入账上限 20 颗',from:[
+ ['time','专注时钟','有效专注满 30 秒','1–2 颗'],
+ ['task','普通作业','全清、早鸟各另加 3 颗','每项 1 颗'],
+ ['book','阅读与背默','计划阅读首次、背默零漏句','各 1 颗'],
+ ['pencil','默写与练字','各自达标，待改字另计','各 1 颗']
+ ],to:[
+ ['tree','喂给果树',p?'有虫，每颗分别折半取整':'为选中的树增加能量',p?'1 颗 → 1 点':'1 颗 → 3 点'],
+ ['seed','落果育苗','每星 3 点，满 20 发芽','7 颗 → 1 棵'],
+ ['gift','兑换心愿','按家长设定，退回时返还','1–20 颗']
+ ],note:'普通作业在截止时间内全清，两项作业就能拿到 8 颗星。20 颗限制的是常规入账余额，后台没有统一的每日 3 星限制。'},
+ energy:{cap:'累计保留，兑换不扣减',from:[
+ ['time','专注与作业',p?'专注 1–30，普通作业每项 2':'专注 1–60，普通作业每项 4'],
+ ['book','阅读与诗文',p?'计划阅读 2，诗文背默 1':'计划阅读 4，诗文背默 2–3'],
+ ['pencil','默写与写字',p?'主奖减半，最低 1 点':'默写 6–12，写字 5–12'],
+ ['bag','喂星与施肥',p?'每星 1，每袋仍加 15':'每星 3，每袋 15']
+ ],to:[
+ ['tree','果树成长','共 6 阶段，单树 300 点成熟'],
+ ['fruit','结出熟果',p?'普通成长暂停结果，施肥仍可结果':'首次成熟结 1 颗，之后每 15 点再结 1 颗'],
+ ['gift','心愿里程碑','按家庭累计能量达标，默认示例 300 点']
+ ],note:'单树能量决定这棵树的阶段。家庭累计能量包含所有树实际收到的奖励和养护投入，不计新树自带的 30 或 45 点。'},
+ bag:{cap:'每袋默认加 15 点',from:[
+ ['pencil','默写或翻盘','每日主奖按档发放','1–2 袋'],
+ ['task','写字自检','达标、进步 1 袋，优秀 2 袋'],
+ ['bug','捉虫英雄奖','全家每天最多奖励 3 只','每只 2 袋'],
+ ['gift','节日任务','默认圣诞活动三档','1 / 2 / 5 袋']
+ ],to:[
+ ['energy','单树能量','家长可设为每袋 5–60 点','默认 15 点'],
+ ['star','等效喂星',p?'有虫时，每颗星只加 1 点':'无虫时，每颗星加 3 点',p?'相当于 15 颗':'相当于 5 颗'],
+ ['heart','果园亲密度','施肥也会增加亲密度','每袋 +2']
+ ],note:'肥料在有虫时仍全额加能量，也能结果。等效喂星只比较能量增量，星星与肥料不能互相兑换。'},
+ ticket:{cap:'可买装扮或申请礼物',from:[
+ ['book','默写','优秀 1 张，满分 2 张，翻盘 1–2 张'],
+ ['pencil','写字','良好或进步 1 张，优秀 2 张'],
+ ['bug','捉虫英雄奖','同词每日一次','每只 2 张'],
+ ['gift','圣诞活动','三个任务分别发放','1 / 2 / 5 张']
+ ],to:[
+ ['ticket','冬日雪花斗篷','解锁后免费穿戴','5 张'],
+ ['star','星光小皇冠','解锁后免费穿戴','6 张'],
+ ['medal','圣诞小红帽套装','也可通过活动获得','8 张'],
+ ['gift','心愿礼物','周末点心为默认示例','示例 5 张']
+ ],note:'装扮与心愿共用一份礼券。礼物申请时先扣券，确认兑现不再扣，家长退回则返还。虫害不影响礼券数量。'},
+ fruit:{cap:'每棵树最多挂 4 颗',from:[
+ ['tree','首次成熟','正常跨过 300 能量时','结 1 颗'],
+ ['energy','成熟后结果','每攒 15 点周期能量','结 1 颗'],
+ ['bag','有虫时施肥','仍可推动周期，不受减速影响']
+ ],to:[
+ ['seed','直接落地','从果种开始育苗，另需 7 星','1 颗果'],
+ ['heart','摘下喂大饼','摘果亲密 +1，喂食再 +2','1 颗果'],
+ ['ticket','首次果染围巾','对应品种，换回不再扣','1 颗果'],
+ ['gift','申请心愿礼物','只用果篮可用库存','按家长设定']
+ ],note:p?'仍有错字虫时，普通加能量不会结出新果，施肥可以。树上原有的熟果依然可用。':'树上熟果要在采摘和落地之间二选一。满枝后额外结果的机会不会保留。只有采摘会增加累计采摘和果篮可用数。'},
+ seed:{cap:'全园最多 9 棵树',from:[
+ ['fruit','树上熟果','选择落地，成为发芽进度为零的果种'],
+ ['star','给果种喂星','每颗加 3 点，累计 20 点发芽','需 7 颗'],
+ ['gift','活动树苗','默认圣诞活动累计达标默写 6 天可领']
+ ],to:[
+ ['tree','落果长成新树','果园亲密 +3','起始 45 点'],
+ ['seed','直接种活动树苗','不需喂星，果园亲密 +4','起始 30 点'],
+ ['medal','园丁勋章','已有树和采摘过的品种合计去重','满 2 种']
+ ],note:'果种的发芽进度和树的成长能量分开记录。即使有虫，果种依旧每星加 3 点。幼树起始能量不增加家庭累计值。'},
+ heart:{cap:'家庭果园与本机分开',from:[
+ ['fruit','果园 · 摘果、喂果','分别增加 1、2 点家庭亲密度'],
+ ['tree','果园 · 发芽、种树苗','分别增加 3、4 点家庭亲密度'],
+ ['time','桌宠 · 专注结束','有效满 30 秒加 10 经验，否则加 4'],
+ ['task','桌宠 · 首次日签','连续打卡每天多 2 点，最高 25','15–25 点']
+ ],to:[
+ ['heart','果园亲密度','家庭共享，记录互动，不兑换奖品'],
+ ['medal','桌宠等级','本机初始 12 点，每 25 点升一级'],
+ ['star','桌宠称号','6 级获星光守护犬，此后等级仍可提升']
+ ],note:'家庭果园和本机桌宠各自记账。桌宠亲密经验、体力及打卡连续天数与果园资产互相独立。'},
+ gift:{cap:'每件礼物只选一种条件',from:[
+ ['star','小星星','消耗家庭星星余额','1–20 颗'],
+ ['ticket','装扮礼券','示例为周末点心 5 张券','1–999 张'],
+ ['fruit','果篮熟果','先扣库存最多的品种','1–999 颗'],
+ ['energy','家庭累计能量','圣诞心愿 300 点','1–100000 点']
+ ],to:[
+ ['time','孩子申请','先占名额，扣除星、券或果。能量只检查门槛'],
+ ['task','家长确认兑现','保留已用名额，无需再次扣除资产'],
+ ['gift','家长退回','释放名额，返还已扣资产。果实按原品种返还']
+ ],note:'不同礼物由家长单独定价，星星、礼券和果实之间没有固定汇率。退回星星可能让余额暂时超过 20 颗，下一笔普通发星会重新封顶。'},
+ album:{from:[
+ ['book','阅读、口算、背诵、英语','每类累计 3 个练习日，各得 1 张'],
+ ['pencil','默写、练字','每类积累 5 格，进步最多额外加 1 格'],
+ ['time','科学、订正、专注','分别累计 2 天、3 天、5 天'],
+ ['task','坚持','任一练习或普通作业，累计 7 个学习日']
+ ],to:[
+ ['album','永久图鉴','首次获得即点亮。可反复获得，花掉后仍然点亮'],
+ ['gift','兑换心愿礼物','申请先锁卡，兑现才扣卡，退回可再用'],
+ ['heart','兑换装扮','围巾、斗篷、皇冠按张定价，兑换后永久拥有']
+ ],note:'任意卡等值，首张可用。学习照常给果园发能量、星星与肥料。养树不花卡，买礼物不花星，错字虫不影响集卡。'}
+})
+function relationships(p){
+ const v=relate(p)
+ if(!proposed)return v
+ const totals=originAmounts()
+ v.album.from=[
+ ['book','自动累计','按练习、进步和坚持规则反复发卡',totals.auto+' 张'],
+ ['task','家长手动结算','选择线下事项，确认卡种和张数',totals.manual+' 张'],
+ ['album','实体卡期初','1 张抵 1 张，只计入余额',totals.opening+' 张']
+ ]
+ v.star.to=v.star.to.slice(0,2)
+ v.star.note='星星只供果园消耗。手上的星星用来养树或育苗，不会影响卡片余额。两项普通作业按时全清可获 8 星。'
+ v.energy.cap='只记录成长，不抵礼物'
+ v.energy.to=v.energy.to.slice(0,2)
+ v.fruit.to=v.fruit.to.slice(0,2)
+ v.fruit.note='熟果用于喂大饼或落地育苗，累计采摘数照常保留。果色围巾和礼物统一改用卡片兑换。'
+ v.gift={cap:'只用守护兽卡兑换',from:[
+  ['album','每一张卡都等值','阅读卡和其他卡可以一起用'],
+  ['medal','第一张也能花','花掉后保留图鉴，不影响下一张进度'],
+  ['tree','果园资源留给果园','星星、能量、礼券和果实都不参与定价']
+ ],to:[
+  ['time','申请心愿','可用卡转入锁定，等待家长确认'],
+  ['task','家长兑现或退回','兑现才扣卡，退回则恢复可用张数'],
+  ['heart','装扮立即获得','直接扣卡，解锁后换回免费']
+ ],note:'卡片是唯一的兑换货币。装扮和礼物共用一个卡片余额，同一张卡不能花两次。'}
+ return v
+}
+function emblem(k){
+ const star='<path d="M60 6 76 39 112 45 86 71 92 108 60 91 28 108 34 71 8 45 44 39Z" fill="url(#foil)" stroke="#b7781e" stroke-width="2.4" stroke-linejoin="round"/><path fill="#fff1a6" d="M60 9v53L44 39zM60 62 10 46l24 25zM60 62l31 44-31-15zM60 62l51-16-35-7z"/><path fill="#cb801f" opacity=".58" d="M60 62 29 106l31-15zM60 62l51-16-25 25zM60 9l16 30-16 23z"/><path fill="none" stroke="#fffae1" stroke-width="2" d="m61 15-14 27-28 5M86 74l4 27"/>'
+ return '<svg class="emblem" aria-hidden="true" viewBox="0 0 120 120"><defs><linearGradient id="foil" x1=".26" y1=".12" x2=".72" y2=".88"><stop stop-color="#ffe68c"/><stop offset="1" stop-color="#e6a332"/></linearGradient><linearGradient id="jade" x1=".3" y1="0" x2=".7" y2="1"><stop stop-color="#c6ecae"/><stop offset="1" stop-color="#66b789"/></linearGradient></defs><ellipse cx="60" cy="110" rx="26" ry="4" fill="#276548" opacity=".08"/>'+(k==='star'?star:'<g transform="translate(9,7) scale(4.2)" fill="url(#jade)" stroke="#246442" stroke-width=".85" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></g>')+'<path fill="#d8a334" d="m18 17 2 7 7 2-7 2-2 7-2-7-7-2 7-2zm83-6 1.8 6 6 2-6 2-1.8 6-2-6-6-2 6-2zM107 80l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z"/></svg>'
+}
+const cards=rows=>rows.map(([ic,t,desc,val])=>'<div class="item"><div class="icon">'+icon(ic)+'</div><div><b>'+t+'</b><small>'+desc+'</small></div>'+(val?'<strong>'+val+'</strong>':'')+'</div>').join('')
+function drawLines(){
+ const g=$('diagram').getBoundingClientRect(),center=$('focus').getBoundingClientRect()
+ if(!g.width||matchMedia('(max-width:690px)').matches)return
+ let links=''
+ for(const left of [true,false]){
+  const ty=center.top+center.height/2-g.top
+  const col=left?$('sources'):$('uses')
+  for (const el of col.children){
+   const r=el.getBoundingClientRect(),y=r.top+r.height/2-g.top
+   const x1=left?r.right-g.left:center.right-g.left+10
+   const x2=left?center.left-g.left-10:r.left-g.left
+   const y1=left?y:ty,y2=left?ty:y
+   const m=(x2-x1)*.52
+   links+='<path fill="none" stroke="#90b8a0" stroke-width="1.7" d="M'+x1+' '+y1+' C'+(x1+m)+' '+y1+' '+(x2-m)+' '+y2+' '+x2+' '+y2+'"/>'
+   links+=left?'<circle r="3.5" fill="#509471" cx="'+x1+'" cy="'+y+'"/>':'<path fill="#509471" d="M'+x2+' '+y2+'l-8-4v8Z"/>'
+  }
+ }
+ $('lines').innerHTML=links
+}
+function updateMap(){
+ const p=$('mapPest').checked
+ $('assets').classList.toggle('future',proposed)
+ if(proposed&&current==='ticket')current='album'
+ if(!proposed&&current==='album')current='ticket'
+ if(!proposed&&current==='routes')current='star'
+ each('[data-asset]',e=>{
+  e.hidden=proposed?e.dataset.asset==='ticket':['album','routes'].includes(e.dataset.asset)
+  e.setAttribute('aria-pressed',e.dataset.asset===current)
+ })
+ const overview=current==='routes'
+ $('twoWays').hidden=!overview
+ $('diagram').closest('.mapbody').hidden=overview
+ $('shortcuts').hidden=overview
+ if(overview){
+  updateScope()
+  $('routeStar').innerHTML=emblem('star')
+  $('routeRate').textContent=p?'有虫加 1 点':'每星加 3 点'
+  $('routeTree').innerHTML=treeArt(5,3)
+  $('routeArt').innerHTML=[2,10,1].map(id=>'<img alt="" src="'+art(id)+'">').join('')
+  $('note').innerHTML=icon('info')+'<span>今天首次完成计划阅读，果园可获得 '+(p?'2 能量（虫害减速）':'4 能量')+'和 1 星，卡册同时记录阅读和坚持。星星用完也能换礼物，卡片花完也能养树。</span>'
+  return
+ }
+ $('routeStar').innerHTML=''
+ const v=relationships(p)[current]
+ each('.fromTitle',e=>e.textContent=current==='gift'?'兑换条件':'获得途径')
+ each('.toTitle',e=>e.textContent=current==='gift'?'申请与审批':current==='album'?'收藏与兑换':'用途与换算')
+ updateScope()
+ $('sources').innerHTML=cards(v.from);$('uses').innerHTML=cards(v.to)
+ $('focus').innerHTML=current==='album'?'<button data-open="cards" class="openBook"><span class="fan" aria-hidden="true">'+[2,10,1].map(id=>'<img alt="" src="'+art(id)+'">').join('')+'</span><span><h2>守护兽卡</h2><small>打开卡册 · 10 种 →</small></span></button>':emblem(current)+'<div><h2>'+assets[current]+'</h2><small>'+v.cap+'</small></div>'
+ $('note').innerHTML=icon('info')+'<span>'+(p?'有虫模拟 · ':'')+v.note+'</span>'
+ $('shortcuts').innerHTML=[['earn','试算一天收入','两项作业按时全清 → 8 颗星'],current==='album'?['admin','家长发卡管理','自动、手动与实体卡']:['garden','对照树的增量','1 袋肥料 ≈ '+(p?15:5)+' 颗星'],proposed?['shop','试算卡片兑换','任意卡等值，首张可用']:['rules','查看完整规则','8 枚勋章与 3 项节日任务']].map(([id,t,desc])=>'<button data-open="'+id+'"><small>'+t+'</small><b>'+desc+'</b>'+icon('next')+'</button>').join('')
+ drawLines()
+}
+$('assets').innerHTML=Object.entries(assets).map(([k,v])=>'<button data-asset="'+k+'">'+icon(k==='routes'?'book':k)+v+'</button>').join('')
+new ResizeObserver(drawLines).observe($('diagram'))
+const num=id=>{
+ const e=$(id)
+ return Math.min(Number(e.max||100000),Math.max(Number(e.min||0),Math.floor(Number(e.value)||0)))
+}
+const checks=id=>$(id).checked
+const stats=vals=>'<div class="stats">'+vals.map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'
+function score(mode,count){
+ if(mode==='skip')return null
+ if(mode==='again')return count<8?['翻盘未达标',0,0,0,0]:count===10?['翻盘全对',10,1,2,2]:['翻盘成功',10,1,1,1]
+ return count<6?['默写未达标',0,0,0,0]:count===10?['默写全对',12,1,2,2]:count===9?['默写优秀',10,1,2,1]:['默写达标',6,1,1,0]
+}
+function writing(total,previous,poor){
+ if(!total)return null
+ if(total<12||poor)return ['写字未达标',0,0,0,0]
+ if(total>=22)return ['写字优秀',12,1,2,2]
+ if(total>=18||previous&&total>previous)return [total>=18?'写字良好':'写字进步',8,1,1,1]
+ return ['写字达标',5,1,1,0]
+}
+for(let i=5;i<=25;i++)for(const key of ['writing','prev'])$(key).add(new Option(i+' 分',i))
+const effective=(amount,pest)=>amount&&pest?Math.max(1,Math.floor(amount/2)):amount
+function income(){
+ const p=checks('earnPest'),jobs=num('jobs'),reading=Number($('read').value),s=num('secs'),poem=$('poem').value
+ const sec=s>=30?s:0,mins=Math.round(sec/60),cells=Math.min(60,Math.floor(sec/60)+(sec%60>=25?1:0))
+ const grade=+$('writing').value
+ $('mess').disabled=!grade||grade>21||grade===5
+ if(grade>21||!grade)$('mess').checked=false
+ if(grade===5)$('mess').checked=true
+ $('prev').disabled=!grade
+ $('correct').disabled=$('dict').value==='skip'
+ const dict=score($('dict').value,num('correct')),hw=writing(grade,+$('prev').value,checks('mess'))
+ const d=!!dict?.[1],w=!!hw?.[1]
+ const all=!!(jobs||checks('sync')&&(reading||d||w))
+ const clear=all&&$('all').value!=='open',early=clear&&$('all').value==='early'
+ $('clock').textContent='本轮 '+Math.floor(s/60)+' 分 '+s%60+' 秒，'+(sec?'记 '+mins+' 分钟、'+cells+' 格能量。满 9 分 30 秒即可得 2 星。':'未满 30 秒，不入果园。')
+ const items=[]
+ if(jobs)items.push(['普通作业 × '+jobs,jobs*4,jobs,0,0,jobs])
+ if(clear)items.push(['全部完成',0,3,0,0])
+ if(early)items.push(['早鸟奖励',0,3,0,0])
+ if(sec)items.push(['专注时钟',cells,mins>=10?2:1,0,0])
+ if(reading)items.push(['计划阅读',4,1,0,0])
+ if(poem!=='off')items.push(['诗文背默',poem==='write'?3:2,poem==='miss'?0:1,0,0])
+ if(dict)items.push(dict)
+ if(hw)items.push(hw)
+ if(checks('fix'))items.push(['待改字',3,1,0,0])
+ const tree=treeState(0,0,0)
+ let raw=0,bags=0,tickets=0,planned=0
+ const body=items.map(([t,e,a,b,c,n=1])=>{
+  const before=tree.base
+  for(let i=0;i<n;i++)grow(tree,e/n,p)
+  const got=tree.base-before
+  planned+=e;raw+=a;bags+=b;tickets+=c
+  return '<tr><td>'+t+'</td>'+(proposed?[got,a,b]:[got,a,b,c]).map(i=>'<td>'+(i||'–')+'</td>').join('')+'</tr>'
+ }).join('')
+ const {base:energy,ripe,cycle}=tree
+ const initial=num('initial'),balance=raw>0?Math.min(20,initial+raw):initial,net=balance-initial
+ $('incomeLabel').textContent=p?'虫害减速后':'无虫害'
+ $('ticketCol').hidden=proposed
+ $('transferCards').closest('section').hidden=!proposed
+ const preview=previewDay()
+ $('income').innerHTML=stats([['能量','+'+energy],['星星净增',net<0?net:'+'+net],['肥料','+'+bags],proposed?['可得新卡','+'+preview]:['礼券','+'+tickets]])
+ $('breakdown').innerHTML=body||'<tr><td colspan="5">暂无可结算项目</td></tr>'
+ const cap=initial>20?(raw?'起始余额超过 20 颗。后台常规发星会把余额调回 20 颗，原有余额减少 '+(-net)+' 颗。':'起始余额超过 20 颗，下次常规发星会调回 20 颗。'):net<raw?'达到上限，'+(raw-net)+' 颗未入账。':''
+ $('earnedNote').innerHTML='星星初始 '+initial+' 颗，明细应发 '+raw+' 颗，结余 <b>'+balance+' 颗</b>。'+(cap?'<span class="warning">'+cap+'</span>':'')+(p?'能量逐笔折半，少收 '+(planned-energy)+' 点。':'')+(!all?'没有纳入全清的作业。':'')
+ const total=mins+jobs*10+reading*15+(poem==='off'?0:5)+(checks('fix')?3:0)
+ $('times').innerHTML='<div class="timing">'+[['专注记录',mins],['成长累计',total],['本周小花',total+(d?10:0)+(w?5:0)]].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+' 分</b></div>').join('')+'</div><p class="status">活动期学习日 +'+(sec||d||w?1:0)+' 天　·　小花 +'+(total||d||w?1:0)+' 天</p>'
+ return {energy,balance,bags,tickets,ripe,cycle}
+}
+function treeState(base,ripe,cycle){
+ return {base,ripe:base<300?0:ripe,cycle:base<300?0:cycle,added:0,blocked:0}
+}
+// 每笔入账独立处理。首次成熟只结一颗，后续能量才进入结果周期。
+function grow(tree,amount,slow){
+ if(amount<=0)return
+ const before=tree.base
+ tree.base+=effective(amount,slow)
+ if(tree.base<300||slow)return
+ let count=1
+ if(before>=300){
+  tree.cycle+=amount
+  count=Math.floor(tree.cycle/15)
+  tree.cycle%=15
+ }
+ const fruit=Math.min(count,4-tree.ripe)
+ tree.blocked+=count-fruit
+ tree.ripe+=fruit
+ tree.added+=fruit
+}
+function orchard(base,ripe,cycle,stars,bags,per,pest){
+ const tree=treeState(base,ripe,cycle)
+ for(let i=0;i<stars;i++)grow(tree,3,pest)
+ for(let i=0;i<bags;i++)grow(tree,per,false)
+ return {...tree,delta:tree.base-base}
+}
+function treeArt(level,fruit){
+ const size=[.22,.4,.61,.79,.95,1][level]
+ let leaves='',apples=''
+ for(const [x,y,r,col] of [[67,61,34,'#498c63'],[104,58,37,'#498660'],[82,36,33,'#77ac72'],[48,51,22,'#71aa70'],[112,40,24,'#94c480'],[79,54,31,'#69a869'],[59,32,21,'#9acb80']]){
+  leaves+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+col+'"/>'
+ }
+ for(const [i,[x,y]] of [[54,51],[108,38],[83,28],[96,73]].entries()){
+  if(level===3)apples+='<circle cx="'+x+'" cy="'+y+'" r="5" fill="#fff7dc"/>'
+  if(i<fruit||level===4)apples+='<g transform="translate('+x+' '+y+')"><path d="M0 -6q1-6 7-7-2 6-7 7" fill="#28563d"/><circle r="8" fill="'+(level===4?'#c6db69':'#ef9351')+'"/><circle cx="-2" cy="-3" r="2" fill="#fff7e2"/></g>'
+ }
+ return '<svg viewBox="0 0 160 150" aria-hidden="true"><ellipse cx="80" cy="136" rx="66" ry="7" fill="#cfe4cf"/><g transform="translate(80 136) scale('+size+') translate(-80 -136)">'+leaves+'<path d="M75 137 79 89 58 68 80 81 82 47 85 93 112 63 86 102 88 137Z" fill="#865e42"/>'+apples+'</g><path d="M37 135q-6-12-13-10 3 8 13 10-4-13 5-17 3 10-5 17m90 0q4-13 13-11-4 9-13 11 2-11-5-13-3 9 5 13" fill="#77a879"/></svg>'
+}
+const flow=(t,v)=>'<div class="pathrow"><span>'+t+'</span><b>'+v+'</b></div>'
+function garden(){
+ const start=num('base'),p=checks('gardenPest'),stock=num('stock'),pocket=num('pocket'),per=num('perBag')
+ for(const key of ['hanging','cycle']){$(key).disabled=start<300;if(start<300)$(key).value=0}
+ $('feed').max=pocket;$('bags').max=stock
+ $('feed').disabled=!pocket;$('bags').disabled=!stock
+ const stars=num('feed'),bags=num('bags')
+ const a=orchard(start,num('hanging'),num('cycle'),stars,bags,per,p)
+ const levels=[0,30,80,150,230,300],names=['嫩芽','小苗','小树','开花','挂果','成熟']
+ const idx=levels.filter(v=>v<=a.base).length-1
+ $('starVal').textContent=stars+' 颗 × '+(p?1:3)+' 点'
+ $('bagVal').textContent=bags+' 袋 × '+per+' 点'
+ $('stageLabel').textContent='第 '+(idx+1)+' 阶段 · '+names[idx]
+ const tip=idx===5?(a.ripe===4?'枝头已满，先摘果':'下颗果还需 '+(15-a.cycle)+' 点周期能量'):'再加 '+(levels[idx+1]-a.base)+' 点到'+names[idx+1]
+ $('treeResult').innerHTML='<div class="life">'+treeArt(idx,a.ripe)+'<div><div class="big">'+a.base+' <small>点能量</small></div><b>新增 '+a.added+' 颗 · 枝头 '+a.ripe+'/4</b><br><small>'+tip+'</small></div></div>'
+ $('stages').innerHTML=levels.map((v,i)=>'<div class="'+(i<idx?'reached':i===idx?'now':'')+'"><b>'+v+'</b><span>'+names[i]+'</span></div>').join('')
+ $('forestCosts').innerHTML=flow('家庭累计能量','+'+a.delta+' 点')+flow('喂星和施肥后','剩 '+(pocket-stars)+' 星、'+(stock-bags)+' 袋')+flow('每袋的能量相当于',(+((per/(p?1:3)).toFixed(2)))+' 颗星')+(p?'<p class="warning">喂星每颗只增加 1 点，且暂停普通结果。施肥仍可结果。</p>':'')+(a.blocked?'<p class="warning">枝头已满，'+a.blocked+' 次结果机会未保留。</p>':'')
+ const remaining=pocket-stars
+ $('fruitResult').innerHTML=flow('若全部摘入果篮','可用果 +'+a.ripe+'，亲密 +'+a.ripe)+flow('若取 1 颗落地育苗',a.ripe?(remaining>=7?'用 7 星，得 45 能量新树':'还差 '+(7-remaining)+' 颗星'):'需先结出熟果')+'<p class="minor">采摘和落地二选一。假设果园有空位，每星加 3 发芽能量，满 20 发芽。新树自带能量不计入家庭累计。</p>'
+}
+// 试算卡册单独读学习行为，分数、家庭可用余额和虫害不参与练习日计数。
+const creatures=[
+ {id:1,subject:'阅读',name:'星海书鲸',goal:3,action:'完成计划阅读',rule:'完成一个计划阅读章节就记 1 天。答题分数不限，同天读几章都算 1 天。',source:'当天首次完成计划阅读可得 4 能量、1 星。星星攒满也能推进书鲸和麒麟。'},
+ {id:2,subject:'默写',name:'听墨灵狐',goal:5,action:'交一份默写',rule:'认真完成一份非空默写，或重默错词，都可以记 1 天。未达到 60% 也计入。',bonus:'首次在重默时改对至少 1 个旧错词，额外加 1 格，同时计入订正卡。',label:'重默改对旧错词',source:'普通默写达到 60% 或翻盘达到 80% 才有果园主奖。同一次默写能推进集卡，捉虫奖照常结算。'},
+ {id:3,subject:'口算',name:'雷霆算虎',goal:3,action:'完成口算任务',rule:'完成一项标记为「口算」的任务记 1 天。不限用时，也不用全对。',source:'手动完成普通口算作业可得 4 能量、1 星。要给作业补口算标记，避免把其他数学题计入。'},
+ {id:4,subject:'背诵',name:'望月诗鹿',goal:3,action:'练一篇诗文',rule:'完成诗文听读、填空写、全文写中的任意一种就记 1 天。有漏句也算练习。',source:'按诗文提交记录累计。现行果园同篇每天只奖一次，发 2–3 能量，零漏句另加 1 星。'},
+ {id:5,subject:'专注',name:'时轮雪鸮',goal:5,action:'完成有效专注',rule:'当天有一轮有效专注达到 30 秒就记 1 天。多轮不重复，作业折算的时间不算。',source:'每轮有效专注可得 1–2 星和 1–60 能量。比如今天完成两轮，果园发两次奖励，雪鸮记 1 天。'},
+ {id:6,subject:'练字',name:'行云笔龙',goal:5,action:'完成练字自评',rule:'写完一页并提交五项自评就记 1 天。低于 12 分也算，不用和别人比。',bonus:'首次自评总分超过本人今天以前最近一次最终分，额外加 1 格。没有前次记录只记练习。',label:'超过上次练字分数',source:'果园按总分和涂改分发放能量、星星和肥料。写字进步还能加快获得下一张笔龙。'},
+ {id:7,subject:'英语',name:'虹音鹦鹉',goal:3,action:'完成英语练习',rule:'完成英语作业，或做完一轮 5 题词汇练习，记 1 天。两个入口同日合并。',source:'普通英语作业给 4 能量、1 星。词汇插件每轮给 3–5 能量、1 星。两项都做，鹦鹉仍只记 1 天。'},
+ {id:8,subject:'科学',name:'探星浣熊',goal:2,action:'完成科学探索',rule:'完成一次科学观察或实验作业记 1 天。完成记录只在当天计一次。',source:'现行科学作业走普通作业奖励。原生端可能归入「其他」，需要保留科学标记。'},
+ {id:9,subject:'订正',name:'焕新火凤',goal:3,action:'完成一次订正',rule:'改对旧错词、完成昨日待改字、重做一道数学错题，任一项就记 1 天。',source:'待改字每条可得 3 能量、1 星。有虫的词另有捉虫奖。数学重做可推进卡牌，无需新增加星规则。'},
+ {id:10,subject:'坚持',name:'破晓麒麟',goal:7,action:'完成普通作业',rule:'当天推进任意一类练习，或做完一项普通作业，就记 1 个学习日。不要求连续。',source:'按学习日期累计，休息一天也保留进度。例如当天阅读、默写、练字都完成，麒麟记 1 天。'}
+]
+const serial=n=>String(n).padStart(3,'0')
+const cardFor=id=>creatures[id-1]
+const art=id=>'growth-cards/'+serial(id)+'.webp'
+const defaultsFor=c=>({on:true,goal:c.goal,qty:1,bonus:!!c.bonus})
+const standardSettings=()=>Object.fromEntries(creatures.map(c=>[c.id,defaultsFor(c)]))
+let issueRules=standardSettings(),manualEntries=[],openingEntries=[]
+let selected=1,days=[]
+const today=()=>days[days.length-1]
+const dayEntry=(ids=[])=>({actions:new Set(ids),bonus:new Set(),rules:issueRules})
+function marked(day,id){
+ return id===10?day.actions.size>0:day.actions.has(id)
+}
+// 每次练习确定当天是否开启。已起步的轮次按起步时的规则发卡。
+function tally(c,history,log=null){
+ let count=0,points=0,earned=0,bonus=false,round=null,steps=0
+ for(const [i,day] of history.entries()){
+  const config=day.rules[c.id]
+  if(!marked(day,c.id)||!config.on)continue
+  round??=config
+  count++
+  points++;steps++
+  if(round.bonus&&round.goal>1&&day.bonus.has(c.id)&&!bonus){points++;steps++;bonus=true}
+  while(round&&points>=round.goal){
+   earned+=round.qty
+   if(log)log.push({day:i+1,source:'auto',kind:c.id,qty:round.qty,reason:c.subject+'达成 '+round.goal+(c.bonus?' 格':' 天')+(bonus?'（含进步加成）':'')})
+   points-=round.goal;bonus=false
+   round=points?config:null
+  }
+ }
+ const rule=round||issueRules[c.id]
+ return {count,bonus,points,earned,steps,rule,owned:earned>0,done:!!history.length&&marked(history.at(-1),c.id)}
+}
+const manualFor=id=>manualEntries.reduce((n,x)=>n+(x.kind===id?x.qty:0),0)
+const cardStats=c=>{
+ const s=tally(c,days)
+ const earned=s.earned+manualFor(c.id)
+ return {...s,auto:s.earned,earned,owned:earned>0}
+}
+function combinedDay(actions,bonus){
+ const day=dayEntry([...today().actions,...actions])
+ day.rules=today().rules
+ if(bonus.includes(2))day.actions.add(9)
+ day.bonus=new Set([...today().bonus,...bonus.filter(id=>day.actions.has(id))])
+ return day
+}
+function daySelection(){
+ const actions=[],bonus=[]
+ if(num('jobs'))actions.push(0)
+ if(+$('read').value)actions.push(1)
+ if($('dict').value!=='skip')actions.push(2)
+ if($('poem').value!=='off')actions.push(4)
+ if(num('secs')>=30)actions.push(5)
+ const grade=+$('writing').value,previous=+$('prev').value
+ if(grade)actions.push(6)
+ const corrected=$('dict').value==='again'&&num('correct')>0
+ if(corrected||checks('fix'))actions.push(9)
+ if(corrected)bonus.push(2)
+ if(previous&&grade>previous)bonus.push(6)
+ return {actions,bonus}
+}
+function previewDay(){
+ const {actions,bonus}=daySelection()
+ const trial=[...days.slice(0,-1),combinedDay(actions,bonus)]
+ const changes=historyChanges(days,trial)
+ $('dayCardList').textContent=actions.length?'模拟第 '+days.length+' 天 · '+(changes.gains.join('、')||'没有新增进度')+'。'+(changes.sum?'带入后获得'+changes.names.join('、')+'。':'本次没有新卡。同日重复练习不再加天数。'):'完成学习后，可以把记录带入卡册。'
+ $('transferCards').disabled=!actions.length
+ return changes.sum
+}
+function historyChanges(before,after){
+ const names=[],gains=[]
+ let sum=0
+ for(const c of creatures){
+  const s=tally(c,after),old=tally(c,before),qty=s.earned-old.earned
+  if(qty>0){sum+=qty;names.push(c.name+(qty>1?' × '+qty:''))}
+  if(s.steps>old.steps)gains.push(c.subject+' +'+(s.steps-old.steps))
+ }
+ return {sum,names,gains}
+}
+function applyPractice(actions,bonus=[]){
+ const updated=[...days.slice(0,-1),combinedDay(actions,bonus)]
+ const {names,gains}=historyChanges(days,updated)
+ days=updated
+ renderAlbum((names.length?'新获得「'+names.join('」「')+'」。':'')+(gains.length?gains.join('　·　'):'今天已记录或自动规则已暂停，没有重复发放。'))
+}
+function renderAlbum(notice=''){
+ const c=cardFor(selected),s=cardStats(c)
+ const owned=creatures.filter(c=>cardStats(c).owned).length
+ $('cardCount').textContent='图鉴已点亮 '+owned+' / 10'
+ for(const item of creatures){
+  const v=cardStats(item),el=$('tile'+item.id)
+  el.setAttribute('aria-pressed',item.id===selected)
+  const desc=v.owned?'共 '+v.earned+' 张':v.points+' / '+v.rule.goal
+  el.setAttribute('aria-label',serial(item.id)+' '+item.subject+' '+item.name+' '+desc)
+  const status=el.querySelector('small')
+  status.textContent=desc
+  status.classList.toggle('held',v.owned)
+  el.querySelector('progress').max=v.rule.goal
+  el.querySelector('progress').value=v.points
+ }
+ $('dayLabel').textContent='模拟第 '+days.length+' 天'
+ const names=[...today().actions].map(id=>id===0?'普通作业':cardFor(id).subject)
+ $('todayLog').textContent=names.length?'今天已记入'+names.join('、')+'，坚持每天最多记 1 次。':'今天还没有练习。选择一张卡，模拟完成对应任务。'
+ $('albumNotice').textContent=notice
+ $('cardID').textContent='No. '+serial(c.id)+'　·　'+c.subject
+ $('beastName').textContent=c.name
+ $('activeArt').src=art(c.id)
+ $('activeArt').alt=c.name
+ $('zoomCard').setAttribute('aria-label','放大查看'+c.name)
+ const r=s.rule,active=issueRules[c.id].on
+ $('beastStatus').textContent=active?((s.owned?'下一轮':'第一轮')+'还差 '+(r.goal-s.points)+' 格'):'自动累计已暂停'
+ $('beastProgress').max=r.goal
+ $('beastProgress').value=s.points
+ $('beastTotal').textContent='本轮 '+s.points+'/'+r.goal+' · 累计 '+s.earned+' 张'
+ $('goal').textContent='每 '+r.goal+(c.bonus?' 格':' 个练习日')+'得 '+r.qty+' 张'
+ $('goalText').textContent=c.rule
+ $('extraGoal').textContent=c.bonus&&r.bonus?(s.bonus?'本轮已记入 1 格进步。':'每轮'+c.bonus):'每天最多计一次，休息保留进度。'
+ $('existing').textContent=c.source
+ $('practice').disabled=s.done
+ $('practice').textContent=s.done?'今天已记录，明天可再练':'模拟今天'+c.action
+ $('progressDay').hidden=!c.bonus||(c.id===6&&(!r.bonus||!active))
+ $('progressDay').disabled=today().bonus.has(c.id)||(c.id===6&&!s.count)||(c.id===6&&s.count===1&&s.done&&!s.bonus)
+ const used=tally(c,days.slice(0,-1)).bonus
+ $('progressDay').textContent=today().bonus.has(c.id)?'今天已记进步':c.id===6&&$('progressDay').disabled?'先练一天，次日可比上次成绩':'模拟'+(c.label||'')+(used||!r.bonus||!active?'':' · 额外 1 格')
+ renderShop()
+ renderCardRules()
+ income()
+}
+const week=[[1,2,5],[3,4,5,7],[1,3,6,9],[2,4,5,8],[3,6,7,9],[2,5,6,7],[1]]
+function resetAlbum(sample){
+ selected=1
+ manualEntries=[];openingEntries=[]
+ if(sample){issueRules=standardSettings();resetTasks()}
+ resetAdminFields()
+ days=(sample?[...week.slice(0,6),[]]:[[]]).map(dayEntry)
+ orders=[]
+ picked=0
+ goods.forEach((g,i)=>g.price=samplePrices[i])
+ $('shopMessage').textContent=''
+ renderAlbum(sample?'示例已有 6 个学习日。今天再读一章，可以同时获得书鲸和麒麟。':'已从零开始。每次点击「下一天」都可以再记一次练习。')
+}
+function initAlbum(){
+ $('albumGrid').innerHTML=creatures.map(c=>'<button class="collectible" id="tile'+c.id+'" data-card="'+c.id+'"><span class="cover"><img src="'+art(c.id)+'" alt="'+c.name+'" width="512" height="768"></span><span class="row"><b>'+c.subject+'</b><small></small></span><progress aria-label="'+c.subject+'进度" max="'+c.goal+'" value="0"></progress></button>').join('')
+ $('cardCount').setAttribute('aria-live','polite')
+ $('albumGrid').onclick=e=>{
+  const tile=e.target.closest('[data-card]')
+  if(!tile)return
+  selected=Number(tile.dataset.card)
+  renderAlbum()
+  if(matchMedia('(max-width:950px)').matches)$('cardDetails').scrollIntoView({block:'nearest'})
+ }
+ $('practice').onclick=()=>applyPractice([selected===10?0:selected])
+ $('progressDay').onclick=()=>applyPractice([selected],[selected])
+ $('nextCardDay').onclick=()=>{days.push(dayEntry());renderAlbum('已保留之前的进度。')}
+ $('emptyAlbum').onclick=()=>resetAlbum(false)
+ $('demoAlbum').onclick=()=>resetAlbum(true)
+ $('transferCards').onclick=()=>{
+  const {actions,bonus}=daySelection()
+  selected=actions.find(id=>id>0&&!cardStats(cardFor(id)).owned)||actions.find(Boolean)||10
+  applyPractice(actions,bonus)
+  showPage('cards')
+ }
+ let index=1
+ function picture(id){
+  index=(id+9)%10+1
+  const c=cardFor(index)
+  $('fullCard').src=art(index)
+  $('fullCard').alt=c.name+'完整卡面'
+  $('fullCaption').textContent=serial(index)+' · '+c.name
+ }
+ $('zoomCard').onclick=()=>{picture(selected);$('lightbox').showModal()}
+ $('nextCard').onclick=()=>picture(index+1)
+ $('prevCard').onclick=()=>picture(index-1)
+ $('hideCard').onclick=()=>$('lightbox').close()
+ $('lightbox').onclick=e=>{if(e.target===$('lightbox'))$('lightbox').close()}
+ $('lightbox').onkeydown=e=>{if(e.key==='ArrowLeft')picture(index-1);if(e.key==='ArrowRight')picture(index+1)}
+ resetAlbum(true)
+}
+// 已点亮的种类只来自学习历史。消费记录只改变能花的总张数。
+const goods=[
+ {name:'周末点心',price:3,icon:'gift',gift:true},
+ {name:'自选一本书',price:8,icon:'book',gift:true},
+ {name:'苹果围巾',price:2,icon:'fruit',gift:false},
+ {name:'冬日雪花斗篷',price:4,icon:'heart',gift:false},
+ {name:'星光小皇冠',price:6,icon:'star',gift:false}
+]
+const samplePrices=goods.map(g=>g.price)
+let orders=[],picked=0
+function wallet(){
+ const earned=creatures.reduce((n,c)=>n+cardStats(c).earned,0)+openingAmount()
+ const amount=state=>orders.filter(o=>o.state===state).reduce((sum,o)=>sum+o.price,0)
+ const locked=amount('pending'),spent=amount('done')
+ return {available:earned-locked-spent,locked,spent,earned}
+}
+const pending=i=>orders.some(o=>o.item===i&&o.state==='pending')
+const equipped=i=>!goods[i].gift&&orders.some(o=>o.item===i&&o.state==='done')
+function shopList(){
+ $('shopList').innerHTML=goods.map((g,i)=>'<button data-good="'+i+'" class="shopItem" aria-pressed="'+(picked===i)+'"><span>'+icon(g.icon)+'</span><span><b>'+g.name+'</b><small>'+(pending(i)?'已申请 · 等待兑现':equipped(i)?'已解锁 · 可随时穿戴':g.gift?'心愿礼物 · 家长兑现':'装扮 · 立即解锁')+'</small></span><strong>'+g.price+' 张</strong></button>').join('')
+}
+function checkout(){
+ const g=goods[picked],w=wallet(),price=g.price
+ const held=pending(picked),bought=equipped(picked),short=price-w.available
+ $('shopName').textContent=g.name
+ $('price').disabled=held||bought
+ $('checkout').innerHTML=held?'<b>已锁定 '+price+' 张</b><p>在兑换记录中模拟家长兑现或退回。</p>':bought?'<b>已经拥有</b><p>再次穿戴不需要花卡。</p>':short>0?'<b>还差 '+short+' 张</b><p>现有 '+w.available+' 张可用。可回卡册练习，或在下方试算一周。</p>':'<b>可用 '+w.available+' 张 → '+(w.available-price)+' 张</b><p>'+(g.gift?'先锁定 '+price+' 张。兑现时从锁定中扣除，退回则恢复可用。':'立即花掉 '+price+' 张，永久解锁这件装扮。')+'</p>'
+ $('buy').disabled=held||bought||short>0
+ $('buy').textContent=held?'等待家长兑现':bought?'已解锁':short>0?'可用卡片不足':g.gift?'申请礼物，锁定 '+price+' 张':'花 '+price+' 张立即兑换'
+}
+function renderShop(){
+ const w=wallet()
+ each('.balance',e=>e.innerHTML=[['可用',w.available],['已锁定',w.locked],['已花',w.spent],['累计获得',w.earned]].map(([t,v])=>'<div><span>'+t+'</span><b>'+v+' 张</b></div>').join(''))
+ $('kept').textContent='图鉴保留 '+creatures.filter(c=>cardStats(c).owned).length+' 种'
+ $('price').value=goods[picked].price
+ shopList();checkout()
+ $('orders').innerHTML=orders.map((o,i)=>{
+  const g=goods[o.item],held=o.state==='pending',status=held?'已锁定':o.state==='back'?'已退回':g.gift?'已兑现':'已解锁'
+  return '<div class="orderLine"><div class="row"><b>'+g.name+'</b><span>'+status+' · '+o.price+' 张</span></div><small>模拟第 '+o.day+' 天</small>'+(held?'<div class="actions"><button class="softbtn" data-resolve="done" data-order="'+i+'">确认兑现</button><button class="link" data-resolve="back" data-order="'+i+'">退回申请</button></div>':'')+'</div>'
+ }).reverse().join('')||'<p class="minor" style="margin-top:12px">还没有兑换记录。首张就可以花，图鉴永久保留。</p>'
+ const forecast=forecastWeek(days)
+ $('weekSummary').textContent='只算自动发卡。从零开始，这组练习首周可获 '+forecastWeek([]).sum+' 张。按当前进度再练一周，可新增 '+forecast.sum+' 张，可用余额从 '+w.available+' 张增至 '+(w.available+forecast.sum)+' 张。'
+ $('weekRows').innerHTML=forecast.rows
+}
+function forecastWeek(history){
+ const trial=history.slice()
+ let sum=0,rows=''
+ for(const actions of week){
+  const before=trial.slice()
+  trial.push(dayEntry(actions))
+  const change=historyChanges(before,trial)
+  sum+=change.sum
+  rows+='<tr><td>第 '+trial.length+' 天</td><td>'+actions.map(id=>cardFor(id).subject).join('、')+'</td><td>'+(change.names.join('、')||'暂未攒满')+'</td></tr>'
+ }
+ return {rows,sum}
+}
+$('shopList').onclick=e=>{
+ const b=e.target.closest('[data-good]')
+ if(!b)return
+ picked=Number(b.dataset.good)
+ $('shopMessage').textContent=''
+ renderShop()
+ $('shopList').children[picked].focus({preventScroll:true})
+}
+$('price').oninput=()=>{
+ if(pending(picked)||equipped(picked))return
+ $('shopMessage').textContent=''
+ goods[picked].price=num('price')
+ shopList();checkout()
+}
+$('price').onchange=()=>{$('price').value=goods[picked].price}
+$('buy').onclick=()=>{
+ const g=goods[picked]
+ if(g.price>wallet().available||pending(picked)||equipped(picked))return
+ orders.push({item:picked,price:g.price,state:g.gift?'pending':'done',day:days.length})
+ $('shopMessage').textContent=g.gift?'已锁定 '+g.price+' 张，等家长确认。':'已用 '+g.price+' 张换到'+g.name+'，图鉴保持点亮。'
+ renderShop()
+}
+$('orders').onclick=e=>{
+ const b=e.target.closest('[data-order]')
+ if(!b)return
+ const o=orders[Number(b.dataset.order)]
+ if(!o||o.state!=='pending')return
+ o.state=b.dataset.resolve
+ $('shopMessage').textContent=goods[o.item].name+(o.state==='done'?'已兑现，扣除已锁定的 '+o.price+' 张。':'已退回，'+o.price+' 张恢复可用。')
+ renderShop()
+}
+$('weekPlus').onclick=()=>{
+ const change=forecastWeek(days).sum
+ days.push(...week.map(dayEntry))
+ $('shopMessage').textContent='模拟了 7 天练习，新获得 '+change+' 张卡。'
+ renderAlbum('已将 7 天示例计入卡册，新增 '+change+' 张卡。')
+}
+// 发卡管理仅在当前页面试算。开账和手动结算不生成练习日。
+const openingAmount=()=>openingEntries.reduce((n,e)=>n+e.qty,0)
+const originAmounts=()=>({
+ auto:creatures.reduce((n,c)=>n+tally(c,days).earned,0),
+ manual:manualEntries.reduce((n,e)=>n+e.qty,0),
+ opening:openingAmount()
+})
+const escapeText=value=>{const e=document.createElement('span');e.textContent=value;return e.innerHTML}
+const whole=(id,min=1)=>{
+ const e=$(id),n=e.valueAsNumber
+ return Number.isSafeInteger(n)&&n>=min&&n<=999999?n:null
+}
+function message(id,text,error=false){
+ $(id).textContent=text
+ $(id).classList.toggle('error',error)
+}
+function ruleText(c,r){
+ return r.on?'每 '+r.goal+(c.bonus?' 格':' 天')+'发 '+r.qty+' 张':'已暂停'
+}
+function renderCardRules(){
+ $('collectionRules').innerHTML=creatures.map(c=>{
+  const r=issueRules[c.id]
+  return '<tr><td>'+serial(c.id)+' '+c.name+'<small>'+c.subject+'</small></td><td>'+ruleText(c,r)+'</td><td>'+c.rule+(r.bonus?'<small>每轮'+c.bonus+'</small>':'')+'</td><td>'+c.source+'</td></tr>'
+ }).join('')
+}
+let editRule=1
+function showRules(){
+ $('activeRules').textContent='开启 '+Object.values(issueRules).filter(r=>r.on).length+' / 10'
+ $('autoList').innerHTML=creatures.map(c=>'<button data-rule="'+c.id+'" aria-pressed="'+(c.id===editRule)+'"><img alt="" src="'+art(c.id)+'"><span><b>'+c.name+'</b><small>'+c.subject+'</small><small class="autoAmt">'+ruleText(c,issueRules[c.id])+'</small></span></button>').join('')
+}
+function fillRule(r){
+ const c=cardFor(editRule),s=cardStats(c)
+ $('editArt').src=art(c.id)
+ $('ruleName').textContent=c.name+' · '+c.subject
+ $('ruleProgress').textContent='本轮 '+s.points+'/'+s.rule.goal+' · 自动已发 '+s.auto+' 张'
+ $('unitLabel').textContent=c.bonus?'每轮所需格数':'每轮练习天数'
+ $('ruleOn').checked=r.on
+ $('ruleGoal').value=r.goal
+ $('ruleCount').value=r.qty
+ $('ruleBonus').checked=r.bonus
+ $('bonusSetting').hidden=!c.bonus
+ message('ruleStatus','')
+ previewRule()
+}
+function readRule(){
+ const goal=whole('ruleGoal'),qty=whole('ruleCount')
+ return {on:checks('ruleOn'),goal,qty,bonus:!!cardFor(editRule).bonus&&checks('ruleBonus')&&goal>1}
+}
+function previewRule(){
+ const c=cardFor(editRule),r=readRule(),s=cardStats(c)
+ $('ruleBonus').disabled=r.goal<=1
+ if(r.goal===1)$('ruleBonus').checked=false
+ $('saveAuto').disabled=!r.goal||!r.qty
+ $('rulePreview').innerHTML=$('saveAuto').disabled?'门槛和发放量需要填正整数。':'<b>'+ruleText(c,r)+'</b><p>'+c.rule+'</p><p>'+(r.on?(s.points?'已有进度 '+s.points+'/'+s.rule.goal+'，本轮仍发 '+s.rule.qty+' 张，新设置下轮生效。':'下次练习就按这条规则累计。'):'暂停后保留本轮进度，不补发暂停期间的卡。')+'</p>'
+}
+for(const id of ['ruleGoal','ruleCount','ruleOn','ruleBonus'])$(id).oninput=()=>{message('ruleStatus','');previewRule()}
+$('autoList').onclick=e=>{
+ const b=e.target.closest('[data-rule]')
+ if(!b)return
+ editRule=Number(b.dataset.rule)
+ showRules();fillRule(issueRules[editRule])
+ if(matchMedia('(max-width:950px)').matches)$('ruleName').scrollIntoView({block:'start'})
+}
+$('ruleDefault').onclick=()=>fillRule(defaultsFor(cardFor(editRule)))
+$('saveAuto').onclick=()=>{
+ const r=readRule()
+ if(!r.goal||!r.qty)return
+ const c=cardFor(editRule)
+ issueRules={...issueRules,[editRule]:r}
+ // 当天已经记录的练习不能因编辑、关闭或重新打开而改变。
+ if(!marked(today(),c.id))today().rules={...today().rules,[editRule]:r}
+ renderAlbum()
+ showRules();fillRule(r)
+ message('ruleStatus','已保存'+c.name+'的模拟规则，之前的发卡记录未变。')
+}
+let tasks=[],activeTask=-1,editing=-1,confirming=false
+function resetTasks(){
+ tasks=[{title:'主动完成家务',kind:10,qty:1},{title:'参加户外运动',kind:3,qty:1},{title:'完成一次自然观察',kind:8,qty:2}]
+ activeTask=0
+}
+const kindOptions=creatures.map(c=>'<option value="'+c.id+'">'+serial(c.id)+' · '+c.name+'（'+c.subject+'）</option>').join('')
+$('taskKind').innerHTML=$('manualKind').innerHTML=kindOptions
+function resetAdminFields(){
+ $('taskDate').value='2026-12-13'
+ $('openingQty').value=''
+ $('openingCheck').checked=false
+ $('logSource').value='all'
+ message('openingStatus','')
+ $('settlement').hidden=false
+ $('taskEditor').hidden=true
+ selectTask(activeTask)
+ editRule=1
+}
+function selectTask(i){
+ activeTask=i
+ const t=tasks[i]
+ $('manualList').innerHTML=tasks.map((task,k)=>'<button class="taskButton" data-task="'+k+'" aria-pressed="'+(k===i)+'"><img class="slimArt" alt="" src="'+art(task.kind)+'"><span><b>'+escapeText(task.title)+'</b><small>'+cardFor(task.kind).name+' · 每次 '+task.qty+' 张</small></span>'+icon('next')+'</button>').join('')+'<button class="taskButton" data-task="-1" aria-pressed="'+(i===-1)+'"><span class="thumb">'+icon('pencil')+'</span><span><b>临时发卡</b><small>只发这一次，不加入常用事项</small></span>'+icon('next')+'</button>'
+ $('taskEditor').hidden=true
+ $('settlement').hidden=false
+ $('editTask').hidden=!t
+ $('customLine').hidden=!!t
+ $('settleTitle').textContent=t?t.title:'临时发卡'
+ $('customReason').value=''
+ $('manualNote').value=''
+ $('manualKind').value=t?.kind||10
+ $('manualQty').value=t?.qty||1
+ $('manualTimes').value=1
+ previewManual()
+}
+function openEditor(i){
+ editing=i
+ const t=tasks[i]
+ $('taskEditor').hidden=false
+ $('settlement').hidden=true
+ $('retireTask').hidden=!t
+ $('editorTitle').textContent=t?'编辑常用事项':'新增常用事项'
+ $('taskName').value=t?.title||''
+ $('taskKind').value=t?.kind||10
+ $('taskQty').value=t?.qty||1
+ message('editorStatus','')
+ $('taskName').focus()
+}
+$('addTask').onclick=()=>openEditor(-1)
+$('editTask').onclick=()=>openEditor(activeTask)
+$('cancelTask').onclick=()=>selectTask(activeTask)
+$('manualList').onclick=e=>{const b=e.target.closest('[data-task]');if(b)selectTask(Number(b.dataset.task))}
+$('saveTask').onclick=()=>{
+ const title=$('taskName').value.trim(),kind=Number($('taskKind').value),qty=whole('taskQty')
+ if(!title||!qty)return message('editorStatus','请填写事项名称和每次发放的正整数张数。',true)
+ if(tasks.some((t,i)=>t.title===title&&i!==editing))return message('editorStatus','已有同名事项，直接选择它或换一个名称。',true)
+ const idx=editing<0?tasks.length:editing
+ tasks[idx]={title,kind,qty}
+ selectTask(idx)
+ message('manualStatus','事项已保存。确认结算后才会发卡。')
+}
+$('retireTask').onclick=()=>{
+ if(editing<0)return
+ tasks.splice(editing,1)
+ selectTask(tasks.length?0:-1)
+ message('manualStatus','事项已停用，过去的发卡记录仍保留。')
+}
+function manualDraft(){
+ const reason=tasks[activeTask]?.title||$('customReason').value.trim()
+ const date=$('taskDate').value,times=whole('manualTimes'),unit=whole('manualQty')
+ const kind=Number($('manualKind').value),qty=times*unit
+ if(!reason||!date||!times||!unit||!Number.isSafeInteger(qty+wallet().earned))return null
+ return {day:days.length,date,reason,source:'manual',kind,qty,times,unit,note:$('manualNote').value.trim()}
+}
+function previewManual(){
+ confirming=false
+ const d=manualDraft()
+ $('manualSend').disabled=!d
+ $('manualSend').textContent='核对发卡'
+ message('manualStatus','')
+ $('settleSummary').innerHTML=d?'<b>'+cardFor(d.kind).name+' · '+d.times+' 次 × '+d.unit+' 张 = '+d.qty+' 张</b><p>可用 '+wallet().available+' 张 → '+(wallet().available+d.qty)+' 张</p>':'填好事项、日期、次数和每次发放的正整数张数后即可核对。'
+}
+$('settlement').oninput=previewManual
+$('manualSend').onclick=()=>{
+ const d=manualDraft()
+ if(!d)return
+ if(!confirming){
+  const dup=manualEntries.filter(e=>e.date===d.date&&e.reason===d.reason)
+  message('manualStatus',(dup.length?'这一天这个事项已结算 '+dup.length+' 笔，请核对是否重复。':'')+d.date+' · '+d.reason+'，发放'+cardFor(d.kind).name+' '+d.qty+' 张。',!!dup.length)
+  $('manualSend').textContent=dup.length?'确认追加 '+d.qty+' 张':'确认发放 '+d.qty+' 张'
+  confirming=true
+  return
+ }
+ confirming=false
+ manualEntries.push(d)
+ renderAlbum('家长已发放'+cardFor(d.kind).name+' '+d.qty+' 张。')
+ $('manualSend').disabled=true
+ $('manualSend').textContent='本笔已结算'
+ message('manualStatus','已入账 '+d.qty+' 张，可用 '+wallet().available+' 张。再次选择事项可开始下一笔。')
+ $('settleSummary').textContent=d.reason+' · '+cardFor(d.kind).name+' +'+d.qty+' 张'
+ refreshLedger()
+}
+function previewOpening(){
+ const value=whole('openingQty',0),old=openingAmount(),w=wallet()
+ const diff=value===null?0:value-old,ok=value!==null&&diff!==0&&w.available+diff>=0&&Number.isSafeInteger(w.earned+diff)
+ $('openingSave').textContent=openingEntries.length?'确认更正期初总数':'确认录入期初余额'
+ $('openingSave').disabled=!ok||!checks('openingCheck')
+ const msg=value===null?'输入实体卡可用总数。':diff===0?'与已录入总数相同，不会再次发卡。':w.available+diff<0?'可用余额不足以减去这笔差额，已锁定或已花的卡不受影响。':'本次只'+(diff>0?'增加 ':'减少 ')+Math.abs(diff)+' 张。可用 '+w.available+' 张 → '+(w.available+diff)+' 张。'
+ $('openingPreview').innerHTML='<b>已录实体卡 '+old+' 张 · 图鉴不变</b><p>'+msg+'</p>'
+}
+$('openingQty').oninput=$('openingCheck').oninput=()=>{message('openingStatus','');previewOpening()}
+$('openingSave').onclick=()=>{
+ previewOpening()
+ if($('openingSave').disabled)return
+ const total=whole('openingQty',0),qty=total-openingAmount()
+ openingEntries.push({day:days.length,qty,total,source:'opening',reason:openingEntries.length?'期初更正为 '+total+' 张':'实体卡初始余额'})
+ $('openingCheck').checked=false
+ renderAlbum('实体卡期初已录入，可用卡片余额已更新。')
+ message('openingStatus','当前期初 '+total+' 张，图鉴和自动进度未变。')
+ refreshLedger();previewOpening()
+}
+function refreshLedger(){
+ const amounts=originAmounts(),w=wallet()
+ $('originList').innerHTML=flow('自动发卡',amounts.auto+' 张')+flow('家长手动发卡',amounts.manual+' 张')+flow('实体卡期初',amounts.opening+' 张')+flow('已锁定和已花',(w.locked+w.spent)+' 张')+flow('现在可用',w.available+' 张')
+ const log=[]
+ for(const c of creatures)tally(c,days,log)
+ log.push(...manualEntries,...openingEntries)
+ log.reverse().sort((a,b)=>b.day-a.day)
+ const types={auto:'自动发卡',manual:'家长发卡',opening:'实体卡期初'}
+ const src=$('logSource').value
+ const filtered=log.filter(o=>src==='all'||o.source===src)
+ $('logTotals').textContent='共 '+filtered.length+' 笔，净计入 '+filtered.reduce((s,o)=>s+o.qty,0)+' 张。兑换和锁定另见「卡片兑换」。'
+ $('logBody').innerHTML=filtered.map(o=>{
+  const note=o.source==='manual'?' · '+o.times+' 次 × '+o.unit+' 张'+(o.note?' · '+o.note:''):''
+  return '<tr><td>'+(o.date||'模拟第 '+o.day+' 天')+'</td><td>'+types[o.source]+'</td><td>'+(o.kind?cardFor(o.kind).name:'仅调整余额')+'</td><td>'+escapeText(o.reason+note)+'</td><td>'+(o.qty>0?'+':'')+o.qty+' 张</td></tr>'
+ }).join('')||'<tr><td colspan="5">这里还没有发卡记录。</td></tr>'
+}
+$('logSource').onchange=refreshLedger
+function refreshAdmin(){
+ showRules()
+ fillRule(issueRules[editRule])
+ previewOpening()
+ refreshLedger()
+ if(!$('manualSend').disabled||$('manualSend').textContent!=='本笔已结算')previewManual()
+}
+function adminPanel(id){
+ each('.adminTabs [data-panel]',b=>{
+  const match=b.dataset.panel===id
+  b.setAttribute('aria-pressed',match)
+  $(b.dataset.panel).hidden=!match
+ })
+ refreshAdmin()
+}
+const chapters=$('source').textContent.trim().split(/^## /m).slice(1).map(s=>{
+ const lines=s.trim().split(/\r?\n/)
+ return {heading:lines.shift().replace(/^\d+\.\s*/,''),lines}
+})
+const labels=['奖励去向与示例','学习发放明细','果树与收藏','错字虫和缺水','足迹、勋章与活动','大饼亲密度','礼物与家长设置','易混规则与独立模式','核对记录']
+function rich(t){
+ return t.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replace(/\*\*(.*?)\*\*/g,'<b>$1</b>').replace(/\x60([^\x60]+)\x60/g,'<code>$1</code>').replace(/\[([^\]]+)\]\(([^)]+)\)/g,'$1 <code>$2</code>')
+}
+function renderChapter(n){
+ const {heading,lines}=chapters[n]
+ let result='<h2>'+heading+'</h2>'
+ for(let i=0;i<lines.length;){
+  const t=lines[i]
+  if(t.startsWith('|')){
+   let head=true
+   result+='<div class="scroll"><table>'
+   while(i<lines.length&&lines[i][0]==='|'){
+    const cells=lines[i++].slice(1,-1).split('|').map(x=>x.trim())
+    if(/^:?-+:?$/.test(cells[0]))continue
+    const tag=head?'th':'td'
+    result+=(head?'<thead>':'')+'<tr>'+cells.map(c=>'<'+tag+'>'+rich(c)+'</'+tag+'>').join('')+'</tr>'+(head?'</thead><tbody>':'')
+    head=false
+   }
+   result+='</tbody></table></div>'
+  }else if(/^(?:- |\d+\. )/.test(t)){
+   const tag=t[0]==='-'?'ul':'ol'
+   result+='<'+tag+'>'
+   while(i<lines.length&&/^(?:- |\d+\. )/.test(lines[i]))result+='<li>'+rich(lines[i++].replace(/^(?:- |\d+\. )/,''))+'</li>'
+   result+='</'+tag+'>'
+  }else{
+   if(t.startsWith('### '))result+='<h3>'+rich(t.slice(4))+'</h3>'
+   else if(t.trim())result+='<p>'+rich(t)+'</p>'
+   i++
+  }
+ }
+ result+='<div class="row"><button class="link" data-ch="'+(n-1)+'" '+(n===0?'disabled':'')+'>上一节</button>'+(n+1<labels.length?'<button class="softbtn" data-ch="'+(n+1)+'">'+labels[n+1]+icon('next')+'</button>':'<button class="softbtn" data-open="map">回到关系图</button>')+'</div>'
+ $('article').innerHTML=result
+ $('chapterSelect').value=n
+ each('#toc button',e=>e.setAttribute('aria-pressed',+e.dataset.ch===n))
+}
+$('toc').innerHTML=labels.map((v,i)=>'<button data-ch="'+i+'"><span>0'+(i+1)+'</span>'+v+'</button>').join('')
+labels.forEach((v,i)=>$('chapterSelect').add(new Option(v,i)))
+$('chapterSelect').onchange=()=>renderChapter(+$('chapterSelect').value)
+function statePest(on){
+ for(const key of ['mapPest','gardenPest','earnPest'])$(key).checked=on
+ updateMap();income();garden()
+}
+const defaults={
+ 'new':[0,0,0,7,1,0,0],
+ near:[285,0,0,11,2,5,1],
+ full:[344,4,14,10,3,1,1],
+ bug:[299,0,0,8,1,1,1]
+}
+function setupTree(data){
+ const [energy,fruit,cycle,stars,fert,use,apply]=data
+ $('base').value=energy;$('hanging').value=fruit;$('cycle').value=cycle
+ $('feed').max=$('pocket').value=stars;$('bags').max=$('stock').value=fert
+ $('feed').value=use;$('bags').value=apply;$('perBag').value=15
+ garden()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b||b.disabled)return
+ const d=b.dataset
+ if(d.panel)adminPanel(d.panel)
+ if(d.model){proposed=d.model==='future';if(proposed&&current==='star')current='routes';updateMap();income()}
+ if(d.asset||d.pick){current=d.asset||d.pick;updateMap()}
+ if(d.open==='earn'&&!$('cards').hidden&&!proposed){proposed=true;updateMap();income()}
+ if(d.open||d.page)showPage(d.open||d.page)
+ if(d.ch!=null){renderChapter(+d.ch);showPage('rules')}
+ if(d.case){statePest(d.case==='bug');setupTree(defaults[d.case])}
+ if(b.id==='transfer'){
+  const day=income()
+  setupTree([day.energy,day.ripe,day.cycle,day.balance,day.bags,0,0])
+  $('gardenHelp').textContent='已带入当天结算后的主树、星星和肥料。假设主树从 0 点起步，没有旧肥料，按明细顺序入账，期间不采摘。'
+  showPage('garden')
+ }else if(d.case)$('gardenHelp').textContent=originalHelp
+})
+const originalHelp=$('gardenHelp').textContent
+for(const id of ['trees','activities']){
+ const f=$(id)
+ const run=id==='trees'?garden:income
+ f.onsubmit=e=>e.preventDefault()
+ f.oninput=e=>{if(e.target.id.endsWith('Pest'))statePest(e.target.checked);else run()}
+ f.onchange=e=>{if(e.target.type==='number')e.target.value=num(e.target.id);run()}
+ f.onreset=()=>setTimeout(()=>{if(id==='trees'){setupTree(defaults.near);$('gardenHelp').textContent=originalHelp}statePest(false)},0)
+}
+$('mapPest').oninput=e=>statePest(e.target.checked)
+initAlbum();renderChapter(0);updateMap();income();garden()
+if(['#cards','#shop','#admin'].includes(location.hash))showPage(location.hash.slice(1))
+</script>
+</body>
+</html>

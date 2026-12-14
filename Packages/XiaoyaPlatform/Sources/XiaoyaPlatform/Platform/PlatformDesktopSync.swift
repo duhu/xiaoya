@@ -612,7 +612,8 @@ public actor PlatformDesktopSync {
     public func redeemGrowthGift(
         giftId: String,
         idempotencyKey: String,
-        scope: PlatformGrowthScope
+        scope: PlatformGrowthScope,
+        cardCost: Int? = nil
     ) async throws -> PlatformGrowthGiftRedeemResponse? {
         guard let binding = activeBinding, binding.growthScope == scope else { return nil }
         let encodedId = giftId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? giftId
@@ -620,6 +621,9 @@ public actor PlatformDesktopSync {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        if let cardCost {
+            request.setValue(String(cardCost), forHTTPHeaderField: "X-Xiaoya-Card-Cost")
+        }
         request.httpBody = Data("{}".utf8)
         return try await load(PlatformGrowthGiftRedeemResponse.self, request: request, status: 201, binding: binding)
     }
