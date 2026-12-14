@@ -1092,8 +1092,8 @@ final class FocusSessionService: ObservableObject {
         return isHomeworkTaskPending?(hwId) == true ? hwId : nil
     }
 
-    func returnToFocusFromRest() {
-        start(homeworkTaskId: pendingLastHomeworkTaskId)
+    func returnToFocusFromRest(mode: FocusTimerMode? = nil) {
+        start(mode: mode, homeworkTaskId: pendingLastHomeworkTaskId)
     }
 
     func muteRestAlarm() {

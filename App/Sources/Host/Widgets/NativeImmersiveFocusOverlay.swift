@@ -71,6 +71,7 @@ struct NativeImmersiveFocusOverlay: View {
     @State private var lastPointerPoint: CGPoint? = nil
     @State private var dabingPostureChangedAt: Date? = nil
     @State private var isHanziTriggerHovered: Bool = false
+    @State private var isRestConvertCountUpHovered: Bool = false
 
     @State private var hudHideTask: Task<Void, Never>?
     @State private var transientLabelTask: Task<Void, Never>?
@@ -313,6 +314,7 @@ struct NativeImmersiveFocusOverlay: View {
         }
         .onChange(of: focusService.screen) { _, _ in
             dabingPostureChangedAt = Date()
+            isRestConvertCountUpHovered = false
             revealHudAndScheduleHide(delaySeconds: 1.8)
         }
         .onChange(of: focusService.overtimePulseNonce) { _, _ in
@@ -1120,6 +1122,34 @@ struct NativeImmersiveFocusOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .help("给当前休息闹钟多加 \(FocusRestAlarmRules.snoozeMinutes) 分钟")
+
+                Button {
+                    focusService.returnToFocusFromRest(mode: .countUp)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stopwatch")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("转为正计时")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundStyle(Color.white.opacity(isRestConvertCountUpHovered ? 0.90 : 0.76))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        Color.white.opacity(isRestConvertCountUpHovered ? 0.14 : 0.08),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            Color.white.opacity(isRestConvertCountUpHovered ? 0.22 : 0.12),
+                            lineWidth: 0.85
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover { isRestConvertCountUpHovered = $0 }
+                .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.18), value: isRestConvertCountUpHovered)
+                .help("结束休息闹钟并立即进入沉浸正计时")
 
                 Button {
                     focusService.returnToFocusFromRest()
