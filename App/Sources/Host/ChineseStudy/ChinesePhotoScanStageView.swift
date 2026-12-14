@@ -57,7 +57,31 @@ struct ChinesePhotoScanStageView: View {
     @State private var isDragging: Bool = false
     @State private var showDeductionPins: Bool = true
     @State private var showAllPins: Bool = false
+    @State private var currentPageIndex: Int = 0
     @State private var cachedImage: NSImage? = nil
+
+    private var pagesData: [Data] {
+        if !state.pageImages.isEmpty { return state.pageImages }
+        return state.imageData.map { [$0] } ?? []
+    }
+
+    private var safePageIndex: Int {
+        min(max(0, currentPageIndex), max(0, pagesData.count - 1))
+    }
+
+    private func wrongCount(onPage index: Int) -> Int {
+        state.gradedWords.filter { item in
+            guard item.isWrong && item.errorType != "missing" else { return false }
+            if pagesData.count > 1 {
+                return item.pageIndex == index
+            }
+            return true
+        }.count
+    }
+
+    private var missingWordCount: Int {
+        state.gradedWords.filter { $0.isWrong && $0.errorType == "missing" }.count
+    }
 
     private var deductionPins: [ChinesePhotoCalloutPin] {
         calloutPins.filter { $0.kind == .deduction }
@@ -102,7 +126,7 @@ struct ChinesePhotoScanStageView: View {
                 pins.append(.init(id: "fix-\(fix.char)", label: "改·\(fix.char)", kind: .fixChar, rect: rect))
             }
         case .gradeDictation:
-            for item in state.gradedWords where item.isWrong {
+            for item in state.gradedWords where item.isWrong && (item.pageIndex ?? 0) == safePageIndex {
                 if let rect = ChinesePhotoCalloutPin.normalizedRect(from: item.bbox) {
                     pins.append(.init(id: "word-\(item.text)", label: String(XiaoyaTextSanitizer.clean(item.text).prefix(10)), kind: .wrongWord, rect: rect))
                 }
@@ -435,6 +459,51 @@ struct ChinesePhotoScanStageView: View {
             }
             .frame(maxHeight: .infinity)
 
+            if pagesData.count > 1 {
+                HStack(spacing: 8) {
+                    ForEach(Array(pagesData.indices), id: \.self) { idx in
+                        let selected = idx == safePageIndex
+                        let wrongs = wrongCount(onPage: idx)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                currentPageIndex = idx
+                                zoomScale = 1.0
+                                panOffset = .zero
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("第 \(idx + 1) 页")
+                                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                                if wrongs > 0 {
+                                    Text("错 \(wrongs)")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                        .foregroundStyle(selected ? XiaoyaAccentContrast(brandGreen).onFill : Color.red)
+                                }
+                            }
+                            .foregroundStyle(selected ? XiaoyaAccentContrast(brandGreen).onFill : ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(selected ? brandGreen : Color.white.opacity(0.92), in: Capsule())
+                            .overlay(
+                                Capsule().stroke(selected ? brandGreen : ink.opacity(0.10), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+                    Spacer(minLength: 0)
+                    if missingWordCount > 0 {
+                        Text("漏写 \(missingWordCount)")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.orange)
+                    }
+                    Text("共 \(pagesData.count) 页")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                .padding(.horizontal, 4)
+            }
+
             // Show the 4 visual inspection step pills while scanning; collapse once complete to maximize photo height
             if state.isScanning {
                 HStack(spacing: 6) {
@@ -461,11 +530,44 @@ struct ChinesePhotoScanStageView: View {
             }
         }
         .onAppear {
+            currentPageIndex = 0
+            reloadCurrentPageImage()
+        }
+        .onChange(of: state.pageImages) { _, _ in
+            currentPageIndex = min(currentPageIndex, max(0, pagesData.count - 1))
+            reloadCurrentPageImage()
+        }
+        .onChange(of: state.imageData) { _, _ in
+            reloadCurrentPageImage()
+        }
+        .onChange(of: currentPageIndex) { _, _ in
+            reloadCurrentPageImage()
+        }
+        .onChange(of: highlightedPinId) { _, newPin in
+            guard state.mode == .gradeDictation,
+                  pagesData.count > 1,
+                  let newPin,
+                  newPin.hasPrefix("word-") else { return }
+            let targetText = String(newPin.dropFirst("word-".count))
+            if let hit = state.gradedWords.first(where: { $0.text == targetText }),
+               let targetPage = hit.pageIndex,
+               pagesData.indices.contains(targetPage),
+               targetPage != currentPageIndex {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    currentPageIndex = targetPage
+                    zoomScale = 1.0
+                    panOffset = .zero
+                }
+            }
+        }
+    }
+
+    private func reloadCurrentPageImage() {
+        guard pagesData.indices.contains(safePageIndex) else {
             cachedImage = state.imageData.flatMap(NSImage.init(data:))
+            return
         }
-        .onChange(of: state.imageData) { _, newData in
-            cachedImage = newData.flatMap(NSImage.init(data:))
-        }
+        cachedImage = NSImage(data: pagesData[safePageIndex])
     }
 
     private func hudZoomButton(symbol: String, action: @escaping () -> Void) -> some View {

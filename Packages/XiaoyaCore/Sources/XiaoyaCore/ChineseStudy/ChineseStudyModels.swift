@@ -459,9 +459,10 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     public var pinyinItems: [LessonPinyinItem]
     public var polyphoneItems: [LessonPolyphoneItem]
     public var status: DictationLessonStatus
+    public var completedDay: StudyDay?
 
     enum CodingKeys: String, CodingKey {
-        case id, lessonNo, title, scheduledDay, mode, sourceBook, words, pinyinItems, polyphoneItems, status
+        case id, lessonNo, title, scheduledDay, mode, sourceBook, words, pinyinItems, polyphoneItems, status, completedDay
     }
 
     public init(
@@ -474,7 +475,8 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
         words: [LessonWordEntry] = [],
         pinyinItems: [LessonPinyinItem] = [],
         polyphoneItems: [LessonPolyphoneItem] = [],
-        status: DictationLessonStatus = .pending
+        status: DictationLessonStatus = .pending,
+        completedDay: StudyDay? = nil
     ) {
         self.id = id
         self.lessonNo = lessonNo
@@ -486,6 +488,7 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
         self.pinyinItems = pinyinItems
         self.polyphoneItems = polyphoneItems
         self.status = status
+        self.completedDay = completedDay
     }
 
     public init(from decoder: Decoder) throws {
@@ -500,6 +503,7 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
         pinyinItems = try c.decodeIfPresent([LessonPinyinItem].self, forKey: .pinyinItems) ?? []
         polyphoneItems = try c.decodeIfPresent([LessonPolyphoneItem].self, forKey: .polyphoneItems) ?? []
         status = try c.decodeIfPresent(DictationLessonStatus.self, forKey: .status) ?? .pending
+        completedDay = try c.decodeIfPresent(StudyDay.self, forKey: .completedDay)
     }
 }
 

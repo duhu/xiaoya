@@ -233,11 +233,13 @@ struct ChineseStudyPlatformTests {
         #expect(redemption.status == "pending")
         #expect(redemption.parentNote == "")
 
-        let sparseAIGradeJSON = #"{"items":[{"text":"蝴蝶","isWrong":false},{"text":"蝴蝶","isWrong":true}]}"#.data(using: .utf8)!
+        let sparseAIGradeJSON = #"{"items":[{"text":"蝴蝶","isWrong":false,"pageIndex":0},{"text":"蝴蝶","isWrong":true,"pageIndex":1}]}"#.data(using: .utf8)!
         let grade = try JSONDecoder().decode(ChineseStudyDictationAIGradeResponse.self, from: sparseAIGradeJSON)
         #expect(grade.items.count == 2)
         // Duplicate words from VLM receive distinct Identifiable UUIDs so SwiftUI ForEach never collides
         #expect(grade.items[0].id != grade.items[1].id)
+        #expect(grade.items[0].pageIndex == 0)
+        #expect(grade.items[1].pageIndex == 1)
         #expect(grade.wrongCount == 1)
 
         // 2. Offline .addWords outbox item round-trips cleanly through GRDBChineseStudyStore

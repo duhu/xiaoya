@@ -91,7 +91,11 @@ public enum EbbinghausScheduler {
         let byText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         var workout = DictationWorkout()
-        let scheduled = lessons.filter { $0.scheduledDay == today && $0.status != .skipped }
+        let scheduled = lessons.filter {
+            $0.scheduledDay == today
+                && $0.status != .skipped
+                && !($0.status == .completed && $0.completedDay != nil && $0.completedDay! < today)
+        }
             .sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
         for lesson in scheduled {
             if lesson.mode == .wordList {
@@ -150,6 +154,42 @@ public enum EbbinghausScheduler {
             for word in remaining.prefix(safe.dailyTargetMin - workout.words.count) {
                 workout.words.append(.init(text: word.text, poolWordId: word.id,
                                            lessonId: word.lessonId, isSupplement: true))
+            }
+        }
+        return workout
+    }
+
+    /// Builds a pure lesson-scoped workout from one or more user-selected lessons (ordered by lesson number),
+    /// combining their words, pinyin items, and polyphone items without mixing Ebbinghaus review words or auto-fill.
+    public static func buildLessonWorkout(
+        lessons: [DictationLesson],
+        words: [DictationWord]
+    ) -> DictationWorkout {
+        let byText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var workout = DictationWorkout()
+        let ordered = lessons.sorted { ($0.lessonNo, $0.scheduledDay, $0.id) < ($1.lessonNo, $1.scheduledDay, $1.id) }
+        for lesson in ordered {
+            if lesson.mode == .wordList {
+                for entry in lesson.words {
+                    let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty, seen.insert(text).inserted else { continue }
+                    workout.words.append(.init(
+                        text: text,
+                        poolWordId: byText[text]?.id,
+                        lessonId: lesson.id,
+                        isSupplement: entry.isSupplement
+                    ))
+                }
+            }
+            for item in lesson.pinyinItems where seen.insert(DictationExercise.pinyin(item: item).text).inserted {
+                workout.pinyin.append(item)
+            }
+            for item in lesson.polyphoneItems {
+                let question = DictationPolyphoneQuestion(item: item)
+                if seen.insert(question.id).inserted {
+                    workout.polyphones.append(question)
+                }
             }
         }
         return workout

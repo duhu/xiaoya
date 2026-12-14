@@ -486,4 +486,87 @@ struct ChineseStudyLogicTests {
         #expect(flushed != nil)
         #expect(flushed?.sequenceId == 1)
     }
+
+    @Test("buildLessonWorkout merges multiple selected lessons in lessonNo order without mixing Ebbinghaus reviews")
+    func buildLessonWorkoutMergesSelectedLessonsWithoutEbbinghausLeak() {
+        let day1 = StudyDay(year: 2026, month: 12, day: 12)
+        let day5 = StudyDay(year: 2026, month: 12, day: 16)
+        let lesson3 = DictationLesson(
+            id: "ls_03",
+            lessonNo: 3,
+            title: "不懂就要问",
+            scheduledDay: day5,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "糊涂"), LessonWordEntry(text: "阵雨")],
+            pinyinItems: [LessonPinyinItem(char: "诵", word: "背诵", pinyin: "sòng")],
+            polyphoneItems: [
+                LessonPolyphoneItem(
+                    char: "背",
+                    readings: [
+                        LessonPolyphoneReading(pinyin: "bēi", words: ["背书包"]),
+                        LessonPolyphoneReading(pinyin: "bèi", words: ["背诵"])
+                    ],
+                    sentence: "他背着书包背诵课文。",
+                    answers: ["bēi", "bèi"]
+                )
+            ]
+        )
+        let lesson1 = DictationLesson(
+            id: "ls_01",
+            lessonNo: 1,
+            title: "大青树下的小学",
+            scheduledDay: day1,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "阵雨"), LessonWordEntry(text: "飘扬")],
+            pinyinItems: [LessonPinyinItem(char: "绒", word: "绒球花", pinyin: "róng")],
+            status: .completed
+        )
+        let poolWords = [
+            DictationWord(id: "w_due_err", text: "逾期错词", sources: [.dictationError], status: .active, srsStage: 0, nextReviewDay: day1, wrongCount: 3),
+            DictationWord(id: "w_pool_rain", text: "阵雨", lessonId: "ls_01", sources: [.lessonImport], status: .active, srsStage: 0, nextReviewDay: day1)
+        ]
+
+        // Pass out-of-order lessons (lesson 3 before lesson 1) and verify lessonNo ordering, deduplication, and no Ebbinghaus leak
+        let workout = EbbinghausScheduler.buildLessonWorkout(lessons: [lesson3, lesson1], words: poolWords)
+        #expect(workout.words.map(\.text) == ["阵雨", "飘扬", "糊涂"])
+        #expect(workout.words.first?.poolWordId == "w_pool_rain")
+        #expect(workout.words.first?.lessonId == "ls_01")
+        #expect(workout.words.last?.lessonId == "ls_03")
+        #expect(workout.pinyin.map(\.word) == ["绒球花", "背诵"])
+        #expect(workout.polyphones.map(\.item.char) == ["背"])
+        #expect(workout.count == 6)
+    }
+
+    @Test("buildWorkout excludes lessons completed on an earlier day while retaining same-day completed lessons for re-practice")
+    func buildWorkoutSkipsEarlyCompletedLessonsButKeepsSameDayCompleted() {
+        let monday = StudyDay(year: 2026, month: 12, day: 14)
+        let tuesday = StudyDay(year: 2026, month: 12, day: 15)
+        let earlyCompleted = DictationLesson(
+            id: "ls_early",
+            lessonNo: 5,
+            title: "铺满金色巴掌的水泥道",
+            scheduledDay: tuesday,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "水泥"), LessonWordEntry(text: "院墙")],
+            status: .completed,
+            completedDay: monday
+        )
+        let sameDayCompleted = DictationLesson(
+            id: "ls_same_day",
+            lessonNo: 6,
+            title: "秋天的雨",
+            scheduledDay: tuesday,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "清凉")],
+            status: .completed,
+            completedDay: tuesday
+        )
+
+        let workout = EbbinghausScheduler.buildWorkout(
+            lessons: [earlyCompleted, sameDayCompleted],
+            words: [],
+            today: tuesday
+        )
+        #expect(workout.words.map(\.text) == ["清凉"])
+    }
 }

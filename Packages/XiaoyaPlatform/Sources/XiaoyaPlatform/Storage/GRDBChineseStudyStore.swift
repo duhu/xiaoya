@@ -463,19 +463,29 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
     public let recognizedText: String
     public let errorType: String
     public let reason: String
+    public let pageIndex: Int?
     public let bbox: [Double]?
 
     enum CodingKeys: String, CodingKey {
-        case text, isWrong, recognizedText, errorType, reason, bbox
+        case text, isWrong, recognizedText, errorType, reason, pageIndex, bbox
     }
 
-    public init(text: String, isWrong: Bool, recognizedText: String = "", errorType: String = "correct", reason: String = "", bbox: [Double]? = nil) {
+    public init(
+        text: String,
+        isWrong: Bool,
+        recognizedText: String = "",
+        errorType: String = "correct",
+        reason: String = "",
+        pageIndex: Int? = nil,
+        bbox: [Double]? = nil
+    ) {
         self.id = UUID().uuidString
         self.text = text
         self.isWrong = isWrong
         self.recognizedText = recognizedText
         self.errorType = errorType
         self.reason = reason
+        self.pageIndex = pageIndex
         self.bbox = bbox
     }
 
@@ -487,6 +497,7 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
         errorType = try c.decodeIfPresent(String.self, forKey: .errorType) ?? (isWrong ? "wrong_char" : "correct")
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex)
         bbox = try c.decodeIfPresent([Double].self, forKey: .bbox)
     }
 }
@@ -860,19 +871,22 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
     public let lessonIds: [String]
     public let attempts: [ChineseStudyDictationAttemptPayload]
     public let isComeback: Bool?
+    public let kind: String?
 
     public init(
         sessionId: String,
         day: StudyDay,
         lessonIds: [String],
         attempts: [ChineseStudyDictationAttemptPayload],
-        isComeback: Bool? = nil
+        isComeback: Bool? = nil,
+        kind: String? = nil
     ) {
         self.sessionId = sessionId
         self.day = day
         self.lessonIds = lessonIds
         self.attempts = attempts
         self.isComeback = isComeback
+        self.kind = kind
     }
 }
 

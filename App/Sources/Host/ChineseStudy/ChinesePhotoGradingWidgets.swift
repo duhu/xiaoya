@@ -1477,6 +1477,14 @@ private struct DictationGenerativeBoardWidget: View {
                                     .font(.system(size: 16.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(ink)
                                 Spacer()
+                                if state.pageImages.count > 1, let pageIdx = item.pageIndex {
+                                    Text("第\(pageIdx + 1)页")
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(muted)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(ink.opacity(0.06), in: Capsule())
+                                }
                                 Text(errorBadge(item.errorType, isWrong: item.isWrong))
                                     .font(.system(size: 14, weight: .bold, design: .rounded))
                                     .foregroundStyle(foreground)

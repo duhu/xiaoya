@@ -19,6 +19,8 @@ struct NativeChineseStudyOverlay: View {
     @State private var recitationCategoryFilter: ChineseRecitationCategory? = nil
     @State private var openTipDimension: HandwritingDimension? = nil
     @State private var showParentNotePopover: Bool = false
+    @State private var showDictationLessonPicker: Bool = false
+    @State private var draftSelectedLessonIds: Set<String> = []
     @State private var keyDownMonitor: Any? = nil
 
     private enum WordBankFilter: String, CaseIterable {
@@ -193,9 +195,10 @@ struct NativeChineseStudyOverlay: View {
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: controller.statusBanner)
         .sheet(isPresented: $controller.showWorksheetPrintSheet) {
             ChineseStudyWorksheetPreviewSheet(
-                items: controller.todayDictationItems,
+                items: controller.activeDictationItems,
                 day: controller.snapshot.day,
                 fixRuleHint: controller.activeYesterdayFix?.fixChar.tomorrowRule,
+                titleHint: controller.activePrintTitleHint,
                 onDismiss: { controller.showWorksheetPrintSheet = false }
             )
         }
@@ -535,7 +538,9 @@ struct NativeChineseStudyOverlay: View {
     }
 
     private var homeDictationHeroCard: some View {
-        let workout = controller.todayWorkout
+        let isCustomLessons = controller.isCustomLessonSelectionActive
+        let selectedLessons = controller.selectedDictationLessons
+        let workout = controller.activeDictationWorkout
         let preview = workout.words.map(\.text) + workout.pinyin.map { "注音·\($0.word)" }
             + workout.polyphones.map { "多音字·\($0.item.char)" }
         let dictCount = workout.count
@@ -543,28 +548,41 @@ struct NativeChineseStudyOverlay: View {
         let submittedItems = controller.todaySubmittedDictationItems
         let rightCount = controller.todayDictationCorrectCount
         let wrongCount = controller.todayDictationWrongTexts.count
-        let pests = growth.snapshot.activePests.filter { pest in workout.words.contains { $0.text == pest.refKey } }
+        let pests = isCustomLessons ? [] : growth.snapshot.activePests.filter { pest in workout.words.contains { $0.text == pest.refKey } }
         let isRec = recommendedHomeCardStep == 1
+        let showCompletedLedger = dictDone && !submittedItems.isEmpty && !isCustomLessons
+        let customSubtitle: String = {
+            if selectedLessons.count == 1, let only = selectedLessons.first {
+                return "自由选课：第 \(only.lessonNo) 课 \(XiaoyaTextSanitizer.clean(only.title))"
+            }
+            return "自由选课：已合并 \(selectedLessons.count) 节课，不受排期限制"
+        }()
 
         return VStack(alignment: .leading, spacing: 14) {
             homeCardStepHeader(
                 step: "01",
                 title: "每日字词默写",
-                subtitle: dictDone
-                    ? (wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日默写，错题可一键复测")
-                    : (dictCount > 0 ? "拿好铅笔和本子，按题目提示作答" : "开口说词语或拍课本，10 秒开始听写"),
-                done: dictDone,
-                recommended: isRec,
-                statusText: dictDone
-                    ? (submittedItems.isEmpty ? "已完成" : "对 \(rightCount)/\(submittedItems.count) 题")
-                    : (dictCount > 0 ? "待默写 \(dictCount) 题" : "等你加词"),
-                statusTint: dictDone ? (wrongCount == 0 ? brandGreen : warmAmber) : (isRec ? brandGreen : muted)
+                subtitle: isCustomLessons
+                    ? customSubtitle
+                    : (dictDone
+                        ? (wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日默写，错题可一键复测")
+                        : (dictCount > 0 ? "拿好铅笔和本子，按题目提示作答" : "开口说词语或拍课本，10 秒开始听写")),
+                done: showCompletedLedger,
+                recommended: isRec || isCustomLessons,
+                statusText: isCustomLessons
+                    ? "已选 \(dictCount) 题"
+                    : (dictDone
+                        ? (submittedItems.isEmpty ? "已完成" : "对 \(rightCount)/\(submittedItems.count) 题")
+                        : (dictCount > 0 ? "待默写 \(dictCount) 题" : "等你加词")),
+                statusTint: isCustomLessons
+                    ? brandGreen
+                    : (dictDone ? (wrongCount == 0 ? brandGreen : warmAmber) : (isRec ? brandGreen : muted))
             )
 
             XiaoyaHairlineDivider()
 
             // Main Body: Breathing directly on luminous paper (ZERO nested boxes!)
-            if dictDone && !submittedItems.isEmpty {
+            if showCompletedLedger {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .firstTextBaseline) {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -645,7 +663,7 @@ struct NativeChineseStudyOverlay: View {
                     }
 
                     HStack {
-                        Text("今日题目预览")
+                        Text(isCustomLessons ? "所选课表预览" : "今日题目预览")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         Spacer()
@@ -693,7 +711,7 @@ struct NativeChineseStudyOverlay: View {
                             .lineLimit(1)
                     }
 
-                    if !controller.todayCheckinLessonTitles.isEmpty {
+                    if !isCustomLessons && !controller.todayCheckinLessonTitles.isEmpty {
                         Text("另含爸妈报词：\(controller.todayCheckinLessonTitles.joined(separator: "、"))")
                             .font(.system(size: 15))
                             .foregroundStyle(muted)
@@ -707,7 +725,7 @@ struct NativeChineseStudyOverlay: View {
                         Text(dictDone ? "今日听写已完成" : "今天词单还是空的")
                             .font(.system(size: 16, weight: .bold, design: .rounded))
                             .foregroundStyle(ink)
-                        Text("点下方「录生词」或「拍课本」即可开始")
+                        Text("点下方「选课默写」「录生词」或「拍课本」即可开始")
                             .font(.system(size: 13.5))
                             .foregroundStyle(muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -718,8 +736,15 @@ struct NativeChineseStudyOverlay: View {
 
             Spacer(minLength: 4)
 
+            if !controller.selectableDictationLessons.isEmpty {
+                homeDictationLessonSelectorBar(
+                    isCustomLessons: isCustomLessons,
+                    selectedLessons: selectedLessons
+                )
+            }
+
             // Bottom Action Deck
-            if dictDone && !submittedItems.isEmpty {
+            if showCompletedLedger {
                 HStack(spacing: 8) {
                     if dictCount > 0 {
                         Button {
@@ -763,7 +788,7 @@ struct NativeChineseStudyOverlay: View {
                         Label("开始默写", systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: isRec, compact: true))
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: isRec || isCustomLessons, compact: true))
 
                     Button {
                         openWordEntryModal()
@@ -781,7 +806,8 @@ struct NativeChineseStudyOverlay: View {
                             .font(.system(size: 15, weight: .semibold))
                     }
                     .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: muted, circular: false))
-                    .help("打印 A4 田字格默写纸")
+                    .disabled(controller.activeDictationItems.isEmpty)
+                    .help(controller.activeDictationItems.isEmpty ? "当前仅含注音/多音字，无词语可打印" : "打印 A4 田字格默写纸")
                 }
             } else {
                 HStack(spacing: 8) {
@@ -807,8 +833,270 @@ struct NativeChineseStudyOverlay: View {
         .xiaoyaPaperCard(
             cornerRadius: 20,
             padding: 20,
-            borderColor: isRec ? brandGreen.opacity(0.32) : nil
+            borderColor: (isRec || isCustomLessons) ? brandGreen.opacity(0.32) : nil
         )
+    }
+
+    private func homeDictationLessonSelectorBar(
+        isCustomLessons: Bool,
+        selectedLessons: [DictationLesson]
+    ) -> some View {
+        let summaryText: String = {
+            if !isCustomLessons {
+                return "当前：今日计划"
+            }
+            if selectedLessons.count == 1, let only = selectedLessons.first {
+                return "第\(only.lessonNo)课 \(XiaoyaTextSanitizer.clean(only.title))"
+            }
+            let nums = selectedLessons.prefix(3).map { "第\($0.lessonNo)课" }.joined(separator: "、")
+            let suffix = selectedLessons.count > 3 ? " 等\(selectedLessons.count)课" : ""
+            return "已选 \(selectedLessons.count) 课（\(nums)\(suffix)）"
+        }()
+
+        return HStack(spacing: 8) {
+            Button {
+                draftSelectedLessonIds = controller.selectedDictationLessonIds
+                showDictationLessonPicker = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isCustomLessons ? "checklist.checked" : "book.pages")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isCustomLessons ? buttonContrast.onPaper : muted)
+
+                    Text(isCustomLessons ? summaryText : "选课默写")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(isCustomLessons ? buttonContrast.onPaper : ink)
+                        .lineLimit(1)
+
+                    if !isCustomLessons {
+                        Text(summaryText)
+                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(muted)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isCustomLessons ? buttonContrast.onPaper : XiaoyaPalette.tertiaryInk)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isCustomLessons ? brandGreen.opacity(0.09) : paperBg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(isCustomLessons ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .xiaoyaPointerHover()
+            .help("自由选择已排课表（支持多选合并，不受排期限制）")
+            .popover(isPresented: $showDictationLessonPicker, arrowEdge: .top) {
+                dictationLessonPickerPopover
+            }
+
+            if isCustomLessons {
+                Button {
+                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                        controller.clearSelectedDictationLessons()
+                    }
+                } label: {
+                    Text("回今日")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(paperBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(ink.opacity(0.08), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                .help("恢复今日计划默写")
+            }
+        }
+    }
+
+    private var dictationLessonPickerPopover: some View {
+        let lessons = controller.selectableDictationLessons
+        let draftLessons = lessons.filter { draftSelectedLessonIds.contains($0.id) }
+        let draftWorkout = EbbinghausScheduler.buildLessonWorkout(lessons: draftLessons, words: controller.snapshot.words)
+        let today = controller.snapshot.day
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("选择默写课表")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(ink)
+                    Text("可多选合并默写，不受排期日期限制")
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    draftSelectedLessonIds = []
+                    controller.clearSelectedDictationLessons()
+                    showDictationLessonPicker = false
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: draftSelectedLessonIds.isEmpty ? "checkmark.circle.fill" : "arrow.uturn.backward")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("今日计划")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(draftSelectedLessonIds.isEmpty ? buttonContrast.onPaper : ink)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(
+                        draftSelectedLessonIds.isEmpty ? brandGreen.opacity(0.11) : paperBg,
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            draftSelectedLessonIds.isEmpty ? brandGreen.opacity(0.32) : ink.opacity(0.09),
+                            lineWidth: 1
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+            }
+
+            XiaoyaHairlineDivider()
+
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(spacing: 6) {
+                    ForEach(lessons) { lesson in
+                        let checked = draftSelectedLessonIds.contains(lesson.id)
+                        let isToday = lesson.scheduledDay == today
+                        let isCompleted = lesson.status == .completed
+                        let qCount = controller.lessonQuestionCount(lesson)
+                        let extraNote: String = {
+                            var parts: [String] = []
+                            if !lesson.words.isEmpty { parts.append("词\(lesson.words.count)") }
+                            if !lesson.pinyinItems.isEmpty { parts.append("注音\(lesson.pinyinItems.count)") }
+                            if !lesson.polyphoneItems.isEmpty { parts.append("多音字\(lesson.polyphoneItems.count)") }
+                            return parts.joined(separator: "·")
+                        }()
+
+                        Button {
+                            if checked {
+                                draftSelectedLessonIds.remove(lesson.id)
+                            } else {
+                                draftSelectedLessonIds.insert(lesson.id)
+                            }
+                        } label: {
+                            HStack(alignment: .center, spacing: 10) {
+                                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(checked ? brandGreen : XiaoyaPalette.tertiaryInk)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text("第\(lesson.lessonNo)课")
+                                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(checked ? buttonContrast.onPaper : muted)
+                                        Text(XiaoyaTextSanitizer.clean(lesson.title))
+                                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                                            .foregroundStyle(ink)
+                                            .lineLimit(1)
+                                    }
+
+                                    HStack(spacing: 8) {
+                                        Text(isToday ? "今日排课" : shortLessonDayLabel(lesson.scheduledDay))
+                                            .font(.system(size: 13.5, weight: isToday ? .semibold : .medium, design: .rounded))
+                                            .foregroundStyle(isToday ? buttonContrast.onPaper : XiaoyaPalette.tertiaryInk)
+
+                                        Text(isCompleted ? "已默过" : "待默")
+                                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                            .foregroundStyle(isCompleted ? brandGreen : muted)
+
+                                        if !extraNote.isEmpty {
+                                            Text(extraNote)
+                                                .font(.system(size: 13.5, weight: .regular, design: .rounded))
+                                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                }
+
+                                Spacer(minLength: 6)
+
+                                Text("\(qCount) 题")
+                                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(checked ? buttonContrast.onPaper : muted)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(checked ? brandGreen.opacity(0.09) : Color.white.opacity(0.85))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(checked ? brandGreen.opacity(0.32) : ink.opacity(0.07), lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 300)
+
+            XiaoyaHairlineDivider()
+
+            HStack(spacing: 10) {
+                Text(
+                    draftSelectedLessonIds.isEmpty
+                        ? "未选课（使用今日计划）"
+                        : "已选 \(draftSelectedLessonIds.count) 课 · 合并 \(draftWorkout.count) 题"
+                )
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(draftSelectedLessonIds.isEmpty ? muted : ink)
+                .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                if !draftSelectedLessonIds.isEmpty {
+                    Button("清空") {
+                        draftSelectedLessonIds = []
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                    .xiaoyaPointerHover()
+                }
+
+                Button("确定") {
+                    controller.applySelectedDictationLessons(draftSelectedLessonIds)
+                    showDictationLessonPicker = false
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen, compact: true))
+                .xiaoyaPointerHover()
+            }
+        }
+        .padding(16)
+        .frame(width: 440)
+        .background(warmPaper)
+    }
+
+    private func shortLessonDayLabel(_ day: StudyDay) -> String {
+        let parts = day.rawValue.split(separator: "-")
+        if parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) {
+            return "\(m)月\(d)日"
+        }
+        return day.rawValue
     }
 
     private var homeRecitationHeroCard: some View {
@@ -1273,7 +1561,9 @@ struct NativeChineseStudyOverlay: View {
         let wordCount = controller.dictationQueue.count
         let pinyinCount = controller.pinyinQueue.count
         let polyphoneCount = controller.polyphoneQueue.count
-        let lessonTitles = controller.isComebackSession ? [] : controller.todayScheduledWordLessonTitles
+        let lessonTitles = controller.isComebackSession
+            ? []
+            : (controller.activeSessionLessonTitles.isEmpty ? controller.todayScheduledWordLessonTitles : controller.activeSessionLessonTitles)
         let isManual = controller.snapshot.rules.dictationAdvanceMode == .manual
         let hasItems = !controller.availableDictationSections.isEmpty
 
@@ -1288,13 +1578,13 @@ struct NativeChineseStudyOverlay: View {
                             .foregroundStyle(brandGreen)
                             .frame(width: 28, height: 28)
                             .background(brandGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Text(controller.isComebackSession ? "重做练习准备" : "今日默写准备")
+                        Text(controller.isComebackSession ? "重做练习准备" : (controller.activeSessionIsCustomLessons ? "选课默写准备" : "今日默写准备"))
                             .font(.system(size: 26, weight: .black, design: .rounded))
                             .foregroundStyle(ink)
                     }
 
                     if !lessonTitles.isEmpty {
-                        Text("今日课次：\(lessonTitles.joined(separator: "、"))")
+                        Text("\(controller.activeSessionIsCustomLessons ? "所选课次" : "今日课次")：\(lessonTitles.joined(separator: "、"))")
                             .font(.system(size: 16, weight: .semibold, design: .rounded))
                             .foregroundStyle(brandGreen)
                             .multilineTextAlignment(.center)

@@ -13,7 +13,8 @@ enum ChineseStudyWorksheetRenderer {
         items: [ChineseStudyDictationItem],
         day: StudyDay,
         showAnswers: Bool,
-        fixRuleHint: String?
+        fixRuleHint: String?,
+        titleHint: String? = nil
     ) -> Data? {
         let data = NSMutableData()
         var mediaBox = CGRect(origin: .zero, size: a4Size)
@@ -52,7 +53,9 @@ enum ChineseStudyWorksheetRenderer {
             ctx.scaleBy(x: 1, y: -1)
 
             // Header
-            let title = showAnswers ? "小芽每日看拼音写词语 · 核对答案" : "小芽每日看拼音写词语"
+            let cleanTitleHint = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let baseTitle = cleanTitleHint.isEmpty ? "小芽每日看拼音写词语" : "小芽看拼音写词语 · \(cleanTitleHint)"
+            let title = showAnswers ? "\(baseTitle) · 核对答案" : baseTitle
             (title as NSString).draw(
                 at: CGPoint(x: marginX, y: marginTop),
                 withAttributes: [.font: titleFont, .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1)]
@@ -164,19 +167,21 @@ struct ChineseStudyWorksheetPreviewSheet: View {
     let items: [ChineseStudyDictationItem]
     let day: StudyDay
     let fixRuleHint: String?
+    var titleHint: String? = nil
     let onDismiss: () -> Void
 
     @State private var showAnswers = false
     @State private var pdfData: Data? = nil
 
     var body: some View {
+        let cleanTitleHint = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "printer.fill")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Color(red: 0.122, green: 0.478, blue: 0.361))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("打印今日默写纸（A4）")
+                    Text(cleanTitleHint.isEmpty ? "打印今日默写纸（A4）" : "打印默写纸（A4）· \(cleanTitleHint)")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                     Text("共 \(items.count) 个词 · 写完回屏幕点「对答案」")
                         .font(.caption)
@@ -218,7 +223,8 @@ struct ChineseStudyWorksheetPreviewSheet: View {
             items: items,
             day: day,
             showAnswers: showAnswers,
-            fixRuleHint: fixRuleHint
+            fixRuleHint: fixRuleHint,
+            titleHint: titleHint
         )
     }
 
@@ -238,7 +244,10 @@ struct ChineseStudyWorksheetPreviewSheet: View {
         guard let pdfData else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "小芽默写单-\(day.rawValue).pdf"
+        let cleanTitleHint = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        panel.nameFieldStringValue = cleanTitleHint.isEmpty
+            ? "小芽默写单-\(day.rawValue).pdf"
+            : "小芽默写单-\(cleanTitleHint)-\(day.rawValue).pdf"
         if panel.runModal() == .OK, let url = panel.url {
             try? pdfData.write(to: url, options: .atomic)
         }

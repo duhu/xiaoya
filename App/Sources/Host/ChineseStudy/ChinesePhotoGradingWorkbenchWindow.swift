@@ -118,6 +118,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @State private var highlightedPinId: String? = nil
     @State private var showRawReasoning: Bool = false
     @State private var castSetupTask: Task<Void, Never>? = nil
+    @State private var queuedDictationPages: [XiaoyaDeskCapturedPhoto] = []
+    @State private var previewingQueuedPageIndex: Int? = nil
+
+    private let maxDictationPages = 4
 
     private let canvasBG = Color(red: 0.957, green: 0.953, blue: 0.933)
     private let ink = Color(red: 0.08, green: 0.21, blue: 0.18)
@@ -187,6 +191,11 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 castSession.resetUSBDeskRemoteControls()
             }
         }
+        .onChange(of: activeMode) { _, _ in
+            queuedDictationPages = []
+            previewingQueuedPageIndex = nil
+            captureErrorHint = nil
+        }
     }
 
     // MARK: - Minimal Left-Aligned 52pt Top Bar (Zero Redundant Controls)
@@ -239,6 +248,16 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         XiaoyaStatusBadge(text: "已对齐 \(visual.anchorCountUsed) 条锚点", symbol: "slider.horizontal.3", tint: brandGreen)
                     }
 
+                    if visual.mode == .gradeDictation && max(queuedDictationPages.count, visual.pageImages.count) < maxDictationPages {
+                        Button {
+                            appendNextDictationPage()
+                        } label: {
+                            Label("补拍下一页", systemImage: "plus.viewfinder")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                        .xiaoyaPointerHover()
+                    }
+
                     Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
                         controller.dismissAIGradingVisualAndContinue()
                         onCloseWindow()
@@ -267,6 +286,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         restartCapture()
                     }
                 )
+            } else if activeMode == .gradeDictation,
+                      let pIdx = previewingQueuedPageIndex,
+                      queuedDictationPages.indices.contains(pIdx) {
+                queuedDictationPagePreviewPane(pageIndex: pIdx, photo: queuedDictationPages[pIdx])
             } else if let staged = stagedImage {
                 stagedReviewPane(staged)
             } else {
@@ -671,7 +694,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
                                 handleIncomingImage(cg, source: "手机实时展台")
                             }
                         } label: {
-                            Label("定格并打分", systemImage: "camera.fill")
+                            Label(
+                                activeMode == .gradeDictation
+                                    ? (queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页")
+                                    : "定格并打分",
+                                systemImage: "camera.fill"
+                            )
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(XiaoyaAccentContrast(brandGreen).onFill)
                                 .padding(.horizontal, 16)
@@ -684,7 +712,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         Button {
                             captureFromCamera()
                         } label: {
-                            Label("摄像头拍照", systemImage: "camera.fill")
+                            Label(
+                                activeMode == .gradeDictation
+                                    ? (queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页")
+                                    : "摄像头拍照",
+                                systemImage: "camera.fill"
+                            )
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .foregroundStyle(cameraEngine.previewImage == nil ? .white : XiaoyaAccentContrast(brandGreen).onFill)
                                 .padding(.horizontal, 16)
@@ -1050,6 +1083,11 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 guard !isShowingGrading, stagedImage == nil else {
                     return false
                 }
+                if mods.isEmpty, (keyCode == 36 || keyCode == 76),
+                   activeMode == .gradeDictation, !queuedDictationPages.isEmpty {
+                    startQueuedDictationGrading()
+                    return true
+                }
                 let hasFeed = (cameraEngine.previewImage != nil || castSession.livePreviewImage != nil)
                 guard hasFeed else { return false }
 
@@ -1244,6 +1282,211 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private var readyPlaceholderPane: some View {
+        Group {
+            if activeMode == .gradeDictation {
+                dictationMultiPageQueuePane
+            } else {
+                standardReadyPlaceholderPane
+            }
+        }
+    }
+
+    private var dictationMultiPageQueuePane: some View {
+        let count = queuedDictationPages.count
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 8) {
+                Label("多页默写拍照队列", systemImage: "doc.on.doc")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(brandGreen)
+                Spacer()
+                Text("已拍 \(count) / \(maxDictationPages) 页")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(count > 0 ? brandGreen : muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background((count > 0 ? brandGreen : muted).opacity(0.11), in: Capsule())
+            }
+
+            Text(count == 0
+                 ? "在左侧拍照、手机扫码传图或选图，拍完第 1 页后可继续拍第 2 页，传齐后点下方确认批改"
+                 : (count < maxDictationPages
+                    ? "已就绪 \(count) 页；如果还写到了下一页，直接翻页在左侧继续拍或用手机传，传齐后点下方开始批改"
+                    : "已达到单次最多 \(maxDictationPages) 页，核对顺序无误后点击下方开始批改"))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(ink)
+                .lineSpacing(4)
+
+            if queuedDictationPages.isEmpty {
+                VStack(spacing: 12) {
+                    featureHintRow(icon: "doc.on.doc.fill", title: "支持连续多页合并批改（最多 4 页）", detail: "拍完第 1 页不会马上提交，镜头和手机扫码保持开启，翻到第 2 页继续拍即可")
+                    featureHintRow(icon: "text.badge.checkmark", title: "跨页逐题核对，不漏判后页答案", detail: "AI 会综合全部页面核对词语、注音和多音字，点击错题自动跳到对应页面定位")
+                }
+                Spacer()
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(spacing: 10) {
+                        ForEach(Array(queuedDictationPages.enumerated()), id: \.offset) { idx, photo in
+                            let isPreviewing = previewingQueuedPageIndex == idx
+                            HStack(spacing: 12) {
+                                Button {
+                                    previewingQueuedPageIndex = isPreviewing ? nil : idx
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(decorative: photo.image, scale: 1.0)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .frame(width: 72, height: 54)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .stroke(isPreviewing ? brandGreen : ink.opacity(0.12), lineWidth: isPreviewing ? 2 : 1)
+                                            )
+
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack(spacing: 6) {
+                                                Text("第 \(idx + 1) 页")
+                                                    .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                                                    .foregroundStyle(ink)
+                                                if isPreviewing {
+                                                    Text("预览中")
+                                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                                        .foregroundStyle(brandGreen)
+                                                }
+                                            }
+                                            Text(photo.sourceLabel)
+                                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                                .foregroundStyle(muted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
+                                .help("点击在左侧查看大图")
+
+                                if queuedDictationPages.count > 1 {
+                                    HStack(spacing: 4) {
+                                        Button {
+                                            moveQueuedDictationPage(from: idx, by: -1)
+                                        } label: {
+                                            Image(systemName: "chevron.up")
+                                                .font(.system(size: 13, weight: .bold))
+                                        }
+                                        .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: false))
+                                        .disabled(idx == 0)
+                                        .help("上移一页")
+
+                                        Button {
+                                            moveQueuedDictationPage(from: idx, by: 1)
+                                        } label: {
+                                            Image(systemName: "chevron.down")
+                                                .font(.system(size: 13, weight: .bold))
+                                        }
+                                        .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: false))
+                                        .disabled(idx == queuedDictationPages.count - 1)
+                                        .help("下移一页")
+                                    }
+                                }
+
+                                Button {
+                                    removeQueuedDictationPage(at: idx)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                }
+                                .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: Color.red.opacity(0.8), circular: false))
+                                .help("删除这一页")
+                            }
+                            .padding(10)
+                            .background(isPreviewing ? brandGreen.opacity(0.08) : canvasBG.opacity(0.75), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .stroke(isPreviewing ? brandGreen.opacity(0.38) : ink.opacity(0.08), lineWidth: 1)
+                            )
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button("清空重拍") {
+                        queuedDictationPages = []
+                        previewingQueuedPageIndex = nil
+                        captureErrorHint = nil
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen))
+                    .xiaoyaPointerHover()
+
+                    Button {
+                        startQueuedDictationGrading()
+                    } label: {
+                        Label("开始 AI 批改（\(count) 页）", systemImage: "sparkles")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                    .xiaoyaPointerHover()
+                }
+            }
+
+            Text("提示：支持手机扫码连拍、本机多选图片、直接拖入多张或 ⌘V 粘贴，按回车可立即开始批改")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(muted)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func queuedDictationPagePreviewPane(pageIndex: Int, photo: XiaoyaDeskCapturedPhoto) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color(red: 0.08, green: 0.11, blue: 0.10))
+
+            Image(decorative: photo.image, scale: 1.0)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .padding(14)
+
+            VStack {
+                HStack {
+                    Text("第 \(pageIndex + 1) 页预览 · \(photo.sourceLabel)")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.64), in: Capsule())
+                    Spacer()
+                }
+                .padding(14)
+
+                Spacer()
+
+                HStack(spacing: 10) {
+                    Button {
+                        previewingQueuedPageIndex = nil
+                    } label: {
+                        Label("返回镜头继续拍", systemImage: "camera.viewfinder")
+                    }
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: .white))
+                    .xiaoyaPointerHover()
+
+                    Button {
+                        removeQueuedDictationPage(at: pageIndex)
+                    } label: {
+                        Label("删除这一页", systemImage: "trash")
+                    }
+                    .buttonStyle(ChineseSoftPillButtonStyle(tint: Color.red.opacity(0.92)))
+                    .xiaoyaPointerHover()
+                }
+                .padding(6)
+                .background(Color.black.opacity(0.66), in: Capsule())
+                .padding(.bottom, 14)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var standardReadyPlaceholderPane: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("等待作业照片", systemImage: "sparkles")
@@ -1429,15 +1672,19 @@ struct ChinesePhotoGradingWorkbenchView: View {
     private func pickLocalImageFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.jpeg, .png, .heic, .image]
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = (activeMode == .gradeDictation)
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = try? Data(contentsOf: url),
-              let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else {
-            captureErrorHint = "无法读取所选图片文件。"
-            return
+        guard panel.runModal() == .OK else { return }
+        let urls = activeMode == .gradeDictation ? panel.urls : (panel.url.map { [$0] } ?? [])
+        guard !urls.isEmpty else { return }
+        for url in urls {
+            guard let data = try? Data(contentsOf: url),
+                  let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else {
+                captureErrorHint = "无法读取所选图片文件：\(url.lastPathComponent)"
+                continue
+            }
+            handleIncomingImage(cg, source: url.lastPathComponent)
         }
-        handleIncomingImage(cg, source: url.lastPathComponent)
     }
 
     private func pasteImageFromClipboard() {
@@ -1445,54 +1692,132 @@ struct ChinesePhotoGradingWorkbenchView: View {
         if let data = pb.data(forType: .png) ?? pb.data(forType: .tiff),
            let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
             handleIncomingImage(cg, source: "剪贴板图片")
-        } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL],
-                  let first = urls.first,
-                  let data = try? Data(contentsOf: first),
-                  let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
-            handleIncomingImage(cg, source: first.lastPathComponent)
+        } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            let targets = activeMode == .gradeDictation ? urls : Array(urls.prefix(1))
+            var added = false
+            for url in targets {
+                if let data = try? Data(contentsOf: url),
+                   let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
+                    handleIncomingImage(cg, source: url.lastPathComponent)
+                    added = true
+                }
+            }
+            if !added {
+                captureErrorHint = "剪贴板里没有可用的图片。"
+            }
         } else {
             captureErrorHint = "剪贴板里没有可用的图片。"
         }
     }
 
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        guard let first = providers.first else { return false }
-        if first.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            first.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url: URL?
-                if let directURL = item as? URL {
-                    url = directURL
-                } else if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else {
-                    url = nil
+        let targets = activeMode == .gradeDictation ? Array(providers.prefix(maxDictationPages)) : Array(providers.prefix(1))
+        let usable = targets.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }
+        guard !usable.isEmpty else { return false }
+
+        final class OrderedDropCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var remaining: Int
+            private var slots: [Int: (image: CGImage, source: String)] = [:]
+            private let onAllDone: @MainActor ([Int: (image: CGImage, source: String)]) -> Void
+
+            init(count: Int, onAllDone: @escaping @MainActor ([Int: (image: CGImage, source: String)]) -> Void) {
+                self.remaining = count
+                self.onAllDone = onAllDone
+            }
+
+            func finish(index: Int, item: (image: CGImage, source: String)?) {
+                var finishedSlots: [Int: (image: CGImage, source: String)]?
+                lock.lock()
+                if let item {
+                    slots[index] = item
                 }
-                guard let resolvedURL = url,
-                      let imgData = try? Data(contentsOf: resolvedURL),
-                      let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: imgData) else { return }
-                Task { @MainActor in
-                    guard self.stagedImage == nil, !self.isShowingGrading else { return }
-                    self.handleIncomingImage(cg, source: resolvedURL.lastPathComponent)
+                remaining -= 1
+                if remaining == 0 {
+                    finishedSlots = slots
+                }
+                lock.unlock()
+                if let finishedSlots {
+                    let deliver = onAllDone
+                    Task { @MainActor in
+                        deliver(finishedSlots)
+                    }
                 }
             }
-            return true
         }
-        if first.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            first.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                guard let data,
-                      let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else { return }
-                Task { @MainActor in
-                    guard self.stagedImage == nil, !self.isShowingGrading else { return }
-                    self.handleIncomingImage(cg, source: "拖入图片")
+
+        let collector = OrderedDropCollector(count: usable.count) { slots in
+            guard self.stagedImage == nil, !self.isShowingGrading else { return }
+            for idx in 0..<usable.count {
+                if let entry = slots[idx] {
+                    self.handleIncomingImage(entry.image, source: entry.source)
                 }
             }
-            return true
         }
-        return false
+
+        for (idx, provider) in usable.enumerated() {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url: URL?
+                    if let directURL = item as? URL {
+                        url = directURL
+                    } else if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else {
+                        url = nil
+                    }
+                    if let resolvedURL = url,
+                       let imgData = try? Data(contentsOf: resolvedURL),
+                       let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: imgData) {
+                        collector.finish(index: idx, item: (cg, resolvedURL.lastPathComponent))
+                    } else {
+                        collector.finish(index: idx, item: nil)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    if let data,
+                       let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
+                        collector.finish(index: idx, item: (cg, "拖入图片"))
+                    } else {
+                        collector.finish(index: idx, item: nil)
+                    }
+                }
+            } else {
+                collector.finish(index: idx, item: nil)
+            }
+        }
+        return true
     }
 
     private func handleIncomingImage(_ cg: CGImage, source: String) {
         captureErrorHint = nil
+        if activeMode == .gradeDictation {
+            guard queuedDictationPages.count < maxDictationPages else {
+                captureErrorHint = "单次默写批改最多支持 \(maxDictationPages) 页，请先删除不需要的页面或直接开始批改。"
+                return
+            }
+            let prepared = downscaleIfNeeded(cg, maxLongEdge: 2048)
+            guard let jpegData = encodeJPEG(prepared, quality: 0.88) else {
+                captureErrorHint = "照片编码失败，请重试。"
+                return
+            }
+            let photo = XiaoyaDeskCapturedPhoto(
+                image: prepared,
+                jpegData: jpegData,
+                mimeType: "image/jpeg",
+                sourceLabel: source.isEmpty ? "书桌照片" : source
+            )
+            queuedDictationPages.append(photo)
+            previewingQueuedPageIndex = nil
+            if cameraEngine.isFrozen {
+                cameraEngine.setFrozen(false)
+            }
+            return
+        }
         castSetupTask?.cancel()
         castSetupTask = nil
         cameraEngine.stop()
@@ -1505,6 +1830,65 @@ struct ChinesePhotoGradingWorkbenchView: View {
             stagedSourceLabel = source
             deliverStagedImage(cg)
         }
+    }
+
+    private func moveQueuedDictationPage(from index: Int, by delta: Int) {
+        let target = index + delta
+        guard queuedDictationPages.indices.contains(index),
+              queuedDictationPages.indices.contains(target) else { return }
+        queuedDictationPages.swapAt(index, target)
+        if previewingQueuedPageIndex == index {
+            previewingQueuedPageIndex = target
+        } else if previewingQueuedPageIndex == target {
+            previewingQueuedPageIndex = index
+        }
+    }
+
+    private func removeQueuedDictationPage(at index: Int) {
+        guard queuedDictationPages.indices.contains(index) else { return }
+        queuedDictationPages.remove(at: index)
+        captureErrorHint = nil
+        if let pIdx = previewingQueuedPageIndex {
+            if pIdx == index {
+                previewingQueuedPageIndex = nil
+            } else if pIdx > index {
+                previewingQueuedPageIndex = pIdx - 1
+            }
+        }
+    }
+
+    private func startQueuedDictationGrading() {
+        guard !queuedDictationPages.isEmpty else { return }
+        captureErrorHint = nil
+        previewingQueuedPageIndex = nil
+        castSetupTask?.cancel()
+        castSetupTask = nil
+        cameraEngine.stop()
+        castSession.stop()
+        controller.handleCapturedDictationPages(queuedDictationPages)
+    }
+
+    private func appendNextDictationPage() {
+        if queuedDictationPages.isEmpty, let existingPages = controller.aiGradingVisual?.pageImages {
+            for (idx, data) in existingPages.prefix(maxDictationPages).enumerated() {
+                if let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
+                    queuedDictationPages.append(XiaoyaDeskCapturedPhoto(
+                        image: cg,
+                        jpegData: data,
+                        mimeType: "image/jpeg",
+                        sourceLabel: "已拍第 \(idx + 1) 页"
+                    ))
+                }
+            }
+        }
+        controller.cancelActiveAITask()
+        controller.activeCaptureMode = .gradeDictation
+        previewingQueuedPageIndex = nil
+        captureErrorHint = nil
+        highlightedPinId = nil
+        showRawReasoning = false
+        cameraEngine.startIfAuthorized()
+        startCastSessionWithRelay()
     }
 
     private func deliverStagedImage(_ fullImage: CGImage) {
@@ -1541,6 +1925,8 @@ struct ChinesePhotoGradingWorkbenchView: View {
         controller.cancelActiveAITask()
         controller.activeCaptureMode = currentMode
         stagedImage = nil
+        queuedDictationPages = []
+        previewingQueuedPageIndex = nil
         roiNormRect = nil
         selectedDimKey = nil
         highlightedPinId = nil

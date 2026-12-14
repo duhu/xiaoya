@@ -186,6 +186,7 @@ struct ChineseAIGradingDimensionState: Identifiable, Equatable {
 struct ChineseAIGradingVisualState: Equatable {
     let mode: ChineseStudyCaptureMode
     let imageData: Data?
+    let pageImages: [Data]
     var stageLabel: String
     var progress: Double
     var isScanning: Bool
@@ -212,15 +213,21 @@ struct ChineseAIGradingVisualState: Equatable {
     var anchorCountUsed: Int
 
     static func initial(mode: ChineseStudyCaptureMode, imageData: Data, paperType: String = "") -> ChineseAIGradingVisualState {
+        initial(mode: mode, pagesData: [imageData], paperType: paperType)
+    }
+
+    static func initial(mode: ChineseStudyCaptureMode, pagesData: [Data], paperType: String = "") -> ChineseAIGradingVisualState {
         let initialLabel: String
         switch mode {
         case .extractWords: initialLabel = "正在准备扫描课本页面…"
-        case .gradeDictation: initialLabel = "正在准备扫描默写纸…"
+        case .gradeDictation:
+            initialLabel = pagesData.count > 1 ? "正在准备跨 \(pagesData.count) 页扫描默写纸…" : "正在准备扫描默写纸…"
         case .scoreHandwriting: initialLabel = "正在准备扫描作业本字迹…"
         }
         return ChineseAIGradingVisualState(
             mode: mode,
-            imageData: imageData,
+            imageData: pagesData.first,
+            pageImages: pagesData,
             stageLabel: initialLabel,
             progress: 0.08,
             isScanning: true,
@@ -296,6 +303,11 @@ final class ChineseStudyController: ObservableObject {
     /// Per-question verification map: `nil` = unchecked (neutral), `true` = correct, `false` = wrong.
     @Published var gradeMarks: [String: Bool] = [:]
     @Published var isComebackSession: Bool = false
+    /// User-selected lesson IDs for free multi-lesson dictation (empty = today's scheduled plan).
+    @Published var selectedDictationLessonIds: Set<String> = []
+    @Published var activeSessionLessonIds: [String] = []
+    @Published var activeSessionLessonTitles: [String] = []
+    @Published var activeSessionIsCustomLessons: Bool = false
 
     // v2 AI Vision, Word Entry & Growth Receipts
     @Published var activeCaptureMode: ChineseStudyCaptureMode? = nil
@@ -449,6 +461,10 @@ final class ChineseStudyController: ObservableObject {
         dueRecitationIds = []
         completedRecitationTodayIds = []
         selectedRecitationId = nil
+        selectedDictationLessonIds = []
+        activeSessionLessonIds = []
+        activeSessionLessonTitles = []
+        activeSessionIsCustomLessons = false
         activeTomorrowGoal = nil
         handwritingWeeklyComparison = nil
         resetReading(taskId: nil)
@@ -533,7 +549,7 @@ final class ChineseStudyController: ObservableObject {
             selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
         if screen == .dictation && dictationPhase == .ready && !isComebackSession {
-            loadWorkout(todayWorkout)
+            loadWorkout(activeDictationWorkout)
             dictationSection = availableDictationSections.first ?? .words
         }
         hasCompletedInitialLoad = true
@@ -556,6 +572,62 @@ final class ChineseStudyController: ObservableObject {
     }
 
     var todayDictationItems: [ChineseStudyDictationItem] { wordItems(todayWorkout.words) }
+
+    /// All scheduled lessons that carry dictation content (unrestricted by date or completion status).
+    var selectableDictationLessons: [DictationLesson] {
+        snapshot.lessons
+            .filter {
+                $0.mode == .wordList
+                    && $0.status != .skipped
+                    && (!$0.words.isEmpty || !$0.pinyinItems.isEmpty || !$0.polyphoneItems.isEmpty)
+            }
+            .sorted { ($0.lessonNo, $0.scheduledDay, $0.id) < ($1.lessonNo, $1.scheduledDay, $1.id) }
+    }
+
+    var selectedDictationLessons: [DictationLesson] {
+        guard !selectedDictationLessonIds.isEmpty else { return [] }
+        return selectableDictationLessons.filter { selectedDictationLessonIds.contains($0.id) }
+    }
+
+    var isCustomLessonSelectionActive: Bool {
+        !selectedDictationLessons.isEmpty
+    }
+
+    var activeDictationWorkout: DictationWorkout {
+        let chosen = selectedDictationLessons
+        if !chosen.isEmpty {
+            return EbbinghausScheduler.buildLessonWorkout(lessons: chosen, words: snapshot.words)
+        }
+        return todayWorkout
+    }
+
+    var activeDictationItems: [ChineseStudyDictationItem] {
+        wordItems(activeDictationWorkout.words)
+    }
+
+    var activePrintTitleHint: String? {
+        let chosen = selectedDictationLessons
+        guard !chosen.isEmpty else { return nil }
+        if chosen.count == 1, let only = chosen.first {
+            return "第\(only.lessonNo)课 \(XiaoyaTextSanitizer.clean(only.title))"
+        }
+        let nums = chosen.prefix(3).map { "第\($0.lessonNo)课" }.joined(separator: "、")
+        let suffix = chosen.count > 3 ? "等共\(chosen.count)课" : ""
+        return "选课合并（\(nums)\(suffix)）"
+    }
+
+    func lessonQuestionCount(_ lesson: DictationLesson) -> Int {
+        lesson.words.count + lesson.pinyinItems.count + lesson.polyphoneItems.count
+    }
+
+    func applySelectedDictationLessons(_ ids: Set<String>) {
+        let validIds = Set(selectableDictationLessons.map(\.id))
+        selectedDictationLessonIds = ids.intersection(validIds)
+    }
+
+    func clearSelectedDictationLessons() {
+        selectedDictationLessonIds = []
+    }
 
     private func wordItems(_ prompts: [TodayDictationPrompt]) -> [ChineseStudyDictationItem] {
         let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
@@ -586,7 +658,11 @@ final class ChineseStudyController: ObservableObject {
 
     var todayScheduledWordLessonTitles: [String] {
         snapshot.lessons
-            .filter { $0.scheduledDay == snapshot.day && $0.status != .skipped }
+            .filter {
+                $0.scheduledDay == snapshot.day
+                    && $0.status != .skipped
+                    && !($0.status == .completed && $0.completedDay != nil && $0.completedDay! < snapshot.day)
+            }
             .sorted { $0.lessonNo < $1.lessonNo }
             .map(\.title)
     }
@@ -637,8 +713,10 @@ final class ChineseStudyController: ObservableObject {
 
     var recommendedHomeNextStep: HomeNextStep {
         if !snapshot.todaySession.submitted {
-            if todayWorkout.count > 0 {
-                return HomeNextStep(title: "第 1 步：开始默写（\(todayWorkout.count) 题）", icon: "play.fill")
+            let activeCount = activeDictationWorkout.count
+            if activeCount > 0 {
+                let prefix = isCustomLessonSelectionActive ? "第 1 步：选课默写" : "第 1 步：开始默写"
+                return HomeNextStep(title: "\(prefix)（\(activeCount) 题）", icon: "play.fill")
             }
             return HomeNextStep(title: "第 1 步：语音录生词", icon: "mic.fill")
         }
@@ -663,7 +741,7 @@ final class ChineseStudyController: ObservableObject {
 
     func performRecommendedHomeNextStep() {
         if !snapshot.todaySession.submitted {
-            if todayWorkout.count > 0 {
+            if activeDictationWorkout.count > 0 {
                 startDictation()
             } else {
                 prepareWordEntryStudio()
@@ -689,13 +767,14 @@ final class ChineseStudyController: ObservableObject {
         let workout = DictationWorkout.replay(todaySubmittedDictationItems, wrongOnly: wrongOnly)
         guard workout.count > 0 else { return }
         showTodayDictationReport = false
-        prepareDictation(workout, isComeback: true)
+        prepareDictation(workout, isComeback: true, lessonIds: [], lessonTitles: [], isCustomLessons: false)
     }
 
     /// Instant Dock quick-action: jump straight into today's dictation (or today's completed report if done, or word entry if empty).
     func openQuickTodayDictation() {
         stopDictationPlayback()
         stopRecitationPlayback()
+        selectedDictationLessonIds = []
         showWordEntrySheet = false
         showTodayDictationReport = false
         if hasCompletedInitialLoad {
@@ -1070,7 +1149,28 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Task 2: Paper-Pencil Dictation
 
     func startDictation() {
-        prepareDictation(todayWorkout, isComeback: false)
+        let chosen = selectedDictationLessons
+        if !chosen.isEmpty {
+            let titles = chosen.map { "第\($0.lessonNo)课 \(XiaoyaTextSanitizer.clean($0.title))" }
+            prepareDictation(
+                activeDictationWorkout,
+                isComeback: false,
+                lessonIds: chosen.map(\.id),
+                lessonTitles: titles,
+                isCustomLessons: true
+            )
+        } else {
+            let todayIds = snapshot.lessons
+                .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
+                .map(\.id)
+            prepareDictation(
+                todayWorkout,
+                isComeback: false,
+                lessonIds: todayIds,
+                lessonTitles: todayScheduledWordLessonTitles,
+                isCustomLessons: false
+            )
+        }
     }
 
     private func loadWorkout(_ workout: DictationWorkout) {
@@ -1079,7 +1179,13 @@ final class ChineseStudyController: ObservableObject {
         polyphoneQueue = workout.polyphones
     }
 
-    private func prepareDictation(_ workout: DictationWorkout, isComeback: Bool) {
+    private func prepareDictation(
+        _ workout: DictationWorkout,
+        isComeback: Bool,
+        lessonIds: [String] = [],
+        lessonTitles: [String] = [],
+        isCustomLessons: Bool = false
+    ) {
         stopDictationPlayback()
         loadWorkout(workout)
         currentIndex = 0
@@ -1090,6 +1196,9 @@ final class ChineseStudyController: ObservableObject {
         aiDictationGrade = nil
         lastDictationReward = nil
         isComebackSession = isComeback
+        activeSessionLessonIds = lessonIds
+        activeSessionLessonTitles = lessonTitles
+        activeSessionIsCustomLessons = isCustomLessons
         dictationSection = availableDictationSections.first ?? .words
         isAutoPlaying = false
         dictationPhase = .ready
@@ -1282,7 +1391,74 @@ final class ChineseStudyController: ObservableObject {
         aiGradingVisual = state
     }
 
+    func handleCapturedDictationPages(_ photos: [XiaoyaDeskCapturedPhoto]) {
+        let pages = Array(photos.prefix(4))
+        guard !pages.isEmpty else { return }
+        let pagesData = pages.map(\.jpegData)
+        activeCaptureMode = nil
+        activeAITask?.cancel()
+        let taskId = UUID()
+        activeAITaskId = taskId
+        let expectedScope = scope
+        isRunningAI = true
+        aiGradingVisual = .initial(mode: .gradeDictation, pagesData: pagesData)
+        aiStatusText = pagesData.count > 1
+            ? "小芽正在跨 \(pagesData.count) 页逐题批改你的默写纸…"
+            : "小芽正在逐题批改你的默写纸…"
+        let exercises = dictationExercises
+        let targets = dictationQueue.map(\.text)
+        activeAITask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeAITaskId == taskId {
+                    self.isRunningAI = false
+                    self.activeAITask = nil
+                    self.activeAITaskId = nil
+                }
+            }
+            do {
+                let graded = try await self.pairing.streamAIGradeChineseDictation(
+                    imagesData: pagesData,
+                    targetWords: targets,
+                    exercises: exercises,
+                    onEvent: { [weak self] event in
+                        await MainActor.run {
+                            self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
+                        }
+                    }
+                )
+                guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+                self.gradeMarks = try graded.validatedMarks(targetWords: targets, exercises: exercises)
+                self.aiDictationGrade = graded
+                if var state = self.aiGradingVisual {
+                    state.isScanning = false
+                    state.isComplete = true
+                    state.progress = 1.0
+                    state.gradedWords = graded.items
+                    state.overallComment = graded.overallComment
+                    state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 题"
+                    self.aiGradingVisual = state
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+                if var state = self.aiGradingVisual {
+                    state.isScanning = false
+                    state.isComplete = false
+                    state.errorMessage = "AI 批改暂不可用：\(error.localizedDescription)"
+                    state.stageLabel = "AI 批改未能完成"
+                    self.aiGradingVisual = state
+                }
+            }
+        }
+    }
+
     func handleCapturedPhoto(_ photo: XiaoyaDeskCapturedPhoto, mode: ChineseStudyCaptureMode) {
+        if mode == .gradeDictation {
+            handleCapturedDictationPages([photo])
+            return
+        }
         activeCaptureMode = nil
         activeAITask?.cancel()
         let taskId = UUID()
@@ -2069,20 +2245,45 @@ final class ChineseStudyController: ObservableObject {
             items: outcome.sessionItems
         )
 
-        var completedLessonIds: [String] = []
+        let targetLessonIdSet: Set<String>
+        if activeSessionIsCustomLessons {
+            targetLessonIdSet = Set(activeSessionLessonIds)
+        } else if !isComebackSession {
+            targetLessonIdSet = Set(
+                snapshot.lessons
+                    .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
+                    .map(\.id)
+            )
+        } else {
+            targetLessonIdSet = []
+        }
+
+        let correctCount = attempts.filter { !$0.isWrong }.count
+        let accuracy = attempts.isEmpty ? 0.0 : Double(correctCount) / Double(attempts.count)
+        let minAccuracy = isComebackSession
+            ? 0.80
+            : XiaoyaOSKernel.shared.growth.snapshot.growthRules.dictationMinAccuracy
+        let sessionPassed = !attempts.isEmpty && accuracy >= minAccuracy
+
+        var sessionLessonIds: [String] = []
         for idx in snapshot.lessons.indices {
-            if snapshot.lessons[idx].scheduledDay == snapshot.day
-                && snapshot.lessons[idx].mode == .wordList
-                && snapshot.lessons[idx].status == .pending {
-                snapshot.lessons[idx].status = .completed
-                completedLessonIds.append(snapshot.lessons[idx].id)
+            let lid = snapshot.lessons[idx].id
+            if targetLessonIdSet.contains(lid) {
+                if sessionPassed && snapshot.lessons[idx].status == .pending {
+                    snapshot.lessons[idx].status = .completed
+                    snapshot.lessons[idx].completedDay = snapshot.day
+                }
+                sessionLessonIds.append(lid)
             }
+        }
+        let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
+        if activeSessionIsCustomLessons {
+            selectedDictationLessonIds = []
         }
 
         dictationPhase = .summary
 
         if scope == nil {
-            let correctCount = attempts.filter { !$0.isWrong }.count
             let energy = max(1, correctCount / 2)
             _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
                 sourceAppId: "chinese-dictation",
@@ -2093,12 +2294,14 @@ final class ChineseStudyController: ObservableObject {
                 note: "今日默写 \(attempts.count) 题，对 \(correctCount) 题",
                 eventId: "chinese-dictation-\(snapshot.day.rawValue)"
             )
-            completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
+            if sessionPassed {
+                completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
+            }
         } else {
             let payload = ChineseStudyDictationSessionPayload(
                 sessionId: sessionId,
                 day: snapshot.day,
-                lessonIds: completedLessonIds.filter { !$0.hasPrefix("seed-") },
+                lessonIds: sessionLessonIds.filter { !$0.hasPrefix("seed-") },
                 attempts: attempts.map {
                     ChineseStudyDictationAttemptPayload(
                         text: $0.text,
@@ -2107,7 +2310,8 @@ final class ChineseStudyController: ObservableObject {
                         exercise: $0.exercise
                     )
                 },
-                isComeback: isComebackSession ? true : nil
+                isComeback: isComebackSession ? true : nil,
+                kind: submittedSessionKind
             )
             let eventId = "dict-\(sessionId)"
             let activeScope = scope

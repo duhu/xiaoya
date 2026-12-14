@@ -34,8 +34,24 @@ public struct PlatformChineseStudyPhotoUploadResponse: Codable, Equatable, Senda
 
 struct DictationPhotoRequest: Encodable {
     let imageBase64: String
+    let imagesBase64: [String]?
     let targetWords: [String]
     let exercises: [DictationExercise]
+
+    init(imageBase64: String, targetWords: [String], exercises: [DictationExercise]) {
+        self.imageBase64 = imageBase64
+        self.imagesBase64 = nil
+        self.targetWords = targetWords
+        self.exercises = exercises
+    }
+
+    init(imagesData: [Data], targetWords: [String], exercises: [DictationExercise]) {
+        let encoded = imagesData.map { $0.base64EncodedString() }
+        self.imageBase64 = encoded.first ?? ""
+        self.imagesBase64 = encoded.count > 1 ? encoded : nil
+        self.targetWords = targetWords
+        self.exercises = exercises
+    }
 }
 
 extension ChineseStudyDictationAIGradeResponse {
@@ -266,15 +282,26 @@ extension PlatformPairingClient {
         targetWords: [String],
         exercises: [DictationExercise] = []
     ) async throws -> ChineseStudyDictationAIGradeResponse {
+        try await aiGradeChineseDictation(imagesData: [imageData], targetWords: targetWords, exercises: exercises)
+    }
+
+    public func aiGradeChineseDictation(
+        imagesData: [Data],
+        targetWords: [String],
+        exercises: [DictationExercise] = []
+    ) async throws -> ChineseStudyDictationAIGradeResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        guard !imagesData.isEmpty else {
+            throw PlatformPairingError.rejected(code: "INVALID_STUDY_IMAGE", message: "请至少提供 1 页默写纸照片。")
         }
         var req = binding.request(path: "chinese-study/dictation/ai-grade")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 85
+        req.timeoutInterval = imagesData.count > 1 ? 130 : 90
         req.httpBody = try JSONEncoder().encode(DictationPhotoRequest(
-            imageBase64: imageData.base64EncodedString(),
+            imagesData: imagesData,
             targetWords: targetWords, exercises: exercises
         ))
         let (data, response) = try await performRawRequest(req)
@@ -751,8 +778,25 @@ extension PlatformPairingClient {
         exercises: [DictationExercise] = [],
         onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
     ) async throws -> ChineseStudyDictationAIGradeResponse {
+        try await streamAIGradeChineseDictation(
+            imagesData: [imageData],
+            targetWords: targetWords,
+            exercises: exercises,
+            onEvent: onEvent
+        )
+    }
+
+    public func streamAIGradeChineseDictation(
+        imagesData: [Data],
+        targetWords: [String],
+        exercises: [DictationExercise] = [],
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> ChineseStudyDictationAIGradeResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        guard !imagesData.isEmpty else {
+            throw PlatformPairingError.rejected(code: "INVALID_STUDY_IMAGE", message: "请至少提供 1 页默写纸照片。")
         }
         var req = binding.request(path: "chinese-study/dictation/ai-grade")
         if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
@@ -762,9 +806,9 @@ extension PlatformPairingClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 100
+        req.timeoutInterval = imagesData.count > 1 ? 150 : 110
         req.httpBody = try JSONEncoder().encode(DictationPhotoRequest(
-            imageBase64: imageData.base64EncodedString(),
+            imagesData: imagesData,
             targetWords: targetWords, exercises: exercises
         ))
         return try await performChineseAIStream(request: req, binding: binding, onEvent: onEvent)
