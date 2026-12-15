@@ -476,7 +476,16 @@ struct XiaoyaWindowShell<
                 .padding(.bottom, 14)
                 .frame(width: sidebarWidth)
                 .frame(maxHeight: .infinity)
-                .background(Color(red: 0.949, green: 0.961, blue: 0.949).opacity(0.56))
+                .background(
+                    Color(red: 0.949, green: 0.961, blue: 0.949).opacity(0.56),
+                    in: UnevenRoundedRectangle(
+                        topLeadingRadius: outerCorner,
+                        bottomLeadingRadius: outerCorner,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                )
                 .overlay(alignment: .trailing) {
                     Rectangle()
                         .fill(XiaoyaPalette.hairline)
@@ -523,6 +532,7 @@ struct XiaoyaWindowShell<
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
         .overlay {
             if !isFullscreen {
                 RoundedRectangle(cornerRadius: outerCorner, style: .continuous)
