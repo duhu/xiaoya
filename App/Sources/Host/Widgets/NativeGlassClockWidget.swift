@@ -15,6 +15,9 @@ struct NativeGlassClockWidget: View {
     let onEnterStandbyClock: (() -> Void)?
 
     @ObservedObject private var weatherService = DesktopWeatherService.shared
+    @Environment(\.xiaoyaDesktopStageActive) private var isDesktopStageActive
+    @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+    @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
     @State private var isHovered = false
     @State private var showStylePopover = false
     @State private var citySearchDraft = ""
@@ -48,11 +51,11 @@ struct NativeGlassClockWidget: View {
                 case "analog":
                     analogFace
                 case "flip":
-                    TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0, paused: !isDesktopStageActive)) { timeline in
                         flipFace(at: timeline.date)
                     }
                 default:
-                    TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0, paused: !isDesktopStageActive)) { timeline in
                         digitalFace(at: timeline.date)
                     }
                 }
@@ -67,7 +70,7 @@ struct NativeGlassClockWidget: View {
                         } label: {
                             Image(systemName: "moon.stars.fill")
                                 .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
+                                .foregroundStyle(isClear ? Color.white.opacity(0.92) : widgetSecondaryInk)
                                 .frame(width: 24, height: 24)
                                 .background(
                                     (isClear ? Color.black.opacity(0.28) : Color.primary.opacity(0.08)),
@@ -75,6 +78,7 @@ struct NativeGlassClockWidget: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .help("进入全屏暗场待机大时钟")
                     }
 
@@ -84,7 +88,7 @@ struct NativeGlassClockWidget: View {
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(isClear ? Color.white.opacity(0.92) : .secondary)
+                                .foregroundStyle(isClear ? Color.white.opacity(0.92) : widgetSecondaryInk)
                                 .frame(width: 24, height: 24)
                                 .background(
                                     (isClear ? Color.black.opacity(0.28) : Color.primary.opacity(0.08)),
@@ -92,6 +96,7 @@ struct NativeGlassClockWidget: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .popover(isPresented: $showStylePopover, arrowEdge: .bottom) {
                             clockStylePopover
                         }
@@ -113,7 +118,9 @@ struct NativeGlassClockWidget: View {
         if isClear {
             base.shadow(color: .black.opacity(0.26), radius: 10, y: 3)
         } else {
-            base.xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            XiaoyaWidgetCardShell(surface: .glass) {
+                base
+            }
         }
     }
 
@@ -291,7 +298,7 @@ struct NativeGlassClockWidget: View {
         let dialSize = max(78, min(width - (width >= 245 ? 116 : 26), height - 24))
         let showSideColumn = width >= 245
 
-        return TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isDesktopStageActive)) { timeline in
             let liveDate = timeline.date
             let cal = Calendar.current
             let comps = cal.dateComponents([.hour, .minute, .second, .nanosecond], from: liveDate)
@@ -303,7 +310,7 @@ struct NativeGlassClockWidget: View {
                 Canvas { context, size in
                     let center = CGPoint(x: size.width / 2, y: size.height / 2)
                     let radius = min(size.width, size.height) / 2 - 4
-                    let ink: Color = isClear ? .white : .primary
+                    let ink: Color = isClear ? .white : widgetPrimaryInk
 
                     // Subtle recessed dial face & outer ring
                     let faceCircle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
@@ -331,10 +338,10 @@ struct NativeGlassClockWidget: View {
                         )
                     }
 
-                    // Subtle cardinal numerals on larger dials
-                    if radius >= 50 {
+                    // Subtle cardinal numerals on larger dials (>= 13pt eye-care floor)
+                    if radius >= 68 {
                         let numR = radius * 0.72
-                        let font = Font.system(size: max(9, radius * 0.17), weight: .semibold, design: .rounded)
+                        let font = Font.system(size: max(13, radius * 0.17), weight: .semibold, design: .rounded)
                         for (label, idx) in [("12", 0), ("3", 3), ("6", 6), ("9", 9)] {
                             let angle = (Double(idx) / 12.0) * 2.0 * .pi - .pi / 2.0
                             let pt = CGPoint(x: center.x + CGFloat(cos(angle)) * numR, y: center.y + CGFloat(sin(angle)) * numR)
@@ -493,6 +500,7 @@ struct NativeGlassClockWidget: View {
                                 .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .help("按网络重新自动定位")
                     }
 
@@ -510,6 +518,7 @@ struct NativeGlassClockWidget: View {
                             weatherService.searchCity(citySearchDraft)
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
                         .padding(.horizontal, 7)
@@ -536,6 +545,7 @@ struct NativeGlassClockWidget: View {
                                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
                             }
                         }
                     }
@@ -548,6 +558,7 @@ struct NativeGlassClockWidget: View {
                                 citySearchDraft = ""
                             }
                             .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
                             .font(.system(size: 13.5, weight: selected ? .bold : .medium))
                             .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onMaterial : .primary)
                             .frame(maxWidth: .infinity)
@@ -568,6 +579,7 @@ struct NativeGlassClockWidget: View {
     private func styleChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
             .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)

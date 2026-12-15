@@ -471,18 +471,7 @@ extension LiquidGlassDesktopPrototypeView {
                 gridRows: gridRows,
                 existing: currentWidgets
             ) {
-                let settings: [String: JSONValue]
-                if type == "clock" {
-                    settings = ["showGreeting": .bool(true), "clockStyle": .string("digital"), "surface": .string("glass"), "showSeconds": .bool(false)]
-                } else if type == "my-tree" {
-                    settings = ["surface": .string("clear"), "showBadge": .bool(true)]
-                } else if type == "hanzi-helper" {
-                    settings = ["surface": .string("glass")]
-                } else if type == "qt-timer" {
-                    settings = ["alarmEnabled": .bool(true)]
-                } else {
-                    settings = ["mode": .string("countdown"), "defaultMinutes": .number(25), "shortBreakMinutes": .number(5), "longBreakMinutes": .number(15), "focusTag": .string("专注学习"), "surface": .string("glass")]
-                }
+                let settings = XiaoyaDesktopWidgetRegistry.defaultSettings(for: type)
                 let instance = DesktopWidgetInstance(
                     id: "widget-\(type)-\(UUID().uuidString.prefix(8).lowercased())",
                     type: type,

@@ -243,17 +243,16 @@ struct NativeFocusRestPromptOverlay: View {
             }
             .padding(26)
             .frame(width: 552)
-            .background(
+            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(.regularMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(Color(red: 0.992, green: 0.988, blue: 0.976).opacity(0.80))
-                    )
+                    .fill(XiaoyaPalette.warmPaper.opacity(0.66))
+                    .allowsHitTesting(false)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.68), lineWidth: 1)
+                    .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 0.95)
+                    .allowsHitTesting(false)
             )
             .shadow(color: Color.black.opacity(0.15), radius: 32, y: 14)
         }

@@ -841,165 +841,182 @@ struct NativeGlassHanziWidget: View {
     let accent: Color
     let onExpandFullOverlay: () -> Void
 
+    @Environment(\.xiaoyaDesktopStageActive) private var isDesktopStageActive
+    @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+    @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
+    @Environment(\.xiaoyaWidgetIsDarkGlass) private var isDarkGlass
+
     @State private var quickText: String = ""
     @State private var step: Int = 0
     @State private var strokeStart: Date? = nil
     @State private var playbackNonce: Int = 0
 
-    private var ink: Color { XiaoyaPalette.ink }
-    private var muted: Color { XiaoyaPalette.secondaryInk }
+    private var ink: Color { widgetPrimaryInk }
+    private var muted: Color { widgetSecondaryInk }
     private var greenDeep: Color { accent }
+    private var innerSurfaceFill: Color { isDarkGlass ? Color.white.opacity(0.14) : Color.white.opacity(0.68) }
+    private var chipSurfaceFill: Color { isDarkGlass ? Color.white.opacity(0.12) : Color.white.opacity(0.60) }
 
     private var activeGlyph: HanziRenderedGlyph? {
         controller.currentChar.map { HanziGlyphRenderCache.shared.glyph(for: $0) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "character.book.closed.fill")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(greenDeep)
-                Text("问生字")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(ink)
-                if let ch = controller.currentChar {
-                    Text("\(ch.pinyin) · \(ch.strokeCount)画")
-                        .font(.system(size: 14, weight: .semibold))
+        XiaoyaWidgetCardShell(surface: .glass) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "character.book.closed.fill")
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(greenDeep)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Button(action: onExpandFullOverlay) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(muted)
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.55), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("展开完整分步笔顺浮层")
-            }
-
-            HStack(spacing: 10) {
-                ZStack {
-                    if let glyph = activeGlyph {
-                        Button {
-                            playbackNonce &+= 1
-                        } label: {
-                            TimelineView(.animation(paused: strokeStart == nil)) { tick in
-                                let prog: CGFloat = strokeStart.map {
-                                    let t = min(1, max(0, tick.date.timeIntervalSince($0) / 0.68))
-                                    return 0.5 - 0.5 * cos(.pi * t)
-                                } ?? 1
-                                HanziWritingMatView(glyph: glyph, step: step, progress: prog)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .help("点一下重播笔顺")
-                    } else {
-                        Button(action: onExpandFullOverlay) {
-                            ZStack {
-                                HanziWritingMatView()
-                                Text("字")
-                                    .font(.system(size: 32, weight: .bold))
-                                    .foregroundStyle(greenDeep.opacity(0.28))
-                            }
-                        }
-                        .buttonStyle(.plain)
+                    Text("问生字")
+                        .font(XiaoyaType.rounded(16, weight: .bold))
+                        .foregroundStyle(ink)
+                    if let ch = controller.currentChar {
+                        Text("\(ch.pinyin) · \(ch.strokeCount)画")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(greenDeep)
+                            .lineLimit(1)
                     }
+                    Spacer(minLength: 4)
+                    Button(action: onExpandFullOverlay) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(muted)
+                            .frame(width: 24, height: 24)
+                            .background(chipSurfaceFill, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .help("展开完整分步笔顺浮层")
                 }
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxHeight: .infinity)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 4) {
-                        TextField("输字/拼音", text: $quickText)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(ink)
-                            .onSubmit {
+                HStack(spacing: 10) {
+                    ZStack {
+                        if let glyph = activeGlyph {
+                            Button {
+                                playbackNonce &+= 1
+                            } label: {
+                                TimelineView(.animation(paused: strokeStart == nil || !isDesktopStageActive)) { tick in
+                                    let prog: CGFloat = strokeStart.map {
+                                        let t = min(1, max(0, tick.date.timeIntervalSince($0) / 0.68))
+                                        return 0.5 - 0.5 * cos(.pi * t)
+                                    } ?? 1
+                                    HanziWritingMatView(glyph: glyph, step: step, progress: prog)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .help("点一下重播笔顺")
+                        } else {
+                            Button(action: onExpandFullOverlay) {
+                                ZStack {
+                                    HanziWritingMatView()
+                                    Text("字")
+                                        .font(.system(size: 32, weight: .bold))
+                                        .foregroundStyle(greenDeep.opacity(0.28))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+                    }
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxHeight: .infinity)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            TextField("输字/拼音", text: $quickText)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(ink)
+                                .onSubmit {
+                                    let q = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !q.isEmpty else { return }
+                                    controller.queryInput = q
+                                    controller.lookupText(q)
+                                }
+                            Button {
                                 let q = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !q.isEmpty else { return }
                                 controller.queryInput = q
                                 controller.lookupText(q)
-                            }
-                        Button {
-                            let q = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !q.isEmpty else { return }
-                            controller.queryInput = q
-                            controller.lookupText(q)
-                        } label: {
-                            Image(systemName: "arrow.right.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(XiaoyaAccentContrast(greenDeep).onPaper)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    HStack(spacing: 4) {
-                        ForEach(controller.recentChars.prefix(4), id: \.self) { ch in
-                            let isCur = controller.currentChar?.char == ch
-                            Button(ch) {
-                                controller.queryInput = ch
-                                controller.lookupText(ch)
+                            } label: {
+                                Image(systemName: "arrow.right.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(isDarkGlass ? greenDeep : XiaoyaAccentContrast(greenDeep).onPaper)
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(isCur ? XiaoyaAccentContrast(greenDeep).onFill : ink)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                            .background(isCur ? greenDeep : Color.white.opacity(0.60), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .xiaoyaPointerHover()
                         }
-                    }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(innerSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    if controller.isStatusError {
-                        Text(controller.statusText)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(Color(red: 0.78, green: 0.35, blue: 0.12))
-                            .lineLimit(3)
-                            .help(controller.statusText)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    HStack(spacing: 5) {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 14, weight: .bold))
-                        Text(controller.isBusy ? "识别中…" : (controller.isRecording ? "松手查笔顺" : "按住问怎么写"))
-                            .font(.system(size: 14, weight: .bold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(controller.isRecording ? .white : XiaoyaAccentContrast(greenDeep).onFill)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(
-                        (controller.isRecording ? Color(red: 0.043, green: 0.56, blue: 0.39) : greenDeep),
-                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { val in
-                                guard !controller.isBusy else { return }
-                                if !controller.isRecording { controller.beginHoldToTalk() }
-                                controller.updateHoldCancelZone(val.translation.height < -60)
+                        HStack(spacing: 4) {
+                            ForEach(controller.recentChars.prefix(4), id: \.self) { ch in
+                                let isCur = controller.currentChar?.char == ch
+                                Button(ch) {
+                                    controller.queryInput = ch
+                                    controller.lookupText(ch)
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(isCur ? XiaoyaAccentContrast(greenDeep).onFill : ink)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                                .background(isCur ? greenDeep : chipSurfaceFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
-                            .onEnded { _ in
-                                controller.endHoldToTalk()
-                            }
-                    )
+                        }
+
+                        if controller.isStatusError {
+                            Text(controller.statusText)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(XiaoyaPalette.statusAmber)
+                                .lineLimit(3)
+                                .help(controller.statusText)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        HStack(spacing: 5) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 14, weight: .bold))
+                            Text(controller.isBusy ? "识别中…" : (controller.isRecording ? "松手查笔顺" : "按住问怎么写"))
+                                .font(.system(size: 14, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(controller.isRecording ? .white : XiaoyaAccentContrast(greenDeep).onFill)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            (controller.isRecording ? XiaoyaPalette.statusAmber : greenDeep),
+                            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .xiaoyaPointerHover()
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { val in
+                                    guard !controller.isBusy else { return }
+                                    if !controller.isRecording { controller.beginHoldToTalk() }
+                                    controller.updateHoldCancelZone(val.translation.height < -60)
+                                }
+                                .onEnded { _ in
+                                    controller.endHoldToTalk()
+                                }
+                        )
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(12)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .task(id: playbackNonce) {
+        .task(id: "\(playbackNonce)-\(isDesktopStageActive)") {
+            guard isDesktopStageActive else {
+                strokeStart = nil
+                return
+            }
             await animateMiniMat()
         }
         .onChange(of: controller.currentChar?.char) { _, _ in

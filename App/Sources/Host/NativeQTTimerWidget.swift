@@ -14,6 +14,7 @@ struct NativeQTTimerWidget: View {
     let onPersistAlarmEnabled: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.xiaoyaDesktopStageActive) private var isDesktopStageActive
 
     // Timer state
     @State private var remainingSeconds: Double = 0
@@ -101,7 +102,7 @@ struct NativeQTTimerWidget: View {
                 .overlay(alignment: .top) {
                     if let bubble = chickBubbleText {
                         Text(bubble)
-                            .font(.system(size: max(10, 11 * scaleFactor), weight: .semibold, design: .rounded))
+                            .font(.system(size: max(13, 13.5 * scaleFactor), weight: .semibold, design: .rounded))
                             .foregroundStyle(Color(red: 0.22, green: 0.17, blue: 0.08))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -139,7 +140,7 @@ struct NativeQTTimerWidget: View {
             handleTick()
         }
         .onReceive(blinkTicker) { _ in
-            guard !reduceMotion else { return }
+            guard isDesktopStageActive, !reduceMotion else { return }
             chickBlinking = true
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(150))
@@ -340,7 +341,7 @@ struct NativeQTTimerWidget: View {
             // Dual Dials
             HStack(spacing: 0) {
                 // LEFT DIAL: Children's Teaching Analog Clock
-                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                TimelineView(.animation(minimumInterval: 1.0, paused: !isDesktopStageActive)) { timeline in
                     TeachingAnalogClockDial(
                         date: timeline.date,
                         targetFinishDate: (isRunning || remainingSeconds > 0)
@@ -542,7 +543,7 @@ struct NativeQTTimerWidget: View {
             // Floating minute badge while dragging the knob/dial
             if let previewMin = dragMinutesPreview {
                 Text(previewMin == 0 ? "归零" : "\(previewMin) 分钟")
-                    .font(.system(size: max(10, 11.5 * scale), weight: .bold, design: .rounded))
+                    .font(.system(size: max(13, 13.5 * scale), weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)

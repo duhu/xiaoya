@@ -30,12 +30,12 @@ extension LiquidGlassDesktopPrototypeView {
                         .allowsHitTesting(false)
                         .zIndex(40)
 
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill((drag.isValid ? Color.green : Color.red).opacity(0.18))
+                    RoundedRectangle(cornerRadius: XiaoyaWidgetMetrics.editBorderRadius, style: .continuous)
+                        .fill((drag.isValid ? effectiveAccent : XiaoyaPalette.statusCoral).opacity(0.18))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            RoundedRectangle(cornerRadius: XiaoyaWidgetMetrics.editBorderRadius, style: .continuous)
                                 .strokeBorder(
-                                    (drag.isValid ? Color.green : Color.red).opacity(0.82),
+                                    (drag.isValid ? effectiveAccent : XiaoyaPalette.statusCoral).opacity(0.82),
                                     style: StrokeStyle(lineWidth: 2, dash: [6, 5])
                                 )
                         )
@@ -45,7 +45,7 @@ extension LiquidGlassDesktopPrototypeView {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background((drag.isValid ? Color.green : Color.red).opacity(0.85), in: Capsule())
+                                .background((drag.isValid ? effectiveAccent : XiaoyaPalette.statusCoral).opacity(0.88), in: Capsule())
                                 .padding(8)
                         }
                         .frame(
@@ -198,15 +198,15 @@ extension LiquidGlassDesktopPrototypeView {
                 .allowsHitTesting(!viewModel.isEditing)
 
             if viewModel.isEditing {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: XiaoyaWidgetMetrics.editBorderRadius, style: .continuous)
                     .strokeBorder(
-                        isBeingDragged ? palette.accent.opacity(0.9) : Color.white.opacity(0.55),
+                        isBeingDragged ? effectiveAccent.opacity(0.9) : Color.white.opacity(0.55),
                         lineWidth: isBeingDragged ? 2 : 1.2
                     )
                     .allowsHitTesting(false)
 
                 Color.clear
-                    .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: XiaoyaWidgetMetrics.editBorderRadius, style: .continuous))
                     .gesture(moveGesture(for: widget, allWidgets: allWidgets, cols: cols, rows: rows))
 
                 // Top-left delete button
@@ -217,16 +217,17 @@ extension LiquidGlassDesktopPrototypeView {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 24, height: 24)
-                        .background(Color.red.opacity(0.88), in: Circle())
+                        .background(XiaoyaPalette.statusCoral.opacity(0.92), in: Circle())
                         .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
                 }
                 .buttonStyle(.plain)
+                .xiaoyaPointerHover()
                 .offset(x: -7, y: -7)
                 .help("移除组件")
 
-                // Top-right quick style controls for clock widget
+                // Top-right quick style controls for clock & my-tree widgets
                 if widget.type == "clock" {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         let style = widget.settings["clockStyle"]?.stringValue ?? "digital"
                         let surface = widget.settings["surface"]?.stringValue ?? "glass"
                         let styleLabel = style == "analog" ? "表盘" : (style == "flip" ? "翻页" : "数字")
@@ -241,21 +242,13 @@ extension LiquidGlassDesktopPrototypeView {
                             }()
                             updateWidgetSettings(widgetId: widget.id, patch: ["clockStyle": .string(nextStyle)])
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .buttonStyle(XiaoyaWidgetActionPillStyle(accent: effectiveAccent))
 
                         Button(surface == "clear" ? "透明" : "玻璃") {
                             let nextSurface = (surface == "clear") ? "glass" : "clear"
                             updateWidgetSettings(widgetId: widget.id, patch: ["surface": .string(nextSurface)])
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .buttonStyle(XiaoyaWidgetActionPillStyle(accent: effectiveAccent))
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(8)
@@ -265,11 +258,7 @@ extension LiquidGlassDesktopPrototypeView {
                         let nextSurface = (surface == "glass") ? "clear" : "glass"
                         updateWidgetSettings(widgetId: widget.id, patch: ["surface": .string(nextSurface)])
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .buttonStyle(XiaoyaWidgetActionPillStyle(accent: effectiveAccent))
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(8)
                 }
@@ -496,18 +485,18 @@ extension LiquidGlassDesktopPrototypeView {
                 appName: app?.manifest.name ?? appId,
                 iconURL: app?.iconFileURL,
                 isEditing: viewModel.isEditing,
-                accent: palette.accent
+                accent: effectiveAccent
             )
         default:
-            VStack(spacing: 6) {
-                Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 20))
-                Text(widget.type)
-                    .font(.system(size: 15, weight: .semibold))
+            XiaoyaWidgetCardShell(surface: .glass) {
+                VStack(spacing: 6) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 20))
+                    Text(widget.type)
+                        .font(XiaoyaType.rounded(15, weight: .semibold))
+                }
+                .foregroundStyle(effectiveSecondaryInk)
             }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
     }
 
@@ -609,81 +598,34 @@ extension LiquidGlassDesktopPrototypeView {
     var addWidgetPopoverContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("添加桌面组件")
-                .font(.system(size: 13, weight: .bold))
+                .font(XiaoyaType.rounded(16.5, weight: .bold))
+                .foregroundStyle(XiaoyaPalette.ink)
 
-            Divider()
+            XiaoyaHairlineDivider()
 
-            addWidgetRow(
-                title: "时钟",
-                subtitle: "极简数字 / 玻璃翻页钟 / 瑞士机械表盘（16×8）",
-                symbol: "clock.fill",
-                disabled: viewModel.hasWidget(type: "clock"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "clock")
-            }
-
-            addWidgetRow(
-                title: "专注时钟",
-                subtitle: "倒计时 / 正计时 · 全屏暗场沉浸走时与彩虹复盘",
-                symbol: "timer",
-                disabled: viewModel.hasWidget(type: "timer"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "timer")
-            }
-
-            addWidgetRow(
-                title: "拟物双盘闹钟",
-                subtitle: "实物同款展示：左侧认表教学钟 + 右侧 60 分钟可视扇形旋钮",
-                symbol: "clock.badge.checkmark.fill",
-                disabled: viewModel.hasWidget(type: "qt-timer"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "qt-timer")
-            }
-
-            addWidgetRow(
-                title: "我的小树",
-                subtitle: "无框盆栽小树，与小森林同步成长，右键菜单可喂星与设置",
-                symbol: "tree.fill",
-                disabled: viewModel.hasWidget(type: "my-tree"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "my-tree")
-            }
-
-            addWidgetRow(
-                title: "问生字",
-                subtitle: "桌面直接语音或打字查汉字标准笔顺（18×12）",
-                symbol: "character.book.closed.fill",
-                disabled: viewModel.hasWidget(type: "hanzi-helper"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "hanzi-helper")
-            }
-
-            addWidgetRow(
-                title: "今日任务",
-                subtitle: "勾选完成学习任务或一键进入应用（20×16）",
-                symbol: "checklist",
-                disabled: viewModel.hasWidget(type: "today-tasks"),
-                disabledBadge: "已添加"
-            ) {
-                addBuiltInWidget(type: "today-tasks")
+            ForEach(XiaoyaDesktopWidgetRegistry.builtInWidgets) { item in
+                addWidgetRow(
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    symbol: item.symbol,
+                    disabled: viewModel.hasWidget(type: item.type),
+                    disabledBadge: "已添加"
+                ) {
+                    addBuiltInWidget(type: item.type)
+                }
             }
 
             if !viewModel.enabledApps.isEmpty {
-                Divider()
-                Text("原生应用卡片（JSON 声明式）")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                XiaoyaHairlineDivider()
+                Text("原生应用卡片")
+                    .font(XiaoyaType.rounded(14, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
 
                 ForEach(viewModel.enabledApps.prefix(4)) { app in
                     let alreadyAdded = viewModel.hasSummaryCard(appId: app.id)
                     addWidgetRow(
                         title: "\(app.manifest.name) · 原生卡",
-                        subtitle: "Liquid Glass + Swift Charts 声明式卡片",
+                        subtitle: "Liquid Glass 声明式学习状态卡",
                         symbol: "rectangle.text.magnifyingglass",
                         iconURL: app.iconFileURL,
                         disabled: alreadyAdded,
@@ -695,15 +637,15 @@ extension LiquidGlassDesktopPrototypeView {
             }
 
             if !viewModel.liveAppCandidates.isEmpty {
-                Divider()
+                XiaoyaHairlineDivider()
                 HStack {
                     Text("桌面实时应用")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(XiaoyaType.rounded(14, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                     Spacer()
                     Text("\(viewModel.currentLiveAppCount)/\(DesktopLayout.maxLiveAppWidgets)")
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
 
                 ForEach(viewModel.liveAppCandidates) { app in
@@ -747,15 +689,15 @@ extension LiquidGlassDesktopPrototypeView {
                     } else {
                         Image(systemName: symbol)
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(palette.accent)
+                            .foregroundStyle(effectiveAccent)
                             .frame(width: 26, height: 26)
-                            .background(palette.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .background(effectiveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(XiaoyaType.rounded(15, weight: .semibold))
                     Text(subtitle)
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
@@ -774,13 +716,13 @@ extension LiquidGlassDesktopPrototypeView {
                 } else {
                     Image(systemName: "plus.circle.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(effectiveAccent)
                 }
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 5)
         }
-        .buttonStyle(XiaoyaMenuRowButtonStyle(accent: palette.accent, cornerRadius: 10, baseFillOpacity: 0.0))
+        .buttonStyle(XiaoyaMenuRowButtonStyle(accent: effectiveAccent, cornerRadius: 10, baseFillOpacity: 0.0))
         .disabled(disabled)
     }
 }

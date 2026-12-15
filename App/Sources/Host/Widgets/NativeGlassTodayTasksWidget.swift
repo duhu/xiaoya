@@ -115,6 +115,10 @@ struct NativeGlassTodayTasksWidget: View {
         return mergedTasks.filter { $0.subject == selectedSubject }
     }
 
+    @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+    @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
+    @Environment(\.xiaoyaWidgetIsDarkGlass) private var isDarkGlass
+
     var body: some View {
         let all = mergedTasks
         let doneCount = all.filter(\.completed).count
@@ -122,56 +126,58 @@ struct NativeGlassTodayTasksWidget: View {
         let progress = totalCount == 0 ? 0.0 : Double(doneCount) / Double(totalCount)
         let isAllClear = totalCount > 0 && doneCount == totalCount
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.primary.opacity(0.12), lineWidth: 2.8)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(isAllClear ? Color.green : accent, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.easeInOut(duration: 0.25), value: progress)
-                    Image(systemName: isAllClear ? "checkmark" : "checklist")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(isAllClear ? Color.green : accent)
-                }
-                .frame(width: 26, height: 26)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("今日学习任务")
-                        .font(.system(size: 17.5, weight: .bold, design: .rounded))
-                    if totalCount > 0 {
-                        Text(isAllClear ? "全部完成啦，真棒！" : "还剩 \(totalCount - doneCount) 项待完成")
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(isAllClear ? Color.green : XiaoyaPalette.secondaryInk)
+        XiaoyaWidgetCardShell(surface: .glass) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .stroke(widgetPrimaryInk.opacity(0.12), lineWidth: 2.8)
+                        Circle()
+                            .trim(from: 0, to: progress)
+                            .stroke(accent, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.easeInOut(duration: 0.25), value: progress)
+                        Image(systemName: isAllClear ? "checkmark" : "checklist")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(accent)
                     }
-                }
+                    .frame(width: 26, height: 26)
 
-                Spacer(minLength: 4)
-
-                Text("\(doneCount)/\(totalCount)")
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isAllClear ? Color.green : XiaoyaPalette.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background((isAllClear ? Color.green : Color.primary).opacity(0.10), in: Capsule())
-
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        isAddingLocalTask.toggle()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("今日学习任务")
+                            .font(.system(size: 17.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(widgetPrimaryInk)
+                        if totalCount > 0 {
+                            Text(isAllClear ? "全部完成啦，真棒！" : "还剩 \(totalCount - doneCount) 项待完成")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(isAllClear ? accent : widgetSecondaryInk)
+                        }
                     }
-                } label: {
-                    Image(systemName: isAddingLocalTask ? "xmark" : "plus")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(isAddingLocalTask ? .secondary : buttonContrast.onMaterial)
-                        .frame(width: 28, height: 28)
-                        .background((isAddingLocalTask ? Color.primary : accent).opacity(0.14), in: Circle())
+
+                    Spacer(minLength: 4)
+
+                    Text("\(doneCount)/\(totalCount)")
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        .foregroundStyle(isAllClear ? accent : widgetPrimaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background((isAllClear ? accent : widgetPrimaryInk).opacity(0.10), in: Capsule())
+
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            isAddingLocalTask.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isAddingLocalTask ? "xmark" : "plus")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(isAddingLocalTask ? widgetSecondaryInk : (isDarkGlass ? accent : buttonContrast.onMaterial))
+                            .frame(width: 28, height: 28)
+                            .background((isAddingLocalTask ? widgetPrimaryInk : accent).opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                    .help(isAddingLocalTask ? "收起添加栏" : "快速记一条今日任务")
                 }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-                .help(isAddingLocalTask ? "收起添加栏" : "快速记一条今日任务")
-            }
 
             if isAddingLocalTask {
                 VStack(alignment: .leading, spacing: 7) {
@@ -188,6 +194,7 @@ struct NativeGlassTodayTasksWidget: View {
                             commitLocalTask()
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(buttonContrast.onFill)
                         .padding(.horizontal, 11)
@@ -207,6 +214,7 @@ struct NativeGlassTodayTasksWidget: View {
                                 draftSubject = subj
                             }
                             .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
                             .font(.system(size: 13.5, weight: .semibold))
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
@@ -280,15 +288,10 @@ struct NativeGlassTodayTasksWidget: View {
                     }
                 }
             }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 0.85)
-                .allowsHitTesting(false)
-        )
     }
 
     private func filterPill(_ title: String) -> some View {
@@ -308,10 +311,11 @@ struct NativeGlassTodayTasksWidget: View {
             }
             .padding(.horizontal, 8.5)
             .padding(.vertical, 4)
-            .background(active ? tint.opacity(0.20) : Color.primary.opacity(0.06), in: Capsule())
-            .foregroundStyle(active ? subjectColor(title, foreground: true) : .secondary)
+            .background(active ? tint.opacity(0.20) : widgetPrimaryInk.opacity(0.06), in: Capsule())
+            .foregroundStyle(active ? (isDarkGlass ? tint : subjectColor(title, foreground: true)) : widgetSecondaryInk)
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func taskRow(_ task: DisplayTask) -> some View {
@@ -324,15 +328,16 @@ struct NativeGlassTodayTasksWidget: View {
             } label: {
                 Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16.5, weight: .semibold))
-                    .foregroundStyle(task.completed ? Color.green : subjectColor(task.subject, foreground: true).opacity(0.75))
+                    .foregroundStyle(task.completed ? accent : subjectColor(task.subject, foreground: true).opacity(0.75))
             }
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(task.title)
                     .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                     .strikethrough(task.completed)
-                    .foregroundStyle(task.completed ? .secondary : .primary)
+                    .foregroundStyle(task.completed ? widgetSecondaryInk : widgetPrimaryInk)
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
@@ -341,7 +346,7 @@ struct NativeGlassTodayTasksWidget: View {
                         .frame(width: 6, height: 6)
                     Text(task.subject)
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(widgetSecondaryInk)
                 }
             }
 
@@ -357,9 +362,10 @@ struct NativeGlassTodayTasksWidget: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .frame(width: 24, height: 24)
                                 .background(accent.opacity(0.14), in: Circle())
-                                .foregroundStyle(buttonContrast.onMaterial)
+                                .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
                         }
                         .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                         .help("用桌面番茄钟专注这项任务")
                     }
 
@@ -371,9 +377,10 @@ struct NativeGlassTodayTasksWidget: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.18), in: Capsule())
-                            .foregroundStyle(buttonContrast.onMaterial)
+                            .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                 } else if let onStartFocusForTask {
                     Button {
                         onStartFocusForTask(task.title)
@@ -383,9 +390,10 @@ struct NativeGlassTodayTasksWidget: View {
                             .padding(.horizontal, 8.5)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.16), in: Capsule())
-                            .foregroundStyle(buttonContrast.onMaterial)
+                            .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                     .help("用桌面番茄钟开始这项任务")
                 }
             }
@@ -396,18 +404,19 @@ struct NativeGlassTodayTasksWidget: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(widgetSecondaryInk)
                         .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.07), in: Circle())
+                        .background(widgetPrimaryInk.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
+                .xiaoyaPointerHover()
                 .help("删除这条自建任务")
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7.5)
         .background(
-            Color.primary.opacity(isHovered ? 0.08 : 0.048),
+            widgetPrimaryInk.opacity(isHovered ? 0.09 : 0.05),
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
         )
         .onHover { inside in

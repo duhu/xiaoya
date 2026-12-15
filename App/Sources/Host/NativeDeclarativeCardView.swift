@@ -282,10 +282,11 @@ struct NativeDeclarativeCardView: View {
     }
 
     var body: some View {
-        renderNode(document.root, depth: 0)
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        XiaoyaWidgetCardShell(surface: .glass) {
+            renderNode(document.root, depth: 0)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
     }
 
     private func renderNode(_ node: DeclarativeCardNode, depth: Int) -> AnyView {
@@ -472,9 +473,10 @@ struct NativeDeclarativeCardView: View {
                         isPrimary ? activeAccent : primaryInk.opacity(0.08),
                         in: Capsule()
                     )
-                    .foregroundStyle(isPrimary ? Color.white : primaryInk)
+                    .foregroundStyle(isPrimary ? XiaoyaAccentContrast(activeAccent).onFill : primaryInk)
                 }
                 .buttonStyle(.plain)
+                .xiaoyaPointerHover()
             )
 
         case let .toggle(label, isOn, actionId):
@@ -497,8 +499,8 @@ struct NativeDeclarativeCardView: View {
         switch tone {
         case "secondary": return secondaryInk
         case "accent": return resolvedAccent
-        case "success": return .green
-        case "warning": return .orange
+        case "success": return resolvedAccent
+        case "warning": return XiaoyaPalette.statusAmber
         case "primary": return primaryInk
         default: return defaultColor ?? primaryInk
         }

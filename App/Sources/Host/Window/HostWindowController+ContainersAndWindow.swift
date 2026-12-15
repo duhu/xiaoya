@@ -83,11 +83,20 @@ extension HostWindowController {
         hostView.layer?.cornerRadius = CGFloat(frame.cornerRadius)
         hostView.layer?.masksToBounds = true
         hostView.setGlassBackdropEnabled(true, cornerRadius: CGFloat(frame.cornerRadius))
+        hostView.applyGlassTone(glassDesktopViewModel?.themePrefs.glassTone ?? "frosted")
         let hasUsableSize = frame.width >= 24 && frame.height >= 24
         let isForegroundAppBlocking = isForegroundAppWindowVisible || windowManager.coordination.blocksEmbeddedWebWidgets
         let hidden = !visible || !hasUsableSize || isForegroundAppBlocking
+        let didChangeVisibility = hostView.isHidden != hidden
         hostView.isHidden = hidden
         hostView.setHoverRevealEnabled(!hidden)
+        if didChangeVisibility {
+            let jsVisible = hidden ? "false" : "true"
+            hostView.webView.evaluateJavaScript(
+                "window.dispatchEvent(new CustomEvent('xiaoya:visibilitychange',{detail:{visible:\(jsVisible)}}));",
+                completionHandler: nil
+            )
+        }
     }
 
     func recordDesktopInteraction(_ event: NSEvent) {

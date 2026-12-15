@@ -1941,13 +1941,17 @@ struct NativeGlassMyTreeWidget: View {
     let onOpenLittleForest: () -> Void
     let onUpdateSettings: (String, Bool) -> Void
 
+    @Environment(\.xiaoyaDesktopStageActive) private var isDesktopStageActive
+    @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+    @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
+
     @State private var showMenuPopover = false
     @State private var isHovered = false
 
-    private let ink = Color(red: 0.078, green: 0.208, blue: 0.176)
-    private let muted = Color(red: 0.357, green: 0.455, blue: 0.412)
-    private let greenDeep = Color(red: 0.043, green: 0.431, blue: 0.310)
-    private let amberDeep = Color(red: 0.851, green: 0.467, blue: 0.024)
+    private var ink: Color { widgetPrimaryInk }
+    private var muted: Color { widgetSecondaryInk }
+    private var greenDeep: Color { accent }
+    private let amberDeep = XiaoyaPalette.statusAmber
 
     private var isFrameless: Bool { surface != "glass" }
 
@@ -1955,17 +1959,12 @@ struct NativeGlassMyTreeWidget: View {
         let tree = growth.primaryTree
         let ripeFruits = growth.snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }
 
-        ZStack(alignment: .bottom) {
-            if !isFrameless {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(Color.clear)
-                    .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            }
-
-            // Live Procedural Potted Botanical Tree (1:1 identical morphology to Little Forest)
-            GeometryReader { geo in
-                let frameInRoot = geo.frame(in: .named("desktopRoot"))
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        XiaoyaWidgetCardShell(surface: isFrameless ? .clear : .glass, clipContent: !isFrameless) {
+            ZStack(alignment: .bottom) {
+                // Live Procedural Potted Botanical Tree (1:1 identical morphology to Little Forest)
+                GeometryReader { geo in
+                    let frameInRoot = geo.frame(in: .named("desktopRoot"))
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isDesktopStageActive)) { timeline in
                     let now = timeline.date
                     let t = now.timeIntervalSinceReferenceDate
                     Canvas { ctx, size in
@@ -2079,7 +2078,7 @@ struct NativeGlassMyTreeWidget: View {
                                 .monospacedDigit()
                         }
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .foregroundStyle(muted)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -2090,8 +2089,8 @@ struct NativeGlassMyTreeWidget: View {
                 .padding(.bottom, isFrameless ? 4 : 10)
                 .allowsHitTesting(false)
             }
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDisappear {
             environment.unregisterAnchor(id: "desktop.primary-tree")
         }
@@ -2320,6 +2319,7 @@ struct NativeGlassMyTreeWidget: View {
             )
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
         .disabled(disabled)
         .opacity(disabled ? 0.45 : 1.0)
     }
@@ -2327,6 +2327,7 @@ struct NativeGlassMyTreeWidget: View {
     private func treeOptionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
             .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

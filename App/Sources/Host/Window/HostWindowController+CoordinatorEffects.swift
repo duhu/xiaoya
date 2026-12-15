@@ -250,7 +250,7 @@ extension HostWindowController {
                 }
                 glassDesktopViewModel?.requestEmbeddedSync()
                 if let container = embeddedContainers[widgetId] {
-                    let radius = embeddedFrames[widgetId]?.cornerRadius ?? 22
+                    let radius = embeddedFrames[widgetId]?.cornerRadius ?? 24
                     container.webView.evaluateJavaScript(
                         HostDisplayModeScript.updateScriptSource(mode: .widget, cornerRadius: radius),
                         completionHandler: nil

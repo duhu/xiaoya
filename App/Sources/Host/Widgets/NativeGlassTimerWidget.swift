@@ -22,6 +22,11 @@ struct NativeGlassTimerWidget: View {
     let onOpenLittleForest: (() -> Void)?
     let onMarkHomeworkCompleted: ((String) -> Void)?
 
+    @Environment(\.xiaoyaDesktopStageActive) private var isDesktopStageActive
+    @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+    @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
+    @Environment(\.xiaoyaWidgetIsDarkGlass) private var isDarkGlass
+
     @State private var customMinutesInput: String
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
@@ -111,23 +116,23 @@ struct NativeGlassTimerWidget: View {
     }
 
     var body: some View {
-        Group {
-            switch focusService.screen {
-            case .setup:
-                setupScreen
-            case .active:
-                activeScreen
-            case .review:
-                reviewScreen
-            case .resting:
-                restingScreen
-            case .restComplete:
-                restCompleteScreen
+        XiaoyaWidgetCardShell(surface: .glass) {
+            Group {
+                switch focusService.screen {
+                case .setup:
+                    setupScreen
+                case .active:
+                    activeScreen
+                case .review:
+                    reviewScreen
+                case .resting:
+                    restingScreen
+                case .restComplete:
+                    restCompleteScreen
+                }
             }
         }
         .frame(width: width, height: height)
-        .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .background(
             GeometryReader { geo in
                 let frame = geo.frame(in: .named("desktopRoot"))
@@ -278,7 +283,7 @@ struct NativeGlassTimerWidget: View {
                 .foregroundStyle(FocusClockState.focus.textColor.opacity(0.88))
             Text(focusTag)
                 .font(.system(size: compact ? 13.5 : 14, weight: .semibold))
-                .foregroundStyle(FocusClockPalette.ink)
+                .foregroundStyle(widgetPrimaryInk)
                 .lineLimit(1)
             Button {
                 focusService.focusTag = "专注学习"
@@ -286,15 +291,15 @@ struct NativeGlassTimerWidget: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(FocusClockPalette.muted.opacity(0.75))
+                    .foregroundStyle(widgetSecondaryInk.opacity(0.85))
             }
             .buttonStyle(FocusTactileButtonStyle())
             .help("清除当前事项标签")
         }
         .padding(.horizontal, compact ? 8 : 9.5)
         .padding(.vertical, compact ? 4 : 5)
-        .background(Color.white.opacity(0.36), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.8))
+        .background(isDarkGlass ? Color.white.opacity(0.14) : Color.white.opacity(0.36), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(isDarkGlass ? 0.24 : 0.45), lineWidth: 0.8))
     }
 
     private func modeSegmentedPill(compact: Bool) -> some View {
@@ -307,7 +312,7 @@ struct NativeGlassTimerWidget: View {
                 } label: {
                     Text(mode.label)
                         .font(.system(size: tight ? 13 : 14, weight: selected ? .bold : .semibold, design: .rounded))
-                        .foregroundStyle(selected ? FocusClockPalette.ink : FocusClockPalette.inkSoft.opacity(0.76))
+                        .foregroundStyle(selected ? (isDarkGlass ? XiaoyaPalette.ink : widgetPrimaryInk) : widgetSecondaryInk.opacity(0.86))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, tight ? 8.5 : 11)
@@ -322,7 +327,7 @@ struct NativeGlassTimerWidget: View {
             }
         }
         .padding(3)
-        .background(FocusClockPalette.ink.opacity(0.07), in: Capsule())
+        .background(widgetPrimaryInk.opacity(isDarkGlass ? 0.14 : 0.07), in: Capsule())
     }
 
     private func switchTimerMode(to mode: FocusTimerMode) {
@@ -342,11 +347,11 @@ struct NativeGlassTimerWidget: View {
                 .frame(width: 7, height: 7)
             Text("今日 \(todayStats.rounds) 轮")
                 .font(.system(size: 14.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(FocusClockPalette.inkSoft)
+                .foregroundStyle(widgetSecondaryInk)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 5)
-        .background(FocusClockPalette.ink.opacity(0.05), in: Capsule())
+        .background(widgetPrimaryInk.opacity(isDarkGlass ? 0.12 : 0.05), in: Capsule())
     }
 
     private func heroSetupStage(compact: Bool, wide: Bool) -> some View {
@@ -389,7 +394,7 @@ struct NativeGlassTimerWidget: View {
                                 .font(.system(size: digitSize, weight: .light, design: .rounded))
                                 .monospacedDigit()
                                 .tracking(-digitSize * 0.02)
-                                .foregroundStyle(FocusClockPalette.ink)
+                                .foregroundStyle(widgetPrimaryInk)
                                 .contentTransition(.numericText())
                                 .animation(.snappy(duration: 0.22), value: displayedMinutes)
                                 .lineLimit(1)
@@ -398,13 +403,13 @@ struct NativeGlassTimerWidget: View {
                                 .padding(.vertical, 2)
                                 .frame(minWidth: compact ? 96 : 132)
                                 .background(
-                                    Color.white.opacity(isSetupDigitsHovered ? 0.42 : 0.0),
+                                    Color.white.opacity(isSetupDigitsHovered ? (isDarkGlass ? 0.16 : 0.42) : 0.0),
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .strokeBorder(
-                                            FocusClockPalette.ink.opacity(isSetupDigitsHovered ? 0.12 : 0.0),
+                                            widgetPrimaryInk.opacity(isSetupDigitsHovered ? 0.16 : 0.0),
                                             lineWidth: 0.85
                                         )
                                 )
@@ -451,7 +456,7 @@ struct NativeGlassTimerWidget: View {
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, compact ? 5.5 : 7)
                             }
-                            .buttonStyle(FocusSelectableCapsuleStyle(selected: selected, accent: FocusClockPalette.ink))
+                            .buttonStyle(FocusSelectableCapsuleStyle(selected: selected, accent: accent))
                         }
                     }
                     .padding(.horizontal, 4)
@@ -463,13 +468,13 @@ struct NativeGlassTimerWidget: View {
                         .font(.system(size: digitSize, weight: .light, design: .rounded))
                         .monospacedDigit()
                         .tracking(-digitSize * 0.02)
-                        .foregroundStyle(FocusClockPalette.ink)
+                        .foregroundStyle(widgetPrimaryInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
 
                     Text("不限时长 · 随时结束并复盘")
                         .font(.system(size: compact ? 13.5 : 14.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.82))
+                        .foregroundStyle(widgetSecondaryInk)
                         .lineLimit(1)
                 }
             }
@@ -595,11 +600,11 @@ struct NativeGlassTimerWidget: View {
                     .font(.system(size: compact ? 15 : 16.5, weight: .bold, design: .rounded))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white.opacity(0.98))
+        .foregroundStyle(XiaoyaAccentContrast(accent).onFill)
             .frame(maxWidth: .infinity)
             .padding(.vertical, compact ? 9.5 : 11.5)
         }
-        .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: Color(red: 0.082, green: 0.145, blue: 0.132), compact: compact, customPadding: true))
+        .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: accent, compact: compact, customPadding: true))
         .disabled(isEditingCustomMinutes && isCustomMinutesInvalid)
         .opacity((isEditingCustomMinutes && isCustomMinutesInvalid) ? 0.48 : 1)
     }
@@ -666,7 +671,7 @@ struct NativeGlassTimerWidget: View {
     private var activeScreen: some View {
         let isCompact = height < 200 || width < 245
 
-        return TimelineView(.animation(minimumInterval: focusService.isImmersivePresented ? 1.0 : 0.25)) { _ in
+        return TimelineView(.animation(minimumInterval: focusService.isImmersivePresented ? 1.0 : 0.25, paused: !isDesktopStageActive)) { _ in
             let elapsedMs = currentElapsedMs()
             let isCountUp = (timerMode == .countUp)
             let isOvertime = !isCountUp && elapsedMs >= targetMs
@@ -725,10 +730,10 @@ struct NativeGlassTimerWidget: View {
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(.white.opacity(0.94))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onFill)
                         .padding(.horizontal, 9.5)
                         .padding(.vertical, 4.5)
-                        .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.88), in: Capsule())
+                        .background(accent.opacity(0.92), in: Capsule())
                     }
                     .buttonStyle(FocusTactileButtonStyle())
                     .help("展开全屏暗场沉浸走时")
@@ -740,7 +745,7 @@ struct NativeGlassTimerWidget: View {
                     Text(clockText)
                         .font(.system(size: digitFontSize, weight: .light, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(isOvertime && currentState == .focus ? FocusClockPalette.overtimeText : FocusClockPalette.ink)
+                        .foregroundStyle(isOvertime && currentState == .focus ? FocusClockPalette.overtimeText : widgetPrimaryInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
                         .contentShape(Rectangle())
@@ -903,7 +908,7 @@ struct NativeGlassTimerWidget: View {
                     .background(
                         isOvertime
                             ? FocusClockPalette.overtimeText
-                            : Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.88),
+                            : accent.opacity(0.92),
                         in: Capsule()
                     )
             }
@@ -1172,6 +1177,7 @@ struct NativeGlassTimerWidget: View {
                                 .animation(.easeOut(duration: 0.14), value: isEmphasized)
                             }
                             .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1485,7 +1491,7 @@ struct NativeGlassTimerWidget: View {
     private var restingScreen: some View {
         let isCompact = height < 200 || width < 245
 
-        return TimelineView(.animation(minimumInterval: focusService.isRestImmersivePresented ? 1.0 : 0.25)) { timeline in
+        return TimelineView(.animation(minimumInterval: focusService.isRestImmersivePresented ? 1.0 : 0.25, paused: !isDesktopStageActive)) { timeline in
             let remainingMs = focusService.currentRestRemainingMs(now: timeline.date)
             let progress = focusService.currentRestProgress(now: timeline.date)
             let clockText = FocusClockEngine.formatCountdown(remainingMs: remainingMs)
@@ -1502,7 +1508,7 @@ struct NativeGlassTimerWidget: View {
                     Text(clockText)
                         .font(.system(size: digitFontSize, weight: .light, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(FocusClockPalette.ink)
+                        .foregroundStyle(widgetPrimaryInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
 
@@ -1607,7 +1613,7 @@ struct NativeGlassTimerWidget: View {
                     .padding(.horizontal, compact ? 8 : 11)
                     .padding(.vertical, padV)
             }
-            .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: Color(red: 0.082, green: 0.145, blue: 0.132), compact: compact, customPadding: true))
+            .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: accent, compact: compact, customPadding: true))
 
             Button {
                 focusService.cancelRest()
@@ -1636,11 +1642,11 @@ struct NativeGlassTimerWidget: View {
 
             Text("休息时间到啦")
                 .font(.system(size: isCompact ? 14 : 16, weight: .bold, design: .rounded))
-                .foregroundStyle(FocusClockPalette.ink)
+                .foregroundStyle(widgetPrimaryInk)
 
             Text("准备好就回来继续学习吧")
                 .font(.system(size: isCompact ? 13.5 : 14, weight: .medium))
-                .foregroundStyle(FocusClockPalette.muted)
+                .foregroundStyle(widgetSecondaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 0)
@@ -1651,10 +1657,10 @@ struct NativeGlassTimerWidget: View {
                 } label: {
                     Text("开始下一轮")
                         .font(.system(size: isCompact ? 14 : 15, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onFill)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, isCompact ? 6 : 7.5)
-                        .background(Color(red: 0.082, green: 0.145, blue: 0.132).opacity(0.90), in: Capsule())
+                        .background(accent.opacity(0.94), in: Capsule())
                 }
                 .buttonStyle(FocusTactileButtonStyle())
 
@@ -1663,10 +1669,10 @@ struct NativeGlassTimerWidget: View {
                 } label: {
                     Text("再歇 \(FocusRestAlarmRules.snoozeMinutes) 分")
                         .font(.system(size: isCompact ? 13.5 : 14, weight: .medium))
-                        .foregroundStyle(FocusClockPalette.inkSoft)
+                        .foregroundStyle(widgetSecondaryInk)
                         .padding(.horizontal, 10)
                         .padding(.vertical, isCompact ? 6 : 7.5)
-                        .background(Color.white.opacity(0.46), in: Capsule())
+                        .background(isDarkGlass ? Color.white.opacity(0.14) : Color.white.opacity(0.46), in: Capsule())
                 }
                 .buttonStyle(FocusTactileButtonStyle())
             }
@@ -1692,17 +1698,18 @@ struct NativeGlassTimerWidget: View {
                         persistPrefs()
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(selected ? FocusClockPalette.chipActiveText : FocusClockPalette.inkSoft)
+                    .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onMaterial : FocusClockPalette.inkSoft)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .background(
-                        selected ? FocusClockPalette.chipActiveBg : Color.primary.opacity(0.06),
+                        selected ? accent.opacity(0.16) : Color.primary.opacity(0.06),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(selected ? FocusClockPalette.chipActiveText : Color.clear, lineWidth: 1.2)
+                            .stroke(selected ? accent : Color.clear, lineWidth: 1.2)
                     )
                 }
             }
@@ -1720,11 +1727,12 @@ struct NativeGlassTimerWidget: View {
                     applyCustomTag()
                 }
                 .buttonStyle(.plain)
+                .xiaoyaPointerHover()
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(XiaoyaAccentContrast(accent).onFill)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5.5)
-                .background(Color(red: 0.082, green: 0.145, blue: 0.132), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .disabled(customTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -1899,6 +1907,8 @@ private struct FocusLiquidGlassSecondaryStyle: ButtonStyle {
     private struct BodyView: View {
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+        @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
         let configuration: Configuration
         let accent: Color
         let compact: Bool
@@ -1927,7 +1937,7 @@ private struct FocusLiquidGlassSecondaryStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
-                .foregroundStyle(isHovered ? FocusClockPalette.ink : FocusClockPalette.inkSoft)
+                .foregroundStyle(isHovered ? widgetPrimaryInk : widgetSecondaryInk)
                 .padding(.horizontal, compact ? 11 : 14)
                 .padding(.vertical, compact ? 6.5 : 8.5)
                 .contentShape(Capsule())
@@ -2052,6 +2062,9 @@ private struct FocusSelectableCapsuleStyle: ButtonStyle {
 
     private struct BodyView: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.xiaoyaWidgetPrimaryInk) private var widgetPrimaryInk
+        @Environment(\.xiaoyaWidgetSecondaryInk) private var widgetSecondaryInk
+        @Environment(\.xiaoyaWidgetIsDarkGlass) private var isDarkGlass
         let configuration: Configuration
         let selected: Bool
         let accent: Color
@@ -2061,26 +2074,26 @@ private struct FocusSelectableCapsuleStyle: ButtonStyle {
             Group {
                 if selected || isHovered {
                     configuration.label
-                        .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onPaper : FocusClockPalette.ink)
+                        .foregroundStyle(selected ? (isDarkGlass ? accent : XiaoyaAccentContrast(accent).onPaper) : widgetPrimaryInk)
                         .contentShape(Capsule())
                         .xiaoyaLiquidGlass(
                             in: Capsule(),
-                            tint: selected ? Color.white.opacity(0.46) : Color.white.opacity(0.24),
+                            tint: selected ? Color.white.opacity(isDarkGlass ? 0.24 : 0.46) : Color.white.opacity(isDarkGlass ? 0.14 : 0.24),
                             interactive: true
                         )
                         .overlay(
                             Capsule().strokeBorder(
-                                selected ? accent.opacity(0.22) : Color.white.opacity(0.65),
+                                selected ? accent.opacity(0.45) : Color.white.opacity(isDarkGlass ? 0.30 : 0.65),
                                 lineWidth: 0.85
                             )
                             .allowsHitTesting(false)
                         )
                 } else {
                     configuration.label
-                        .foregroundStyle(FocusClockPalette.inkSoft.opacity(0.88))
-                        .background(FocusClockPalette.ink.opacity(0.055), in: Capsule())
+                        .foregroundStyle(widgetSecondaryInk)
+                        .background(widgetPrimaryInk.opacity(isDarkGlass ? 0.12 : 0.055), in: Capsule())
                         .overlay(
-                            Capsule().strokeBorder(FocusClockPalette.ink.opacity(0.09), lineWidth: 0.75)
+                            Capsule().strokeBorder(widgetPrimaryInk.opacity(isDarkGlass ? 0.18 : 0.09), lineWidth: 0.75)
                                 .allowsHitTesting(false)
                         )
                         .contentShape(Capsule())

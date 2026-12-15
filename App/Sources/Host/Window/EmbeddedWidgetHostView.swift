@@ -58,6 +58,25 @@ final class EmbeddedWidgetHostView: NSView {
             glassBackdropView.layer?.cornerRadius = cornerRadius
         }
         webView.setValue(!enabled, forKey: "drawsBackground")
+        layer?.borderWidth = enabled ? 0.85 : 0
+    }
+
+    func applyGlassTone(_ glassTone: String) {
+        let isDark = glassTone == "dark"
+        let tint: NSColor = {
+            switch glassTone {
+            case "clear": return NSColor.white.withAlphaComponent(0.08)
+            case "dark": return NSColor.black.withAlphaComponent(0.28)
+            default: return NSColor.white.withAlphaComponent(0.22)
+            }
+        }()
+        if #available(macOS 26.0, *), let glass = glassBackdropView as? NSGlassEffectView {
+            glass.tintColor = tint
+        } else {
+            glassBackdropView.wantsLayer = true
+            glassBackdropView.layer?.backgroundColor = tint.cgColor
+        }
+        layer?.borderColor = NSColor.white.withAlphaComponent(isDark ? 0.24 : 0.62).cgColor
     }
 
     override func layout() {

@@ -293,6 +293,16 @@ struct LiquidGlassDesktopPrototypeView: View {
         showHomeworkComposer = true
     }
 
+    private var isDesktopStageActive: Bool {
+        !isImmersiveFocusVisible
+            && !windowManager.coordination.hasForegroundPrimaryWindow
+            && !focusService.isRestAlarmActive
+    }
+
+    private var isDarkGlassMode: Bool {
+        viewModel.themePrefs.glassTone == "dark"
+    }
+
     var body: some View {
         ZStack {
             VStack(spacing: 12) {
@@ -302,7 +312,9 @@ struct LiquidGlassDesktopPrototypeView: View {
 
                 gridStage
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, 18)
+                    .padding(.leading, 18)
+                    .padding(.trailing, hasVisibleHomeworkTower ? 386 : 18)
+                    .animation(XiaoyaMotion.panel, value: hasVisibleHomeworkTower)
                     .clipped()
 
                 bottomDock
@@ -677,6 +689,10 @@ struct LiquidGlassDesktopPrototypeView: View {
         .clipped()
         .coordinateSpace(name: "desktopRoot")
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
+        .environment(\.xiaoyaDesktopStageActive, isDesktopStageActive)
+        .environment(\.xiaoyaWidgetPrimaryInk, effectivePrimaryInk)
+        .environment(\.xiaoyaWidgetSecondaryInk, effectiveSecondaryInk)
+        .environment(\.xiaoyaWidgetIsDarkGlass, isDarkGlassMode)
         .foregroundStyle(effectivePrimaryInk)
         .tint(effectiveAccent)
         .sheet(isPresented: $showHomeworkComposer) {
@@ -702,6 +718,12 @@ struct LiquidGlassDesktopPrototypeView: View {
         }
         .onChange(of: viewModel.isEditing) { _, _ in
             syncEmbeddedSlotsIfNeeded()
+        }
+        .onChange(of: hasVisibleHomeworkTower) { _, _ in
+            syncEmbeddedSlotsIfNeeded(force: true)
+        }
+        .onChange(of: viewModel.themePrefs.glassTone) { _, _ in
+            syncEmbeddedSlotsIfNeeded(force: true)
         }
         .onChange(of: showLittleForest) { wasOpen, isOpen in
             if wasOpen && !isOpen {
