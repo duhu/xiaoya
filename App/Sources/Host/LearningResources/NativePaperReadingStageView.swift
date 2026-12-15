@@ -1061,7 +1061,59 @@ struct LearningBookPDFPreviewPane: View {
     }
 }
 
-// MARK: - Dedicated Fullscreen-Capable Native PDF Reader Modal
+// MARK: - Dedicated Fullscreen-Capable & Draggable/Resizable Native PDF Reader Modal
+
+private struct LearningPDFWindowFrameState: Codable, Equatable {
+    var isFullscreen: Bool
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+
+    private static let storageKey = "xiaoya.learning.pdfWindowFrame.v1"
+
+    static func load() -> LearningPDFWindowFrameState? {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(LearningPDFWindowFrameState.self, from: data),
+              decoded.width.isFinite, decoded.height.isFinite,
+              decoded.x.isFinite, decoded.y.isFinite,
+              decoded.width > 200, decoded.height > 200 else {
+            return nil
+        }
+        return decoded
+    }
+
+    func save() {
+        guard width.isFinite, height.isFinite, x.isFinite, y.isFinite else { return }
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+}
+
+private enum PDFWindowResizeEdge: CaseIterable, Hashable {
+    case top, bottom, left, right
+    case topLeft, topRight, bottomLeft, bottomRight
+
+    var includesLeft: Bool { self == .left || self == .topLeft || self == .bottomLeft }
+    var includesRight: Bool { self == .right || self == .topRight || self == .bottomRight }
+    var includesTop: Bool { self == .top || self == .topLeft || self == .topRight }
+    var includesBottom: Bool { self == .bottom || self == .bottomLeft || self == .bottomRight }
+
+    @MainActor
+    var cursor: NSCursor {
+        switch self {
+        case .top: return .frameResize(position: .top, directions: .all)
+        case .bottom: return .frameResize(position: .bottom, directions: .all)
+        case .left: return .frameResize(position: .left, directions: .all)
+        case .right: return .frameResize(position: .right, directions: .all)
+        case .topLeft: return .frameResize(position: .topLeft, directions: .all)
+        case .topRight: return .frameResize(position: .topRight, directions: .all)
+        case .bottomLeft: return .frameResize(position: .bottomLeft, directions: .all)
+        case .bottomRight: return .frameResize(position: .bottomRight, directions: .all)
+        }
+    }
+}
 
 struct LearningFullScreenPDFModal: View {
     @ObservedObject var controller: LearningResourcesController
@@ -1069,7 +1121,17 @@ struct LearningFullScreenPDFModal: View {
     let accent: Color
     let onClose: () -> Void
 
-    @State private var isFullscreen = true
+    @State private var isFullscreen: Bool = LearningPDFWindowFrameState.load()?.isFullscreen ?? false
+    @State private var floatingFrame: CGRect? = {
+        guard let saved = LearningPDFWindowFrameState.load() else { return nil }
+        return CGRect(x: saved.x, y: saved.y, width: saved.width, height: saved.height)
+    }()
+    @State private var dragStartFrame: CGRect? = nil
+    @State private var dragDetachedFromFullscreen = false
+    @State private var resizeStartFrame: CGRect? = nil
+    @State private var activeResizeEdge: PDFWindowResizeEdge? = nil
+    @State private var hoveredResizeEdge: PDFWindowResizeEdge? = nil
+
     @State private var displayMode: LearningPDFDisplayMode = LearningPDFDisplayMode.loadSaved()
     @State private var displaysAsBook: Bool = true
     @State private var warmPaper: Bool = LearningPDFDisplayMode.loadWarmPaper()
@@ -1104,6 +1166,9 @@ struct LearningFullScreenPDFModal: View {
     @State private var loadError: String?
     @State private var errorIs409 = false
     @State private var isLoading = false
+
+    private static let minWindowWidth: CGFloat = 680
+    private static let minWindowHeight: CGFloat = 480
 
     private var isBookPreviewMode: Bool {
         switch context.mode {
@@ -1141,36 +1206,222 @@ struct LearningFullScreenPDFModal: View {
         }
     }
 
-    var body: some View {
-        ZStack {
-            Color.black.opacity(isFullscreen ? 0.92 : 0.45)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    if !isFullscreen { onClose() }
+    // MARK: - Window Frame Math & Persistence
+
+    private func defaultFloatingFrame(in stage: CGSize) -> CGRect {
+        let marginX: CGFloat = min(56, max(16, stage.width * 0.04))
+        let marginY: CGFloat = min(52, max(16, stage.height * 0.04))
+        let width = min(1320, max(320, stage.width - marginX * 2))
+        let height = min(900, max(280, stage.height - marginY * 2))
+        return CGRect(
+            x: max(0, ((stage.width - width) / 2).rounded()),
+            y: max(0, ((stage.height - height) / 2).rounded()),
+            width: width.rounded(),
+            height: height.rounded()
+        )
+    }
+
+    private func clampedFloatingFrame(_ rect: CGRect, in stage: CGSize) -> CGRect {
+        guard stage.width > 120, stage.height > 120 else { return rect }
+        let minW = min(Self.minWindowWidth, max(320, stage.width - 24))
+        let minH = min(Self.minWindowHeight, max(260, stage.height - 24))
+        let w = min(stage.width, max(minW, rect.width))
+        let h = min(stage.height, max(minH, rect.height))
+        let minVisibleX = min(180, w * 0.5)
+        let minX = -(w - minVisibleX)
+        let maxX = stage.width - minVisibleX
+        let maxY = max(0, stage.height - 56)
+        let x = min(maxX, max(minX, rect.origin.x))
+        let y = min(maxY, max(0, rect.origin.y))
+        return CGRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
+    }
+
+    private func resolvedFloatingFrame(in stage: CGSize) -> CGRect {
+        let base = floatingFrame ?? defaultFloatingFrame(in: stage)
+        return clampedFloatingFrame(base, in: stage)
+    }
+
+    private func persistWindowState(frame: CGRect, fullscreen: Bool) {
+        LearningPDFWindowFrameState(
+            isFullscreen: fullscreen,
+            x: Double(frame.origin.x),
+            y: Double(frame.origin.y),
+            width: Double(frame.size.width),
+            height: Double(frame.size.height)
+        ).save()
+    }
+
+    private func toggleFullscreen(in stage: CGSize) {
+        let currentFloating = resolvedFloatingFrame(in: stage)
+        floatingFrame = currentFloating
+        let nextFullscreen = !isFullscreen
+        withAnimation(XiaoyaMotion.panel) {
+            isFullscreen = nextFullscreen
+        }
+        persistWindowState(frame: currentFloating, fullscreen: nextFullscreen)
+    }
+
+    private func updateResizeCursor() {
+        if let edge = activeResizeEdge ?? hoveredResizeEdge, !isFullscreen {
+            edge.cursor.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    private func titleBarDragGesture(in stage: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named("pdfModalStage"))
+            .onChanged { value in
+                if isFullscreen {
+                    let distance = hypot(value.translation.width, value.translation.height)
+                    guard distance >= 8 else { return }
+                    let restored = resolvedFloatingFrame(in: stage)
+                    let anchorRatio = stage.width > 0 ? min(0.88, max(0.12, value.startLocation.x / stage.width)) : 0.5
+                    let detachedX = value.location.x - restored.width * anchorRatio
+                    let detachedY = max(0, value.location.y - min(28, max(12, value.startLocation.y)))
+                    let detached = clampedFloatingFrame(
+                        CGRect(x: detachedX, y: detachedY, width: restored.width, height: restored.height),
+                        in: stage
+                    )
+                    isFullscreen = false
+                    dragDetachedFromFullscreen = true
+                    dragStartFrame = CGRect(
+                        x: detached.origin.x - value.translation.width,
+                        y: detached.origin.y - value.translation.height,
+                        width: detached.width,
+                        height: detached.height
+                    )
+                    floatingFrame = detached
+                    return
+                }
+                if dragStartFrame == nil {
+                    dragStartFrame = resolvedFloatingFrame(in: stage)
+                }
+                guard let start = dragStartFrame else { return }
+                let moved = CGRect(
+                    x: start.origin.x + value.translation.width,
+                    y: start.origin.y + value.translation.height,
+                    width: start.width,
+                    height: start.height
+                )
+                floatingFrame = clampedFloatingFrame(moved, in: stage)
+            }
+            .onEnded { _ in
+                if let finalFrame = floatingFrame {
+                    persistWindowState(frame: finalFrame, fullscreen: isFullscreen)
+                } else if dragDetachedFromFullscreen {
+                    persistWindowState(frame: resolvedFloatingFrame(in: stage), fullscreen: isFullscreen)
+                }
+                dragStartFrame = nil
+                dragDetachedFromFullscreen = false
+            }
+    }
+
+    private func resizeGesture(for edge: PDFWindowResizeEdge, in stage: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named("pdfModalStage"))
+            .onChanged { value in
+                guard !isFullscreen else { return }
+                if resizeStartFrame == nil {
+                    resizeStartFrame = resolvedFloatingFrame(in: stage)
+                    activeResizeEdge = edge
+                    updateResizeCursor()
+                }
+                guard let start = resizeStartFrame else { return }
+                let minW = min(Self.minWindowWidth, max(320, stage.width - 24))
+                let minH = min(Self.minWindowHeight, max(260, stage.height - 24))
+                let dx = value.translation.width
+                let dy = value.translation.height
+
+                var newMinX = start.minX
+                var newMaxX = start.maxX
+                var newMinY = start.minY
+                var newMaxY = start.maxY
+
+                if edge.includesRight {
+                    newMaxX = min(stage.width, max(start.minX + minW, start.maxX + dx))
+                }
+                if edge.includesLeft {
+                    newMinX = max(0, min(start.maxX - minW, start.minX + dx))
+                }
+                if edge.includesBottom {
+                    newMaxY = min(stage.height, max(start.minY + minH, start.maxY + dy))
+                }
+                if edge.includesTop {
+                    newMinY = max(0, min(start.maxY - minH, start.minY + dy))
                 }
 
-            VStack(spacing: 0) {
-                toolbar
-                XiaoyaHairlineDivider()
-                readerBody
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(XiaoyaPalette.stagePaper)
-                if allowFullPreview, isBookPreviewMode, pdfFileURL != nil, totalPages > 1 {
+                floatingFrame = CGRect(
+                    x: newMinX.rounded(),
+                    y: newMinY.rounded(),
+                    width: max(minW, (newMaxX - newMinX).rounded()),
+                    height: max(minH, (newMaxY - newMinY).rounded())
+                )
+            }
+            .onEnded { _ in
+                if let finalFrame = floatingFrame {
+                    persistWindowState(frame: finalFrame, fullscreen: isFullscreen)
+                }
+                resizeStartFrame = nil
+                activeResizeEdge = nil
+                updateResizeCursor()
+            }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let stage = proxy.size
+            let activeFrame: CGRect = isFullscreen
+                ? CGRect(origin: .zero, size: stage)
+                : resolvedFloatingFrame(in: stage)
+            let isCompactToolbar = activeFrame.width < 1060
+
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(isFullscreen ? 0.92 : 0.34)
+                    .ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    toolbar(stage: stage, compactLabels: isCompactToolbar)
                     XiaoyaHairlineDivider()
-                    bottomScrubberBar
+                    readerBody
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(XiaoyaPalette.stagePaper)
+                    if allowFullPreview, isBookPreviewMode, pdfFileURL != nil, totalPages > 1 {
+                        XiaoyaHairlineDivider()
+                        bottomScrubberBar
+                    }
+                }
+                .background(XiaoyaPalette.cardSurface)
+                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: isFullscreen ? 0 : 18, style: .continuous)
+                        .stroke(isFullscreen ? Color.clear : XiaoyaPalette.strongHairline, lineWidth: 1)
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if !isFullscreen {
+                        resizeCornerIndicator
+                    }
+                }
+                .shadow(
+                    color: isFullscreen ? .clear : Color.black.opacity(0.28),
+                    radius: isFullscreen ? 0 : 28,
+                    x: 0,
+                    y: isFullscreen ? 0 : 12
+                )
+                .overlay {
+                    if !isFullscreen {
+                        resizeHandlesOverlay(in: stage)
+                            .padding(-4)
+                    }
+                }
+                .frame(width: max(1, activeFrame.width), height: max(1, activeFrame.height))
+                .offset(x: activeFrame.minX, y: activeFrame.minY)
+            }
+            .coordinateSpace(name: "pdfModalStage")
+            .onChange(of: stage) { _, newStage in
+                if let existing = floatingFrame {
+                    floatingFrame = clampedFloatingFrame(existing, in: newStage)
                 }
             }
-            .frame(
-                maxWidth: isFullscreen ? .infinity : 1320,
-                maxHeight: isFullscreen ? .infinity : 880
-            )
-            .background(XiaoyaPalette.cardSurface)
-            .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: isFullscreen ? 0 : 20, style: .continuous)
-                    .stroke(isFullscreen ? Color.clear : XiaoyaPalette.strongHairline, lineWidth: 1)
-            )
-            .padding(isFullscreen ? 0 : 24)
         }
         .onAppear {
             switch context.mode {
@@ -1198,6 +1449,9 @@ struct LearningFullScreenPDFModal: View {
         .onDisappear {
             toastHideTask?.cancel()
             toastHideTask = nil
+            activeResizeEdge = nil
+            hoveredResizeEdge = nil
+            NSCursor.arrow.set()
         }
         .onChange(of: currentPage) { oldPage, newPage in
             if !isScrubbing {
@@ -1242,18 +1496,106 @@ struct LearningFullScreenPDFModal: View {
         }
     }
 
-    // MARK: - Top Toolbar
+    // MARK: - Window Resize Chrome (8 Edges & Corners)
 
-    private var toolbar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "doc.richtext")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(accent)
+    private var resizeCornerIndicator: some View {
+        let isHighlighted = activeResizeEdge == .bottomRight || hoveredResizeEdge == .bottomRight
+        return Canvas { ctx, size in
+            let strokeColor = XiaoyaPalette.secondaryInk.opacity(isHighlighted ? 0.55 : 0.24)
+            for offset in stride(from: CGFloat(4), through: CGFloat(10), by: 3) {
+                var path = Path()
+                path.move(to: CGPoint(x: size.width - offset, y: size.height - 2))
+                path.addLine(to: CGPoint(x: size.width - 2, y: size.height - offset))
+                ctx.stroke(path, with: .color(strokeColor), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+            }
+        }
+        .frame(width: 14, height: 14)
+        .padding(.trailing, 5)
+        .padding(.bottom, 5)
+        .allowsHitTesting(false)
+    }
 
-            Text(XiaoyaTextSanitizer.clean(context.title))
-                .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                .foregroundStyle(XiaoyaPalette.ink)
-                .lineLimit(1)
+    private func resizeHandleView(_ edge: PDFWindowResizeEdge, in stage: CGSize) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    hoveredResizeEdge = edge
+                } else if hoveredResizeEdge == edge {
+                    hoveredResizeEdge = nil
+                }
+                updateResizeCursor()
+            }
+            .gesture(resizeGesture(for: edge, in: stage))
+    }
+
+    private func resizeHandlesOverlay(in stage: CGSize) -> some View {
+        let edgeThickness: CGFloat = 8
+        let cornerSize: CGFloat = 16
+        return ZStack {
+            // 4 edges (inset from corners)
+            VStack(spacing: 0) {
+                resizeHandleView(.top, in: stage)
+                    .frame(height: edgeThickness)
+                    .padding(.horizontal, cornerSize)
+                Spacer(minLength: 0)
+                resizeHandleView(.bottom, in: stage)
+                    .frame(height: edgeThickness)
+                    .padding(.horizontal, cornerSize)
+            }
+            HStack(spacing: 0) {
+                resizeHandleView(.left, in: stage)
+                    .frame(width: edgeThickness)
+                    .padding(.vertical, cornerSize)
+                Spacer(minLength: 0)
+                resizeHandleView(.right, in: stage)
+                    .frame(width: edgeThickness)
+                    .padding(.vertical, cornerSize)
+            }
+            // 4 corners on top of edges
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    resizeHandleView(.topLeft, in: stage)
+                        .frame(width: cornerSize, height: cornerSize)
+                    Spacer(minLength: 0)
+                    resizeHandleView(.topRight, in: stage)
+                        .frame(width: cornerSize, height: cornerSize)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    resizeHandleView(.bottomLeft, in: stage)
+                        .frame(width: cornerSize, height: cornerSize)
+                    Spacer(minLength: 0)
+                    resizeHandleView(.bottomRight, in: stage)
+                        .frame(width: cornerSize, height: cornerSize)
+                }
+            }
+        }
+    }
+
+    // MARK: - Top Toolbar (Draggable Titlebar)
+
+    private func toolbar(stage: CGSize, compactLabels: Bool) -> some View {
+        HStack(spacing: compactLabels ? 7 : 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.richtext")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+
+                Text(XiaoyaTextSanitizer.clean(context.title))
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(minWidth: 64, alignment: .leading)
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+            .gesture(titleBarDragGesture(in: stage))
+            .onTapGesture(count: 2) {
+                toggleFullscreen(in: stage)
+            }
+            .help("拖动顶部移动窗口位置，双击切换全屏")
 
             if allowFullPreview, isBookPreviewMode, pdfFileURL != nil {
                 Button {
@@ -1261,7 +1603,11 @@ struct LearningFullScreenPDFModal: View {
                         showThumbnails.toggle()
                     }
                 } label: {
-                    Label("缩略图", systemImage: "sidebar.left")
+                    if compactLabels {
+                        Image(systemName: "sidebar.left")
+                    } else {
+                        Label("缩略图", systemImage: "sidebar.left")
+                    }
                 }
                 .buttonStyle(
                     XiaoyaGlassPillButtonStyle(
@@ -1269,20 +1615,33 @@ struct LearningFullScreenPDFModal: View {
                         compact: true
                     )
                 )
+                .fixedSize(horizontal: true, vertical: false)
+                .help("显示或隐藏页面缩略图")
                 .xiaoyaPointerHover()
             }
 
-            Spacer(minLength: 6)
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .contentShape(Rectangle())
+                .gesture(titleBarDragGesture(in: stage))
+                .onTapGesture(count: 2) {
+                    toggleFullscreen(in: stage)
+                }
 
             if allowFullPreview {
                 if isBookPreviewMode {
                     layoutModeSegmentedControl
+                        .fixedSize(horizontal: true, vertical: false)
 
                     if displayMode == .twoUp {
                         Button {
                             displaysAsBook.toggle()
                         } label: {
-                            Label("封面单页", systemImage: displaysAsBook ? "book.closed.fill" : "book.closed")
+                            if compactLabels {
+                                Image(systemName: displaysAsBook ? "book.closed.fill" : "book.closed")
+                            } else {
+                                Label("封面单页", systemImage: displaysAsBook ? "book.closed.fill" : "book.closed")
+                            }
                         }
                         .buttonStyle(
                             XiaoyaGlassPillButtonStyle(
@@ -1290,6 +1649,7 @@ struct LearningFullScreenPDFModal: View {
                                 compact: true
                             )
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                         .help("第 1 页是否单独作为封面显示（遇到跨页图错位时可切换）")
                         .xiaoyaPointerHover()
                     }
@@ -1297,7 +1657,11 @@ struct LearningFullScreenPDFModal: View {
                     Button {
                         warmPaper.toggle()
                     } label: {
-                        Label("暖纸护眼", systemImage: warmPaper ? "sun.max.fill" : "sun.max")
+                        if compactLabels {
+                            Image(systemName: warmPaper ? "sun.max.fill" : "sun.max")
+                        } else {
+                            Label("暖纸护眼", systemImage: warmPaper ? "sun.max.fill" : "sun.max")
+                        }
                     }
                     .buttonStyle(
                         XiaoyaGlassPillButtonStyle(
@@ -1305,6 +1669,7 @@ struct LearningFullScreenPDFModal: View {
                             compact: true
                         )
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                     .help("切换暖米黄护眼纸感滤层，减轻大屏白底眩光")
                     .xiaoyaPointerHover()
                 } else {
@@ -1332,6 +1697,7 @@ struct LearningFullScreenPDFModal: View {
                         .disabled(!canStepReference(1) || isLoading)
                         .keyboardShortcut(.rightArrow, modifiers: [])
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
 
                 XiaoyaHairlineDivider(vertical: true)
@@ -1361,30 +1727,50 @@ struct LearningFullScreenPDFModal: View {
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     .xiaoyaPointerHover()
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             Button {
-                withAnimation(XiaoyaMotion.panel) { isFullscreen.toggle() }
+                toggleFullscreen(in: stage)
             } label: {
-                Label(
-                    isFullscreen ? "退出全屏" : "全屏阅读",
-                    systemImage: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-                )
+                if compactLabels {
+                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                } else {
+                    Label(
+                        isFullscreen ? "退出全屏" : "全屏阅读",
+                        systemImage: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                    )
+                }
             }
             .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+            .fixedSize(horizontal: true, vertical: false)
+            .help(isFullscreen ? "退出全屏（窗口模式支持拖动和缩放）" : "全屏阅读")
             .xiaoyaPointerHover()
 
             Button {
                 onClose()
             } label: {
-                Label("关闭", systemImage: "xmark")
+                if compactLabels {
+                    Image(systemName: "xmark")
+                } else {
+                    Label("关闭", systemImage: "xmark")
+                }
             }
             .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            .fixedSize(horizontal: true, vertical: false)
+            .help("关闭阅读窗口")
             .xiaoyaPointerHover()
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .background(XiaoyaPalette.cardSurface)
+        .background(
+            XiaoyaPalette.cardSurface
+                .contentShape(Rectangle())
+                .gesture(titleBarDragGesture(in: stage))
+                .onTapGesture(count: 2) {
+                    toggleFullscreen(in: stage)
+                }
+        )
     }
 
     private var layoutModeSegmentedControl: some View {
