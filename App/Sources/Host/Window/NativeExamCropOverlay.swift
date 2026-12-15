@@ -10,6 +10,7 @@ import XiaoyaCore
 final class ExamCropWindowController: ObservableObject, XiaoyaWindowLifecycleDelegate {
     @Published var mode: ExamStudioRightMode = .companionTutor
     @Published var showBankSheet: Bool = false
+    @Published var showSettingsSheet: Bool = false
 
     /// Injects fresh family platform credentials into `XiaoyaAIHelperEnvironment` in memory
     /// (zero disk persistence, zero `setenv` calls, instant refresh on account switch).
@@ -73,6 +74,7 @@ final class ExamCropWindowController: ObservableObject, XiaoyaWindowLifecycleDel
 
     func windowDidEnterBackground(reason: XiaoyaBackgroundReason) {
         showBankSheet = false
+        showSettingsSheet = false
         NotificationCenter.default.post(name: .examCropSuspendHardware, object: nil)
     }
 
@@ -84,10 +86,15 @@ final class ExamCropWindowController: ObservableObject, XiaoyaWindowLifecycleDel
 
     func windowWillTerminate(reason: XiaoyaTerminationReason) {
         showBankSheet = false
+        showSettingsSheet = false
         NotificationCenter.default.post(name: .examCropTerminateResources, object: nil)
     }
 
     func windowHandleEscapeKey() -> Bool {
+        if showSettingsSheet {
+            showSettingsSheet = false
+            return true
+        }
         if showBankSheet {
             showBankSheet = false
             return true
@@ -198,6 +205,14 @@ struct NativeExamCropOverlay: View {
                         default:
                             break
                         }
+                    },
+                    footer: {
+                        VStack(spacing: 8) {
+                            XiaoyaHairlineDivider()
+                            ExamCropSidebarSettingsButton(accent: accent) {
+                                controller.showSettingsSheet = true
+                            }
+                        }
                     }
                 )
             },
@@ -217,6 +232,7 @@ struct NativeExamCropOverlay: View {
                     hostAccent: accent,
                     hostModeBinding: $controller.mode,
                     hostBankSheetBinding: $controller.showBankSheet,
+                    hostSettingsSheetBinding: $controller.showSettingsSheet,
                     onHostClose: onClose
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -225,5 +241,38 @@ struct NativeExamCropOverlay: View {
         .onExitCommand {
             _ = windowManager.handleEscapeKey()
         }
+    }
+}
+
+private struct ExamCropSidebarSettingsButton: View {
+    let accent: Color
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isHovered ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                    .frame(width: 20, alignment: .center)
+                Text("服务与模型设置")
+                    .font(XiaoyaType.rounded(14, weight: .medium))
+                    .foregroundStyle(isHovered ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                isHovered ? XiaoyaPalette.ink.opacity(0.05) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover { isHovered = $0 }
+        .help("配置视觉/批改服务与离线模型选项")
     }
 }

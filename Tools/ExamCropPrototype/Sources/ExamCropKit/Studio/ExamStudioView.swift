@@ -18,6 +18,7 @@ public struct ExamStudioView: View {
     private let hostAccent: Color?
     private let hostModeBinding: Binding<ExamStudioRightMode>?
     private let hostBankSheetBinding: Binding<Bool>?
+    private let hostSettingsSheetBinding: Binding<Bool>?
     private let onHostClose: (() -> Void)?
 
     @StateObject private var camera = ExamDeskCameraEngine()
@@ -47,6 +48,7 @@ public struct ExamStudioView: View {
         hostAccent: Color? = nil,
         hostModeBinding: Binding<ExamStudioRightMode>? = nil,
         hostBankSheetBinding: Binding<Bool>? = nil,
+        hostSettingsSheetBinding: Binding<Bool>? = nil,
         onHostClose: (() -> Void)? = nil
     ) {
         self.initialFile = initialFile
@@ -55,7 +57,16 @@ public struct ExamStudioView: View {
         self.hostAccent = hostAccent
         self.hostModeBinding = hostModeBinding
         self.hostBankSheetBinding = hostBankSheetBinding
+        self.hostSettingsSheetBinding = hostSettingsSheetBinding
         self.onHostClose = onHostClose
+    }
+
+    private var shouldShowTopBar: Bool {
+        if !embeddedInHostShell { return true }
+        if workspaceMode == .cutAndGrade { return true }
+        return companion.activeAnchor != nil
+            || !companion.turns.isEmpty
+            || companion.activeQuestionContext != nil
     }
 
     public var body: some View {
@@ -64,13 +75,15 @@ public struct ExamStudioView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                unifiedTopBar
+                if shouldShowTopBar {
+                    unifiedTopBar
+                }
 
                 // Floating dual-card workbench on warm morning-paper canvas
                 GeometryReader { geo in
                     let spacing: CGFloat = 14
                     let padH: CGFloat = 14
-                    let padTop: CGFloat = embeddedInHostShell ? 2 : 4
+                    let padTop: CGFloat = shouldShowTopBar ? (embeddedInHostShell ? 2 : 4) : 12
                     let padBottom: CGFloat = 8
                     let availW = max(320, geo.size.width - padH * 2 - spacing)
                     let leftW = max(300, min(availW * 0.55, availW - 360))
@@ -207,6 +220,9 @@ public struct ExamStudioView: View {
             if let boundBank = hostBankSheetBinding?.wrappedValue {
                 showBankSheet = boundBank
             }
+            if let boundSettings = hostSettingsSheetBinding?.wrappedValue {
+                showConfigPopover = boundSettings
+            }
             drainExternalInbox()
             if let initialFile {
                 workspaceMode = .cutAndGrade
@@ -234,6 +250,16 @@ public struct ExamStudioView: View {
         }
         .onChange(of: showBankSheet) { _, isShown in
             if let binding = hostBankSheetBinding, binding.wrappedValue != isShown {
+                binding.wrappedValue = isShown
+            }
+        }
+        .onChange(of: hostSettingsSheetBinding?.wrappedValue) { _, nextBoundSettings in
+            if let nextBoundSettings, nextBoundSettings != showConfigPopover {
+                showConfigPopover = nextBoundSettings
+            }
+        }
+        .onChange(of: showConfigPopover) { _, isShown in
+            if let binding = hostSettingsSheetBinding, binding.wrappedValue != isShown {
                 binding.wrappedValue = isShown
             }
         }
@@ -282,6 +308,15 @@ public struct ExamStudioView: View {
             if case .success(let urls) = result, !urls.isEmpty {
                 coordinator.enqueueFileURLs(urls)
             }
+        }
+        .sheet(isPresented: Binding(
+            get: { embeddedInHostShell && showConfigPopover },
+            set: { if embeddedInHostShell { showConfigPopover = $0 } }
+        )) {
+            VStack(spacing: 0) {
+                serviceConfigPopover
+            }
+            .background(XiaoyaStudioPalette.canvasBackground)
         }
         .sheet(isPresented: $showPrintPreview) {
             ExamWorksheetPreviewSheet(
@@ -522,29 +557,31 @@ public struct ExamStudioView: View {
                 }
             }
 
-            // Discreet service settings & secondary tools button
-            Button {
-                showConfigPopover.toggle()
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(XiaoyaStudioPalette.cardSurface, in: Circle())
-                        .overlay(Circle().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
-                    Circle()
-                        .fill(isActiveModeReady ? XiaoyaStudioPalette.forestAccent : XiaoyaStudioPalette.warmAmber)
-                        .frame(width: 8, height: 8)
-                        .overlay(Circle().stroke(XiaoyaStudioPalette.canvasBackground, lineWidth: 1.5))
-                        .offset(x: 1, y: -1)
+            if !embeddedInHostShell {
+                // Discreet service settings & secondary tools button (embedded mode moves this to sidebar footer)
+                Button {
+                    showConfigPopover.toggle()
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(XiaoyaStudioPalette.cardSurface, in: Circle())
+                            .overlay(Circle().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
+                        Circle()
+                            .fill(isActiveModeReady ? XiaoyaStudioPalette.forestAccent : XiaoyaStudioPalette.warmAmber)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(XiaoyaStudioPalette.canvasBackground, lineWidth: 1.5))
+                            .offset(x: 1, y: -1)
+                    }
                 }
-            }
-            .buttonStyle(.plain)
-            .xiaoyaStudioPointerHover()
-            .help("服务配置与更多选项")
-            .popover(isPresented: $showConfigPopover, arrowEdge: .bottom) {
-                serviceConfigPopover
+                .buttonStyle(.plain)
+                .xiaoyaStudioPointerHover()
+                .help("服务配置与更多选项")
+                .popover(isPresented: $showConfigPopover, arrowEdge: .bottom) {
+                    serviceConfigPopover
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -732,6 +769,13 @@ public struct ExamStudioView: View {
                 }
 
                 Spacer()
+
+                if embeddedInHostShell {
+                    Button("关闭") {
+                        showConfigPopover = false
+                    }
+                    .buttonStyle(XiaoyaStudioChipButtonStyle())
+                }
 
                 Button("保存配置") {
                     coordinator.saveVolcConfig()
