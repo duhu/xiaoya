@@ -551,6 +551,23 @@ final class LearningResourcesController: ObservableObject {
         }
     }
 
+    func loadBookPDFFile(bookId: String, revision: String?) async throws -> URL {
+        try await pairing.fetchBookPDFFile(bookId: bookId, revision: revision)
+    }
+
+    func savedPDFPage(bookId: String, revision: String, pageCount: Int) -> Int {
+        let key = "xiaoya.learning.pdf.lastPage.\(bookId).\(revision)"
+        let stored = UserDefaults.standard.integer(forKey: key)
+        guard stored >= 1, stored <= max(1, pageCount) else { return 1 }
+        return stored
+    }
+
+    func savePDFPage(_ page: Int, bookId: String, revision: String) {
+        guard page >= 1 else { return }
+        let key = "xiaoya.learning.pdf.lastPage.\(bookId).\(revision)"
+        UserDefaults.standard.set(page, forKey: key)
+    }
+
     func loadBookPreviewPDFPage(bookId: String, pdfPage: Int, revision: String?) async throws -> Data {
         let key = "book:\(bookId):\(revision ?? ""):\(pdfPage)"
         if let cached = pdfPageCache[key] { return cached }
@@ -625,15 +642,20 @@ final class LearningResourcesController: ObservableObject {
         title: String,
         pdfSummary: PlatformResourcePDFSummary,
         allowFullPreview: Bool,
-        initialPage: Int = 1
+        initialPage: Int? = nil
     ) {
+        let resolvedPage = initialPage ?? savedPDFPage(
+            bookId: bookId,
+            revision: pdfSummary.revision,
+            pageCount: pdfSummary.pageCount
+        )
         pdfReader = LearningPDFReaderContext(
             title: title,
             mode: .bookPreview(
                 bookId: bookId,
                 pdfSummary: pdfSummary,
                 allowFullPreview: allowFullPreview,
-                initialPage: max(1, min(pdfSummary.pageCount, initialPage))
+                initialPage: max(1, min(pdfSummary.pageCount, resolvedPage))
             )
         )
     }

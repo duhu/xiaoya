@@ -769,6 +769,136 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(PlatformPaperReviewSubmitResponse.self, from: data)
     }
 
+    /// Downloads (or returns locally cached) full original PDF file for native PDFKit reading.
+    /// Backend strictly enforces `allowFullPreview == true` (returning 403 otherwise).
+    public func fetchBookPDFFile(
+        bookId: String,
+        revision: String? = nil
+    ) async throws -> URL {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+
+        let cacheDir = XiaoyaAppEnvironment.cachesDirectory
+            .appendingPathComponent("ReadingPDFs", isDirectory: true)
+        let fm = FileManager.default
+        let safeBook = Self.sanitizePDFCacheComponent(bookId)
+
+        if let revision, !revision.isEmpty {
+            let safeRev = Self.sanitizePDFCacheComponent(revision)
+            let cachedURL = cacheDir.appendingPathComponent("\(safeBook)_\(safeRev).pdf")
+            if Self.isValidCachedPDF(at: cachedURL) {
+                try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: cachedURL.path)
+                return cachedURL
+            }
+        }
+
+        var req = binding.request(path: "reading/pdf")
+        var query = [URLQueryItem(name: "bookId", value: bookId)]
+        if let revision, !revision.isEmpty {
+            query.append(.init(name: "revision", value: revision))
+        }
+        req.url = req.url?.appending(queryItems: query)
+
+        let (tempURL, response) = try await performDownloadRequest(req)
+        defer { try? fm.removeItem(at: tempURL) }
+
+        guard response.statusCode == 200 else {
+            let errData = (try? Data(contentsOf: tempURL)).map { $0.prefix(8192) } ?? Data()
+            let err = Self.decodeError(Data(errData))
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+
+        guard try deviceBinding() == binding,
+              response.mimeType == "application/pdf",
+              Self.isValidCachedPDF(at: tempURL) else {
+            throw PlatformPairingError.invalidResponse
+        }
+
+        let headerRev = response.value(forHTTPHeaderField: "X-PDF-Revision")
+        let effectiveRev = Self.sanitizePDFCacheComponent(
+            (headerRev?.isEmpty == false ? headerRev : nil) ?? revision ?? UUID().uuidString
+        )
+
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let destination = cacheDir.appendingPathComponent("\(safeBook)_\(effectiveRev).pdf")
+
+        // Remove stale revisions for this book before placing the new revision.
+        if let existing = try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil) {
+            let prefix = "\(safeBook)_"
+            for url in existing where url.lastPathComponent.hasPrefix(prefix) && url != destination {
+                try? fm.removeItem(at: url)
+            }
+        }
+
+        if fm.fileExists(atPath: destination.path) {
+            try? fm.removeItem(at: destination)
+        }
+        try fm.moveItem(at: tempURL, to: destination)
+        try? fm.setAttributes([.posixPermissions: 0o600, .modificationDate: Date()], ofItemAtPath: destination.path)
+        Self.prunePDFCacheDirectory(cacheDir, maxFiles: 12, maxTotalBytes: 450 * 1024 * 1024)
+        return destination
+    }
+
+    private static func sanitizePDFCacheComponent(_ raw: String) -> String {
+        let filtered = raw.unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-"
+        }
+        let s = String(String.UnicodeScalarView(filtered))
+        return s.isEmpty ? "unknown" : String(s.prefix(64))
+    }
+
+    private static func isValidCachedPDF(at url: URL) -> Bool {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value,
+              size > 8, size <= 200 * 1024 * 1024,
+              let handle = try? FileHandle(forReadingFrom: url) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 5) else { return false }
+        return header.starts(with: "%PDF-".utf8)
+    }
+
+    private static func prunePDFCacheDirectory(_ dir: URL, maxFiles: Int, maxTotalBytes: Int64) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        struct Entry {
+            let url: URL
+            let modified: Date
+            let size: Int64
+        }
+
+        var entries: [Entry] = items.compactMap { url in
+            guard url.pathExtension.lowercased() == "pdf",
+                  let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+                return nil
+            }
+            return Entry(
+                url: url,
+                modified: vals.contentModificationDate ?? .distantPast,
+                size: Int64(vals.fileSize ?? 0)
+            )
+        }
+        entries.sort { $0.modified > $1.modified }
+
+        var totalBytes: Int64 = 0
+        for (idx, entry) in entries.enumerated() {
+            if idx < maxFiles && totalBytes + entry.size <= maxTotalBytes {
+                totalBytes += entry.size
+            } else {
+                try? fm.removeItem(at: entry.url)
+            }
+        }
+    }
+
     public func fetchBookPreviewPDFPage(
         bookId: String,
         pdfPage: Int,

@@ -168,6 +168,7 @@ public actor PlatformPairingClient {
 
     private let persistence: any PlatformPairingPersistence
     private let request: Request
+    private let downloadRequest: (@Sendable (URLRequest) async throws -> (URL, HTTPURLResponse))?
     private let studyCacheDirectory: URL?
     private let studyStore: GRDBStudyProgressStore?
     private let hanziStore: GRDBHanziLookupStore?
@@ -198,6 +199,20 @@ public actor PlatformPairingClient {
             }
             return (body, response)
         }
+        let downloadConfig = URLSessionConfiguration.ephemeral
+        downloadConfig.timeoutIntervalForRequest = 20
+        downloadConfig.timeoutIntervalForResource = 120
+        downloadConfig.httpShouldSetCookies = false
+        downloadConfig.urlCache = nil
+        let downloadSessions = PlatformRequestSessions(configuration: downloadConfig)
+        downloadRequest = { request in
+            let (fileURL, response) = try await downloadSessions.session(for: request).download(for: request)
+            guard let response = response as? HTTPURLResponse else {
+                try? FileManager.default.removeItem(at: fileURL)
+                throw PlatformPairingError.invalidResponse
+            }
+            return (fileURL, response)
+        }
     }
 
     init(
@@ -210,6 +225,7 @@ public actor PlatformPairingClient {
         self.hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
         self.chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
         self.request = request
+        self.downloadRequest = nil
     }
 
     #if DEBUG
@@ -729,6 +745,17 @@ public actor PlatformPairingClient {
 
     func performRawRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await self.request(request)
+    }
+
+    func performDownloadRequest(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+        if let downloadRequest {
+            return try await downloadRequest(request)
+        }
+        let (body, response) = try await self.request(request)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xiaoya-dl-\(UUID().uuidString).tmp")
+        try body.write(to: tempURL, options: .atomic)
+        return (tempURL, response)
     }
 
     static func decodeError(_ body: Data) -> PlatformPairingError {

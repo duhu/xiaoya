@@ -1,40 +1,585 @@
+import AppKit
 import PDFKit
 import SwiftUI
 import XiaoyaPlatform
 
-// MARK: - Shared PDF Single-Page Canvas & Viewer
+// MARK: - Native PDF Reading Modes & Navigation Commands
+
+enum LearningPDFDisplayMode: String, CaseIterable, Identifiable {
+    case twoUp
+    case continuous
+    case singlePage
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .twoUp: return "双页摊开"
+        case .continuous: return "连续滚读"
+        case .singlePage: return "单页精读"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .twoUp: return "双页"
+        case .continuous: return "滚读"
+        case .singlePage: return "单页"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .twoUp: return "book.pages"
+        case .continuous: return "scroll"
+        case .singlePage: return "doc.plaintext"
+        }
+    }
+
+    var pdfDisplayMode: PDFDisplayMode {
+        switch self {
+        case .twoUp: return .twoUp
+        case .continuous: return .singlePageContinuous
+        case .singlePage: return .singlePage
+        }
+    }
+
+    private static let defaultsKey = "xiaoya.learning.pdf.displayMode"
+
+    static func loadSaved() -> LearningPDFDisplayMode {
+        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+              let parsed = LearningPDFDisplayMode(rawValue: raw) else {
+            return .twoUp
+        }
+        return parsed
+    }
+
+    func save() {
+        UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
+    }
+
+    /// Formats visible page range cleanly (e.g. "第 2–3 / 36 页" in two-up book spread).
+    func formattedPageIndicator(currentPage: Int, totalPages: Int) -> String {
+        let clamped = max(1, min(max(1, totalPages), currentPage))
+        guard self == .twoUp, totalPages > 1 else {
+            return "第 \(clamped) / \(totalPages) 页"
+        }
+        // displaysAsBook == true: page 1 is solo cover; (2,3), (4,5), ... form spreads.
+        if clamped == 1 {
+            return "第 1 / \(totalPages) 页（封面）"
+        }
+        let left = clamped.isMultiple(of: 2) ? clamped : clamped - 1
+        let right = min(totalPages, left + 1)
+        if left == right {
+            return "第 \(left) / \(totalPages) 页"
+        }
+        return "第 \(left)–\(right) / \(totalPages) 页"
+    }
+
+    func canStepPrevious(from page: Int) -> Bool {
+        page > 1
+    }
+
+    func canStepNext(from page: Int, totalPages: Int) -> Bool {
+        guard totalPages > 1 else { return false }
+        if self == .twoUp {
+            if page == 1 { return totalPages >= 2 }
+            let left = page.isMultiple(of: 2) ? page : page - 1
+            return left + 2 <= totalPages
+        }
+        return page < totalPages
+    }
+}
+
+struct LearningPDFNavigationCommand: Equatable {
+    enum Action: Equatable {
+        case goToPage(Int)
+        case stepNext
+        case stepPrevious
+        case firstPage
+        case lastPage
+    }
+
+    let id = UUID()
+    let action: Action
+}
+
+// MARK: - Interactive PDFView Subclass (Smooth Wheel / Trackpad Page Flip)
+
+private final class XiaoyaInteractivePDFView: PDFView {
+    private var accumulatedDelta: CGFloat = 0
+    private var lastFlipTime: CFAbsoluteTime = 0
+
+    override func scrollWheel(with event: NSEvent) {
+        // Continuous modes use native smooth scrolling directly.
+        if displayMode == .singlePageContinuous || displayMode == .twoUpContinuous {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        // If user explicitly zoomed in beyond the viewport, let AppKit pan inside the page.
+        if !autoScales, isZoomedBeyondViewport() {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        // Ignore trackpad inertia tail so one flick turns strictly one page / spread.
+        if !event.momentumPhase.isEmpty {
+            return
+        }
+
+        if event.phase == .began || event.phase == .ended || event.phase == .cancelled {
+            accumulatedDelta = 0
+            if event.phase == .ended || event.phase == .cancelled {
+                return
+            }
+        }
+
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+        let primaryDelta: CGFloat = abs(dx) > abs(dy) * 1.35 ? dx : dy
+        guard abs(primaryDelta) > 0.01 else { return }
+
+        let now = CFAbsoluteTimeGetCurrent()
+        let isPrecise = event.hasPreciseScrollingDeltas
+        let cooldown: CFAbsoluteTime = isPrecise ? 0.30 : 0.18
+        if now - lastFlipTime < cooldown {
+            accumulatedDelta = 0
+            return
+        }
+
+        accumulatedDelta += primaryDelta
+        let threshold: CGFloat = isPrecise ? 28.0 : 0.4
+
+        if accumulatedDelta <= -threshold {
+            if canGoToNextPage {
+                goToNextPage(nil)
+                lastFlipTime = now
+            }
+            accumulatedDelta = 0
+        } else if accumulatedDelta >= threshold {
+            if canGoToPreviousPage {
+                goToPreviousPage(nil)
+                lastFlipTime = now
+            }
+            accumulatedDelta = 0
+        }
+    }
+
+    private func isZoomedBeyondViewport() -> Bool {
+        guard let scrollView = subviews.compactMap({ $0 as? NSScrollView }).first,
+              let docView = scrollView.documentView else {
+            return false
+        }
+        let visible = scrollView.contentView.bounds.size
+        let content = docView.frame.size
+        return content.width > visible.width + 6 || content.height > visible.height + 6
+    }
+}
+
+// MARK: - Native Full-Document PDFKit Reader (with Optional PDFThumbnailView)
+
+struct LearningNativePDFDocumentView: NSViewRepresentable {
+    let fileURL: URL
+    let initialPage: Int
+    let displayMode: LearningPDFDisplayMode
+    let zoomMultiplier: CGFloat?
+    let showThumbnails: Bool
+    let enableKeyboardShortcuts: Bool
+    let navigationCommand: LearningPDFNavigationCommand?
+    @Binding var currentPage: Int
+    @Binding var actualPageCount: Int
+    var onZoomDelta: ((CGFloat) -> Void)? = nil
+    var onZoomReset: (() -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView(frame: .zero)
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let thumbnailView = PDFThumbnailView(frame: .zero)
+        thumbnailView.translatesAutoresizingMaskIntoConstraints = false
+        thumbnailView.thumbnailSize = CGSize(width: 110, height: 148)
+        thumbnailView.backgroundColor = NSColor(red: 0.968, green: 0.962, blue: 0.948, alpha: 1.0)
+
+        let divider = NSView(frame: .zero)
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
+
+        let pdfView = XiaoyaInteractivePDFView(frame: .zero)
+        pdfView.translatesAutoresizingMaskIntoConstraints = false
+        pdfView.backgroundColor = NSColor(red: 0.976, green: 0.972, blue: 0.960, alpha: 1.0)
+        pdfView.minScaleFactor = 0.25
+        pdfView.maxScaleFactor = 5.0
+        pdfView.displaysAsBook = true
+        pdfView.displaysPageBreaks = true
+        pdfView.pageBreakMargins = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+
+        thumbnailView.pdfView = pdfView
+
+        container.addSubview(thumbnailView)
+        container.addSubview(divider)
+        container.addSubview(pdfView)
+
+        let thumbWidth = thumbnailView.widthAnchor.constraint(equalToConstant: showThumbnails ? 156 : 0)
+        let dividerWidth = divider.widthAnchor.constraint(equalToConstant: showThumbnails ? 1 : 0)
+        thumbnailView.isHidden = !showThumbnails
+        divider.isHidden = !showThumbnails
+
+        NSLayoutConstraint.activate([
+            thumbnailView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            thumbnailView.topAnchor.constraint(equalTo: container.topAnchor),
+            thumbnailView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            thumbWidth,
+
+            divider.leadingAnchor.constraint(equalTo: thumbnailView.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: container.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            dividerWidth,
+
+            pdfView.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            pdfView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            pdfView.topAnchor.constraint(equalTo: container.topAnchor),
+            pdfView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+
+        let coord = context.coordinator
+        coord.pdfView = pdfView
+        coord.thumbnailView = thumbnailView
+        coord.dividerView = divider
+        coord.thumbnailWidthConstraint = thumbWidth
+        coord.dividerWidthConstraint = dividerWidth
+        coord.attachObservers(to: pdfView)
+        if enableKeyboardShortcuts {
+            coord.installKeyboardMonitor()
+        }
+
+        coord.loadDocumentIfNeeded(url: fileURL, initialPage: initialPage, displayMode: displayMode, zoomMultiplier: zoomMultiplier)
+        return container
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let coord = context.coordinator
+        coord.parent = self
+
+        guard let pdfView = coord.pdfView else { return }
+
+        coord.loadDocumentIfNeeded(url: fileURL, initialPage: initialPage, displayMode: displayMode, zoomMultiplier: zoomMultiplier)
+        coord.applyDisplayModeIfNeeded(displayMode, to: pdfView)
+        coord.applyZoomIfNeeded(zoomMultiplier, to: pdfView)
+        coord.applyThumbnailsVisibility(showThumbnails)
+
+        if let cmd = navigationCommand, cmd.id != coord.lastHandledCommandId {
+            coord.lastHandledCommandId = cmd.id
+            coord.execute(cmd.action, on: pdfView)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: LearningNativePDFDocumentView
+        weak var pdfView: PDFView?
+        weak var thumbnailView: PDFThumbnailView?
+        weak var dividerView: NSView?
+        var thumbnailWidthConstraint: NSLayoutConstraint?
+        var dividerWidthConstraint: NSLayoutConstraint?
+
+        private var loadedURL: URL?
+        private var appliedDisplayMode: LearningPDFDisplayMode?
+        private var appliedZoomMultiplier: CGFloat?
+        private var hasAppliedZoom = false
+        var lastHandledCommandId: UUID?
+        private var pageObserver: NSObjectProtocol?
+        private var keyMonitor: Any?
+
+        init(parent: LearningNativePDFDocumentView) {
+            self.parent = parent
+        }
+
+        func attachObservers(to pdfView: PDFView) {
+            pageObserver = NotificationCenter.default.addObserver(
+                forName: .PDFViewPageChanged,
+                object: pdfView,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncCurrentPageFromView()
+                }
+            }
+        }
+
+        func installKeyboardMonitor() {
+            guard keyMonitor == nil else { return }
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.handleKeyEvent(event) ?? event
+            }
+        }
+
+        func teardown() {
+            if let pageObserver {
+                NotificationCenter.default.removeObserver(pageObserver)
+                self.pageObserver = nil
+            }
+            if let keyMonitor {
+                NSEvent.removeMonitor(keyMonitor)
+                self.keyMonitor = nil
+            }
+            thumbnailView?.pdfView = nil
+        }
+
+        func loadDocumentIfNeeded(
+            url: URL,
+            initialPage: Int,
+            displayMode: LearningPDFDisplayMode,
+            zoomMultiplier: CGFloat?
+        ) {
+            guard let pdfView, loadedURL != url else { return }
+            loadedURL = url
+            guard let doc = PDFDocument(url: url) else { return }
+
+            appliedDisplayMode = nil
+            hasAppliedZoom = false
+            pdfView.document = doc
+            applyDisplayModeIfNeeded(displayMode, to: pdfView)
+            applyZoomIfNeeded(zoomMultiplier, to: pdfView)
+
+            let count = max(1, doc.pageCount)
+            let targetIndex = max(0, min(count - 1, initialPage - 1))
+            if let targetPage = doc.page(at: targetIndex) {
+                pdfView.go(to: targetPage)
+                // Re-assert target page once initial layout bounds settle.
+                DispatchQueue.main.async { [weak pdfView, weak self] in
+                    guard let pdfView, let self,
+                          let currentDoc = pdfView.document,
+                          let page = currentDoc.page(at: targetIndex) else { return }
+                    if self.appliedZoomMultiplier == nil {
+                        pdfView.autoScales = true
+                    }
+                    pdfView.go(to: page)
+                    self.syncCurrentPageFromView()
+                }
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.parent.actualPageCount = count
+                self.parent.currentPage = targetIndex + 1
+            }
+        }
+
+        func applyDisplayModeIfNeeded(_ mode: LearningPDFDisplayMode, to pdfView: PDFView) {
+            guard appliedDisplayMode != mode else { return }
+            let anchorPage = pdfView.currentPage
+            appliedDisplayMode = mode
+            pdfView.displayMode = mode.pdfDisplayMode
+            pdfView.displaysAsBook = (mode == .twoUp)
+            pdfView.displaysPageBreaks = (mode != .singlePage)
+            pdfView.pageBreakMargins = mode == .twoUp
+                ? NSEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+                : NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+
+            if parent.zoomMultiplier == nil {
+                pdfView.autoScales = true
+            }
+            if let anchorPage {
+                DispatchQueue.main.async { [weak pdfView] in
+                    pdfView?.go(to: anchorPage)
+                }
+            }
+        }
+
+        func applyZoomIfNeeded(_ multiplier: CGFloat?, to pdfView: PDFView) {
+            if hasAppliedZoom && appliedZoomMultiplier == multiplier {
+                return
+            }
+            hasAppliedZoom = true
+            appliedZoomMultiplier = multiplier
+
+            if let multiplier {
+                pdfView.autoScales = false
+                let fit = max(0.1, pdfView.scaleFactorForSizeToFit)
+                let target = fit * max(0.5, min(3.0, multiplier))
+                pdfView.scaleFactor = max(pdfView.minScaleFactor, min(pdfView.maxScaleFactor, target))
+            } else {
+                pdfView.autoScales = true
+            }
+        }
+
+        func applyThumbnailsVisibility(_ visible: Bool) {
+            thumbnailView?.isHidden = !visible
+            dividerView?.isHidden = !visible
+            thumbnailWidthConstraint?.constant = visible ? 156 : 0
+            dividerWidthConstraint?.constant = visible ? 1 : 0
+        }
+
+        func execute(_ action: LearningPDFNavigationCommand.Action, on pdfView: PDFView) {
+            switch action {
+            case .goToPage(let pageNum):
+                guard let doc = pdfView.document, doc.pageCount > 0 else { return }
+                let idx = max(0, min(doc.pageCount - 1, pageNum - 1))
+                if let page = doc.page(at: idx) {
+                    pdfView.go(to: page)
+                    syncCurrentPageFromView()
+                }
+            case .stepNext:
+                if pdfView.canGoToNextPage {
+                    pdfView.goToNextPage(nil)
+                    syncCurrentPageFromView()
+                }
+            case .stepPrevious:
+                if pdfView.canGoToPreviousPage {
+                    pdfView.goToPreviousPage(nil)
+                    syncCurrentPageFromView()
+                }
+            case .firstPage:
+                pdfView.goToFirstPage(nil)
+                syncCurrentPageFromView()
+            case .lastPage:
+                pdfView.goToLastPage(nil)
+                syncCurrentPageFromView()
+            }
+        }
+
+        private func syncCurrentPageFromView() {
+            guard let pdfView,
+                  let doc = pdfView.document,
+                  let page = pdfView.currentPage else { return }
+            let oneBased = doc.index(for: page) + 1
+            guard oneBased >= 1, oneBased <= doc.pageCount else { return }
+            if parent.currentPage != oneBased {
+                parent.currentPage = oneBased
+            }
+        }
+
+        private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
+            guard let pdfView,
+                  let window = pdfView.window,
+                  window.isKeyWindow else {
+                return event
+            }
+            if window.firstResponder is NSTextView {
+                return event
+            }
+
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            // Cmd +, Cmd -, Cmd 0 zoom shortcuts
+            if flags == .command, let chars = event.charactersIgnoringModifiers {
+                switch chars {
+                case "=", "+":
+                    parent.onZoomDelta?(0.25)
+                    return nil
+                case "-":
+                    parent.onZoomDelta?(-0.25)
+                    return nil
+                case "0":
+                    parent.onZoomReset?()
+                    return nil
+                default:
+                    return event
+                }
+            }
+
+            guard flags.isEmpty || flags == .shift else {
+                return event
+            }
+
+            let isContinuous = (pdfView.displayMode == .singlePageContinuous || pdfView.displayMode == .twoUpContinuous)
+            switch event.keyCode {
+            case 123: // Left Arrow
+                if pdfView.canGoToPreviousPage { pdfView.goToPreviousPage(nil) }
+                return nil
+            case 124: // Right Arrow
+                if pdfView.canGoToNextPage { pdfView.goToNextPage(nil) }
+                return nil
+            case 126: // Up Arrow
+                guard !isContinuous else { return event }
+                if pdfView.canGoToPreviousPage { pdfView.goToPreviousPage(nil) }
+                return nil
+            case 125: // Down Arrow
+                guard !isContinuous else { return event }
+                if pdfView.canGoToNextPage { pdfView.goToNextPage(nil) }
+                return nil
+            case 116: // Page Up
+                if pdfView.canGoToPreviousPage { pdfView.goToPreviousPage(nil) }
+                return nil
+            case 121: // Page Down
+                if pdfView.canGoToNextPage { pdfView.goToNextPage(nil) }
+                return nil
+            case 49: // Space / Shift+Space
+                if flags.contains(.shift) {
+                    if pdfView.canGoToPreviousPage { pdfView.goToPreviousPage(nil) }
+                } else {
+                    if pdfView.canGoToNextPage { pdfView.goToNextPage(nil) }
+                }
+                return nil
+            case 115: // Home
+                pdfView.goToFirstPage(nil)
+                return nil
+            case 119: // End
+                pdfView.goToLastPage(nil)
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+}
+
+// MARK: - Single-Page PDF Canvas (Strictly for Question-Reference Mode)
 
 struct LearningPDFSinglePageView: NSViewRepresentable {
     let data: Data
-    var zoomScale: CGFloat? = nil
+    var zoomMultiplier: CGFloat? = nil
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
         view.displayMode = .singlePage
         view.displaysPageBreaks = false
-        view.backgroundColor = NSColor(red: 0.988, green: 0.985, blue: 0.976, alpha: 1.0)
+        view.minScaleFactor = 0.25
+        view.maxScaleFactor = 5.0
+        view.backgroundColor = NSColor(red: 0.976, green: 0.972, blue: 0.960, alpha: 1.0)
         view.document = PDFDocument(data: data)
+        context.coordinator.loadedData = data
         applyZoom(to: view)
         return view
     }
 
     func updateNSView(_ nsView: PDFView, context: Context) {
-        let currentBytes = nsView.document?.dataRepresentation()
-        if currentBytes != data {
+        if context.coordinator.loadedData != data {
+            context.coordinator.loadedData = data
             nsView.document = PDFDocument(data: data)
         }
         applyZoom(to: nsView)
     }
 
     private func applyZoom(to view: PDFView) {
-        if let zoomScale {
+        if let zoomMultiplier {
             view.autoScales = false
-            view.scaleFactor = max(0.5, min(3.0, zoomScale))
+            let fit = max(0.1, view.scaleFactorForSizeToFit)
+            let target = fit * max(0.5, min(3.0, zoomMultiplier))
+            view.scaleFactor = max(view.minScaleFactor, min(view.maxScaleFactor, target))
         } else {
             view.autoScales = true
         }
     }
+
+    final class Coordinator {
+        var loadedData: Data?
+    }
 }
+
+// MARK: - Embedded PDF Preview Pane (for Standalone `pdf` Resource Detail)
 
 struct LearningBookPDFPreviewPane: View {
     @ObservedObject var controller: LearningResourcesController
@@ -46,9 +591,11 @@ struct LearningBookPDFPreviewPane: View {
     var onOpenFullscreen: ((Int) -> Void)? = nil
 
     @State private var currentPage: Int = 1
-    @State private var pageData: Data?
+    @State private var actualPageCount: Int = 1
+    @State private var pdfFileURL: URL?
     @State private var loadError: String?
     @State private var isLoading = false
+    @State private var navCommand: LearningPDFNavigationCommand?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -63,25 +610,27 @@ struct LearningBookPDFPreviewPane: View {
                 if allowFullPreview {
                     HStack(spacing: 8) {
                         Button {
-                            currentPage = max(1, currentPage - 1)
+                            navCommand = LearningPDFNavigationCommand(action: .stepPrevious)
                         } label: {
                             Image(systemName: "chevron.left")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                        .disabled(currentPage <= 1 || isLoading)
+                        .disabled(currentPage <= 1 || pdfFileURL == nil)
+                        .xiaoyaPointerHover(enabled: currentPage > 1 && pdfFileURL != nil)
 
-                        Text("第 \(currentPage) / \(pdfSummary.pageCount) 页")
+                        Text("第 \(currentPage) / \(max(actualPageCount, pdfSummary.pageCount)) 页")
                             .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.ink)
-                            .frame(minWidth: 96)
+                            .frame(minWidth: 100)
 
                         Button {
-                            currentPage = min(pdfSummary.pageCount, currentPage + 1)
+                            navCommand = LearningPDFNavigationCommand(action: .stepNext)
                         } label: {
                             Image(systemName: "chevron.right")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                        .disabled(currentPage >= pdfSummary.pageCount || isLoading)
+                        .disabled(currentPage >= max(actualPageCount, pdfSummary.pageCount) || pdfFileURL == nil)
+                        .xiaoyaPointerHover(enabled: currentPage < max(actualPageCount, pdfSummary.pageCount) && pdfFileURL != nil)
 
                         if let onOpenFullscreen {
                             Button {
@@ -111,52 +660,72 @@ struct LearningBookPDFPreviewPane: View {
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
             } else if let loadError {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("页面加载失败", systemImage: "exclamationmark.triangle")
+                    Label("原书加载失败", systemImage: "exclamationmark.triangle")
                         .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.statusCoral)
                     Text(XiaoyaTextSanitizer.clean(loadError))
                         .font(XiaoyaType.system(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                     Button("重试加载") {
-                        Task { await loadCurrentPage() }
+                        Task { await loadDocument() }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            } else if let pageData {
-                LearningPDFSinglePageView(data: pageData)
-                    .frame(maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
+            } else if let pdfFileURL {
+                LearningNativePDFDocumentView(
+                    fileURL: pdfFileURL,
+                    initialPage: currentPage,
+                    displayMode: .continuous,
+                    zoomMultiplier: nil,
+                    showThumbnails: false,
+                    enableKeyboardShortcuts: false,
+                    navigationCommand: navCommand,
+                    currentPage: $currentPage,
+                    actualPageCount: $actualPageCount
+                )
+                .frame(maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
             } else {
-                ProgressView("正在加载第 \(currentPage) 页…")
+                ProgressView("正在准备原书 PDF…")
                     .font(XiaoyaType.system(XiaoyaType.body))
                     .frame(maxWidth: .infinity, minHeight: 360)
             }
         }
-        .task(id: "\(bookId)-\(currentPage)-\(allowFullPreview)") {
+        .onAppear {
+            actualPageCount = max(1, pdfSummary.pageCount)
+            currentPage = controller.savedPDFPage(
+                bookId: bookId,
+                revision: pdfSummary.revision,
+                pageCount: pdfSummary.pageCount
+            )
+        }
+        .onChange(of: currentPage) { _, newPage in
+            controller.savePDFPage(newPage, bookId: bookId, revision: pdfSummary.revision)
+        }
+        .task(id: "\(bookId)-\(pdfSummary.revision)-\(allowFullPreview)") {
             guard allowFullPreview else { return }
-            await loadCurrentPage()
+            await loadDocument()
         }
     }
 
-    private func loadCurrentPage() async {
+    private func loadDocument() async {
         isLoading = true
         loadError = nil
         defer { isLoading = false }
         do {
-            pageData = try await controller.loadBookPreviewPDFPage(
-                bookId: bookId, pdfPage: currentPage, revision: pdfSummary.revision
-            )
+            pdfFileURL = try await controller.loadBookPDFFile(bookId: bookId, revision: pdfSummary.revision)
         } catch {
             loadError = LearningResourcesController.describe(error)
         }
     }
 }
 
-// MARK: - Dedicated Fullscreen-Capable PDF Reader Modal
+// MARK: - Dedicated Fullscreen-Capable Native PDF Reader Modal
 
 struct LearningFullScreenPDFModal: View {
     @ObservedObject var controller: LearningResourcesController
@@ -165,19 +734,41 @@ struct LearningFullScreenPDFModal: View {
     let onClose: () -> Void
 
     @State private var isFullscreen = true
+    @State private var displayMode: LearningPDFDisplayMode = LearningPDFDisplayMode.loadSaved()
+    @State private var showThumbnails = false
     @State private var currentPage: Int = 1
+    @State private var actualPageCount: Int = 1
+    @State private var initialTargetPage: Int = 1
     @State private var refPageIndex: Int = 0
-    @State private var jumpPageText: String = ""
-    @State private var zoomScale: CGFloat? = nil
-    @State private var pageData: Data?
+    @State private var zoomMultiplier: CGFloat? = nil
+
+    // Full-document book mode state
+    @State private var pdfFileURL: URL?
+    @State private var navCommand: LearningPDFNavigationCommand?
+
+    // Scrubber drag preview state
+    @State private var isScrubbing = false
+    @State private var scrubPage: Double = 1
+
+    // Hover states for left/right floating canvas edge buttons
+    @State private var hoverLeftEdge = false
+    @State private var hoverRightEdge = false
+
+    // Single-page question-reference mode state
+    @State private var refPageData: Data?
     @State private var loadError: String?
     @State private var errorIs409 = false
     @State private var isLoading = false
 
+    private var isBookPreviewMode: Bool {
+        if case .bookPreview = context.mode { return true }
+        return false
+    }
+
     private var totalPages: Int {
         switch context.mode {
         case .bookPreview(_, let summary, _, _):
-            return max(1, summary.pageCount)
+            return max(1, max(summary.pageCount, actualPageCount))
         case .questionReference(_, let q, _):
             return max(1, q.sourcePages?.count ?? 1)
         }
@@ -193,7 +784,7 @@ struct LearningFullScreenPDFModal: View {
     private var currentTaskKey: String {
         switch context.mode {
         case .bookPreview(let bookId, let summary, let allow, _):
-            return "book:\(bookId):\(summary.revision):\(allow):\(currentPage)"
+            return "book-full:\(bookId):\(summary.revision):\(allow)"
         case .questionReference(let logId, let q, let rev):
             return "ref:\(logId):\(q.id):\(rev ?? ""):\(refPageIndex)"
         }
@@ -213,10 +804,14 @@ struct LearningFullScreenPDFModal: View {
                 readerBody
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(XiaoyaPalette.stagePaper)
+                if allowFullPreview, isBookPreviewMode, pdfFileURL != nil, totalPages > 1 {
+                    XiaoyaHairlineDivider()
+                    bottomScrubberBar
+                }
             }
             .frame(
-                maxWidth: isFullscreen ? .infinity : 1240,
-                maxHeight: isFullscreen ? .infinity : 860
+                maxWidth: isFullscreen ? .infinity : 1320,
+                maxHeight: isFullscreen ? .infinity : 880
             )
             .background(XiaoyaPalette.cardSurface)
             .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 20, style: .continuous))
@@ -224,20 +819,37 @@ struct LearningFullScreenPDFModal: View {
                 RoundedRectangle(cornerRadius: isFullscreen ? 0 : 20, style: .continuous)
                     .stroke(isFullscreen ? Color.clear : XiaoyaPalette.strongHairline, lineWidth: 1)
             )
-            .padding(isFullscreen ? 0 : 28)
+            .padding(isFullscreen ? 0 : 24)
         }
         .onAppear {
-            if case .bookPreview(_, _, _, let initPage) = context.mode {
-                currentPage = initPage
+            if case .bookPreview(_, let summary, _, let initPage) = context.mode {
+                let clamped = max(1, min(max(1, summary.pageCount), initPage))
+                actualPageCount = max(1, summary.pageCount)
+                initialTargetPage = clamped
+                currentPage = clamped
+                scrubPage = Double(clamped)
             }
         }
+        .onChange(of: currentPage) { _, newPage in
+            if !isScrubbing {
+                scrubPage = Double(newPage)
+            }
+            if case .bookPreview(let bookId, let summary, _, _) = context.mode {
+                controller.savePDFPage(newPage, bookId: bookId, revision: summary.revision)
+            }
+        }
+        .onChange(of: displayMode) { _, newMode in
+            newMode.save()
+        }
         .task(id: currentTaskKey) {
-            await loadActivePage()
+            await loadActiveContent()
         }
         .onExitCommand {
             onClose()
         }
     }
+
+    // MARK: - Top Toolbar
 
     private var toolbar: some View {
         HStack(spacing: 12) {
@@ -250,44 +862,53 @@ struct LearningFullScreenPDFModal: View {
                 .foregroundStyle(XiaoyaPalette.ink)
                 .lineLimit(1)
 
-            Spacer()
+            if allowFullPreview, isBookPreviewMode, pdfFileURL != nil {
+                Button {
+                    withAnimation(XiaoyaMotion.panel) {
+                        showThumbnails.toggle()
+                    }
+                } label: {
+                    Label("缩略图", systemImage: "sidebar.left")
+                }
+                .buttonStyle(
+                    XiaoyaGlassPillButtonStyle(
+                        accent: showThumbnails ? accent : XiaoyaPalette.secondaryInk,
+                        compact: true
+                    )
+                )
+                .xiaoyaPointerHover()
+            }
+
+            Spacer(minLength: 8)
 
             if allowFullPreview {
-                HStack(spacing: 6) {
-                    Button {
-                        stepPage(-1)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    .disabled(!canStep(-1) || isLoading)
-                    .keyboardShortcut(.leftArrow, modifiers: [])
+                if isBookPreviewMode {
+                    layoutModeSegmentedControl
+                } else {
+                    // Multi-page question reference indicator & prev/next
+                    HStack(spacing: 6) {
+                        Button {
+                            stepReferencePage(-1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .disabled(!canStepReference(-1) || isLoading)
+                        .keyboardShortcut(.leftArrow, modifiers: [])
 
-                    Text(pageIndicatorText)
-                        .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .semibold))
-                        .foregroundStyle(XiaoyaPalette.ink)
-                        .frame(minWidth: 110)
+                        Text(referencePageIndicatorText)
+                            .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                            .frame(minWidth: 120)
 
-                    Button {
-                        stepPage(1)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    .disabled(!canStep(1) || isLoading)
-                    .keyboardShortcut(.rightArrow, modifiers: [])
-                }
-
-                if case .bookPreview = context.mode {
-                    HStack(spacing: 4) {
-                        TextField("页码", text: $jumpPageText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(XiaoyaType.mono(XiaoyaType.subhead))
-                            .frame(width: 66)
-                            .onSubmit { commitJumpPage() }
-                        Button("跳转") { commitJumpPage() }
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                            .xiaoyaPointerHover()
+                        Button {
+                            stepReferencePage(1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .disabled(!canStepReference(1) || isLoading)
+                        .keyboardShortcut(.rightArrow, modifiers: [])
                     }
                 }
 
@@ -296,23 +917,22 @@ struct LearningFullScreenPDFModal: View {
 
                 HStack(spacing: 4) {
                     Button {
-                        let base = zoomScale ?? 1.0
-                        zoomScale = max(0.75, (base - 0.25))
+                        adjustZoom(by: -0.25)
                     } label: {
                         Image(systemName: "minus.magnifyingglass")
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     .xiaoyaPointerHover()
 
-                    Button(zoomScale == nil ? "适应页面" : "\(Int((zoomScale ?? 1.0) * 100))%") {
-                        zoomScale = nil
+                    Button(zoomMultiplier == nil ? "适应" : "\(Int((zoomMultiplier ?? 1.0) * 100))%") {
+                        zoomMultiplier = nil
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .frame(minWidth: 56)
                     .xiaoyaPointerHover()
 
                     Button {
-                        let base = zoomScale ?? 1.0
-                        zoomScale = min(2.5, (base + 0.25))
+                        adjustZoom(by: 0.25)
                     } label: {
                         Image(systemName: "plus.magnifyingglass")
                     }
@@ -341,9 +961,38 @@ struct LearningFullScreenPDFModal: View {
             .xiaoyaPointerHover()
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .background(XiaoyaPalette.cardSurface)
     }
+
+    private var layoutModeSegmentedControl: some View {
+        HStack(spacing: 3) {
+            ForEach(LearningPDFDisplayMode.allCases) { mode in
+                let selected = displayMode == mode
+                Button {
+                    displayMode = mode
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: mode.systemImage)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(mode.shortLabel)
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: selected ? .bold : .medium))
+                    }
+                    .foregroundStyle(selected ? Color.white : XiaoyaPalette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(selected ? accent : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+            }
+        }
+        .padding(3)
+        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+        .overlay(Capsule().stroke(XiaoyaPalette.hairline, lineWidth: 1))
+    }
+
+    // MARK: - Main Reader Stage with Floating Left/Right Page-Turn Zones
 
     @ViewBuilder
     private var readerBody: some View {
@@ -365,24 +1014,61 @@ struct LearningFullScreenPDFModal: View {
                 Image(systemName: errorIs409 ? "book.pages" : "exclamationmark.triangle.fill")
                     .font(.system(size: 28))
                     .foregroundStyle(errorIs409 ? XiaoyaPalette.statusAmber : XiaoyaPalette.statusCoral)
-                Text(errorIs409 ? "PDF 已换版，请对照纸书原页" : "页面加载失败")
+                Text(errorIs409 ? "PDF 已换版，请对照纸书原页" : "原书加载失败")
                     .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
                 Text(XiaoyaTextSanitizer.clean(loadError))
                     .font(XiaoyaType.system(XiaoyaType.body))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                 if !errorIs409 {
                     Button("重试加载") {
-                        Task { await loadActivePage() }
+                        Task { await loadActiveContent() }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
                 }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let pageData {
-            LearningPDFSinglePageView(data: pageData, zoomScale: zoomScale)
+        } else if isBookPreviewMode {
+            if let pdfFileURL {
+                ZStack {
+                    LearningNativePDFDocumentView(
+                        fileURL: pdfFileURL,
+                        initialPage: initialTargetPage,
+                        displayMode: displayMode,
+                        zoomMultiplier: zoomMultiplier,
+                        showThumbnails: showThumbnails,
+                        enableKeyboardShortcuts: true,
+                        navigationCommand: navCommand,
+                        currentPage: $currentPage,
+                        actualPageCount: $actualPageCount,
+                        onZoomDelta: { delta in adjustZoom(by: delta) },
+                        onZoomReset: { zoomMultiplier = nil }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    floatingEdgeTurnOverlays
+                }
+            } else {
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text("正在缓存整本原书，马上就能丝滑翻页…")
+                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(isFullscreen ? 8 : 14)
+            }
+        } else if let refPageData {
+            ZStack {
+                LearningPDFSinglePageView(data: refPageData, zoomMultiplier: zoomMultiplier)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(isFullscreen ? 8 : 14)
+
+                if totalPages > 1 {
+                    floatingReferenceEdgeOverlays
+                }
+            }
         } else {
             ProgressView("正在加载原书页面…")
                 .font(XiaoyaType.system(XiaoyaType.body))
@@ -390,65 +1076,232 @@ struct LearningFullScreenPDFModal: View {
         }
     }
 
-    private var pageIndicatorText: String {
-        switch context.mode {
-        case .bookPreview:
-            return "第 \(currentPage) / \(totalPages) 页"
-        case .questionReference(_, let q, _):
-            if let pages = q.sourcePages, refPageIndex < pages.count {
-                let sp = pages[refPageIndex]
-                return pages.count > 1
-                    ? "纸书 P\(sp.printed)（\(refPageIndex + 1)/\(pages.count)）"
-                    : "纸书第 \(sp.printed) 页"
+    /// Translucent left/right floating page-turn hit zones over the canvas edges.
+    /// Keeps a trailing inset on the right so the native vertical scrollbar stays unobstructed.
+    private var floatingEdgeTurnOverlays: some View {
+        let canPrev = displayMode.canStepPrevious(from: currentPage)
+        let canNext = displayMode.canStepNext(from: currentPage, totalPages: totalPages)
+
+        return HStack(spacing: 0) {
+            if canPrev {
+                edgeTurnZone(
+                    systemImage: "chevron.left",
+                    helpText: "上一页（← / 向上滚动）",
+                    isHovered: $hoverLeftEdge
+                ) {
+                    navCommand = LearningPDFNavigationCommand(action: .stepPrevious)
+                }
+                .padding(.leading, showThumbnails ? 168 : 12)
             }
-            return "纸书第 \(q.pageStart) 页"
+
+            Spacer(minLength: 0)
+
+            if canNext {
+                edgeTurnZone(
+                    systemImage: "chevron.right",
+                    helpText: "下一页（→ / 空格 / 向下滚动）",
+                    isHovered: $hoverRightEdge
+                ) {
+                    navCommand = LearningPDFNavigationCommand(action: .stepNext)
+                }
+                .padding(.trailing, displayMode == .continuous ? 22 : 12)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var floatingReferenceEdgeOverlays: some View {
+        HStack(spacing: 0) {
+            if canStepReference(-1) {
+                edgeTurnZone(
+                    systemImage: "chevron.left",
+                    helpText: "上一原页",
+                    isHovered: $hoverLeftEdge
+                ) {
+                    stepReferencePage(-1)
+                }
+                .padding(.leading, 12)
+            }
+            Spacer(minLength: 0)
+            if canStepReference(1) {
+                edgeTurnZone(
+                    systemImage: "chevron.right",
+                    helpText: "下一原页",
+                    isHovered: $hoverRightEdge
+                ) {
+                    stepReferencePage(1)
+                }
+                .padding(.trailing, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func edgeTurnZone(
+        systemImage: String,
+        helpText: String,
+        isHovered: Binding<Bool>,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack {
+                Color.clear
+                    .frame(width: 68)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .frame(width: 48, height: 48)
+                    .overlay(
+                        Circle()
+                            .stroke(
+                                isHovered.wrappedValue ? accent.opacity(0.45) : XiaoyaPalette.strongHairline,
+                                lineWidth: 1.2
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(isHovered.wrappedValue ? 0.16 : 0.08), radius: 10, y: 3)
+                    .overlay {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundStyle(isHovered.wrappedValue ? accent : XiaoyaPalette.ink)
+                    }
+                    .scaleEffect(isHovered.wrappedValue ? 1.06 : 1.0)
+                    .opacity(isHovered.wrappedValue ? 0.98 : 0.34)
+                    .animation(XiaoyaMotion.micro, value: isHovered.wrappedValue)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { inside in
+            isHovered.wrappedValue = inside
+        }
+        .xiaoyaPointerHover()
+    }
+
+    // MARK: - Bottom Page Scrubber Bar
+
+    private var bottomScrubberBar: some View {
+        let shownPage = isScrubbing ? max(1, min(totalPages, Int(scrubPage.rounded()))) : currentPage
+
+        return HStack(spacing: 14) {
+            Text(displayMode.formattedPageIndicator(currentPage: shownPage, totalPages: totalPages))
+                .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .bold))
+                .foregroundStyle(XiaoyaPalette.ink)
+                .frame(minWidth: 150, alignment: .leading)
+
+            Button {
+                navCommand = LearningPDFNavigationCommand(action: .firstPage)
+            } label: {
+                Image(systemName: "backward.end")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            .disabled(currentPage <= 1)
+            .help("回到封面 / 第 1 页（Home）")
+            .xiaoyaPointerHover(enabled: currentPage > 1)
+
+            Slider(
+                value: $scrubPage,
+                in: 1...Double(max(2, totalPages)),
+                step: 1
+            ) { editing in
+                isScrubbing = editing
+                if !editing {
+                    let target = max(1, min(totalPages, Int(scrubPage.rounded())))
+                    navCommand = LearningPDFNavigationCommand(action: .goToPage(target))
+                }
+            }
+            .tint(accent)
+            .onChange(of: scrubPage) { _, newValue in
+                guard isScrubbing else { return }
+                let target = max(1, min(totalPages, Int(newValue.rounded())))
+                if target != currentPage {
+                    navCommand = LearningPDFNavigationCommand(action: .goToPage(target))
+                }
+            }
+
+            Button {
+                navCommand = LearningPDFNavigationCommand(action: .lastPage)
+            } label: {
+                Image(systemName: "forward.end")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            .disabled(!displayMode.canStepNext(from: currentPage, totalPages: totalPages))
+            .help("跳到末页（End）")
+            .xiaoyaPointerHover(enabled: displayMode.canStepNext(from: currentPage, totalPages: totalPages))
+
+            Text("滚轮 / 两侧点按 / 空格翻页")
+                .font(XiaoyaType.system(XiaoyaType.caption))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(XiaoyaPalette.cardSurface)
+    }
+
+    // MARK: - Helpers & Loading
+
+    private func adjustZoom(by delta: CGFloat) {
+        let base = zoomMultiplier ?? 1.0
+        let next = ((base + delta) * 100).rounded() / 100
+        if abs(next - 1.0) < 0.05 {
+            zoomMultiplier = nil
+        } else {
+            zoomMultiplier = max(0.5, min(2.75, next))
         }
     }
 
-    private func canStep(_ delta: Int) -> Bool {
-        switch context.mode {
-        case .bookPreview:
-            let next = currentPage + delta
-            return next >= 1 && next <= totalPages
-        case .questionReference(_, let q, _):
-            let count = q.sourcePages?.count ?? 0
-            let next = refPageIndex + delta
-            return count > 1 && next >= 0 && next < count
+    private var referencePageIndicatorText: String {
+        guard case .questionReference(_, let q, _) = context.mode else { return "" }
+        if let pages = q.sourcePages, refPageIndex < pages.count {
+            let sp = pages[refPageIndex]
+            return pages.count > 1
+                ? "纸书 P\(sp.printed)（\(refPageIndex + 1)/\(pages.count)）"
+                : "纸书第 \(sp.printed) 页"
         }
+        return "纸书第 \(q.pageStart) 页"
     }
 
-    private func stepPage(_ delta: Int) {
-        guard canStep(delta) else { return }
-        switch context.mode {
-        case .bookPreview:
-            currentPage += delta
-        case .questionReference:
-            refPageIndex += delta
-        }
+    private func canStepReference(_ delta: Int) -> Bool {
+        guard case .questionReference(_, let q, _) = context.mode else { return false }
+        let count = q.sourcePages?.count ?? 0
+        let next = refPageIndex + delta
+        return count > 1 && next >= 0 && next < count
     }
 
-    private func commitJumpPage() {
-        let trimmed = jumpPageText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let n = Int(trimmed), n >= 1, n <= totalPages else { return }
-        currentPage = n
-        jumpPageText = ""
+    private func stepReferencePage(_ delta: Int) {
+        guard canStepReference(delta) else { return }
+        refPageIndex += delta
     }
 
-    private func loadActivePage() async {
+    private func loadActiveContent() async {
         guard allowFullPreview else { return }
         isLoading = true
         loadError = nil
         errorIs409 = false
         defer { isLoading = false }
+
         switch context.mode {
         case .bookPreview(let bookId, let summary, _, _):
             do {
-                pageData = try await controller.loadBookPreviewPDFPage(
-                    bookId: bookId, pdfPage: currentPage, revision: summary.revision
+                pdfFileURL = try await controller.loadBookPDFFile(
+                    bookId: bookId,
+                    revision: summary.revision
                 )
+            } catch let pairErr as PlatformPairingError {
+                if case .rejected(let code, let msg) = pairErr, code == "READING_PDF_REVISION_MISMATCH" {
+                    errorIs409 = true
+                    loadError = msg
+                } else {
+                    loadError = pairErr.localizedDescription
+                }
             } catch {
                 loadError = LearningResourcesController.describe(error)
             }
+
         case .questionReference(let logId, let q, let rev):
             guard let pages = q.sourcePages, refPageIndex < pages.count, let rev else {
                 errorIs409 = true
@@ -457,7 +1310,7 @@ struct LearningFullScreenPDFModal: View {
             }
             let target = pages[refPageIndex]
             do {
-                pageData = try await controller.loadQuestionPDFPage(
+                refPageData = try await controller.loadQuestionPDFPage(
                     logId: logId, questionId: q.id, revision: rev, pdfPage: target.pdf
                 )
             } catch let pairErr as PlatformPairingError {
