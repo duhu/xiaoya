@@ -667,6 +667,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
     private var lastUSBFrameAt: Date?
     private var usbWatchdogTask: Task<Void, Never>?
     private var refocusFeedbackTask: Task<Void, Never>?
+    private var deviceDiscoveryTask: Task<Void, Never>?
     private var isProcessingUSBFrame: Bool = false
     private var lastUSBAnalysisTime: CFTimeInterval = 0
     private var isAnalyzingUSB: Bool = false
@@ -675,9 +676,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
     private var shutterSound: NSSound?
 
     public init() {
-        prepareShutterSound()
         installHotPlugObservers()
-        refreshDevices(autoSelectIfNeeded: true)
     }
 
     deinit {
@@ -693,8 +692,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
         authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
         switch authorizationStatus {
         case .authorized:
-            refreshDevices(autoSelectIfNeeded: true)
-            startCurrentDevice()
+            statusMessage = "正在检测摄像头…"
+            refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
+                self?.startCurrentDevice()
+            }
         case .notDetermined:
             statusMessage = "正在请求摄像头访问权限…"
             Task { @MainActor [weak self] in
@@ -702,8 +703,9 @@ public final class ExamDeskCameraEngine: ObservableObject {
                 guard let self else { return }
                 self.authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
                 if granted {
-                    self.refreshDevices(autoSelectIfNeeded: true)
-                    self.startCurrentDevice()
+                    self.refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
+                        self?.startCurrentDevice()
+                    }
                 } else {
                     self.errorMessage = "未授予摄像头权限，请在「系统设置 → 隐私与安全性 → 摄像头」中允许访问。"
                     self.statusMessage = "未授权摄像头"
@@ -718,6 +720,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     public func stop() {
+        deviceDiscoveryTask?.cancel()
+        deviceDiscoveryTask = nil
         usbWatchdogTask?.cancel()
         usbWatchdogTask = nil
         refocusFeedbackTask?.cancel()
@@ -733,16 +737,27 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     public func refreshDevices(autoSelectIfNeeded: Bool = false) {
-        let discovered = Self.discoverVideoDevices()
-        var mapped = discovered.map { dev -> ExamDeskCameraDeviceInfo in
-            let (kindLabel, priority) = Self.classifyDevice(dev)
-            return ExamDeskCameraDeviceInfo(
-                id: dev.uniqueID,
-                name: dev.localizedName,
-                kindLabel: kindLabel,
-                priority: priority
-            )
+        let mapped = Self.discoverVideoDeviceInfos()
+        applyDiscoveredDevices(mapped, autoSelectIfNeeded: autoSelectIfNeeded)
+    }
+
+    public func refreshDevicesAsync(
+        autoSelectIfNeeded: Bool = false,
+        onComplete: (@MainActor () -> Void)? = nil
+    ) {
+        deviceDiscoveryTask?.cancel()
+        deviceDiscoveryTask = Task.detached(priority: .userInitiated) {
+            let mapped = Self.discoverVideoDeviceInfos()
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.applyDiscoveredDevices(mapped, autoSelectIfNeeded: autoSelectIfNeeded)
+                onComplete?()
+            }
         }
+    }
+
+    private func applyDiscoveredDevices(_ discovered: [ExamDeskCameraDeviceInfo], autoSelectIfNeeded: Bool) {
+        var mapped = discovered
         if let usbDev = usbAndroidDeviceInfo {
             mapped.append(usbDev)
         }
@@ -1248,19 +1263,23 @@ public final class ExamDeskCameraEngine: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let hadExternal = self.devices.contains(where: { $0.priority == 0 })
-                self.refreshDevices(autoSelectIfNeeded: true)
-                // If an external desk camera was just plugged in while using built-in, auto-prefer external!
-                if !hadExternal, let newExternal = self.devices.first(where: { $0.priority == 0 }) {
-                    self.selectDevice(id: newExternal.id, restartIfRunning: self.authorizationStatus == .authorized)
+                self.refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
+                    guard let self else { return }
+                    // If an external desk camera was just plugged in while using built-in, auto-prefer external!
+                    if !hadExternal, let newExternal = self.devices.first(where: { $0.priority == 0 }) {
+                        self.selectDevice(id: newExternal.id, restartIfRunning: self.authorizationStatus == .authorized)
+                    }
                 }
             }
         }
         let disconnected = nc.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.refreshDevices(autoSelectIfNeeded: true)
-                if self.isRunning, self.selectedDeviceId != nil {
-                    self.startCurrentDevice()
+                self.refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
+                    guard let self else { return }
+                    if self.isRunning, self.selectedDeviceId != nil {
+                        self.startCurrentDevice()
+                    }
                 }
             }
         }
@@ -1278,6 +1297,9 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     private func triggerShutterFeedback() {
+        if shutterSound == nil {
+            prepareShutterSound()
+        }
         shutterSound?.stop()
         shutterSound?.play()
         shutterFlashActive = true
@@ -1287,16 +1309,24 @@ public final class ExamDeskCameraEngine: ObservableObject {
         }
     }
 
-    private static func discoverVideoDevices() -> [AVCaptureDevice] {
+    private nonisolated static func discoverVideoDeviceInfos() -> [ExamDeskCameraDeviceInfo] {
         var types: [AVCaptureDevice.DeviceType] = [.external, .builtInWideAngleCamera]
         if #available(macOS 14.0, *) {
             types.append(.continuityCamera)
         }
         let session = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified)
-        return session.devices
+        return session.devices.map { dev in
+            let (kindLabel, priority) = classifyDevice(dev)
+            return ExamDeskCameraDeviceInfo(
+                id: dev.uniqueID,
+                name: dev.localizedName,
+                kindLabel: kindLabel,
+                priority: priority
+            )
+        }
     }
 
-    private static func classifyDevice(_ device: AVCaptureDevice) -> (label: String, priority: Int) {
+    private nonisolated static func classifyDevice(_ device: AVCaptureDevice) -> (label: String, priority: Int) {
         if #available(macOS 14.0, *), device.deviceType == .continuityCamera {
             return ("连续互通", 1)
         }

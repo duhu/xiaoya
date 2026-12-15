@@ -80,8 +80,9 @@ public enum ExamCastNetworkHelper {
         return false
     }
 
-    public static func makeQRCodeImage(from text: String, size: CGFloat = 200) -> NSImage? {
-        let context = CIContext()
+    private static let sharedQRContext = CIContext(options: [.useSoftwareRenderer: true])
+
+    public static func makeQRCodeCGImage(from text: String, size: CGFloat = 200) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
@@ -89,7 +90,11 @@ public enum ExamCastNetworkHelper {
         let scaleX = size / max(1, output.extent.width)
         let scaleY = size / max(1, output.extent.height)
         let scaled = output.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
-        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return sharedQRContext.createCGImage(scaled, from: scaled.extent)
+    }
+
+    public static func makeQRCodeImage(from text: String, size: CGFloat = 200) -> NSImage? {
+        guard let cgImage = makeQRCodeCGImage(from: text, size: size) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
     }
 }
@@ -1478,6 +1483,8 @@ public final class ExamCastSession: ObservableObject {
     private var relayTaskID: UUID?
     private var activeRelayToken: String?
     private var activeRelayURL: String?
+    private var startTask: Task<Void, Never>?
+    private var qrRenderTask: Task<Void, Never>?
 
     public init() {
         setupCallbacks()
@@ -1595,23 +1602,29 @@ public final class ExamCastSession: ObservableObject {
     }
 
     public func start() {
-        let ip = ExamCastNetworkHelper.primaryLANIPv4()
-        if ip != lanAddress {
-            lanAddress = ip
-            server.stop()
-            if !isUsingRelay {
-                isRunning = false
+        startTask?.cancel()
+        startTask = Task.detached(priority: .userInitiated) {
+            let ip = ExamCastNetworkHelper.primaryLANIPv4()
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                if ip != self.lanAddress {
+                    self.lanAddress = ip
+                    self.server.stop()
+                    if !self.isUsingRelay {
+                        self.isRunning = false
+                    }
+                }
+                self.server.start(address: self.lanAddress)
+                if let config = self.relayConfig {
+                    if self.relayTask == nil {
+                        self.startRelayLoop(with: config)
+                    }
+                } else {
+                    self.isUsingRelay = false
+                    self.activeRelayURL = nil
+                    self.updateEndpointUI(port: self.server.listenPort)
+                }
             }
-        }
-        server.start(address: lanAddress)
-        if let config = relayConfig {
-            if relayTask == nil {
-                startRelayLoop(with: config)
-            }
-        } else {
-            isUsingRelay = false
-            activeRelayURL = nil
-            updateEndpointUI(port: server.listenPort)
         }
     }
 
@@ -1632,6 +1645,10 @@ public final class ExamCastSession: ObservableObject {
     }
 
     public func stop() {
+        startTask?.cancel()
+        startTask = nil
+        qrRenderTask?.cancel()
+        qrRenderTask = nil
         stopRelayLoop(notifyServer: true)
         server.stop()
         isLANServerRunning = false
@@ -1922,7 +1939,14 @@ public final class ExamCastSession: ObservableObject {
     private func applyDisplayURL(_ url: String) {
         if lanURLString != url || qrCodeImage == nil {
             lanURLString = url
-            qrCodeImage = ExamCastNetworkHelper.makeQRCodeImage(from: url, size: 220)
+            qrRenderTask?.cancel()
+            qrRenderTask = Task.detached(priority: .utility) {
+                let cg = ExamCastNetworkHelper.makeQRCodeCGImage(from: url, size: 220)
+                await MainActor.run { [weak self] in
+                    guard let self, !Task.isCancelled, self.lanURLString == url, let cg else { return }
+                    self.qrCodeImage = NSImage(cgImage: cg, size: NSSize(width: 220, height: 220))
+                }
+            }
         }
     }
 }

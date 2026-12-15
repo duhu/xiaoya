@@ -38,6 +38,7 @@ public struct ExamStudioView: View {
     @State private var keyMonitor: Any?
     @State private var remoteCaptureForceFlag = false
     @State private var remoteCaptureTimeoutTask: Task<Void, Never>?
+    @State private var deferredHardwareStartTask: Task<Void, Never>?
 
     public init(
         initialFile: URL? = nil,
@@ -191,8 +192,6 @@ public struct ExamStudioView: View {
                     title: "小芽作业台"
                 )
             )
-            castSession.start()
-            camera.startIfAuthorized()
             if let hostAccent {
                 bankSession.accent = hostAccent
             }
@@ -210,6 +209,7 @@ public struct ExamStudioView: View {
                 coordinator.enqueueFileURLs([initialFile])
             }
             installKeyboardTriggerMonitor()
+            scheduleHardwareStartup()
         }
         .onChange(of: hostAccent) { _, nextAccent in
             if let nextAccent {
@@ -355,7 +355,22 @@ public struct ExamStudioView: View {
         }
     }
 
+    private func scheduleHardwareStartup() {
+        deferredHardwareStartTask?.cancel()
+        deferredHardwareStartTask = Task { @MainActor in
+            // Let the window appear animation paint smoothly at 120fps before warming up camera & cast services.
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            castSession.start()
+            if coordinator.stageMode == .liveCamera {
+                camera.startIfAuthorized()
+            }
+        }
+    }
+
     private func suspendAllHardware() {
+        deferredHardwareStartTask?.cancel()
+        deferredHardwareStartTask = nil
         remoteCaptureTimeoutTask?.cancel()
         remoteCaptureTimeoutTask = nil
         removeKeyboardTriggerMonitor()
@@ -371,12 +386,9 @@ public struct ExamStudioView: View {
                 title: "小芽作业台"
             )
         )
-        castSession.start()
-        if coordinator.stageMode == .liveCamera {
-            camera.startIfAuthorized()
-        }
         drainExternalInbox()
         installKeyboardTriggerMonitor()
+        scheduleHardwareStartup()
     }
 
     private func requestClose() {

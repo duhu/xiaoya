@@ -274,9 +274,10 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
     private let platformSpeechClient: XiaoyaAIPlatformSpeechClient?
     private var platformTTSUnavailableUntil: Date?
 
-    // Serial FIFO TTS Queue (Platform TTS -> AVAudioPlayer, with gentle zero-permission system fallback)
-    private let synthesizer = AVSpeechSynthesizer()
+    // Serial FIFO TTS Queue (Platform TTS -> AVAudioPlayer, with lazy zero-permission system fallback)
+    private var synthesizer: AVSpeechSynthesizer?
     private var cachedChineseVoice: AVSpeechSynthesisVoice?
+    private var didStartVoiceLookup = false
     private var activePlayer: AVAudioPlayer?
     private var activeUtteranceId: ObjectIdentifier?
     private var playerFinishedContinuation: CheckedContinuation<Void, Never>?
@@ -315,8 +316,17 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             self.autoSpeakReplies = defaults.bool(forKey: Self.autoSpeakKey)
         }
         super.init()
-        if enableSystemAudio {
-            self.synthesizer.delegate = self
+    }
+
+    private func ensureSynthesizer() -> AVSpeechSynthesizer {
+        if let existing = synthesizer {
+            return existing
+        }
+        let synth = AVSpeechSynthesizer()
+        synth.delegate = self
+        synthesizer = synth
+        if !didStartVoiceLookup {
+            didStartVoiceLookup = true
             Task.detached(priority: .utility) { [weak self] in
                 let bestId = Self.resolvePreferredChineseVoiceIdentifier()
                 await MainActor.run { [weak self] in
@@ -325,6 +335,7 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
                 }
             }
         }
+        return synth
     }
 
     // MARK: - Sentence-Level Streaming TTS (Platform TTS Primary)
@@ -388,8 +399,8 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
         }
 
         activeUtteranceId = nil
-        if synthesizer.isSpeaking || synthesizer.isPaused {
-            synthesizer.stopSpeaking(at: .immediate)
+        if let synth = synthesizer, synth.isSpeaking || synth.isPaused {
+            synth.stopSpeaking(at: .immediate)
         }
         if let cont = speechFinishedContinuation {
             speechFinishedContinuation = nil
@@ -572,17 +583,18 @@ public final class ExamCompanionVoiceEngine: NSObject, ObservableObject {
             try? await Task.sleep(for: .seconds(watchdogSec))
             guard !Task.isCancelled, let self, self.activeUtteranceId == uid else { return }
             self.activeUtteranceId = nil
-            if self.synthesizer.isSpeaking {
-                self.synthesizer.stopSpeaking(at: .immediate)
+            if let synth = self.synthesizer, synth.isSpeaking {
+                synth.stopSpeaking(at: .immediate)
             }
             let cont = self.speechFinishedContinuation
             self.speechFinishedContinuation = nil
             cont?.resume()
         }
 
+        let synth = ensureSynthesizer()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             self.speechFinishedContinuation = cont
-            self.synthesizer.speak(utterance)
+            synth.speak(utterance)
         }
         playbackWatchdog?.cancel()
         playbackWatchdog = nil
