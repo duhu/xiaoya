@@ -6,35 +6,33 @@ import XiaoyaCore
 import XiaoyaPlatform
 
 enum LearningResourcesTab: String, CaseIterable, Identifiable {
-    case library
     case today
+    case library
 
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .library: return "学习资料库"
         case .today: return "今日伴读"
+        case .library: return "全部资料"
         }
     }
 }
 
 enum LearningSidebarFilter: Equatable {
     case all
-    case todo
     case type(String)
     case subject(String)
     case folder(String)
 
     var breadcrumbTitle: String {
         switch self {
-        case .all: return "全部学习资料"
-        case .todo: return "今日待办与补答"
+        case .all: return "全部资料"
         case .type(let t):
             switch t {
             case "book": return "精读伴读书"
-            case "pdf": return "PDF 课本"
-            case "image_set": return "图片集"
-            case "media": return "独立音视频"
+            case "pdf": return "课本与讲义"
+            case "image_set": return "图片资料"
+            case "media": return "视频与音频"
             default: return t
             }
         case .subject(let s): return s
@@ -67,6 +65,7 @@ struct PaperReadingStageContext: Equatable {
     var phase: PaperReadingStagePhase = .reading
 
     // Step 1 state
+    let suggestedPages: Set<Int>
     var selectedPages: Set<Int>
     var bookmarkPageText: String = ""
     var bookmarkNote: String = ""
@@ -131,6 +130,7 @@ final class LearningResourcesController: ObservableObject {
 
     private var scope: PlatformGrowthScope?
     private var mediaPlayerCancellable: AnyCancellable?
+    private var hasAutoSelectedInitialTab = false
 
     init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
         self.pairing = pairing
@@ -151,6 +151,7 @@ final class LearningResourcesController: ObservableObject {
         resources = []
         paperToday = nil
         errorMessage = nil
+        hasAutoSelectedInitialTab = false
     }
 
     func cleanupOnClose() {
@@ -167,18 +168,10 @@ final class LearningResourcesController: ObservableObject {
 
     var filteredResources: [PlatformLearningResourceItem] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let todoBookIds: Set<String> = {
-            var ids = Set<String>()
-            for s in paperToday?.schedules ?? [] where !s.isCompleted { ids.insert(s.bookId) }
-            for l in paperToday?.pendingReviewLogs ?? [] { ids.insert(l.bookId) }
-            return ids
-        }()
 
         return resources.filter { item in
             switch sidebarFilter {
             case .all: break
-            case .todo:
-                if !todoBookIds.contains(item.id) { return false }
             case .type(let t):
                 if item.resourceType != t { return false }
             case .subject(let s):
@@ -195,6 +188,15 @@ final class LearningResourcesController: ObservableObject {
         }
     }
 
+    func todaySchedule(forBookId bookId: String) -> PlatformPaperScheduleItem? {
+        let matches = (paperToday?.schedules ?? []).filter { $0.bookId == bookId }
+        return matches.first(where: { !$0.isCompleted }) ?? matches.first
+    }
+
+    func pendingReviewLog(forBookId bookId: String) -> PlatformPaperLog? {
+        (paperToday?.pendingReviewLogs ?? []).first(where: { $0.bookId == bookId })
+    }
+
     func refreshAll() async {
         isLoadingLibrary = true
         errorMessage = nil
@@ -206,6 +208,10 @@ final class LearningResourcesController: ObservableObject {
             resources = lib.books
             facets = lib.facets
             paperToday = today
+            if !hasAutoSelectedInitialTab && stage == nil && openedResource == nil {
+                hasAutoSelectedInitialTab = true
+                activeTab = todoBadgeCount > 0 ? .today : .library
+            }
         } catch {
             errorMessage = Self.describe(error)
         }
@@ -297,6 +303,7 @@ final class LearningResourcesController: ObservableObject {
             coveredPages: covered,
             mode: "guided",
             startedAt: Date(),
+            suggestedPages: suggestedPages,
             selectedPages: suggestedPages,
             completeScheduleChecked: !schedule.isCompleted
         )
@@ -322,6 +329,7 @@ final class LearningResourcesController: ObservableObject {
             coveredPages: Set(detail.progress?.coveredPages ?? []),
             mode: "free",
             startedAt: Date(),
+            suggestedPages: suggestedPages,
             selectedPages: suggestedPages,
             completeScheduleChecked: false
         )
@@ -344,6 +352,7 @@ final class LearningResourcesController: ObservableObject {
                 coveredPages: Set(detail.progress?.coveredPages ?? []),
                 mode: log.mode,
                 startedAt: Date(),
+                suggestedPages: Set(log.pages),
                 selectedPages: Set(log.pages),
                 completeScheduleChecked: matchedSchedule != nil && !(matchedSchedule?.isCompleted ?? true)
             )

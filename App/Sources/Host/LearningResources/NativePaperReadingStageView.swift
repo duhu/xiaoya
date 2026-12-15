@@ -139,6 +139,7 @@ struct NativePaperReadingStageView: View {
     let accent: Color
 
     @State private var showPDFDrawer = false
+    @State private var showBookmarkEditor = false
     @State private var activePartId: String?
     @State private var referenceQuestion: PlatformPaperQuestion?
     @State private var referencePDFData: Data?
@@ -182,7 +183,7 @@ struct NativePaperReadingStageView: View {
                 Text("《\(XiaoyaTextSanitizer.clean(ctx.book.title))》" + (ctx.lesson.map { " · 第 \($0.lessonNo ?? $0.itemNo) 讲" } ?? ""))
                     .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
-                Text(ctx.isFreeReading ? "自由阅读（独立记录覆盖，不发放排期激励）" : "今日伴读计划 · 需手动确认实读页与回顾交卷")
+                Text(ctx.isFreeReading ? "自由翻读 · 随时记录今天的阅读页数" : "今日伴读 · 读完纸书后勾页做小回顾")
                     .font(XiaoyaType.system(XiaoyaType.caption))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
@@ -276,7 +277,7 @@ struct NativePaperReadingStageView: View {
             // Sticky bottom action bar keeping primary CTA above the fold
             XiaoyaHairlineDivider()
             HStack(spacing: 14) {
-                Label("请先读纸书与伴读，观看视频不会自动完成今日任务", systemImage: "book.closed")
+                Label("边看伴读边读纸书，读完后点右侧「结束阅读」记录页数", systemImage: "book.closed")
                     .font(XiaoyaType.system(XiaoyaType.subhead))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                 Spacer()
@@ -434,18 +435,42 @@ struct NativePaperReadingStageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("步骤 1：勾选今天实际读完的整页")
+                        Text("今天读完了哪几页？")
                             .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                             .foregroundStyle(XiaoyaPalette.ink)
-                        Text("可跨章、跳页或重读；半页请勿勾选整页，可在下方记为「半页停读书签」。")
+                        Text("已经帮你预选了本讲建议页，可以按实际读完的整页自由增减。")
                             .font(XiaoyaType.system(XiaoyaType.body))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
 
-                    HStack(spacing: 14) {
-                        statPill("本次实读", "\(ctx.selectedPages.count) 页")
-                        statPill("新增覆盖", "+\(ctx.newCoverageCount) 页")
-                        statPill("重读页次", "\(ctx.repeatCount) 页次")
+                    HStack(spacing: 10) {
+                        statPill("本次选页", "\(ctx.selectedPages.count) 页")
+                        statPill("新读页数", "+\(ctx.newCoverageCount) 页")
+                        if ctx.repeatCount > 0 {
+                            statPill("重读", "\(ctx.repeatCount) 页")
+                        }
+                        Spacer()
+                        if !ctx.suggestedPages.isEmpty {
+                            Button("选本讲建议页") {
+                                controller.stage?.selectedPages = ctx.suggestedPages
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            .xiaoyaPointerHover()
+                        }
+                        Button("选全部未读") {
+                            let unread = Set(ctx.pageBounds).subtracting(ctx.coveredPages)
+                            if !unread.isEmpty {
+                                controller.stage?.selectedPages = unread
+                            }
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .xiaoyaPointerHover()
+                        Button("清空") {
+                            controller.stage?.selectedPages = []
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .disabled(ctx.selectedPages.isEmpty)
+                        .xiaoyaPointerHover(enabled: !ctx.selectedPages.isEmpty)
                     }
 
                     let columns = Array(repeating: GridItem(.adaptive(minimum: 68, maximum: 84), spacing: 8), count: 1)
@@ -488,24 +513,44 @@ struct NativePaperReadingStageView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("可选：记录半页停读书签（不计入整页覆盖）")
-                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                        HStack(spacing: 10) {
-                            TextField("停读页码，如 15", text: Binding(
-                                get: { controller.stage?.bookmarkPageText ?? "" },
-                                set: { controller.stage?.bookmarkPageText = $0 }
-                            ))
-                            .textFieldStyle(.roundedBorder)
-                            .font(XiaoyaType.system(XiaoyaType.body))
-                            .frame(width: 160)
+                        Button {
+                            withAnimation(XiaoyaMotion.panel) {
+                                showBookmarkEditor.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "bookmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                                Text("读到半页停下来了？记个小书签（可选）")
+                                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
+                                Spacer()
+                                Image(systemName: showBookmarkEditor || !ctx.bookmarkPageText.isEmpty ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
 
-                            TextField("短备注，如 读到第 2 段", text: Binding(
-                                get: { controller.stage?.bookmarkNote ?? "" },
-                                set: { controller.stage?.bookmarkNote = $0 }
-                            ))
-                            .textFieldStyle(.roundedBorder)
-                            .font(XiaoyaType.system(XiaoyaType.body))
+                        if showBookmarkEditor || !ctx.bookmarkPageText.isEmpty {
+                            HStack(spacing: 10) {
+                                TextField("停读页码，如 15", text: Binding(
+                                    get: { controller.stage?.bookmarkPageText ?? "" },
+                                    set: { controller.stage?.bookmarkPageText = $0 }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+                                .font(XiaoyaType.system(XiaoyaType.body))
+                                .frame(width: 160)
+
+                                TextField("记到哪一段，如 第 2 段", text: Binding(
+                                    get: { controller.stage?.bookmarkNote ?? "" },
+                                    set: { controller.stage?.bookmarkNote = $0 }
+                                ))
+                                .textFieldStyle(.roundedBorder)
+                                .font(XiaoyaType.system(XiaoyaType.body))
+                            }
                         }
                     }
                     .padding(14)
@@ -517,7 +562,7 @@ struct NativePaperReadingStageView: View {
 
             XiaoyaHairlineDivider()
             HStack {
-                Text("确认后后台将冻结本次实读快照并按实读页防剧透出题")
+                Text("确认后就记录今天的阅读页数，并出小问题考考你")
                     .font(XiaoyaType.system(XiaoyaType.subhead))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                 Spacer()
@@ -657,7 +702,7 @@ struct NativePaperReadingStageView: View {
                                 get: { controller.stage?.completeScheduleChecked ?? true },
                                 set: { controller.stage?.completeScheduleChecked = $0 }
                             )) {
-                                Text("同时标记今日排期已完成（同日分多次读完时，未读完可先取消勾选）")
+                                Text("今天这讲已经读完，标记今日任务完成（待会儿还要继续读可先取消勾选）")
                                     .font(XiaoyaType.system(XiaoyaType.body, weight: .medium))
                                     .foregroundStyle(XiaoyaPalette.ink)
                             }
@@ -875,19 +920,19 @@ struct NativePaperReadingStageView: View {
                     .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
                 if isFree {
-                    Text("自由阅读已记录覆盖页数，不发放排期激励。")
+                    Text("自由翻读的页数已经记录好啦。")
                         .font(XiaoyaType.system(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 } else if res.growthReward.energy > 0 {
-                    Text("今日伴读激励已到账：果园 +\(res.growthReward.energy) 能量、+\(res.growthReward.stars) 星星，并已记入书鲸卡（001）！")
+                    Text("今日伴读奖励已到账：果园 +\(res.growthReward.energy) 能量、+\(res.growthReward.stars) 星星，并已记入书鲸卡（001）！")
                         .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
                         .foregroundStyle(accent)
                 } else if res.growthReward.duplicate {
-                    Text("今日排期已标记完成（今日伴读激励已领取，幂等不重复发放）。")
+                    Text("今日任务已完成（今天的阅读奖励已经领过啦）。")
                         .font(XiaoyaType.system(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 } else {
-                    Text("本次阅读回顾已存档（今日排期尚未标记完成，可继续补读后勾选完成）。")
+                    Text("本次阅读回顾已保存，读完其余页数后再标记今日任务完成即可。")
                         .font(XiaoyaType.system(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }

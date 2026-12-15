@@ -28,13 +28,13 @@ struct NativeLearningResourcesOverlay: View {
             if controller.stage == nil {
                 XiaoyaSegmentedControl(
                     items: [
-                        XiaoyaSegmentItem(id: LearningResourcesTab.library.rawValue, title: "学习资料库", symbol: "folder"),
                         XiaoyaSegmentItem(
                             id: LearningResourcesTab.today.rawValue,
                             title: "今日伴读",
                             symbol: "book.pages",
                             badgeCount: controller.todoBadgeCount
                         ),
+                        XiaoyaSegmentItem(id: LearningResourcesTab.library.rawValue, title: "全部资料", symbol: "folder"),
                     ],
                     selectedId: controller.activeTab.rawValue,
                     accent: accent,
@@ -45,7 +45,7 @@ struct NativeLearningResourcesOverlay: View {
                     }
                 )
             } else {
-                Text("纸书伴读舞台")
+                Text("纸书伴读")
                     .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
             }
@@ -132,28 +132,25 @@ struct NativeLearningResourcesOverlay: View {
     }
 
     private var finderSidebar: some View {
-        ScrollView {
+        let nonEmptyTypes: [(String, String, String, Int)] = [
+            ("book", "精读伴读书", "book.closed"),
+            ("media", "视频与音频", "play.rectangle"),
+            ("pdf", "课本与讲义", "doc.richtext"),
+            ("image_set", "图片资料", "photo.on.rectangle.angled"),
+        ].compactMap { code, label, sym in
+            let cnt = controller.resources.filter { $0.resourceType == code }.count
+            return cnt > 0 ? (code, label, sym, cnt) : nil
+        }
+        let showSubjects = controller.facets.subjects.count > 1
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                sidebarGroup("快捷智能视图") {
-                    sidebarRow(title: "今日待办与补答", symbol: "tray.full", count: controller.todoBadgeCount, active: controller.sidebarFilter == .todo) {
-                        controller.closeOpenedResource()
-                        controller.sidebarFilter = .todo
-                    }
+                sidebarGroup("书架") {
                     sidebarRow(title: "全部资料", symbol: "books.vertical", count: controller.resources.count, active: controller.sidebarFilter == .all) {
                         controller.closeOpenedResource()
                         controller.sidebarFilter = .all
                     }
-                }
-
-                sidebarGroup("按资料类型") {
-                    let types: [(String, String, String)] = [
-                        ("book", "精读伴读书", "book.closed"),
-                        ("pdf", "PDF 课本", "doc.richtext"),
-                        ("image_set", "图片集", "photo.on.rectangle.angled"),
-                        ("media", "独立音视频", "headphones"),
-                    ]
-                    ForEach(types, id: \.0) { code, label, sym in
-                        let cnt = controller.resources.filter { $0.resourceType == code }.count
+                    ForEach(nonEmptyTypes, id: \.0) { code, label, sym, cnt in
                         sidebarRow(title: label, symbol: sym, count: cnt, active: controller.sidebarFilter == .type(code)) {
                             controller.closeOpenedResource()
                             controller.sidebarFilter = .type(code)
@@ -161,25 +158,25 @@ struct NativeLearningResourcesOverlay: View {
                     }
                 }
 
-                if !controller.facets.subjects.isEmpty {
-                    sidebarGroup("按学科") {
-                        ForEach(controller.facets.subjects, id: \.self) { subj in
-                            let cnt = controller.resources.filter { $0.subject == subj }.count
-                            sidebarRow(title: subj, symbol: "folder", count: cnt, active: controller.sidebarFilter == .subject(subj)) {
+                if !controller.facets.folders.isEmpty {
+                    sidebarGroup("按合集") {
+                        ForEach(controller.facets.folders, id: \.self) { folder in
+                            let cnt = controller.resources.filter { $0.folder == folder }.count
+                            sidebarRow(title: folder, symbol: "folder", count: cnt, active: controller.sidebarFilter == .folder(folder)) {
                                 controller.closeOpenedResource()
-                                controller.sidebarFilter = .subject(subj)
+                                controller.sidebarFilter = .folder(folder)
                             }
                         }
                     }
                 }
 
-                if !controller.facets.folders.isEmpty {
-                    sidebarGroup("按文件夹") {
-                        ForEach(controller.facets.folders, id: \.self) { folder in
-                            let cnt = controller.resources.filter { $0.folder == folder }.count
-                            sidebarRow(title: folder, symbol: "folder.badge.gearshape", count: cnt, active: controller.sidebarFilter == .folder(folder)) {
+                if showSubjects {
+                    sidebarGroup("按学科") {
+                        ForEach(controller.facets.subjects, id: \.self) { subj in
+                            let cnt = controller.resources.filter { $0.subject == subj }.count
+                            sidebarRow(title: subj, symbol: "tag", count: cnt, active: controller.sidebarFilter == .subject(subj)) {
                                 controller.closeOpenedResource()
-                                controller.sidebarFilter = .folder(folder)
+                                controller.sidebarFilter = .subject(subj)
                             }
                         }
                     }
@@ -345,14 +342,17 @@ struct NativeLearningResourcesOverlay: View {
                     } else if !item.subject.isEmpty {
                         tagPill(item.subject, accent: false)
                     }
-                    if item.isPaperGuided {
-                        tagPill("纸书伴读 v2", accent: true)
+                    if let sched = controller.todaySchedule(forBookId: item.id), !sched.isCompleted {
+                        tagPill("今日伴读", accent: true)
+                    } else if controller.pendingReviewLog(forBookId: item.id) != nil {
+                        tagPill("待补答", accent: true)
+                    } else if item.isPaperGuided {
+                        tagPill("伴读书", accent: false)
                     } else if item.isChapterBook {
-                        tagPill("章节阅读 v1", accent: false)
+                        tagPill("章节书", accent: false)
                     } else {
                         tagPill(typeDisplayName(item.resourceType), accent: false)
                     }
-                    tagPill(item.allowFullPreview ? "可电脑翻阅" : "仅按题回看", accent: false)
                 }
 
                 if !item.description.isEmpty {
@@ -368,7 +368,7 @@ struct NativeLearningResourcesOverlay: View {
                         .font(XiaoyaType.system(XiaoyaType.caption))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                     Spacer()
-                    Text("点击查看")
+                    Text("打开")
                         .font(XiaoyaType.system(XiaoyaType.caption, weight: .medium))
                         .foregroundStyle(accent)
                 }
@@ -441,13 +441,41 @@ struct NativeLearningResourcesOverlay: View {
                 }
                 Spacer()
                 if header.readingMode == "paper_guided" {
-                    Button {
-                        controller.startFreeReading(detail: detail, lesson: detail.lessons?.first)
-                    } label: {
-                        Label("自由阅读（无排期）", systemImage: "book.pages")
+                    let todaySched = controller.todaySchedule(forBookId: header.id)
+                    let pendingLog = controller.pendingReviewLog(forBookId: header.id)
+                    if let pendingLog {
+                        Button("继续补答") {
+                            Task { await controller.resumePendingReview(log: pendingLog) }
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .xiaoyaPointerHover()
                     }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                    .xiaoyaPointerHover()
+                    if let todaySched, !todaySched.isCompleted {
+                        Button("自由翻读") {
+                            controller.startFreeReading(detail: detail, lesson: detail.lessons?.first)
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .xiaoyaPointerHover()
+
+                        Button {
+                            Task { await controller.startPaperReading(schedule: todaySched) }
+                        } label: {
+                            Label(
+                                todaySched.lessonNo.map { "开始今日伴读（第 \($0) 讲）" } ?? "开始今日伴读",
+                                systemImage: "book.pages"
+                            )
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                        .xiaoyaPointerHover()
+                    } else {
+                        Button {
+                            controller.startFreeReading(detail: detail, lesson: detail.lessons?.first)
+                        } label: {
+                            Label("开始阅读", systemImage: "book.pages")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                        .xiaoyaPointerHover()
+                    }
                 } else if header.resourceType == "book" {
                     Button("前往小芽语文阅读") {
                         controller.cleanupOnClose()
@@ -527,16 +555,23 @@ struct NativeLearningResourcesOverlay: View {
         }
 
         if let lessons = detail.lessons, !lessons.isEmpty {
+            let todaySched = controller.todaySchedule(forBookId: detail.resource.id)
             VStack(alignment: .leading, spacing: 10) {
                 Text("伴读讲次（\(lessons.count) 讲）")
                     .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
                 ForEach(lessons) { lesson in
+                    let isTodayLesson = todaySched != nil && !todaySched!.isCompleted && todaySched?.lessonItemId == lesson.id
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("第 \(lesson.lessonNo ?? lesson.itemNo) 讲 · \(XiaoyaTextSanitizer.clean(lesson.title))")
-                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                                .foregroundStyle(XiaoyaPalette.ink)
+                            HStack(spacing: 8) {
+                                Text("第 \(lesson.lessonNo ?? lesson.itemNo) 讲 · \(XiaoyaTextSanitizer.clean(lesson.title))")
+                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
+                                if isTodayLesson {
+                                    tagPill("今日计划", accent: true)
+                                }
+                            }
                             let partSummary = lesson.parts.map { "\($0.typeDisplayName) \($0.pageRangeText)" }.joined(separator: " / ")
                             if !partSummary.isEmpty {
                                 Text(partSummary)
@@ -545,15 +580,19 @@ struct NativeLearningResourcesOverlay: View {
                             }
                         }
                         Spacer()
-                        Button("跟讲自由读") {
-                            controller.startFreeReading(detail: detail, lesson: lesson)
+                        Button(isTodayLesson ? "开始今日伴读" : "跟这一讲读") {
+                            if isTodayLesson, let sched = todaySched {
+                                Task { await controller.startPaperReading(schedule: sched) }
+                            } else {
+                                controller.startFreeReading(detail: detail, lesson: lesson)
+                            }
                         }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: isTodayLesson, compact: true))
                         .xiaoyaPointerHover()
                     }
                     .padding(14)
                     .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(isTodayLesson ? accent.opacity(0.35) : XiaoyaPalette.hairline, lineWidth: 1))
                 }
             }
         }
@@ -631,17 +670,18 @@ struct NativeLearningResourcesOverlay: View {
     private func mediaSetViewer(_ detail: PlatformLearningResourceDetailResponse) -> some View {
         let mediaItems = detail.items.filter { $0.itemKind == "audio" || $0.itemKind == "video" }
         if mediaItems.isEmpty {
-            emptyDetailHint("该音视频合集还没有添加媒体单元。")
+            emptyDetailHint("该音视频合集还没有添加内容。")
         } else {
             let active = mediaItems.first(where: { $0.id == selectedMediaItemId }) ?? mediaItems[0]
-            VStack(alignment: .leading, spacing: 14) {
-                if let file = active.file, file.available, let rawURL = file.url {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("正在播放：\(XiaoyaTextSanitizer.clean(active.title))")
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let file = active.file, file.available, let rawURL = file.url {
+                        Text(XiaoyaTextSanitizer.clean(active.title))
                             .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                            .foregroundStyle(XiaoyaPalette.ink)
                         if active.itemKind == "video", let player = controller.mediaPlayer.player {
                             XiaoyaNativeVideoPlayerView(player: player)
-                                .frame(height: 300)
+                                .frame(minHeight: 360, maxHeight: 440)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         if let mediaErr = controller.mediaPlayer.errorMessage {
@@ -653,50 +693,84 @@ struct NativeLearningResourcesOverlay: View {
                                     .foregroundStyle(XiaoyaPalette.statusCoral)
                             }
                         }
-                        HStack(spacing: 10) {
-                            Button(controller.mediaPlayer.isPlaying ? "暂停" : "播放") {
+                        HStack(spacing: 12) {
+                            Button {
                                 controller.loadAndToggleMedia(path: rawURL)
+                            } label: {
+                                Label(controller.mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
                             }
                             .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                             .xiaoyaPointerHover()
+
+                            Text(formatMediaTime(controller.mediaPlayer.currentTime) + " / " + formatMediaTime(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(active.durationSeconds)))
+                                .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                             Spacer()
                         }
-                    }
-                    .padding(16)
-                    .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
-                    .onAppear { controller.preloadMedia(path: rawURL) }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("播放列表（\(mediaItems.count) 项）")
-                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                    ForEach(mediaItems) { item in
-                        let isSelected = item.id == active.id
-                        Button {
-                            selectedMediaItemId = item.id
-                            if let raw = item.file?.url {
-                                controller.loadAndPlayMedia(path: raw)
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: item.itemKind == "video" ? "play.rectangle" : "waveform")
-                                    .foregroundStyle(isSelected ? accent : XiaoyaPalette.secondaryInk)
-                                Text(XiaoyaTextSanitizer.clean(item.title))
-                                    .font(XiaoyaType.system(XiaoyaType.body, weight: isSelected ? .semibold : .regular))
-                                Spacer()
-                                Text(item.file?.available == true ? "可播放" : "未绑定")
-                                    .font(XiaoyaType.system(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            }
-                            .padding(12)
-                            .background(isSelected ? accent.opacity(0.09) : XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(isSelected ? accent.opacity(0.35) : XiaoyaPalette.hairline, lineWidth: 1))
+                        .onAppear { controller.preloadMedia(path: rawURL) }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(XiaoyaTextSanitizer.clean(active.title))
+                                .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                            Text("该视频/音频尚未上传，请家长在家庭后台绑定后再播放。")
+                                .font(XiaoyaType.system(XiaoyaType.body))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
+                        .frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
                     }
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("选集列表（共 \(mediaItems.count) 项）")
+                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(mediaItems) { item in
+                                let isSelected = item.id == active.id
+                                let available = item.file?.available == true
+                                Button {
+                                    selectedMediaItemId = item.id
+                                    if let raw = item.file?.url, available {
+                                        controller.loadAndPlayMedia(path: raw)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isSelected ? "play.circle.fill" : (item.itemKind == "video" ? "play.rectangle" : "waveform"))
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(isSelected ? accent : (available ? XiaoyaPalette.secondaryInk : XiaoyaPalette.tertiaryInk))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(XiaoyaTextSanitizer.clean(item.title))
+                                                .font(XiaoyaType.system(XiaoyaType.subhead, weight: isSelected ? .semibold : .regular))
+                                                .foregroundStyle(available ? XiaoyaPalette.ink : XiaoyaPalette.tertiaryInk)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                            Text(available ? (item.durationSeconds > 0 ? formatMediaTime(Double(item.durationSeconds)) : "可播放") : "待家长上传")
+                                                .font(XiaoyaType.mono(XiaoyaType.floor))
+                                                .foregroundStyle(isSelected ? accent : XiaoyaPalette.secondaryInk)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(10)
+                                    .background(isSelected ? accent.opacity(0.10) : XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(isSelected ? accent.opacity(0.4) : XiaoyaPalette.hairline, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!available)
+                                .xiaoyaPointerHover(enabled: available)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 460)
+                }
+                .padding(14)
+                .frame(width: 290, alignment: .topLeading)
+                .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
             }
         }
     }
@@ -714,7 +788,7 @@ struct NativeLearningResourcesOverlay: View {
                         .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
                     if schedules.isEmpty {
-                        emptyDetailHint("今天还没有纸书伴读排期，可以切到「学习资料库」自由阅读或翻看课本。")
+                        emptyDetailHint("今天没有安排伴读任务，可以切到「全部资料」自由看书或看视频课。")
                     } else {
                         let primaryScheduleId = schedules.first(where: { !$0.isCompleted })?.id
                         ForEach(schedules) { sched in
@@ -765,15 +839,15 @@ struct NativeLearningResourcesOverlay: View {
 
                 if !pendingLogs.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("待补答巩固回顾（\(pendingLogs.count) 条）")
+                        Text("还没答完的小回顾（\(pendingLogs.count) 条）")
                             .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
                             .foregroundStyle(XiaoyaPalette.ink)
                         ForEach(pendingLogs) { log in
                             HStack(spacing: 14) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("《\(XiaoyaTextSanitizer.clean(log.bookTitle ?? "纸书伴读"))》· 实读 \(log.pageRangeText)")
+                                    Text("《\(XiaoyaTextSanitizer.clean(log.bookTitle ?? "纸书伴读"))》· 已读 \(log.pageRangeText)")
                                         .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                                    Text("\(log.logDay) · 冻结题库 \(log.totalQuestions) 题（补答不增加阅读次数）")
+                                    Text("\(log.logDay) · 还有 \(log.totalQuestions) 道小问题没答完")
                                         .font(XiaoyaType.system(XiaoyaType.caption))
                                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                                 }
@@ -827,11 +901,16 @@ struct NativeLearningResourcesOverlay: View {
 
     private func typeDisplayName(_ type: String) -> String {
         switch type {
-        case "pdf": return "PDF 课本"
-        case "image_set": return "图片集"
-        case "media": return "独立音视频"
+        case "pdf": return "课本与讲义"
+        case "image_set": return "图片资料"
+        case "media": return "视频与音频"
         default: return "精读伴读书"
         }
+    }
+
+    private func formatMediaTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
     private func metaSummaryLeft(_ item: PlatformLearningResourceItem) -> String {
