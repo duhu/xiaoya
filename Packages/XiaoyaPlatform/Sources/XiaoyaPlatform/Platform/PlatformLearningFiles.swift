@@ -342,7 +342,7 @@ extension PlatformPairingClient {
             }
         }
         try Self.placeCachedPDFAtomically(from: tempURL, to: cacheFile)
-        Self.prunePDFCacheDirectory(cacheDir, maxFiles: 16, maxTotalBytes: 600 * 1024 * 1024)
+        Self.prunePDFCacheDirectory(cacheDir, maxFiles: 16, maxTotalBytes: 900 * 1024 * 1024)
         return cacheFile
     }
 }

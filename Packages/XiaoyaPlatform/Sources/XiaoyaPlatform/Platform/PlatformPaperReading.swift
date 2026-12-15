@@ -834,7 +834,7 @@ extension PlatformPairingClient {
         }
 
         try Self.placeCachedPDFAtomically(from: tempURL, to: destination)
-        Self.prunePDFCacheDirectory(cacheDir, maxFiles: 12, maxTotalBytes: 450 * 1024 * 1024)
+        Self.prunePDFCacheDirectory(cacheDir, maxFiles: 12, maxTotalBytes: 650 * 1024 * 1024)
         return destination
     }
 
@@ -879,7 +879,7 @@ extension PlatformPairingClient {
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.int64Value,
-              size > 8, size <= 200 * 1024 * 1024,
+              size > 8, size <= 300 * 1024 * 1024,
               let handle = try? FileHandle(forReadingFrom: url) else {
             return false
         }
