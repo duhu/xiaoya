@@ -407,6 +407,7 @@ extension HostWindowController {
                 let authState = adminStore.loadParentAuthState()
                 let vm = ParentCenterViewModel(
                     grant: grant,
+                    accent: currentDesktopAccent,
                     syncedAppsCount: discoveredApps.count,
                     diagnostics: buildSystemDiagnostics(),
                     noticeText: notice,
@@ -465,7 +466,7 @@ extension HostWindowController {
                             self.activeParentCenterVM?.update(
                                 syncedAppsCount: self.discoveredApps.count,
                                 diagnostics: self.buildSystemDiagnostics(),
-                                notice: "已请求注册 LaunchAgent，当前状态：\(status.rawValue)"
+                                notice: "已请求注册登录守护，当前状态：\(ParentLocalizedStatus.launchAgentLabel(status.rawValue))"
                             )
                             let client = self.supervisorClient
                             let token = ProcessInfo.processInfo.environment[XiaoyaSupervisorConstants.launchTokenEnvKey] ?? ""
@@ -487,6 +488,10 @@ extension HostWindowController {
                     onChangeUserPin: { [weak self] newPin in
                         guard let self else { return }
                         try self.saveUserPin(newPin)
+                        self.activeParentCenterVM?.update(
+                            syncedAppsCount: self.discoveredApps.count,
+                            diagnostics: self.buildSystemDiagnostics()
+                        )
                     },
                     onToggleKioskDefault: { [weak self] enabled in
                         guard let self else { return }
@@ -650,6 +655,7 @@ extension HostWindowController {
             verifier: pinVerifier,
             authRecord: record,
             allowDevFallback: isDevFeaturesEnabled,
+            accent: currentDesktopAccent,
             onAuthenticated: { [weak self] in
                 guard let self else { return }
                 self.dismissActiveSheet()

@@ -129,9 +129,9 @@ extension HostWindowController {
         let authState = adminStore.loadParentAuthState()
         let pinText: String = {
             switch authState.source {
-            case .admin: return "已配置（/Library 管理员级 PBKDF2）"
-            case .user: return "已配置（当前用户 PBKDF2）"
-            case .none: return isDevFeaturesEnabled ? "未配置（Dev 模式调试 PIN: 2468）" : "未配置"
+            case .admin: return "已配置（/Library 管理员策略）"
+            case .user: return "已配置（本机家长 PIN）"
+            case .none: return isDevFeaturesEnabled ? "未配置（开发模式调试 PIN: 2468）" : "未配置"
             }
         }()
         let endpoints = loopbackServer.activeEndpointsSnapshot()
@@ -161,7 +161,7 @@ extension HostWindowController {
             guard let self else { return }
             guard await self.verifyParentGrantOrDismiss(grant) else { return }
             guard !self.appInstallInProgress else {
-                _ = self.presentAlert(title: "正在安装应用，请稍后再试", message: "")
+                _ = await self.presentAlertAsync(title: "正在安装应用，请稍后再试", message: "")
                 return
             }
             self.appInstallInProgress = true
@@ -175,7 +175,7 @@ extension HostWindowController {
                 )
             } catch {
                 guard await self.verifyParentGrantOrDismiss(grant) else { return }
-                _ = self.presentAlert(
+                _ = await self.presentAlertAsync(
                     title: "应用包校验未通过",
                     message: error.localizedDescription,
                     style: .warning
@@ -220,7 +220,7 @@ extension HostWindowController {
                 detail += "\n[注意] 新增外联域名：\(inspection.addedConnectOrigins.joined(separator: "、"))"
             }
 
-            let response = self.presentAlert(
+            let response = await self.presentAlertAsync(
                 title: "家长权限审批：确认安装/更新「\(m.name)」？",
                 message: detail,
                 style: .informational,
@@ -246,23 +246,30 @@ extension HostWindowController {
                 )
             } catch {
                 self.installedAppManager.discardStaged(inspection)
-                _ = self.presentAlert(title: "安装失败", message: error.localizedDescription, style: .critical)
+                _ = await self.presentAlertAsync(title: "安装失败", message: error.localizedDescription, style: .critical)
             }
         }
     }
 
-    func presentAlert(
+    func presentAlertAsync(
         title: String,
         message: String,
         style: NSAlert.Style = .informational,
         buttons: [String] = ["好"]
-    ) -> NSApplication.ModalResponse {
+    ) async -> NSApplication.ModalResponse {
         let alert = NSAlert()
         alert.alertStyle = style
         alert.messageText = title
         alert.informativeText = message
-        for title in buttons {
-            alert.addButton(withTitle: title)
+        for buttonTitle in buttons {
+            alert.addButton(withTitle: buttonTitle)
+        }
+        if let targetWindow = activeSheetWindow ?? window {
+            return await withCheckedContinuation { continuation in
+                alert.beginSheetModal(for: targetWindow) { response in
+                    continuation.resume(returning: response)
+                }
+            }
         }
         return alert.runModal()
     }
@@ -285,7 +292,17 @@ extension HostWindowController {
             }
             panel.allowedContentTypes = types
 
-            guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
+            let response: NSApplication.ModalResponse
+            if let targetWindow = self.activeSheetWindow ?? self.window {
+                response = await withCheckedContinuation { continuation in
+                    panel.beginSheetModal(for: targetWindow) { modalResponse in
+                        continuation.resume(returning: modalResponse)
+                    }
+                }
+            } else {
+                response = panel.runModal()
+            }
+            guard response == .OK, let selectedURL = panel.url else { return }
             guard await self.verifyParentGrantOrDismiss(grant) else { return }
             self.inspectAndInstallPackage(at: selectedURL, cleanupSourceAfter: false, grant: grant)
         }

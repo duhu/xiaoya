@@ -7,14 +7,9 @@ struct ParentShortcutsTabView: View {
     @ObservedObject var manager: QuickKeypadManager
     let availableApps: [QuickKeypadAppOption]
 
+    @Environment(\.xiaoyaParentAccent) private var accent
     @State private var capturingTargetId: UUID? = nil
     @State private var capturingNewBinding = false
-
-    private let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
-    private let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
-    private let muted = Color(red: 0.315, green: 0.435, blue: 0.395)
-    private let surface = Color.white.opacity(0.84)
-    private let border = Color(red: 0.095, green: 0.224, blue: 0.192).opacity(0.09)
 
     private var selectedDeviceIdBinding: Binding<String> {
         Binding(
@@ -30,17 +25,25 @@ struct ParentShortcutsTabView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            if manager.config.enabled && !manager.permissionStatus.isGranted {
+                ParentInputMonitoringBanner(
+                    title: "当前仅在小芽窗口内生效",
+                    message: "授权「隐私与安全性 → 输入监控」后，切到其他应用时也能全局响应快捷键。",
+                    onRequestPermission: { manager.requestInputMonitoringPermission() },
+                    onOpenSettings: { manager.openInputMonitoringSettings() }
+                )
+            }
+
             // 1. Scope & Enable Card
-            sectionBlock(title: "快捷键与生效键盘") {
+            ParentSectionCard(title: "快捷键与生效键盘") {
                 VStack(spacing: 0) {
-                    // Row 1: Master enable + status pill
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2.5) {
-                            HStack(spacing: 7) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
                                 Text("启用键盘快捷键")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(ink)
+                                    .font(XiaoyaType.rounded(15, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
                                 HStack(spacing: 4) {
                                     Circle()
                                         .fill(statusDotColor)
@@ -49,13 +52,13 @@ struct ParentShortcutsTabView: View {
                                         .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(statusDotColor)
                                 }
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 8.5)
                                 .padding(.vertical, 2.5)
                                 .background(statusDotColor.opacity(0.11), in: Capsule())
                             }
                             Text("支持 Mac 内置键盘、蓝牙键盘与 USB 外接键盘，打字时自动避让不冲突")
-                                .font(.system(size: 13))
-                                .foregroundStyle(muted)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
                         Spacer()
                         Toggle("", isOn: Binding(
@@ -68,19 +71,18 @@ struct ParentShortcutsTabView: View {
                         .tint(accent)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 12)
 
-                    Divider().opacity(0.5).padding(.leading, 16)
+                    XiaoyaHairlineDivider().padding(.leading, 16)
 
-                    // Row 2: Keyboard scope selector (All Keyboards by default)
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 2.5) {
                             Text("生效键盘范围")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(ink)
+                                .font(XiaoyaType.rounded(14.5, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.ink)
                             Text(scopeSubtitle)
-                                .font(.system(size: 13))
-                                .foregroundStyle(muted)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
                         Spacer()
                         Picker("", selection: selectedDeviceIdBinding) {
@@ -100,21 +102,21 @@ struct ParentShortcutsTabView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
-                        .frame(maxWidth: 230, alignment: .trailing)
+                        .frame(maxWidth: 250, alignment: .trailing)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 9.5)
+                    .padding(.vertical, 11)
 
                     if manager.config.device != nil {
-                        Divider().opacity(0.5).padding(.leading, 16)
+                        XiaoyaHairlineDivider().padding(.leading, 16)
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 2.5) {
                                 Text("接管外接小键盘滚轮 / 媒体键")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(ink)
+                                    .font(XiaoyaType.rounded(14.5, weight: .medium))
+                                    .foregroundStyle(XiaoyaPalette.ink)
                                 Text("关闭时保留系统音量调节；开启后可映射为专注时长 ±5 分钟")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(muted)
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
                             }
                             Spacer()
                             Toggle("", isOn: Binding(
@@ -127,77 +129,32 @@ struct ParentShortcutsTabView: View {
                             .tint(accent)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 9.5)
+                        .padding(.vertical, 11)
                     }
 
-                    if manager.config.enabled && !manager.permissionStatus.isGranted {
-                        Divider().opacity(0.5).padding(.leading, 16)
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "hand.raised.fill")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(.orange)
-                                    Text("当前仅在小芽窗口内生效")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(ink)
-                                }
-                                Text("授权「输入监控」后，切到其他应用时也能全局响应快捷键。")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(muted)
-                            }
-                            Spacer(minLength: 6)
-                            Button("请求授权") {
-                                manager.requestInputMonitoringPermission()
-                            }
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(ink)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background(Color.white.opacity(0.84), in: Capsule())
-                            .overlay(Capsule().strokeBorder(border, lineWidth: 0.85))
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-
-                            Button("系统设置") {
-                                manager.openInputMonitoringSettings()
-                            }
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background(accent.opacity(0.13), in: Capsule())
-                            .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.85))
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(Color.orange.opacity(0.055))
-                    } else if let error = manager.seizeErrorMessage {
-                        Divider().opacity(0.5).padding(.leading, 16)
+                    if let error = manager.seizeErrorMessage {
+                        XiaoyaHairlineDivider().padding(.leading, 16)
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.orange)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(XiaoyaPalette.statusAmber)
                             Text(error)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.orange)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(XiaoyaPalette.statusAmber)
                             Spacer()
                             Button("重试") {
                                 manager.reconfigureSeizeManager()
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 10)
                     }
                 }
             }
 
-            // 2. Editable Shortcuts List (Inline — no nested modal sheet!)
-            sectionBlock(
+            // 2. Editable Shortcuts List
+            ParentSectionCard(
                 title: "自定义快捷键（共 \(manager.config.bindings.count) 项 · 点击左侧键帽录入）",
                 trailing: {
                     HStack(spacing: 8) {
@@ -205,14 +162,7 @@ struct ParentShortcutsTabView: View {
                             cancelCapture()
                             manager.resetToDefaultUniversalBindings()
                         }
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(Color.white.opacity(0.75), in: Capsule())
-                        .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                         Button {
                             startCaptureForNewBinding()
@@ -221,16 +171,9 @@ struct ParentShortcutsTabView: View {
                                 Image(systemName: "plus")
                                     .font(.system(size: 13, weight: .bold))
                                 Text(capturingNewBinding ? "等待按键…" : "新增快捷键")
-                                    .font(.system(size: 13, weight: .semibold))
                             }
-                            .foregroundStyle(capturingNewBinding ? .blue : accent)
-                            .padding(.horizontal, 10.5)
-                            .padding(.vertical, 4.5)
-                            .background((capturingNewBinding ? Color.blue : accent).opacity(0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder((capturingNewBinding ? Color.blue : accent).opacity(0.28), lineWidth: 0.8))
                         }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                     }
                 }
             ) {
@@ -240,45 +183,38 @@ struct ParentShortcutsTabView: View {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.mini)
                                 Text("请按下任意快捷键（支持单键如 F5 / KP 1 或组合键如 ⌥1 / ⌘⇧F，按 ESC 取消）…")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.blue)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                                 Spacer()
                                 Button("取消") {
                                     cancelCapture()
                                 }
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(ink)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4.5)
-                                .background(Color.white.opacity(0.85), in: Capsule())
-                                .overlay(Capsule().strokeBorder(border, lineWidth: 0.8))
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                             }
                             if let hint = manager.keyCaptureHint {
                                 HStack(spacing: 5) {
                                     Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(.orange)
+                                        .font(.system(size: 13.5))
+                                        .foregroundStyle(XiaoyaPalette.statusAmber)
                                     Text(hint)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(.orange)
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(XiaoyaPalette.statusAmber)
                                 }
                             }
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(Color.blue.opacity(0.075))
-                        Divider().opacity(0.45)
+                        .padding(.vertical, 10)
+                        .background(accent.opacity(0.08))
+                        XiaoyaHairlineDivider()
                     }
 
                     if manager.config.bindings.isEmpty {
                         Text("暂无自定义快捷键，点击右上角「新增快捷键」或「恢复推荐」快速配置。")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(muted)
+                            .font(.system(size: 14))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
+                            .padding(.vertical, 15)
                     } else {
                         ForEach(Array(manager.config.bindings.enumerated()), id: \.element.id) { idx, item in
                             let isRebinding = capturingTargetId == item.id
@@ -287,18 +223,18 @@ struct ParentShortcutsTabView: View {
                                     startCaptureForExisting(item)
                                 } label: {
                                     Text(isRebinding ? "请按键…" : item.key.displayLabel)
-                                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isRebinding ? .white : ink)
-                                        .frame(minWidth: 96)
+                                        .font(XiaoyaType.rounded(13.5, weight: .bold))
+                                        .foregroundStyle(isRebinding ? XiaoyaAccentContrast(accent).onFill : XiaoyaPalette.ink)
+                                        .frame(minWidth: 98)
                                         .padding(.horizontal, 10)
-                                        .padding(.vertical, 5.5)
+                                        .padding(.vertical, 6)
                                         .background(
-                                            isRebinding ? Color.blue : accent.opacity(0.11),
-                                            in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                            isRebinding ? accent : accent.opacity(0.11),
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                                .strokeBorder(isRebinding ? Color.blue : accent.opacity(0.26), lineWidth: 0.85)
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(accent.opacity(isRebinding ? 0.9 : 0.28), lineWidth: 0.9)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -307,7 +243,7 @@ struct ParentShortcutsTabView: View {
 
                                 Image(systemName: "arrow.right")
                                     .font(.system(size: 13))
-                                    .foregroundStyle(muted.opacity(0.65))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
 
                                 Picker("", selection: Binding(
                                     get: { item.action },
@@ -338,35 +274,32 @@ struct ParentShortcutsTabView: View {
                                     manager.removeBinding(id: item.id)
                                 } label: {
                                     Image(systemName: "trash")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(muted.opacity(0.75))
-                                        .frame(width: 26, height: 26)
+                                        .font(.system(size: 13.5))
                                 }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
+                                .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: XiaoyaPalette.secondaryInk, circular: true))
                                 .help("删除此快捷键")
                             }
                             .padding(.horizontal, 16)
-                            .padding(.vertical, 7.5)
+                            .padding(.vertical, 8.5)
 
                             if idx < manager.config.bindings.count - 1 {
-                                Divider().opacity(0.45).padding(.leading, 16)
+                                XiaoyaHairlineDivider().padding(.leading, 16)
                             }
                         }
                     }
                 }
             }
 
-            // 3. Built-in In-App Reference Strip
-            sectionBlock(title: "页面内置快捷键（无需配置）") {
-                HStack(spacing: 14) {
+            // 3. Wrapping Built-in In-App Reference Strip (never truncates)
+            ParentSectionCard(title: "页面内置快捷键（无需配置）") {
+                ParentFlowLayout(spacing: 14, rowSpacing: 10) {
                     builtInShortcutChip(key: "⌘ K", label: "问生字面板")
+                    builtInShortcutChip(key: "⌘ 0", label: "当前应用窗口居中复位")
                     builtInShortcutChip(key: "Esc", label: "关闭浮层 / 收起全屏专注与待机时钟")
                     builtInShortcutChip(key: "Enter", label: "闹钟响铃快速开始下一轮")
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.vertical, 12)
             }
         }
         .onAppear {
@@ -390,12 +323,12 @@ struct ParentShortcutsTabView: View {
     }
 
     private var statusDotColor: Color {
-        if !manager.config.enabled { return muted.opacity(0.45) }
-        if manager.seizeErrorMessage != nil { return .orange }
+        if !manager.config.enabled { return XiaoyaPalette.tertiaryInk }
+        if manager.seizeErrorMessage != nil { return XiaoyaPalette.statusAmber }
         if manager.config.device != nil {
-            return manager.isBoundDeviceConnected ? accent : .orange
+            return manager.isBoundDeviceConnected ? accent : XiaoyaPalette.statusAmber
         }
-        return manager.permissionStatus.isGranted ? accent : .blue
+        return manager.permissionStatus.isGranted ? accent : XiaoyaPalette.statusAmber
     }
 
     private var statusBadgeText: String {
@@ -418,17 +351,21 @@ struct ParentShortcutsTabView: View {
     }
 
     private func builtInShortcutChip(key: String, label: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Text(key)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(ink)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .font(XiaoyaType.rounded(13, weight: .bold))
+                .foregroundStyle(XiaoyaPalette.ink)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
+                )
             Text(label)
-                .font(.system(size: 13))
-                .foregroundStyle(muted)
-                .lineLimit(1)
+                .font(.system(size: 13.5))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -457,36 +394,6 @@ struct ParentShortcutsTabView: View {
         capturingNewBinding = false
         manager.cancelKeyCapture()
     }
-
-    @ViewBuilder
-    private func sectionBlock<Content: View>(
-        title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        sectionBlock(title: title, trailing: { EmptyView() }, content: content)
-    }
-
-    @ViewBuilder
-    private func sectionBlock<Trailing: View, Content: View>(
-        title: String,
-        @ViewBuilder trailing: () -> Trailing,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5.5) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(muted)
-                    .padding(.leading, 16)
-                Spacer()
-                trailing()
-            }
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(border))
-        }
-    }
 }
 
 // MARK: - Logi POP Mouse Voice Button Status & Permission Card
@@ -496,19 +403,16 @@ struct ParentPopMouseSectionView: View {
     @ObservedObject var monitor: LogiPopMousePTTMonitor
     var showPermissionBanner: Bool = true
 
-    private let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
-    private let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
-    private let muted = Color(red: 0.315, green: 0.435, blue: 0.395)
+    @Environment(\.xiaoyaParentAccent) private var accent
 
     var body: some View {
         VStack(spacing: 0) {
-            // Row 1: Connection & readiness status (aligned strictly on 16pt rail)
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(spacing: 7) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
                         Text(statusTitle)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink)
+                            .font(XiaoyaType.rounded(15, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(statusDotColor)
@@ -517,13 +421,13 @@ struct ParentPopMouseSectionView: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(statusDotColor)
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 8.5)
                         .padding(.vertical, 2.5)
                         .background(statusDotColor.opacity(0.11), in: Capsule())
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -532,49 +436,42 @@ struct ParentPopMouseSectionView: View {
                     Button("请求授权") {
                         monitor.requestInputMonitoringPermission()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                     Button("系统设置") {
                         monitor.openInputMonitoringSettings()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .controlSize(.small)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                 } else if monitor.isEnabled && monitor.hasInputMonitoringPermission && !monitor.isConnected {
                     Button("打开蓝牙") {
                         monitor.openBluetoothSettings()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                     Button("刷新") {
                         monitor.refreshStatus()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 } else if monitor.isEnabled && monitor.hasInputMonitoringPermission && !monitor.isReady {
                     Button("重试") {
                         monitor.refreshStatus()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
 
-            Divider().opacity(0.5).padding(.leading, 16)
+            XiaoyaHairlineDivider().padding(.leading, 16)
 
-            // Row 2: Left-aligned Enable Toggle
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("启用顶部语音键按住说话")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(ink)
+                        .font(XiaoyaType.rounded(14.5, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.ink)
                     Text("蓝牙连接 Logi POP Mouse 后自动识别，无需安装 Logi Options+")
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(
@@ -587,31 +484,30 @@ struct ParentPopMouseSectionView: View {
                 .tint(accent)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 9.5)
+            .padding(.vertical, 11)
 
-            // Row 3: Live button test indicator (when enabled, permitted, and connected)
             if monitor.isEnabled && monitor.hasInputMonitoringPermission && monitor.isReady {
-                Divider().opacity(0.5).padding(.leading, 16)
+                XiaoyaHairlineDivider().padding(.leading, 16)
                 HStack(spacing: 8) {
                     Image(systemName: monitor.isTopButtonPressed ? "mic.fill" : (monitor.lastTestPressedAt != nil ? "checkmark.circle.fill" : "computermouse.fill"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(monitor.isTopButtonPressed ? Color.white : accent)
-                        .frame(width: 26, height: 26)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(monitor.isTopButtonPressed ? XiaoyaAccentContrast(accent).onFill : accent)
+                        .frame(width: 28, height: 28)
                         .background(
                             monitor.isTopButtonPressed ? accent : accent.opacity(0.12),
                             in: Circle()
                         )
-                        .scaleEffect(monitor.isTopButtonPressed ? 1.12 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: monitor.isTopButtonPressed)
+                        .scaleEffect(monitor.isTopButtonPressed ? 1.10 : 1.0)
+                        .animation(XiaoyaMotion.micro, value: monitor.isTopButtonPressed)
 
                     Text(liveTestText)
-                        .font(.system(size: 13, weight: monitor.isTopButtonPressed ? .semibold : .regular))
-                        .foregroundStyle(monitor.isTopButtonPressed ? accent : muted)
+                        .font(.system(size: 13.5, weight: monitor.isTopButtonPressed ? .semibold : .regular))
+                        .foregroundStyle(monitor.isTopButtonPressed ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.vertical, 11)
             }
         }
         .onAppear {
@@ -620,11 +516,11 @@ struct ParentPopMouseSectionView: View {
     }
 
     private var statusDotColor: Color {
-        if !monitor.isEnabled { return .gray.opacity(0.5) }
-        if !monitor.hasInputMonitoringPermission { return .orange }
-        if monitor.isReady { return .green }
-        if monitor.isConnected { return .blue }
-        return .gray.opacity(0.5)
+        if !monitor.isEnabled { return XiaoyaPalette.tertiaryInk }
+        if !monitor.hasInputMonitoringPermission { return XiaoyaPalette.statusAmber }
+        if monitor.isReady { return accent }
+        if monitor.isConnected { return XiaoyaPalette.statusAmber }
+        return XiaoyaPalette.tertiaryInk
     }
 
     private var statusBadgeText: String {
@@ -656,7 +552,7 @@ struct ParentPopMouseSectionView: View {
             return "顶部自定义键已恢复罗技默认行为"
         }
         if !monitor.hasInputMonitoringPermission {
-            return "完成上方「输入监控」授权后自动接管顶部语音键"
+            return "完成「输入监控」授权后即可自动接管顶部语音键"
         }
         if monitor.isReady {
             return "小芽作业台按住向伴读提问；主桌面按住唤醒大饼语音"

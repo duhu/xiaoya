@@ -151,8 +151,8 @@ extension LiquidGlassDesktopPrototypeView {
                 }
 
                 controlCenterTile(
-                    title: "家长入口",
-                    subtitle: "设备与设置",
+                    title: "家长控制中心",
+                    subtitle: "设备与家长设置",
                     symbol: "gearshape.fill",
                     active: false
                 ) {

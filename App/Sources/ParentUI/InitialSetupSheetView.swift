@@ -5,6 +5,7 @@ import XiaoyaPlatform
 @MainActor
 private struct InitialSetupSheetView: View {
     let pairingClient: PlatformPairingClient
+    let accent: Color
     let onSavePinAndMode: (_ pin: String, _ kioskEnabledByDefault: Bool) throws -> Void
     let onFinish: (_ kioskEnabledByDefault: Bool) -> Void
 
@@ -17,11 +18,9 @@ private struct InitialSetupSheetView: View {
     @State private var isSaving = false
     @FocusState private var focusedField: Field?
 
-    private enum Field { case pin1, pin2 }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let accent = Color(red: 0.16, green: 0.56, blue: 0.43)
-    private let ink = Color(red: 0.10, green: 0.18, blue: 0.15)
-    private let muted = Color(red: 0.34, green: 0.43, blue: 0.40)
+    private enum Field { case pin1, pin2 }
 
     private var canAdvanceStep1: Bool {
         !isSaving && pin1.count >= 6 && pin2.count >= 6
@@ -29,18 +28,15 @@ private struct InitialSetupSheetView: View {
 
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(accent.opacity(0.05))
-                .ignoresSafeArea()
+            ParentSheetBackdrop()
 
             VStack(spacing: 16) {
-                // Step indicator
+                // Step indicator (all >= 13pt eye-care compliant)
                 HStack(spacing: 8) {
                     stepPill(index: 1, title: "1. 家长 PIN 与模式")
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(muted.opacity(0.6))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     stepPill(index: 2, title: "2. 连接家庭后台")
                 }
 
@@ -52,7 +48,8 @@ private struct InitialSetupSheetView: View {
             }
             .padding(24)
         }
-        .frame(width: 500, height: 500)
+        .frame(width: 560, height: 580)
+        .environment(\.xiaoyaParentAccent, accent)
         .onAppear {
             focusedField = .pin1
         }
@@ -61,40 +58,42 @@ private struct InitialSetupSheetView: View {
     private func stepPill(index: Int, title: String) -> some View {
         let active = step == index
         let done = step > index
-        return HStack(spacing: 4) {
+        return HStack(spacing: 5) {
             if done {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 11))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(accent)
             }
             Text(title)
-                .font(.system(size: 11.5, weight: active ? .bold : .medium))
-                .foregroundStyle(active ? accent : muted)
+                .font(XiaoyaType.rounded(13.5, weight: active ? .bold : .medium))
+                .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4.5)
-        .background(active ? accent.opacity(0.12) : Color.white.opacity(0.55), in: Capsule())
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5.5)
+        .background(active ? accent.opacity(0.13) : XiaoyaPalette.cardSurface.opacity(0.75), in: Capsule())
+        .overlay(
+            Capsule().strokeBorder(active ? accent.opacity(0.28) : XiaoyaPalette.hairline, lineWidth: 0.85)
+        )
     }
 
     private var step1Content: some View {
         VStack(spacing: 16) {
             ZStack {
-                Circle()
-                    .fill(accent.opacity(0.14))
-                    .frame(width: 52, height: 52)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(accent.opacity(0.13))
+                    .frame(width: 38, height: 38)
                 Image(systemName: "leaf.circle.fill")
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(accent)
             }
-            .xiaoyaLiquidGlass(in: Circle())
 
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 Text("欢迎使用小芽学习桌面")
-                    .font(.system(size: 18.5, weight: .bold))
-                    .foregroundStyle(ink)
-                Text("先设置至少 6 位家长 PIN（用于进入家长控制中心与退出全屏模式），无需运行任何终端脚本。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(muted)
+                    .font(XiaoyaType.rounded(20, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Text("先设置至少 6 位家长 PIN（用于保护本机家长设置与学习模式），无需运行任何终端脚本。")
+                    .font(.system(size: 14))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -114,10 +113,10 @@ private struct InitialSetupSheetView: View {
                 )
             }
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("默认启动模式")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(muted)
+                    .font(XiaoyaType.rounded(14, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
 
                 HStack(spacing: 10) {
                     modeOptionCard(
@@ -141,8 +140,8 @@ private struct InitialSetupSheetView: View {
 
             if !errorMessage.isEmpty {
                 Text(errorMessage)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.red)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(XiaoyaPalette.statusCoral)
                     .multilineTextAlignment(.center)
             }
 
@@ -153,18 +152,11 @@ private struct InitialSetupSheetView: View {
                     if isSaving {
                         ProgressView().controlSize(.small)
                     }
-                    Text(isSaving ? "正在保存加密配置…" : "下一步：连接家庭后台")
-                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(isSaving ? "正在保存安全配置…" : "下一步：连接家庭后台")
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(
-                    canAdvanceStep1 ? accent : accent.opacity(0.42),
-                    in: Capsule()
-                )
-                .foregroundStyle(.white)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
             .disabled(!canAdvanceStep1)
         }
     }
@@ -173,40 +165,55 @@ private struct InitialSetupSheetView: View {
         VStack(spacing: 14) {
             VStack(spacing: 5) {
                 Text("连接小芽家庭后台")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(ink)
+                    .font(XiaoyaType.rounded(19, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
                 Text("登录家庭账号后，自动同步后台配置的学习应用、AI 模型、成长足迹与客户端在线更新（也可稍后再连）。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(muted)
+                    .font(.system(size: 14))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical, showsIndicators: true) {
                 PlatformPairingView(client: pairingClient) { paired in
                     isPaired = paired
                 }
-                .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.black.opacity(0.08)))
+                .background(
+                    XiaoyaPalette.cardSurface.opacity(0.92),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(XiaoyaPalette.hairline, lineWidth: 1)
+                )
             }
 
-            Button {
-                onFinish(kioskEnabledByDefault)
-            } label: {
-                Text(isPaired ? "完成设置并进入桌面" : "暂不连接，先进入桌面")
-                    .font(.system(size: 13, weight: isPaired ? .semibold : .medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(
-                        isPaired ? accent : Color.white.opacity(0.76),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule().stroke(isPaired ? Color.clear : Color.black.opacity(0.10))
-                    )
-                    .foregroundStyle(isPaired ? Color.white : ink)
+            HStack(spacing: 10) {
+                Button("上一步") {
+                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                        step = 1
+                    }
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+
+                if isPaired {
+                    Button {
+                        onFinish(kioskEnabledByDefault)
+                    } label: {
+                        Text("完成设置并进入桌面")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                } else {
+                    Button {
+                        onFinish(kioskEnabledByDefault)
+                    } label: {
+                        Text("暂不连接，先进入桌面")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true))
+                }
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -218,21 +225,21 @@ private struct InitialSetupSheetView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "key.fill")
-                .font(.system(size: 12.5))
-                .foregroundStyle(muted)
+                .font(.system(size: 14))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
             SecureField(title, text: text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .font(XiaoyaType.rounded(15, weight: .medium))
                 .focused($focusedField, equals: field)
                 .onSubmit(onSubmit)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.white.opacity(0.80), in: Capsule())
+        .padding(.vertical, 10.5)
+        .background(XiaoyaPalette.cardSurface.opacity(0.92), in: Capsule())
         .overlay(
-            Capsule().stroke(
-                focusedField == field ? accent.opacity(0.70) : Color.black.opacity(0.10),
-                lineWidth: 1.2
+            Capsule().strokeBorder(
+                focusedField == field ? accent.opacity(0.70) : XiaoyaPalette.strongHairline,
+                lineWidth: focusedField == field ? 1.4 : 1.0
             )
         )
     }
@@ -248,31 +255,32 @@ private struct InitialSetupSheetView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(selected ? accent : muted)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(selected ? accent : XiaoyaPalette.secondaryInk)
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(ink)
+                        .font(XiaoyaType.rounded(14.5, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
                         .lineLimit(1)
                 }
                 Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(muted)
+                    .font(.system(size: 13))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(11)
+            .padding(12)
             .background(
-                selected ? accent.opacity(0.10) : Color.white.opacity(0.68),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                selected ? accent.opacity(0.10) : XiaoyaPalette.cardSurface.opacity(0.88),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(selected ? accent : Color.black.opacity(0.08), lineWidth: selected ? 1.5 : 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(selected ? accent : XiaoyaPalette.hairline, lineWidth: selected ? 1.5 : 1)
             )
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func advanceFromStep1() {
@@ -293,7 +301,7 @@ private struct InitialSetupSheetView: View {
         do {
             try onSavePinAndMode(pin1, kioskEnabledByDefault)
             isSaving = false
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
                 step = 2
             }
         } catch {
@@ -306,15 +314,18 @@ private struct InitialSetupSheetView: View {
 @MainActor
 final class InitialSetupSheetController: NSViewController {
     private let pairingClient: PlatformPairingClient
+    private let accent: Color
     private let onSavePinAndMode: (_ pin: String, _ kioskEnabledByDefault: Bool) throws -> Void
     private let onFinish: (_ kioskEnabledByDefault: Bool) -> Void
 
     init(
         pairingClient: PlatformPairingClient,
+        accent: Color = Color(red: 0.078, green: 0.467, blue: 0.345),
         onSavePinAndMode: @escaping (_ pin: String, _ kioskEnabledByDefault: Bool) throws -> Void,
         onFinish: @escaping (_ kioskEnabledByDefault: Bool) -> Void
     ) {
         self.pairingClient = pairingClient
+        self.accent = accent
         self.onSavePinAndMode = onSavePinAndMode
         self.onFinish = onFinish
         super.init(nibName: nil, bundle: nil)
@@ -329,12 +340,13 @@ final class InitialSetupSheetController: NSViewController {
         let hosting = NSHostingController(
             rootView: InitialSetupSheetView(
                 pairingClient: pairingClient,
+                accent: accent,
                 onSavePinAndMode: onSavePinAndMode,
                 onFinish: onFinish
             )
         )
         addChild(hosting)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 500, height: 500)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 560, height: 580)
         self.view = hosting.view
     }
 }

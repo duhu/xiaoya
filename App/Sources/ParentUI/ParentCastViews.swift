@@ -6,23 +6,19 @@ import SwiftUI
 struct ParentAirPlaySectionView: View {
     @ObservedObject var castManager: CastSessionManager
 
-    private let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
-    private let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
-    private let muted = Color(red: 0.315, green: 0.435, blue: 0.395)
+    @Environment(\.xiaoyaParentAccent) private var accent
 
     private var statusDotColor: Color {
-        guard castManager.airPlayAvailability.isInstalled else { return .gray }
+        guard castManager.airPlayAvailability.isInstalled else { return XiaoyaPalette.tertiaryInk }
         switch castManager.airPlayState {
-        case .streaming:
-            return .green
-        case .listening:
+        case .streaming, .listening:
             return accent
         case .connecting, .recovering:
-            return .orange
+            return XiaoyaPalette.statusAmber
         case .error:
-            return .red
+            return XiaoyaPalette.statusCoral
         case .idle:
-            return .gray
+            return XiaoyaPalette.tertiaryInk
         }
     }
 
@@ -79,12 +75,12 @@ struct ParentAirPlaySectionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(spacing: 7) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
                         Text(statusTitle)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink)
+                            .font(XiaoyaType.rounded(15, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(statusDotColor)
@@ -93,13 +89,13 @@ struct ParentAirPlaySectionView: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(statusDotColor)
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 8.5)
                         .padding(.vertical, 2.5)
                         .background(statusDotColor.opacity(0.11), in: Capsule())
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -109,55 +105,41 @@ struct ParentAirPlaySectionView: View {
                         castManager.disconnectAirPlayStream()
                     } label: {
                         Text("断开投屏")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(XiaoyaType.rounded(13.5, weight: .semibold))
                             .padding(.horizontal, 13)
                             .padding(.vertical, 6.5)
-                            .background(Color.red.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.red)
+                            .background(XiaoyaPalette.statusCoral.opacity(0.12), in: Capsule())
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                 } else if case .error = castManager.airPlayState,
                           castManager.airPlayAlwaysOn,
                           castManager.airPlayAvailability.isInstalled {
-                    Button {
+                    Button("重新启动") {
                         castManager.restartAirPlayAlwaysOn()
-                    } label: {
-                        Text("重新启动")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6.5)
-                            .background(accent, in: Capsule())
-                            .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                 } else if !castManager.airPlayAvailability.isInstalled {
-                    Button {
+                    Button("重新检测") {
                         castManager.refreshAvailability()
-                    } label: {
-                        Text("重新检测")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6.5)
-                            .background(Color.white.opacity(0.78), in: Capsule())
-                            .overlay(Capsule().stroke(Color.black.opacity(0.10)))
-                            .foregroundStyle(ink)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
 
-            Divider().opacity(0.5).padding(.leading, 16)
+            XiaoyaHairlineDivider().padding(.leading, 16)
 
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("后台常驻接收（自动广播）")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(castManager.airPlayAvailability.isInstalled ? ink : muted)
+                        .font(XiaoyaType.rounded(14.5, weight: .medium))
+                        .foregroundStyle(castManager.airPlayAvailability.isInstalled ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk)
                     Text("启动小芽即持续广播「\(castManager.airPlayReceiverName)」，休眠唤醒后自动恢复")
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(
@@ -171,7 +153,7 @@ struct ParentAirPlaySectionView: View {
                 .disabled(!castManager.airPlayAvailability.isInstalled)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 9.5)
+            .padding(.vertical, 11)
         }
         .onAppear {
             castManager.refreshAvailability()

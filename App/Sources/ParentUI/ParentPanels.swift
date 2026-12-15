@@ -3,13 +3,14 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
-// MARK: - Parent PIN Sheet (Native SwiftUI + Liquid Glass)
+// MARK: - Parent PIN Sheet (Unified XiaoyaUI Liquid Glass + Morning Paper)
 
 @MainActor
 private struct ParentPinSheetView: View {
     let verifier: ParentPinVerifier
     let authRecord: ParentAuthRecord?
     let allowDevFallback: Bool
+    let accent: Color
     let onAuthenticated: () -> Void
     let onCancel: () -> Void
 
@@ -24,9 +25,9 @@ private struct ParentPinSheetView: View {
 
     private var hintText: String {
         if authRecord != nil {
-            return "请输入家长 PIN（PBKDF2 离线校验 + 防爆破）"
+            return "请输入家长 PIN 进行本机安全验证"
         } else if allowDevFallback {
-            return "未检测到家长 PIN，当前 --dev 模式允许临时调试 PIN：2468"
+            return "未检测到家长 PIN，当前开发模式允许使用临时 PIN：2468"
         } else {
             return "尚未配置家长 PIN，请重启小芽完成首次图形化引导设置。"
         }
@@ -34,52 +35,53 @@ private struct ParentPinSheetView: View {
 
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(ParentTheme.accent.opacity(0.04))
-                .ignoresSafeArea()
+            ParentSheetBackdrop()
 
             VStack(spacing: 16) {
                 ZStack {
-                    Circle()
-                        .fill(ParentTheme.accent.opacity(0.14))
-                        .frame(width: 52, height: 52)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(accent.opacity(0.13))
+                        .frame(width: 38, height: 38)
                     Image(systemName: "lock.shield.fill")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(ParentTheme.accent)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(accent)
                 }
-                .xiaoyaLiquidGlass(in: Circle())
 
                 VStack(spacing: 5) {
-                    Text("家长验证 · 小芽控制中心")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(ParentTheme.ink)
+                    Text("验证家长身份")
+                        .font(XiaoyaType.rounded(19, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
                     Text(hintText)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(ParentTheme.muted)
+                        .font(.system(size: 14))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 HStack(spacing: 8) {
                     Image(systemName: "key.fill")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(ParentTheme.muted)
+                        .font(.system(size: 14))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                     SecureField("输入家长 PIN", text: $pinText)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .font(XiaoyaType.rounded(15, weight: .medium))
                         .focused($isPinFocused)
                         .onSubmit { submitUnlock() }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.76), in: Capsule())
-                .overlay(Capsule().stroke(isPinFocused ? ParentTheme.accent.opacity(0.65) : ParentTheme.border, lineWidth: 1.2))
+                .background(XiaoyaPalette.cardSurface.opacity(0.92), in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        isPinFocused ? accent.opacity(0.65) : XiaoyaPalette.strongHairline,
+                        lineWidth: isPinFocused ? 1.4 : 1.0
+                    )
+                )
 
                 if !errorMessage.isEmpty {
                     Text(errorMessage)
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(isVerifying ? ParentTheme.muted : .red)
+                        .foregroundStyle(isVerifying ? XiaoyaPalette.secondaryInk : XiaoyaPalette.statusCoral)
                         .multilineTextAlignment(.center)
                         .transition(.opacity)
                 }
@@ -90,14 +92,9 @@ private struct ParentPinSheetView: View {
                         onCancel()
                     } label: {
                         Text("取消")
-                            .font(.system(size: 13, weight: .medium))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(Color.white.opacity(0.72), in: Capsule())
-                            .overlay(Capsule().stroke(ParentTheme.border))
-                            .foregroundStyle(ParentTheme.ink)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
                     .keyboardShortcut(.cancelAction)
 
                     Button {
@@ -109,24 +106,17 @@ private struct ParentPinSheetView: View {
                                     .controlSize(.small)
                             }
                             Text(isVerifying ? "验证中…" : "解锁")
-                                .font(.system(size: 13, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(
-                            canSubmit ? ParentTheme.accent : ParentTheme.accent.opacity(0.45),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                     .disabled(!canSubmit)
                 }
                 .padding(.top, 2)
             }
             .padding(24)
         }
-        .frame(width: 400, height: 294)
+        .frame(width: 420, height: 312)
         .onAppear {
             isPinFocused = true
         }
@@ -147,7 +137,7 @@ private struct ParentPinSheetView: View {
         }
 
         isVerifying = true
-        errorMessage = "正在离线校验 PBKDF2 摘要…"
+        errorMessage = "正在验证家长 PIN…"
         Task { @MainActor in
             do {
                 let outcome = try await verifier.verify(pin: entered, against: authRecord)
@@ -183,6 +173,7 @@ final class ParentPinSheetController: NSViewController {
     private let verifier: ParentPinVerifier
     private let authRecord: ParentAuthRecord?
     private let allowDevFallback: Bool
+    private let accent: Color
     private let onAuthenticated: () -> Void
     private let onCancel: () -> Void
 
@@ -190,12 +181,14 @@ final class ParentPinSheetController: NSViewController {
         verifier: ParentPinVerifier,
         authRecord: ParentAuthRecord?,
         allowDevFallback: Bool,
+        accent: Color = Color(red: 0.078, green: 0.467, blue: 0.345),
         onAuthenticated: @escaping () -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.verifier = verifier
         self.authRecord = authRecord
         self.allowDevFallback = allowDevFallback
+        self.accent = accent
         self.onAuthenticated = onAuthenticated
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
@@ -212,17 +205,19 @@ final class ParentPinSheetController: NSViewController {
                 verifier: verifier,
                 authRecord: authRecord,
                 allowDevFallback: allowDevFallback,
+                accent: accent,
                 onAuthenticated: onAuthenticated,
                 onCancel: onCancel
             )
+            .environment(\.xiaoyaParentAccent, accent)
         )
         addChild(hosting)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 400, height: 294)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 420, height: 312)
         self.view = hosting.view
     }
 }
 
-// MARK: - Streamlined Single-Page Device Control Center
+// MARK: - Unified Parent Control Center (家长控制中心)
 
 struct ParentSystemDiagnostics: Equatable {
     let runModeText: String
@@ -263,8 +258,11 @@ final class ParentCenterViewModel: ObservableObject {
     @Published var syncedAppsCount: Int
     @Published var noticeBanner: String?
     @Published var noticeIsError: Bool = false
+    @Published var pinSource: ParentAuthSource
+    @Published var kioskEnabledByDefault: Bool
 
     let grant: ParentAuthGrant
+    let accent: Color
     let showDevControls: Bool
     let platformPairingClient: PlatformPairingClient
     let updateController: LauncherUpdateController
@@ -272,9 +270,7 @@ final class ParentCenterViewModel: ObservableObject {
     let logiPopMouseMonitor: LogiPopMousePTTMonitor
     let castManager: CastSessionManager
     let availableKeypadApps: [QuickKeypadAppOption]
-    let pinSource: ParentAuthSource
     let isAdminPolicyLocked: Bool
-    let kioskEnabledByDefault: Bool
 
     let onInstallOrUpdateLocal: () -> Void
     let onToggleOffline: () -> Void
@@ -291,6 +287,7 @@ final class ParentCenterViewModel: ObservableObject {
 
     init(
         grant: ParentAuthGrant,
+        accent: Color = Color(red: 0.078, green: 0.467, blue: 0.345),
         syncedAppsCount: Int,
         diagnostics: ParentSystemDiagnostics,
         noticeText: String?,
@@ -318,6 +315,7 @@ final class ParentCenterViewModel: ObservableObject {
         onExitToDesktop: @escaping () -> Void
     ) {
         self.grant = grant
+        self.accent = accent
         self.syncedAppsCount = syncedAppsCount
         self.diagnostics = diagnostics
         self.noticeBanner = noticeText
@@ -360,16 +358,6 @@ final class ParentCenterViewModel: ObservableObject {
     }
 }
 
-private enum ParentTheme {
-    static let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
-    static let accentSoft = Color(red: 0.078, green: 0.467, blue: 0.345).opacity(0.11)
-    static let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
-    static let muted = Color(red: 0.315, green: 0.435, blue: 0.395)
-    static let canvasBg = Color(red: 0.961, green: 0.969, blue: 0.965)
-    static let groupSurface = Color.white.opacity(0.84)
-    static let border = Color(red: 0.095, green: 0.224, blue: 0.192).opacity(0.09)
-}
-
 private enum ParentCenterTab: String, CaseIterable, Identifiable {
     case general
     case shortcuts
@@ -402,6 +390,12 @@ private struct ParentCenterView: View {
     @ObservedObject var vm: ParentCenterViewModel
     @State private var selectedTab: ParentCenterTab = .general
     @State private var showDiagnostics = false
+    @State private var confirmExitPending = false
+    @State private var confirmExitResetTask: Task<Void, Never>?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var accent: Color { vm.accent }
 
     private var needsMouseInputMonitoring: Bool {
         vm.logiPopMouseMonitor.isEnabled && !vm.logiPopMouseMonitor.hasInputMonitoringPermission
@@ -409,15 +403,7 @@ private struct ParentCenterView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    ParentTheme.canvasBg,
-                    Color(red: 0.942, green: 0.954, blue: 0.948)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+            ParentSheetBackdrop()
 
             VStack(spacing: 0) {
                 headerBar
@@ -426,10 +412,10 @@ private struct ParentCenterView: View {
                     noticeBannerView(notice)
                 }
 
-                Divider().opacity(0.45)
+                XiaoyaHairlineDivider()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 16) {
                         switch selectedTab {
                         case .general:
                             generalTabContent
@@ -444,24 +430,33 @@ private struct ParentCenterView: View {
                             systemTabContent
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 18)
                 }
 
-                Divider().opacity(0.45)
+                XiaoyaHairlineDivider()
                 footerActionBar
             }
         }
-        .frame(width: 740, height: 636)
+        .frame(width: 860, height: 680)
+        .environment(\.xiaoyaParentAccent, accent)
+        .onExitCommand {
+            guard !vm.quickKeypadManager.isCapturingKey else { return }
+            vm.onResumeLearning()
+        }
+        .onDisappear {
+            confirmExitResetTask?.cancel()
+            confirmExitResetTask = nil
+        }
     }
 
     @ViewBuilder
     private var generalTabContent: some View {
-        groupedSection(title: "家庭账号") {
+        ParentSectionCard(title: "家庭账号") {
             PlatformPairingView(client: vm.platformPairingClient)
         }
 
-        groupedSection(title: "版本与在线更新") {
+        ParentSectionCard(title: "版本与在线更新") {
             ParentUpdateSectionView(
                 updateController: vm.updateController,
                 onPauseSupervision: vm.onPauseSupervision,
@@ -470,11 +465,11 @@ private struct ParentCenterView: View {
             )
         }
 
-        groupedSection(title: "启动与显示") {
+        ParentSectionCard(title: "家长 PIN 与启动显示") {
             ParentPinAndModeSectionView(
-                pinSource: vm.pinSource,
+                pinSource: $vm.pinSource,
                 isAdminPolicyLocked: vm.isAdminPolicyLocked,
-                kioskEnabledByDefault: vm.kioskEnabledByDefault,
+                kioskEnabledByDefault: $vm.kioskEnabledByDefault,
                 onChangeUserPin: vm.onChangeUserPin,
                 onToggleKioskDefault: vm.onToggleKioskDefault
             )
@@ -484,170 +479,129 @@ private struct ParentCenterView: View {
     @ViewBuilder
     private var peripheralsTabContent: some View {
         if needsMouseInputMonitoring {
-            unifiedInputMonitoringBanner
+            ParentInputMonitoringBanner(
+                title: "外设全局响应需要「输入监控」权限",
+                message: "在「隐私与安全性 → 输入监控」勾选小芽后，全局键盘快捷键与语音鼠标按键即可自动生效。",
+                onRequestPermission: {
+                    vm.quickKeypadManager.requestInputMonitoringPermission()
+                    vm.logiPopMouseMonitor.refreshStatus()
+                },
+                onOpenSettings: {
+                    vm.quickKeypadManager.openInputMonitoringSettings()
+                }
+            )
         }
 
-        groupedSection(title: "语音鼠标（Logi POP Mouse）") {
+        ParentSectionCard(title: "语音鼠标（Logi POP Mouse）") {
             ParentPopMouseSectionView(
                 monitor: vm.logiPopMouseMonitor,
                 showPermissionBanner: false
             )
         }
 
-        groupedSection(title: "无线投屏（AirPlay）") {
+        ParentSectionCard(title: "无线投屏（AirPlay）") {
             ParentAirPlaySectionView(castManager: vm.castManager)
         }
     }
 
     @ViewBuilder
     private var systemTabContent: some View {
-        groupedSection(title: "开机与桌面守护") {
+        ParentSectionCard(title: "开机与桌面守护") {
             VStack(spacing: 0) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("当前监督状态")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(ParentTheme.ink)
+                            .font(XiaoyaType.rounded(15, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
                         Text("由 macOS 登录项守护进程保障学习桌面自启")
-                            .font(.system(size: 13))
-                            .foregroundStyle(ParentTheme.muted)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
                     Spacer()
-                    Text(vm.diagnostics.launchAgentStatusText)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(ParentTheme.ink)
+                    Text(ParentLocalizedStatus.launchAgentLabel(vm.diagnostics.launchAgentStatusText))
+                        .font(XiaoyaType.rounded(14, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 13)
 
-                Divider().opacity(0.5).padding(.leading, 16)
+                XiaoyaHairlineDivider().padding(.leading, 16)
 
                 HStack(spacing: 10) {
                     Text("守护操作")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(ParentTheme.muted)
+                        .font(.system(size: 14))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                     Spacer()
-                    secondaryCapsuleButton("系统登录项设置", action: vm.onOpenLoginSettings)
-                    Button(action: vm.onRegisterLaunchAgent) {
-                        Text(XiaoyaAppEnvironment.allowsSupervisorIntegration ? "注册登录监督" : "开发版已禁用")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6.5)
-                            .background(XiaoyaAppEnvironment.allowsSupervisorIntegration ? ParentTheme.accent : Color.gray.opacity(0.4), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover(enabled: XiaoyaAppEnvironment.allowsSupervisorIntegration)
+                    Button("系统登录项设置", action: vm.onOpenLoginSettings)
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    Button(
+                        XiaoyaAppEnvironment.allowsSupervisorIntegration ? "注册登录监督" : "开发版已禁用",
+                        action: vm.onRegisterLaunchAgent
+                    )
+                    .buttonStyle(
+                        XiaoyaSecondaryButtonStyle(
+                            accent: accent,
+                            emphasized: XiaoyaAppEnvironment.allowsSupervisorIntegration,
+                            compact: true
+                        )
+                    )
                     .disabled(!XiaoyaAppEnvironment.allowsSupervisorIntegration)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 11)
+                .padding(.vertical, 12)
             }
         }
 
         collapsibleDiagnosticsCard
     }
 
-    private var unifiedInputMonitoringBanner: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text("外设全局响应需要「输入监控」权限")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(ParentTheme.ink)
-                }
-                Text("在「隐私与安全性 → 输入监控」勾选小芽后，全局键盘快捷键与语音鼠标按键即可自动生效。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(ParentTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 6)
-
-            HStack(spacing: 6) {
-                Button("请求授权") {
-                    vm.quickKeypadManager.requestInputMonitoringPermission()
-                    vm.logiPopMouseMonitor.refreshStatus()
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(ParentTheme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.84), in: Capsule())
-                .overlay(Capsule().strokeBorder(ParentTheme.border, lineWidth: 0.85))
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-
-                Button("系统设置") {
-                    vm.quickKeypadManager.openInputMonitoringSettings()
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(ParentTheme.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(ParentTheme.accent.opacity(0.13), in: Capsule())
-                .overlay(Capsule().strokeBorder(ParentTheme.accent.opacity(0.28), lineWidth: 0.85))
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.075), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.22), lineWidth: 0.85)
-        )
-    }
-
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 9) {
+        HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(ParentTheme.accent.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(accent.opacity(0.13))
                         .frame(width: 28, height: 28)
                     Image(systemName: "leaf.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(ParentTheme.accent)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent)
                 }
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text("小芽设备中心")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(ParentTheme.ink)
+                    Text("家长控制中心")
+                        .font(XiaoyaType.rounded(18, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
                     Text("已同步 \(vm.syncedAppsCount) 个应用 · v\(vm.updateController.currentVersion)")
                         .font(.system(size: 13))
-                        .foregroundStyle(ParentTheme.muted)
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .monospacedDigit()
                         .lineLimit(1)
                 }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 10)
 
             // Segmented Pill Tabs
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 ForEach(ParentCenterTab.allCases) { tab in
                     let isSelected = (selectedTab == tab)
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) {
+                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
                             selectedTab = tab
                         }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 5.5) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                             Text(tab.title)
-                                .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                                .font(XiaoyaType.rounded(14, weight: isSelected ? .bold : .medium))
                         }
-                        .foregroundStyle(isSelected ? ParentTheme.accent : ParentTheme.muted)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
+                        .foregroundStyle(
+                            isSelected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk
+                        )
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
                         .background(
-                            isSelected ? Color.white.opacity(0.95) : Color.clear,
+                            isSelected ? XiaoyaPalette.cardSurface.opacity(0.98) : Color.clear,
                             in: Capsule()
                         )
                         .shadow(color: Color.black.opacity(isSelected ? 0.06 : 0), radius: 3, y: 1)
@@ -656,35 +610,31 @@ private struct ParentCenterView: View {
                     .xiaoyaPointerHover()
                 }
             }
-            .padding(3)
-            .background(Color.black.opacity(0.055), in: Capsule())
+            .padding(3.5)
+            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.85))
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 10)
 
             Button(action: vm.onResumeLearning) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ParentTheme.muted)
-                    .frame(width: 30, height: 30)
-                    .background(Color.white.opacity(0.76), in: Circle())
-                    .overlay(Circle().strokeBorder(ParentTheme.border, lineWidth: 0.85))
+                    .font(.system(size: 13.5, weight: .semibold))
             }
-            .buttonStyle(.plain)
-            .xiaoyaPointerHover()
-            .help("关闭并返回学习桌面")
+            .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: XiaoyaPalette.secondaryInk, circular: true))
+            .help("关闭并返回学习桌面 (Esc)")
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
     }
 
     private func noticeBannerView(_ notice: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: vm.noticeIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 13.5))
-                .foregroundStyle(vm.noticeIsError ? Color.orange : ParentTheme.accent)
+                .font(.system(size: 14))
+                .foregroundStyle(vm.noticeIsError ? XiaoyaPalette.statusAmber : accent)
             Text(notice)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(ParentTheme.ink)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(XiaoyaPalette.ink)
                 .lineLimit(2)
             Spacer()
             Button {
@@ -692,17 +642,18 @@ private struct ParentCenterView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ParentTheme.muted)
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(vm.noticeIsError ? Color.orange.opacity(0.12) : ParentTheme.accentSoft.opacity(0.9))
+                .fill(vm.noticeIsError ? XiaoyaPalette.statusAmber.opacity(0.12) : accent.opacity(0.10))
         )
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 24)
         .padding(.bottom, 10)
     }
 
@@ -712,103 +663,139 @@ private struct ParentCenterView: View {
 
         return VStack(spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
                     showDiagnostics.toggle()
                 }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(allNotes.isEmpty ? ParentTheme.muted : Color.orange)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(allNotes.isEmpty ? XiaoyaPalette.secondaryInk : XiaoyaPalette.statusAmber)
                     Text(vm.showDevControls ? "运行诊断与开发联调" : "运行诊断信息")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ParentTheme.ink)
+                        .font(XiaoyaType.rounded(15, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
                     if !allNotes.isEmpty {
                         Text("\(allNotes.count) 项告警")
                             .font(.system(size: 13, weight: .bold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2.5)
-                            .background(Color.orange.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.orange)
+                            .background(XiaoyaPalette.statusAmber.opacity(0.16), in: Capsule())
+                            .foregroundStyle(XiaoyaPalette.statusAmber)
                     }
                     Spacer()
                     Image(systemName: showDiagnostics ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(ParentTheme.muted)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 13)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
 
             if showDiagnostics {
-                Divider().opacity(0.5).padding(.leading, 16)
+                XiaoyaHairlineDivider().padding(.leading, 16)
                 VStack(spacing: 0) {
                     if allNotes.isEmpty {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(ParentTheme.accent)
+                                .font(.system(size: 14))
+                                .foregroundStyle(accent)
                             Text("应用注册、策略与桌面布局均正常。")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(ParentTheme.ink)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(allNotes, id: \.self) { note in
-                                Text("• \(note)")
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                    }
-
-                    Divider().opacity(0.5).padding(.leading, 16)
-                    groupedKeyValueRow("运行模式", vm.diagnostics.runModeText)
-                    Divider().opacity(0.5).padding(.leading, 16)
-                    groupedKeyValueRow("策略来源", vm.diagnostics.policySourceText)
-                    Divider().opacity(0.5).padding(.leading, 16)
-                    groupedKeyValueRow("显示器 / 会话", "\(vm.diagnostics.screenCount) 块屏幕 · \(vm.diagnostics.guiSessionId)")
-
-                    if vm.showDevControls {
-                        Divider().opacity(0.5).padding(.leading, 16)
-                        HStack(spacing: 8) {
-                            secondaryCapsuleButton("本地导入 .xiaoyaapp", action: vm.onInstallOrUpdateLocal)
-                            secondaryCapsuleButton("切换在线 / 离线", action: vm.onToggleOffline)
-                            secondaryCapsuleButton("模拟故障恢复", action: vm.onSimulateFailure)
+                                .font(.system(size: 14))
+                                .foregroundStyle(XiaoyaPalette.ink)
                             Spacer()
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 11)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(allNotes, id: \.self) { note in
+                                Text("• \(note)")
+                                    .font(.system(size: 13.5, design: .monospaced))
+                                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                    }
+
+                    XiaoyaHairlineDivider().padding(.leading, 16)
+                    groupedKeyValueRow("运行模式", vm.diagnostics.runModeText)
+                    XiaoyaHairlineDivider().padding(.leading, 16)
+                    groupedKeyValueRow("家长 PIN 状态", vm.diagnostics.pinStatusText)
+                    XiaoyaHairlineDivider().padding(.leading, 16)
+                    groupedKeyValueRow("策略来源", ParentLocalizedStatus.policySourceLabel(vm.diagnostics.policySourceText))
+                    XiaoyaHairlineDivider().padding(.leading, 16)
+                    groupedKeyValueRow("显示器 / 会话", "\(vm.diagnostics.screenCount) 块屏幕 · \(vm.diagnostics.guiSessionId)")
+
+                    if vm.showDevControls {
+                        XiaoyaHairlineDivider().padding(.leading, 16)
+                        HStack(spacing: 8) {
+                            Button("本地导入 .xiaoyaapp", action: vm.onInstallOrUpdateLocal)
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            Button("切换在线 / 离线", action: vm.onToggleOffline)
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            Button("模拟故障恢复", action: vm.onSimulateFailure)
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
                 }
             }
         }
-        .background(ParentTheme.groupSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
+        .background(XiaoyaPalette.cardSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(XiaoyaPalette.hairline, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
     }
 
     private var footerActionBar: some View {
         HStack {
-            Button(action: vm.onExitToDesktop) {
-                HStack(spacing: 5) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("退出学习模式")
-                        .font(.system(size: 13.5, weight: .medium))
+            Button {
+                if confirmExitPending {
+                    confirmExitResetTask?.cancel()
+                    confirmExitPending = false
+                    vm.onExitToDesktop()
+                } else {
+                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                        confirmExitPending = true
+                    }
+                    confirmExitResetTask?.cancel()
+                    confirmExitResetTask = Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(3))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                            confirmExitPending = false
+                        }
+                    }
                 }
-                .foregroundStyle(Color(red: 0.78, green: 0.25, blue: 0.22))
-                .padding(.horizontal, 13)
-                .padding(.vertical, 7)
-                .background(Color.white.opacity(0.68), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(red: 0.78, green: 0.25, blue: 0.22).opacity(0.24), lineWidth: 0.85))
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: confirmExitPending ? "exclamationmark.triangle.fill" : "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text(confirmExitPending ? "再次点击确认退出" : "退出学习模式")
+                        .font(XiaoyaType.rounded(14, weight: confirmExitPending ? .bold : .medium))
+                }
+                .foregroundStyle(confirmExitPending ? Color.white : XiaoyaPalette.statusCoral)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7.5)
+                .background(
+                    confirmExitPending ? XiaoyaPalette.statusCoral : XiaoyaPalette.cardSurface.opacity(0.84),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        XiaoyaPalette.statusCoral.opacity(confirmExitPending ? 0.0 : 0.30),
+                        lineWidth: 0.9
+                    )
+                )
             }
             .buttonStyle(.plain)
             .xiaoyaPointerHover()
@@ -822,63 +809,25 @@ private struct ParentCenterView: View {
                     Text("返回学习桌面")
                 }
             }
-            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: ParentTheme.accent))
+            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color.white.opacity(0.50))
-    }
-
-    private func groupedSection<Content: View>(
-        title: String,
-        footer: String? = nil,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5.5) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(ParentTheme.muted)
-                .padding(.leading, 16)
-
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(ParentTheme.groupSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ParentTheme.border))
-
-            if let footer {
-                Text(footer)
-                    .font(.system(size: 13))
-                    .foregroundStyle(ParentTheme.muted.opacity(0.85))
-                    .padding(.leading, 16)
-            }
-        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 13)
+        .background(XiaoyaPalette.cardSurface.opacity(0.56))
     }
 
     private func groupedKeyValueRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
-                .font(.system(size: 13.5))
-                .foregroundStyle(ParentTheme.muted)
+                .font(.system(size: 14))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
             Spacer()
             Text(value)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(ParentTheme.ink)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(XiaoyaPalette.ink)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 9.5)
-    }
-
-    private func secondaryCapsuleButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .medium))
-                .padding(.horizontal, 13)
-                .padding(.vertical, 6.5)
-                .background(Color.white.opacity(0.75), in: Capsule())
-                .overlay(Capsule().stroke(ParentTheme.border))
-                .foregroundStyle(ParentTheme.ink)
-        }
-        .buttonStyle(.plain)
+        .padding(.vertical, 10)
     }
 }
 
@@ -901,7 +850,7 @@ final class ParentConsoleSheetController: NSViewController {
     override func loadView() {
         let hosting = NSHostingController(rootView: ParentCenterView(vm: viewModel))
         addChild(hosting)
-        hosting.view.frame = NSRect(x: 0, y: 0, width: 740, height: 636)
+        hosting.view.frame = NSRect(x: 0, y: 0, width: 860, height: 680)
         self.view = hosting.view
     }
 }

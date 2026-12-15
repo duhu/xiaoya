@@ -297,9 +297,21 @@ final class HostWindowController: NSWindowController {
         }
     }
 
+    var currentDesktopAccent: Color {
+        if let vm = glassDesktopViewModel {
+            if vm.themePrefs.accentMode == "custom",
+               let custom = Color(xiaoyaHex: vm.themePrefs.customAccentHex) {
+                return custom
+            }
+            return NativeDesktopWallpaperPalette.resolve(for: vm.layout.wallpaper).accent
+        }
+        return Color(red: 0.078, green: 0.467, blue: 0.345)
+    }
+
     func presentInitialSetupSheet() {
         let vc = InitialSetupSheetController(
             pairingClient: platformPairingClient,
+            accent: currentDesktopAccent,
             onSavePinAndMode: { [weak self] pin, kioskEnabled in
                 guard let self else { return }
                 try self.saveUserPin(pin)
@@ -318,7 +330,7 @@ final class HostWindowController: NSWindowController {
                     await self?.platformDesktopSync?.refreshConnection()
                     await self?.updateController.checkForUpdates(userInitiated: false)
                 }
-                self.glassDesktopViewModel?.showNotice("首次设置已完成，随时可从右上角控制中心进入家长设置")
+                self.glassDesktopViewModel?.showNotice("首次设置已完成，随时可从右上角控制中心进入家长控制中心")
             }
         )
         presentSheet(vc)
@@ -326,7 +338,7 @@ final class HostWindowController: NSWindowController {
 
     func saveUserPin(_ pin: String) throws {
         guard let record = ParentPinVerifier.makeRecord(pin: pin) else {
-            throw CocoaError(.validationInvalidDate)
+            throw ParentPinSaveError.invalidPin
         }
         try adminStore.saveUserParentAuthRecord(record)
     }

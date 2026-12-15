@@ -8,24 +8,22 @@ struct ParentUpdateSectionView: View {
     let onResumeSupervision: @MainActor () async -> Void
     let onPrepareInstallExit: @MainActor () -> Void
 
-    private let accent = Color(red: 0.16, green: 0.56, blue: 0.43)
-    private let ink = Color(red: 0.10, green: 0.18, blue: 0.15)
-    private let muted = Color(red: 0.36, green: 0.44, blue: 0.41)
+    @Environment(\.xiaoyaParentAccent) private var accent
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("当前版本")
-                            .font(.system(size: 14))
-                            .foregroundStyle(muted)
+                            .font(.system(size: 14.5))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
                         Text("v\(updateController.currentVersion) (Build \(updateController.currentBuild))")
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(ink)
+                            .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(XiaoyaPalette.ink)
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 13))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(statusColor)
                 }
                 Spacer()
@@ -37,86 +35,73 @@ struct ParentUpdateSectionView: View {
                             ProgressView().controlSize(.mini)
                         }
                         Text(XiaoyaAppEnvironment.allowsProductionAutoUpdate ? "检查更新" : "开发版已关闭更新")
-                            .font(.system(size: 13.5, weight: .medium))
                     }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 6.5)
-                    .background(Color.black.opacity(0.05), in: Capsule())
-                    .foregroundStyle(XiaoyaAppEnvironment.allowsProductionAutoUpdate ? ink : muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 .disabled(isBusy || !XiaoyaAppEnvironment.allowsProductionAutoUpdate)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
 
             if let manifest = activeManifest {
-                Divider().opacity(0.5).padding(.leading, 16)
+                XiaoyaHairlineDivider().padding(.leading, 16)
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Text("新版本 v\(manifest.version) (Build \(manifest.build))")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink)
+                            .font(XiaoyaType.rounded(15, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
                         trustBadge
                         Spacer()
                         Text(ByteCountFormatter.string(fromByteCount: manifest.byteSize, countStyle: .file))
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(muted)
+                            .font(.system(size: 13.5, design: .monospaced))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
 
                     if let notes = manifest.releaseNotes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(notes)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(muted)
+                            .font(.system(size: 14))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if case let .downloading(_, progress) = updateController.state {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ProgressView(value: progress)
-                                .tint(accent)
+                        VStack(alignment: .leading, spacing: 6) {
+                            XiaoyaProgressTrack(value: progress, total: 1.0, accent: accent, height: 5)
                             Text("正在下载更新包… \(Int((progress * 100).rounded()))%")
-                                .font(.system(size: 13))
-                                .foregroundStyle(muted)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
                     } else if case .verifying = updateController.state {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("正在校验 SHA-256、Ed25519 签名与代码签名…")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(muted)
+                            Text("正在校验安装包完整性与官方签名…")
+                                .font(.system(size: 14))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
                     } else if case .installing = updateController.state {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("正在安装更新并重启小芽学习桌面…")
-                                .font(.system(size: 13.5, weight: .medium))
+                                .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(accent)
                         }
                     } else {
                         HStack {
                             Spacer()
-                            Button {
+                            Button("下载并重启更新") {
                                 updateController.downloadAndInstall(
                                     onPauseSupervision: onPauseSupervision,
                                     onResumeSupervision: onResumeSupervision,
                                     onBeforeExit: onPrepareInstallExit
                                 )
-                            } label: {
-                                Text("下载并重启更新")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .padding(.horizontal, 15)
-                                    .padding(.vertical, 7.5)
-                                    .background(accent, in: Capsule())
-                                    .foregroundStyle(.white)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                         }
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.vertical, 13)
             }
         }
     }
@@ -152,7 +137,7 @@ struct ParentUpdateSectionView: View {
         case .downloading:
             return "正在下载更新包…"
         case .verifying:
-            return "正在校验更新包完整性与签名…"
+            return "正在校验更新包完整性与官方签名…"
         case .installing:
             return "正在替换应用并自动重启…"
         case let .failed(message):
@@ -162,9 +147,9 @@ struct ParentUpdateSectionView: View {
 
     private var statusColor: Color {
         switch updateController.state {
-        case .failed: return .red
-        case .available, .installing: return accent
-        default: return muted
+        case .failed: return XiaoyaPalette.statusCoral
+        case .available, .installing: return XiaoyaAccentContrast(accent).onPaper
+        default: return XiaoyaPalette.secondaryInk
         }
     }
 
@@ -172,43 +157,135 @@ struct ParentUpdateSectionView: View {
     private var trustBadge: some View {
         let trust = updateController.lastTrustLevel
         let isSigned = trust == .ed25519Verified
-        Text(isSigned ? "Ed25519 + SHA-256" : "SHA-256 校验")
+        Text(isSigned ? "官方签名已验证" : "完整性校验")
             .font(.system(size: 13, weight: .semibold))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 3)
             .background(
-                (isSigned ? accent : Color.orange).opacity(0.14),
+                (isSigned ? accent : XiaoyaPalette.statusAmber).opacity(0.14),
                 in: Capsule()
             )
-            .foregroundStyle(isSigned ? accent : Color.orange)
+            .foregroundStyle(isSigned ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.statusAmber)
     }
 }
 
 @MainActor
 struct ParentPinAndModeSectionView: View {
-    let pinSource: ParentAuthSource
+    @Binding var pinSource: ParentAuthSource
     let isAdminPolicyLocked: Bool
-    @State var kioskEnabledByDefault: Bool
+    @Binding var kioskEnabledByDefault: Bool
     let onChangeUserPin: (String) throws -> Void
     let onToggleKioskDefault: (Bool) throws -> Void
 
+    @Environment(\.xiaoyaParentAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var isEditingPin = false
+    @State private var newPin = ""
+    @State private var confirmPin = ""
     @State private var feedback = ""
     @State private var feedbackIsError = false
 
-    private let accent = Color(red: 0.16, green: 0.56, blue: 0.43)
-    private let ink = Color(red: 0.10, green: 0.18, blue: 0.15)
-    private let muted = Color(red: 0.36, green: 0.44, blue: 0.41)
+    private var pinStatusSubtitle: String {
+        switch pinSource {
+        case .admin:
+            return "由系统管理员（/Library）策略托管，本机不可直接覆盖"
+        case .user:
+            return "已配置本机家长 PIN，可随时修改"
+        case .none:
+            return "尚未配置本机家长 PIN，建议立即设置至少 6 位 PIN"
+        }
+    }
+
+    private var canSavePin: Bool {
+        newPin.count >= 6 && confirmPin.count >= 6
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+            // Row 1: Local Parent PIN Management
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("本机家长 PIN")
+                        .font(XiaoyaType.rounded(15, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text(pinStatusSubtitle)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                if pinSource == .admin {
+                    Text("管理员策略锁定")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                } else {
+                    Button(isEditingPin ? "收起" : (pinSource == .user ? "修改 PIN" : "设置 PIN")) {
+                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                            isEditingPin.toggle()
+                            if !isEditingPin {
+                                newPin = ""
+                                confirmPin = ""
+                            }
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: pinSource == .none, compact: true))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+
+            if isEditingPin && pinSource != .admin {
+                XiaoyaHairlineDivider().padding(.leading, 16)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        SecureField("新 PIN（至少 6 位）", text: $newPin)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 14))
+                        SecureField("再次输入确认", text: $confirmPin)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 14))
+                            .onSubmit { saveNewPin() }
+                    }
+                    HStack(spacing: 8) {
+                        Text("保存后立即生效，用于验证本机家长权限。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        Spacer()
+                        Button("取消") {
+                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                                isEditingPin = false
+                                newPin = ""
+                                confirmPin = ""
+                            }
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                        Button("保存新 PIN") {
+                            saveNewPin()
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                        .disabled(!canSavePin)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(XiaoyaPalette.subtleSurface)
+            }
+
+            XiaoyaHairlineDivider().padding(.leading, 16)
+
+            // Row 2: Default Kiosk Mode
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("默认全屏学习模式（Kiosk）")
-                        .font(.system(size: 14))
-                        .foregroundStyle(ink)
+                        .font(XiaoyaType.rounded(15, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
                     Text(isAdminPolicyLocked ? "由 /Library 管理员策略锁定" : "切换后立即生效并记住偏好")
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(
@@ -225,23 +302,59 @@ struct ParentPinAndModeSectionView: View {
                         }
                     }
                 ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
                 .labelsHidden()
+                .tint(accent)
                 .disabled(isAdminPolicyLocked)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
 
             if !feedback.isEmpty {
-                Divider().opacity(0.5).padding(.leading, 16)
-                HStack {
+                XiaoyaHairlineDivider().padding(.leading, 16)
+                HStack(spacing: 6) {
+                    Image(systemName: feedbackIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(feedbackIsError ? XiaoyaPalette.statusCoral : accent)
                     Text(feedback)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(feedbackIsError ? .red : accent)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(feedbackIsError ? XiaoyaPalette.statusCoral : XiaoyaAccentContrast(accent).onPaper)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 9)
+                .padding(.vertical, 10)
             }
+        }
+    }
+
+    private func saveNewPin() {
+        guard newPin.count >= 6 else {
+            feedback = "家长 PIN 至少需要 6 位字符。"
+            feedbackIsError = true
+            return
+        }
+        guard newPin.utf8.count <= ParentPinVerifier.maxPINBytes else {
+            feedback = "家长 PIN 长度不能超过 128 字节。"
+            feedbackIsError = true
+            return
+        }
+        guard newPin == confirmPin else {
+            feedback = "两次输入的 PIN 不一致，请重新核对。"
+            feedbackIsError = true
+            return
+        }
+        do {
+            try onChangeUserPin(newPin)
+            pinSource = .user
+            newPin = ""
+            confirmPin = ""
+            isEditingPin = false
+            feedback = "本机家长 PIN 已更新"
+            feedbackIsError = false
+        } catch {
+            feedback = "保存 PIN 失败：\(error.localizedDescription)"
+            feedbackIsError = true
         }
     }
 }

@@ -284,17 +284,22 @@ extension HostWindowController {
         if let appId = activeAppWindowSession?.appId,
            let reg = registry.app(id: appId),
            reg.manifest.window?.confirmOnClose == .whenActive {
-            let response = presentAlert(
-                title: "确定关掉「\(reg.manifest.name)」吗？",
-                message: "如果想先回桌面，可以收起应用，让它继续运行。",
-                style: .informational,
-                buttons: ["先收起到程序坞", "关掉应用", "继续使用"]
-            )
-            if response == .alertFirstButtonReturn {
-                handleMinimizeAppWindow()
-                return
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let response = await self.presentAlertAsync(
+                    title: "确定关掉「\(reg.manifest.name)」吗？",
+                    message: "如果想先回桌面，可以收起应用，让它继续运行。",
+                    style: .informational,
+                    buttons: ["先收起到程序坞", "关掉应用", "继续使用"]
+                )
+                if response == .alertFirstButtonReturn {
+                    self.handleMinimizeAppWindow()
+                    return
+                }
+                guard response == .alertSecondButtonReturn else { return }
+                self.handleBackHome()
             }
-            guard response == .alertSecondButtonReturn else { return }
+            return
         }
         handleBackHome()
     }

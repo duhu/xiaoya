@@ -15,6 +15,8 @@ struct PlatformPairingView: View {
     }
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.xiaoyaParentAccent) private var accent
+
     @State private var address = PlatformPairingView.defaultAddress
     @State private var username = ""
     @State private var password = ""
@@ -25,26 +27,21 @@ struct PlatformPairingView: View {
     @State private var isSwitchingServer = false
     @State private var showForceLogoutConfirmation = false
 
-    private let accent = Color(red: 0.078, green: 0.467, blue: 0.345)
-    private let ink = Color(red: 0.095, green: 0.224, blue: 0.192)
-    private let muted = Color(red: 0.315, green: 0.435, blue: 0.395)
-    private let border = Color(red: 0.095, green: 0.224, blue: 0.192).opacity(0.10)
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2.5) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(statusTitle)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(ink)
+                            .font(XiaoyaType.rounded(15, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
                         Circle()
                             .fill(statusDotColor)
-                            .frame(width: 6.5, height: 6.5)
+                            .frame(width: 7, height: 7)
                     }
                     Text(statusSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
                 if !needsLogin && !isSwitchingServer {
@@ -56,15 +53,9 @@ struct PlatformPairingView: View {
                                 ProgressView().controlSize(.small)
                             }
                             Text(working ? "检查中…" : "刷新状态")
-                                .font(.system(size: 13.5, weight: .medium))
                         }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 6.5)
-                        .background(Color.white.opacity(0.75), in: Capsule())
-                        .overlay(Capsule().stroke(border))
-                        .foregroundStyle(ink)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     .disabled(working)
                 }
             }
@@ -72,20 +63,22 @@ struct PlatformPairingView: View {
             .padding(.vertical, 13)
 
             if needsLogin || isSwitchingServer {
-                Divider().opacity(0.55).padding(.leading, 16)
-                VStack(alignment: .leading, spacing: 10) {
+                XiaoyaHairlineDivider().padding(.leading, 16)
+                VStack(alignment: .leading, spacing: 11) {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                         GridRow {
                             fieldLabel("后台地址")
                             TextField("https://后台域名 或 http://192.168.x.x:8087 / 100.x.x.x:8087", text: $address)
                                 .accessibilityLabel("后台地址")
                                 .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 14))
                         }
                         GridRow {
                             fieldLabel("家庭账号")
                             TextField("与家长后台相同的账号", text: $username)
                                 .accessibilityLabel("家庭账号")
                                 .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 14))
                                 .onSubmit(submit)
                         }
                         GridRow {
@@ -93,6 +86,7 @@ struct PlatformPairingView: View {
                             SecureField("家长后台密码", text: $password)
                                 .accessibilityLabel("密码")
                                 .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 14))
                                 .onSubmit(submit)
                         }
                         GridRow {
@@ -104,8 +98,7 @@ struct PlatformPairingView: View {
                                         : (isSwitchingServer ? "登录并切换后台" : "登录并登记这台 Mac"),
                                     action: submit
                                 )
-                                .buttonStyle(.borderedProminent)
-                                .tint(accent)
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                                 .disabled(!canSubmit)
 
                                 if isSwitchingServer {
@@ -117,7 +110,7 @@ struct PlatformPairingView: View {
                                             address = currentURL.absoluteString
                                         }
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                                     .disabled(working)
                                 }
                             }
@@ -129,12 +122,12 @@ struct PlatformPairingView: View {
                             : "支持公网 HTTPS 地址，或局域网 / Tailscale IP（如 http://192.168.x.x:8087、http://100.x.x.x:8087）。"
                     )
                     .font(.system(size: 13))
-                    .foregroundStyle(muted)
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .padding(.leading, 84)
                 }
                 .padding(16)
             } else {
-                Divider().opacity(0.55).padding(.leading, 16)
+                XiaoyaHairlineDivider().padding(.leading, 16)
                 HStack(spacing: 10) {
                     if let adminURL = pairedServiceURL {
                         Button {
@@ -142,55 +135,45 @@ struct PlatformPairingView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text("打开小芽管理后台")
-                                    .font(.system(size: 13.5, weight: .semibold))
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 13, weight: .bold))
                             }
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6.5)
-                            .background(accent.opacity(0.14), in: Capsule())
-                            .foregroundStyle(accent)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                     }
                     Spacer()
-                    Button {
+                    Button("切换后台") {
                         isSwitchingServer = true
                         password = ""
                         errorText = nil
-                    } label: {
-                        Text("切换后台")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.75), in: Capsule())
-                            .overlay(Capsule().stroke(border))
-                            .foregroundStyle(ink)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     .disabled(working)
 
                     Button("退出家庭账号") {
                         Task { await logout() }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color.red.opacity(0.85))
+                    .xiaoyaPointerHover(enabled: !working)
+                    .font(XiaoyaType.rounded(14, weight: .medium))
+                    .foregroundStyle(XiaoyaPalette.statusCoral)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
                     .disabled(working)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 11)
+                .padding(.vertical, 12)
             }
 
             if let errorText {
-                Divider().opacity(0.55).padding(.leading, 16)
+                XiaoyaHairlineDivider().padding(.leading, 16)
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(.red)
+                        .font(.system(size: 14))
+                        .foregroundStyle(XiaoyaPalette.statusCoral)
                     Text(errorText)
                         .font(.system(size: 13.5))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(XiaoyaPalette.statusCoral)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -215,8 +198,8 @@ struct PlatformPairingView: View {
 
     private func fieldLabel(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 13.5, weight: .medium))
-            .foregroundStyle(muted)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(XiaoyaPalette.secondaryInk)
             .frame(width: 72, alignment: .leading)
     }
 
@@ -242,9 +225,9 @@ struct PlatformPairingView: View {
     private var statusDotColor: Color {
         switch status {
         case .paired: accent
-        case .pending, .offline: .orange
-        case .unpaired, .signedOut: muted.opacity(0.45)
-        case .revoked: .red
+        case .pending, .offline: XiaoyaPalette.statusAmber
+        case .unpaired, .signedOut: XiaoyaPalette.tertiaryInk
+        case .revoked: XiaoyaPalette.statusCoral
         }
     }
 
