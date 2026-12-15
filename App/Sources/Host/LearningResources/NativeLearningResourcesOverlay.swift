@@ -1,4 +1,3 @@
-import AVKit
 import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
@@ -641,9 +640,18 @@ struct NativeLearningResourcesOverlay: View {
                         Text("正在播放：\(XiaoyaTextSanitizer.clean(active.title))")
                             .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                         if active.itemKind == "video", let player = controller.mediaPlayer.player {
-                            VideoPlayer(player: player)
+                            XiaoyaNativeVideoPlayerView(player: player)
                                 .frame(height: 300)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        if let mediaErr = controller.mediaPlayer.errorMessage {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(XiaoyaPalette.statusCoral)
+                                Text(XiaoyaTextSanitizer.clean(mediaErr))
+                                    .font(XiaoyaType.system(XiaoyaType.caption))
+                                    .foregroundStyle(XiaoyaPalette.statusCoral)
+                            }
                         }
                         HStack(spacing: 10) {
                             Button(controller.mediaPlayer.isPlaying ? "暂停" : "播放") {
@@ -668,7 +676,7 @@ struct NativeLearningResourcesOverlay: View {
                         Button {
                             selectedMediaItemId = item.id
                             if let raw = item.file?.url {
-                                controller.preloadMedia(path: raw)
+                                controller.loadAndPlayMedia(path: raw)
                             }
                         } label: {
                             HStack(spacing: 10) {

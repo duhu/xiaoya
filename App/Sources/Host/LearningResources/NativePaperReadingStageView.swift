@@ -1,4 +1,3 @@
-import AVKit
 import PDFKit
 import SwiftUI
 import XiaoyaPlatform
@@ -317,9 +316,19 @@ struct NativePaperReadingStageView: View {
                 }
 
                 if isVideo, let player = controller.mediaPlayer.player {
-                    VideoPlayer(player: player)
+                    XiaoyaNativeVideoPlayerView(player: player)
                         .frame(height: 280)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                if let mediaErr = controller.mediaPlayer.errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                        Text(XiaoyaTextSanitizer.clean(mediaErr))
+                            .font(XiaoyaType.system(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                    }
                 }
 
                 HStack(spacing: 10) {

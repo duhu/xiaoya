@@ -9,6 +9,33 @@ private struct ReadingObserverRemovalBox: @unchecked Sendable {
     let token: Any
 }
 
+/// Native AppKit `AVPlayerView` wrapper avoiding SwiftUI's `_AVKit_SwiftUI.VideoPlayer`
+/// cross-import shim (which crashes with `SIGABRT` in `getSuperclassMetadata` when
+/// `AVKit.framework` is not explicitly linked or `_AVKit_SwiftUI` resolves `AVPlayerView`).
+struct XiaoyaNativeVideoPlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.allowsPictureInPicturePlayback = false
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
+        nsView.player = nil
+    }
+}
+
 @MainActor
 final class ChineseReadingMediaPlayerModel: ObservableObject {
     @Published var player: AVPlayer? = nil
@@ -695,7 +722,7 @@ struct NativeChineseReadingStageView: View {
     private func videoPlayerBox(url: URL) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let player = videoPlayer.player, videoPlayer.activeURL == url {
-                VideoPlayer(player: player)
+                XiaoyaNativeVideoPlayerView(player: player)
                     .frame(height: 280)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             } else {

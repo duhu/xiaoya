@@ -130,10 +130,14 @@ final class LearningResourcesController: ObservableObject {
     let mediaPlayer = ChineseReadingMediaPlayerModel()
 
     private var scope: PlatformGrowthScope?
+    private var mediaPlayerCancellable: AnyCancellable?
 
     init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
         self.pairing = pairing
         self.homework = homework
+        self.mediaPlayerCancellable = mediaPlayer.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     func setScope(_ newScope: PlatformGrowthScope?) {
@@ -519,6 +523,20 @@ final class LearningResourcesController: ObservableObject {
             guard let url = await pairing.resolveReadingMediaURL(path) else { return }
             mediaPlayer.loadIfNeeded(url: url)
             mediaPlayer.togglePlayPause()
+            if let isVideo {
+                if isVideo { stage?.usedVideo = true }
+                else { stage?.usedAudio = true }
+            }
+        }
+    }
+
+    func loadAndPlayMedia(path: String, isVideo: Bool? = nil) {
+        Task {
+            guard let url = await pairing.resolveReadingMediaURL(path) else { return }
+            mediaPlayer.loadIfNeeded(url: url)
+            if !mediaPlayer.isPlaying {
+                mediaPlayer.togglePlayPause()
+            }
             if let isVideo {
                 if isVideo { stage?.usedVideo = true }
                 else { stage?.usedAudio = true }
