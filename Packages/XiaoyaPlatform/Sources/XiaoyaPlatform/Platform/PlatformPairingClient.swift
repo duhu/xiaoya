@@ -105,6 +105,42 @@ final class NoPlatformRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
+final class PlatformDownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Int64, Int64) -> Void
+
+    init(onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // Handled by async URLSession.download(for:delegate:) return value.
+    }
+}
+
 
 /// A client can switch families at runtime. Only requests to a Tailscale HTTP
 /// endpoint go directly through the system route for that IP.
@@ -168,7 +204,7 @@ public actor PlatformPairingClient {
 
     private let persistence: any PlatformPairingPersistence
     private let request: Request
-    private let downloadRequest: (@Sendable (URLRequest) async throws -> (URL, HTTPURLResponse))?
+    private let downloadRequest: (@Sendable (URLRequest, (@Sendable (Int64, Int64) -> Void)?) async throws -> (URL, HTTPURLResponse))?
     private let studyCacheDirectory: URL?
     private let studyStore: GRDBStudyProgressStore?
     private let hanziStore: GRDBHanziLookupStore?
@@ -205,8 +241,9 @@ public actor PlatformPairingClient {
         downloadConfig.httpShouldSetCookies = false
         downloadConfig.urlCache = nil
         let downloadSessions = PlatformRequestSessions(configuration: downloadConfig)
-        downloadRequest = { request in
-            let (fileURL, response) = try await downloadSessions.session(for: request).download(for: request)
+        downloadRequest = { request, onProgress in
+            let delegate: (any URLSessionTaskDelegate)? = onProgress.map { PlatformDownloadProgressDelegate(onProgress: $0) }
+            let (fileURL, response) = try await downloadSessions.session(for: request).download(for: request, delegate: delegate)
             guard let response = response as? HTTPURLResponse else {
                 try? FileManager.default.removeItem(at: fileURL)
                 throw PlatformPairingError.invalidResponse
@@ -747,11 +784,15 @@ public actor PlatformPairingClient {
         try await self.request(request)
     }
 
-    func performDownloadRequest(_ request: URLRequest) async throws -> (URL, HTTPURLResponse) {
+    func performDownloadRequest(
+        _ request: URLRequest,
+        onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
+    ) async throws -> (URL, HTTPURLResponse) {
         if let downloadRequest {
-            return try await downloadRequest(request)
+            return try await downloadRequest(request, onProgress)
         }
         let (body, response) = try await self.request(request)
+        onProgress?(Int64(body.count), Int64(body.count))
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("xiaoya-dl-\(UUID().uuidString).tmp")
         try body.write(to: tempURL, options: .atomic)

@@ -551,8 +551,25 @@ final class LearningResourcesController: ObservableObject {
         }
     }
 
-    func loadBookPDFFile(bookId: String, revision: String?) async throws -> URL {
-        try await pairing.fetchBookPDFFile(bookId: bookId, revision: revision)
+    func loadBookPDFFile(
+        bookId: String,
+        revision: String?,
+        onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
+    ) async throws -> URL {
+        try await pairing.fetchBookPDFFile(bookId: bookId, revision: revision, onProgress: onProgress)
+    }
+
+    func savedPDFDisplaysAsBook(bookId: String) -> Bool {
+        let key = "xiaoya.learning.pdf.displaysAsBook.\(bookId)"
+        if UserDefaults.standard.object(forKey: key) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: key)
+    }
+
+    func savePDFDisplaysAsBook(_ value: Bool, bookId: String) {
+        let key = "xiaoya.learning.pdf.displaysAsBook.\(bookId)"
+        UserDefaults.standard.set(value, forKey: key)
     }
 
     func savedPDFPage(bookId: String, revision: String, pageCount: Int) -> Int {

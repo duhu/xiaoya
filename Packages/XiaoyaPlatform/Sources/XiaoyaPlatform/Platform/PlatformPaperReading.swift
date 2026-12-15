@@ -773,7 +773,8 @@ extension PlatformPairingClient {
     /// Backend strictly enforces `allowFullPreview == true` (returning 403 otherwise).
     public func fetchBookPDFFile(
         bookId: String,
-        revision: String? = nil
+        revision: String? = nil,
+        onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
     ) async throws -> URL {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -800,7 +801,7 @@ extension PlatformPairingClient {
         }
         req.url = req.url?.appending(queryItems: query)
 
-        let (tempURL, response) = try await performDownloadRequest(req)
+        let (tempURL, response) = try await performDownloadRequest(req, onProgress: onProgress)
         defer { try? fm.removeItem(at: tempURL) }
 
         guard response.statusCode == 200 else {
