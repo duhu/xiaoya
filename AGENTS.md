@@ -9,6 +9,7 @@
 - `Packages/XiaoyaAI/`：全桌面 OS 共享的基础 AI 与语音协议底座（零三方依赖：`XiaoyaAIChatTransport`、`XiaoyaAIPromptProfile`、`XiaoyaAIASRTransport`、`XiaoyaAITTSTransport`、`XiaoyaAIWAVEncoder`、双通道路由与安全环境变量透传）
 - `Packages/XiaoyaCore/`：领域模型、状态机、Bridge v2 路由、桌面布局与核心纯逻辑（SwiftPM）
 - `Packages/XiaoyaPlatform/`：SQLite WAL 存储、家长 PIN（`AdminPolicyStore` / `ParentPinVerifier`）、平台同步、`FocusCompanionStateMachine`、宿主在线更新器（`LauncherUpdater`）
+- `Packages/XiaoyaUI/`：主桌面与 `ExamCropKit` 共享的 Liquid Glass / 晨光纸面设计系统与动效令牌（`XiaoyaDesignSystem`、`XiaoyaMotionSystem`）
 - `App/Sources/`：macOS 宿主应用（`Host/{Widgets,LittleForest,DabingPet,Desktop,Window}/`、`ParentUI/`、`Kiosk/`、`Cast/`、`Recovery/`）
 - `Supervisor/`、`AudioCapture/`、`Tools/ExamCropPrototype/`：独立辅助进程与沙盒切图组件
 - `Web/`：Bridge SDK、独立应用示例（`demo-hello` / `demo-reader` / `focus-timer`）与合规校验测试（桌面已全面原生化，不再包含 Web 兜底首页）
@@ -34,7 +35,7 @@ node Ops/validate-app.mjs --all
 npm --prefix Web run build
 node Ops/validate-app.mjs --built
 
-# 3. Debug 全 Target 编译（XiaoyaLauncher / XiaoyaSupervisor / XiaoyaAudioCapture / XiaoyaExamCrop）
+# 3. Debug 全 Target 编译（XiaoyaLauncher（已内置 ExamCropKit） / XiaoyaSupervisor / XiaoyaAudioCapture）
 xcodebuild -project XiaoyaLauncher.xcodeproj -scheme XiaoyaLauncher -configuration Debug \
   -derivedDataPath build/DerivedData build
 ```

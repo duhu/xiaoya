@@ -26,12 +26,15 @@ extension LiquidGlassDesktopPrototypeView {
             !(app.id == "homework-2" && canUseNativeHomework)
         }
         let dockContent = HStack(spacing: 12) {
-            // Permanent leftmost core entry: 小芽作业台 (XiaoyaExamCrop)
+            // Permanent leftmost core entry: 小芽作业台 (In-Process ExamCropKit)
+            let examDotColor: Color = isExamCropMinimized
+                ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                : (showExamCrop ? effectiveAccent : .clear)
             dockTile(
                 id: "xiaoya-exam-crop",
-                title: "小芽作业台",
-                dotColor: examCropTool.isToolRunning ? effectiveAccent : .clear,
-                isRunning: examCropTool.isToolRunning
+                title: isExamCropMinimized ? "小芽作业台（已收起，点此恢复）" : "小芽作业台",
+                dotColor: examDotColor,
+                isRunning: showExamCrop || isExamCropMinimized
             ) {
                 onOpenExamCrop()
             } icon: {

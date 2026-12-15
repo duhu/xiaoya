@@ -118,19 +118,6 @@ targets:
           codesign "$@" "$CAPTURE"
           cp -f "${SRCROOT}/Supervisor/Resources/cn.pang.xiaoya.supervisor.plist" \
             "${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents/cn.pang.xiaoya.supervisor.plist"
-      - name: Embed sandboxed exam crop tool
-        inputFiles:
-          - $(BUILT_PRODUCTS_DIR)/XiaoyaExamCrop.app
-          - $(BUILT_PRODUCTS_DIR)/XiaoyaExamCrop.app/Contents/MacOS/XiaoyaExamCrop
-          - $(BUILT_PRODUCTS_DIR)/XiaoyaExamCrop.app/Contents/Info.plist
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/XiaoyaExamCrop.app
-        script: |
-          set -eu
-          HELPERS="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
-          mkdir -p "$HELPERS"
-          rm -rf "$HELPERS/XiaoyaExamCrop.app"
-          ditto "${BUILT_PRODUCTS_DIR}/XiaoyaExamCrop.app" "$HELPERS/XiaoyaExamCrop.app"
       - name: Embed local AirPlay runtime in Debug
         basedOnDependencyAnalysis: false
         script: |
@@ -210,42 +197,15 @@ targets:
         product: XiaoyaCore
       - package: XiaoyaLauncherWorkspace
         product: XiaoyaPlatform
+      - package: XiaoyaLauncherWorkspace
+        product: XiaoyaUI
+      - package: ExamCropPrototype
+        product: ExamCropKit
       - target: XiaoyaSupervisor
         embed: false
       - target: XiaoyaAudioCapture
         embed: false
-      - target: XiaoyaExamCrop
-        embed: false
       - sdk: AVKit.framework
-
-  XiaoyaExamCrop:
-    type: application
-    platform: macOS
-    sources:
-      - path: Tools/ExamCropPrototype/Sources/ExamCropPrototype
-    info:
-      path: Tools/ExamCropPrototype/Info.plist
-      properties:
-        CFBundleDisplayName: 试卷逐题切图
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
-        NSCameraUsageDescription: "试卷拍切工作台需要访问外接或内置摄像头以实时预览并拍摄试卷和作业。"
-        NSMicrophoneUsageDescription: "小芽作业台仅在你按住麦克风进行伴读语音提问时使用麦克风。"
-        NSLocalNetworkUsageDescription: "试卷逐题切图需要局域网权限以接收手机扫码拍卷投屏，并连接小芽家庭后台调用识别模型。"
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
-          NSExceptionDomains:
-            "100.64.0.0/10":
-              NSExceptionAllowsInsecureHTTPLoads: true
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.pang.xiaoya.exam-crop
-        PRODUCT_NAME: XiaoyaExamCrop
-        ENABLE_HARDENED_RUNTIME: YES
-        CODE_SIGN_ENTITLEMENTS: Tools/ExamCropPrototype/XiaoyaExamCrop.entitlements
-    dependencies:
-      - package: ExamCropPrototype
-        product: ExamCropKit
 
   XiaoyaAudioCapture:
     type: tool

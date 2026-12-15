@@ -30,7 +30,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var homework: NativeHomeworkController
     @ObservedObject var chineseStudy: ChineseStudyController
     @ObservedObject var learningResources: LearningResourcesController
-    @ObservedObject var examCropTool: ExamCropTool
+    @ObservedObject var examCropController: ExamCropWindowController
+    let revealExamExportsInFinder: Bool
     let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
@@ -81,6 +82,12 @@ struct LiquidGlassDesktopPrototypeView: View {
     var showPraiseArchive: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.praiseArchive
     }
+    var showExamCrop: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.examCrop
+    }
+    var isExamCropAlive: Bool {
+        windowManager.session(for: XiaoyaBuiltInAppID.examCrop) != nil
+    }
     var showManagedWebApp: Bool {
         guard let webId = webAppBridge.unifiedAppId else { return false }
         return windowManager.coordination.activePrimaryAppId == webId
@@ -96,6 +103,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
     var isCastReceiverMinimized: Bool {
         windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.castReceiver)
+    }
+    var isExamCropMinimized: Bool {
+        windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.examCrop)
     }
     var hanziHelperBinding: Binding<Bool> {
         Binding(
@@ -465,6 +475,26 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(67)
             }
 
+            if isExamCropAlive {
+                NativeExamCropOverlay(
+                    controller: examCropController,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    revealExportsInFinder: revealExamExportsInFinder,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.examCrop)
+                        }
+                    }
+                )
+                .opacity(showExamCrop ? 1 : 0)
+                .scaleEffect(showExamCrop ? 1 : 0.96)
+                .allowsHitTesting(showExamCrop)
+                .accessibilityHidden(!showExamCrop)
+                .animation(.easeInOut(duration: 0.2), value: showExamCrop)
+                .zIndex(showExamCrop ? 67 : 1)
+            }
+
             if showManagedWebApp {
                 XiaoyaManagedWebAppOverlay(
                     bridge: webAppBridge,
@@ -649,9 +679,6 @@ struct LiquidGlassDesktopPrototypeView: View {
         .environment(\.xiaoyaGlassTint, effectiveGlassTint)
         .foregroundStyle(effectivePrimaryInk)
         .tint(effectiveAccent)
-        .onChange(of: effectiveAccent.xiaoyaHexString, initial: true) { _, hex in
-            examCropTool.bankAccentHex = hex
-        }
         .sheet(isPresented: $showHomeworkComposer) {
             NativeHomeworkComposer(homework: homework)
         }

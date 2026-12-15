@@ -60,7 +60,7 @@ public actor ExamPlatformQuestionBankClient {
     }
 
     public static func fromEnvironment(
-        _ env: [String: String] = ProcessInfo.processInfo.environment
+        _ env: [String: String] = XiaoyaAIHelperEnvironment.effectiveEnvironment()
     ) -> ExamPlatformQuestionBankClient? {
         guard let cfg = XiaoyaAIHelperEnvironment.loadPlatformQuestionBankConfig(from: env) else {
             return nil

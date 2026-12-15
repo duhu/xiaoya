@@ -635,6 +635,38 @@ public enum XiaoyaAIHelperEnvironment {
     public static let ttsURLKey = "XIAOYA_PLATFORM_TTS_URL"
     public static let questionBankBaseURLKey = "XIAOYA_PLATFORM_QB_BASE_URL"
 
+    private final class OverrideBox: @unchecked Sendable {
+        let lock = NSLock()
+        var values: [String: String] = [:]
+    }
+
+    private static let inProcessOverrides = OverrideBox()
+
+    /// Updates in-memory host credentials for in-process tools (e.g. embedded ExamCropKit)
+    /// without touching process `setenv` or persisting tokens to disk.
+    public static func setInProcessEnvironment(_ env: [String: String]) {
+        inProcessOverrides.lock.lock()
+        inProcessOverrides.values = env
+        inProcessOverrides.lock.unlock()
+    }
+
+    public static func clearInProcessEnvironment() {
+        inProcessOverrides.lock.lock()
+        inProcessOverrides.values = [:]
+        inProcessOverrides.lock.unlock()
+    }
+
+    /// Merges process environment with in-process host overrides (overrides win).
+    public static func effectiveEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        inProcessOverrides.lock.lock()
+        let overrides = inProcessOverrides.values
+        inProcessOverrides.lock.unlock()
+        guard !overrides.isEmpty else { return base }
+        return base.merging(overrides) { _, override in override }
+    }
+
     public static func makeEnvironment(
         chatURL: URL,
         authorization: String,
@@ -673,7 +705,7 @@ public enum XiaoyaAIHelperEnvironment {
     }
 
     public static func loadPlatformConfig(
-        from env: [String: String] = ProcessInfo.processInfo.environment
+        from env: [String: String] = XiaoyaAIHelperEnvironment.effectiveEnvironment()
     ) -> XiaoyaAIEndpointConfig? {
         guard let rawURL = env[chatURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawURL.isEmpty,
@@ -697,7 +729,7 @@ public enum XiaoyaAIHelperEnvironment {
     }
 
     public static func loadPlatformSpeechConfig(
-        from env: [String: String] = ProcessInfo.processInfo.environment
+        from env: [String: String] = XiaoyaAIHelperEnvironment.effectiveEnvironment()
     ) -> XiaoyaAISpeechEndpointConfig? {
         guard let rawASR = env[asrURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
               let rawTTS = env[ttsURLKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -719,7 +751,7 @@ public enum XiaoyaAIHelperEnvironment {
     /// Reads `XIAOYA_PLATFORM_QB_BASE_URL` when explicitly provided, or safely derives it from
     /// `XIAOYA_PLATFORM_MODELS_URL` / `XIAOYA_PLATFORM_CHAT_URL` on the same family server origin.
     public static func loadPlatformQuestionBankConfig(
-        from env: [String: String] = ProcessInfo.processInfo.environment
+        from env: [String: String] = XiaoyaAIHelperEnvironment.effectiveEnvironment()
     ) -> (baseURL: URL, authorization: String)? {
         guard let auth = env[chatAuthKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !auth.isEmpty else {

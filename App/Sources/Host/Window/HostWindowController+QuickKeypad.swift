@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ExamCropKit
 import Foundation
 import XiaoyaAI
 import XiaoyaCore
@@ -44,18 +45,14 @@ extension HostWindowController {
     private func handlePopMousePTTDown() {
         guard !quickKeypad.isPausedForParentUI else { return }
         let frontmostId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        if frontmostId == "cn.pang.xiaoya.exam-crop" && examCropTool.isRunning {
-            activePopMousePTTTarget = .examCrop
-            DistributedNotificationCenter.default().postNotificationName(
-                XiaoyaHardwareVoicePTT.downNotification,
-                object: nil,
-                userInfo: nil,
-                deliverImmediately: true
-            )
-        } else if frontmostId == Bundle.main.bundleIdentifier && XiaoyaOSKernel.shared.hanzi.isOverlayPresented {
+        guard frontmostId == Bundle.main.bundleIdentifier else { return }
+        if XiaoyaOSKernel.shared.hanzi.isOverlayPresented {
             activePopMousePTTTarget = .hanzi
             XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
-        } else if frontmostId == Bundle.main.bundleIdentifier {
+        } else if windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.examCrop {
+            activePopMousePTTTarget = .examCrop
+            NotificationCenter.default.post(name: .examCropLocalPTTDown, object: nil)
+        } else {
             activePopMousePTTTarget = .dabing
             XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .keypad)
         }
@@ -66,12 +63,7 @@ extension HostWindowController {
         activePopMousePTTTarget = nil
         switch target {
         case .examCrop:
-            DistributedNotificationCenter.default().postNotificationName(
-                XiaoyaHardwareVoicePTT.upNotification,
-                object: nil,
-                userInfo: nil,
-                deliverImmediately: true
-            )
+            NotificationCenter.default.post(name: .examCropLocalPTTUp, object: nil)
         case .hanzi:
             XiaoyaOSKernel.shared.hanzi.endHoldToTalk()
         case .dabing:
@@ -84,12 +76,7 @@ extension HostWindowController {
         activePopMousePTTTarget = nil
         switch target {
         case .examCrop:
-            DistributedNotificationCenter.default().postNotificationName(
-                XiaoyaHardwareVoicePTT.cancelNotification,
-                object: nil,
-                userInfo: nil,
-                deliverImmediately: true
-            )
+            NotificationCenter.default.post(name: .examCropLocalPTTCancel, object: nil)
         case .hanzi:
             XiaoyaOSKernel.shared.hanzi.endHoldToTalk(forceCancel: true)
         case .dabing:
@@ -311,7 +298,6 @@ extension HostWindowController {
 
         case .returnToDesktop:
             bringXiaoyaFrontForKeypad()
-            examCropTool.closeWindow()
             glassDesktopViewModel?.sendOverlayCommand(.dismissAllOverlays)
             glassDesktopViewModel?.showNotice("已返回小芽学习桌面")
 
@@ -393,20 +379,7 @@ extension HostWindowController {
 
         case .openExamCrop:
             bringXiaoyaFrontForKeypad()
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
-                let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
-                let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
-                self.examCropTool.open(
-                    inKiosk: self.isKioskMode,
-                    examExtractCredentials: creds,
-                    aiChatCredentials: aiCreds,
-                    speechCredentials: speechCreds
-                ) { [weak self] message in
-                    self?.glassDesktopViewModel?.showNotice(message, isError: true)
-                }
-            }
+            openInProcessExamCrop(castImage: nil)
 
         case .interactDabing:
             bringXiaoyaFrontForKeypad()

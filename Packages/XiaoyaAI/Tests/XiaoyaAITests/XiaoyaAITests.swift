@@ -620,4 +620,40 @@ struct XiaoyaAITests {
         #expect(n2 == "1. 先看个位，5 + 7 = 12。\n2. 再看十位，加上进位 1。")
         #expect(!normal2.didStripReasoning)
     }
+
+    @Test("In-process XiaoyaAIHelperEnvironment overrides base process env and clears cleanly")
+    func inProcessHelperEnvironmentOverrideAndClear() {
+        defer { XiaoyaAIHelperEnvironment.clearInProcessEnvironment() }
+
+        XiaoyaAIHelperEnvironment.clearInProcessEnvironment()
+        let base: [String: String] = [
+            XiaoyaAIHelperEnvironment.chatURLKey: "http://127.0.0.1:8087/api/v1/device/models/chat/completions",
+            XiaoyaAIHelperEnvironment.chatAuthKey: "Bearer old-token",
+            "UNRELATED_KEY": "keep-me"
+        ]
+
+        XiaoyaAIHelperEnvironment.setInProcessEnvironment([
+            XiaoyaAIHelperEnvironment.chatURLKey: "http://127.0.0.1:18087/api/v1/device/models/chat/completions",
+            XiaoyaAIHelperEnvironment.chatAuthKey: "Bearer fresh-inprocess-token",
+            XiaoyaAIHelperEnvironment.questionBankBaseURLKey: "http://127.0.0.1:18087/api/v1/device/question-bank"
+        ])
+
+        let merged = XiaoyaAIHelperEnvironment.effectiveEnvironment(base: base)
+        #expect(merged["UNRELATED_KEY"] == "keep-me")
+        #expect(merged[XiaoyaAIHelperEnvironment.chatAuthKey] == "Bearer fresh-inprocess-token")
+        #expect(merged[XiaoyaAIHelperEnvironment.questionBankBaseURLKey] == "http://127.0.0.1:18087/api/v1/device/question-bank")
+
+        let loaded = XiaoyaAIHelperEnvironment.loadPlatformConfig(from: merged)
+        if case let .platformManaged(chatURL, auth, _) = loaded {
+            #expect(chatURL.absoluteString == "http://127.0.0.1:18087/api/v1/device/models/chat/completions")
+            #expect(auth == "Bearer fresh-inprocess-token")
+        } else {
+            Issue.record("Expected platformManaged config from effectiveEnvironment")
+        }
+
+        XiaoyaAIHelperEnvironment.clearInProcessEnvironment()
+        let afterClear = XiaoyaAIHelperEnvironment.effectiveEnvironment(base: base)
+        #expect(afterClear[XiaoyaAIHelperEnvironment.chatAuthKey] == "Bearer old-token")
+        #expect(afterClear[XiaoyaAIHelperEnvironment.questionBankBaseURLKey] == nil)
+    }
 }

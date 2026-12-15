@@ -4,10 +4,10 @@ import SwiftUI
 // MARK: - Liquid Glass Environment & Modifier
 
 private struct XiaoyaGlassTintKey: EnvironmentKey {
-    static let defaultValue: Color = Color.white.opacity(0.22)
+    public static let defaultValue: Color = Color.white.opacity(0.22)
 }
 
-extension EnvironmentValues {
+public extension EnvironmentValues {
     var xiaoyaGlassTint: Color {
         get { self[XiaoyaGlassTintKey.self] }
         set { self[XiaoyaGlassTintKey.self] = newValue }
@@ -21,7 +21,7 @@ private struct XiaoyaLiquidGlassModifier<S: Shape>: ViewModifier {
     let interactive: Bool
 
     @ViewBuilder
-    func body(content: Content) -> some View {
+    public func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             let resolvedTint = tint ?? envTint
             let base = Glass.regular.tint(resolvedTint)
@@ -36,7 +36,7 @@ private struct XiaoyaLiquidGlassModifier<S: Shape>: ViewModifier {
 }
 
 /// SwiftUI 统一液态玻璃修饰器：macOS 26+ 使用原生 Liquid Glass，macOS 15 自动平滑降级。
-extension View {
+public extension View {
     func xiaoyaLiquidGlass<S: Shape>(
         in shape: S,
         tint: Color? = nil,
@@ -50,33 +50,33 @@ extension View {
 // Reference: docs/小芽视觉设计规范.md
 
 /// 统一视觉色彩令牌：通透液态玻璃 + 柔和暖米纸韵 + 单一动态主色 + 极克制语义状态色。
-enum XiaoyaPalette {
+public enum XiaoyaPalette {
     /// 主文字墨青色（温润护眼，不用刺眼纯黑）
-    static let ink = Color(red: 0.094, green: 0.176, blue: 0.153)
+    public static let ink = Color(red: 0.094, green: 0.176, blue: 0.153)
     /// 次级文字与说明（31 寸 / 60cm 儿童护眼高对比度）
-    static let secondaryInk = Color(red: 0.255, green: 0.335, blue: 0.305)
+    public static let secondaryInk = Color(red: 0.255, green: 0.335, blue: 0.305)
     /// 辅助注释、禁用态、次要标签（严禁低于 0.58 不透明度，避免远距发灰费眼）
-    static let tertiaryInk = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.60)
+    public static let tertiaryInk = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.60)
 
     /// 柔和暖米纸面基色（配合半透明叠加，绝不死白/死灰）
-    static let stagePaper = Color(red: 0.988, green: 0.985, blue: 0.976)
-    static let stagePaperBottom = Color(red: 0.968, green: 0.969, blue: 0.958)
+    public static let stagePaper = Color(red: 0.988, green: 0.985, blue: 0.976)
+    public static let stagePaperBottom = Color(red: 0.968, green: 0.969, blue: 0.958)
     /// 柔光暖白卡片表面
-    static let cardSurface = Color(red: 0.998, green: 0.996, blue: 0.991)
+    public static let cardSurface = Color(red: 0.998, green: 0.996, blue: 0.991)
     /// 极淡轻触底色（仅用于悬停微亮或轻量标签，不做嵌套重框）
-    static let subtleSurface = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.036)
+    public static let subtleSurface = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.036)
     /// 温暖纸面点缀
-    static let warmPaper = Color(red: 0.994, green: 0.988, blue: 0.974)
+    public static let warmPaper = Color(red: 0.994, green: 0.988, blue: 0.974)
     /// 画布浮条基础玻璃微染
-    static let hudGlassFill = Color.white.opacity(0.62)
+    public static let hudGlassFill = Color.white.opacity(0.62)
 
     /// 极细墨痕描边与分隔线
-    static let hairline = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.075)
-    static let strongHairline = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.14)
-    static let whiteHighlight = Color.white.opacity(0.88)
+    public static let hairline = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.075)
+    public static let strongHairline = Color(red: 0.094, green: 0.176, blue: 0.153).opacity(0.14)
+    public static let whiteHighlight = Color.white.opacity(0.88)
 
     /// 顶部镜面高光渐变描边（Apple Liquid Glass 质感精髓）
-    static var specularRim: LinearGradient {
+    public static var specularRim: LinearGradient {
         LinearGradient(
             colors: [
                 Color.white.opacity(0.95),
@@ -89,7 +89,7 @@ enum XiaoyaPalette {
     }
 
     /// 舞台柔暖纸韵透叠渐变（保留外层 Liquid Glass 的微妙透光感）
-    static var luminousStageGradient: LinearGradient {
+    public static var luminousStageGradient: LinearGradient {
         LinearGradient(
             colors: [
                 stagePaper.opacity(0.78),
@@ -101,16 +101,16 @@ enum XiaoyaPalette {
     }
 
     /// 克制语义状态色（仅用于微圆点、极细描边与小号文字，严禁铺满大卡片）
-    static let statusAmber = Color(red: 0.706, green: 0.412, blue: 0.118)
-    static let statusCoral = Color(red: 0.761, green: 0.255, blue: 0.231)
-    static let statusNeutral = Color(red: 0.255, green: 0.335, blue: 0.305)
+    public static let statusAmber = Color(red: 0.706, green: 0.412, blue: 0.118)
+    public static let statusCoral = Color(red: 0.761, green: 0.255, blue: 0.231)
+    public static let statusNeutral = Color(red: 0.255, green: 0.335, blue: 0.305)
 }
 
 /// 桌面主色是用户选择的不透明 RGB。保留填色，只按相对亮度选择前景。
-struct XiaoyaAccentContrast {
-    let onFill: Color
-    let onPaper: Color
-    let onMaterial: Color
+public struct XiaoyaAccentContrast {
+    public let onFill: Color
+    public let onPaper: Color
+    public let onMaterial: Color
 
     private static func luminance(_ color: Color) -> Float {
         let rgb = color.resolve(in: EnvironmentValues())
@@ -119,7 +119,7 @@ struct XiaoyaAccentContrast {
 
     private static let inkLuminance = luminance(XiaoyaPalette.ink)
 
-    init(_ accent: Color) {
+    public init(_ accent: Color) {
         let lightness = Self.luminance(accent) + 0.05
         let whiteContrast = 1.05 / lightness
         let inkContrast = lightness / (Self.inkLuminance + 0.05)
@@ -134,37 +134,37 @@ struct XiaoyaAccentContrast {
 
 /// 全桌面 OS 统一「31 寸大屏 · 60cm 儿童护眼」字号体系。
 /// 硬性底线：所有可见文字严禁低于 13pt，常规正文/按钮 15–16pt，汉字展示 21–28pt，避免孩子前倾趴屏伤眼。
-enum XiaoyaType {
+public enum XiaoyaType {
     /// 全界面绝对字号底线（仅限微角标/次要元信息）：13pt
-    static let floor: CGFloat = 13
+    public static let floor: CGFloat = 13
     /// 状态标签、辅助提示：13.5pt
-    static let caption: CGFloat = 13.5
+    public static let caption: CGFloat = 13.5
     /// 次级说明、卡片副标题：14.5pt
-    static let subhead: CGFloat = 14.5
+    public static let subhead: CGFloat = 14.5
     /// 正文、按钮、交互选项：15.5pt
-    static let body: CGFloat = 15.5
+    public static let body: CGFloat = 15.5
     /// 区块小标题、重要列表项：17pt
-    static let sectionTitle: CGFloat = 17
+    public static let sectionTitle: CGFloat = 17
     /// 卡片主标题、弹窗顶栏标题：19pt
-    static let cardTitle: CGFloat = 19
+    public static let cardTitle: CGFloat = 19
     /// 页面大标题：22pt
-    static let pageTitle: CGFloat = 22
+    public static let pageTitle: CGFloat = 22
     /// 汉字 / 词语 / 诗文主展示：22pt 楷体
-    static let hanzi: CGFloat = 22
+    public static let hanzi: CGFloat = 22
 
-    static func rounded(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    public static func rounded(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: max(floor, size), weight: weight, design: .rounded)
     }
 
-    static func system(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    public static func system(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: max(floor, size), weight: weight)
     }
 
-    static func mono(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+    public static func mono(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
         .system(size: max(floor, size), weight: weight, design: .monospaced)
     }
 
-    static func kaiti(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
+    public static func kaiti(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
         .custom("STKaiti", size: max(18, size)).weight(weight)
     }
 }
@@ -172,8 +172,8 @@ enum XiaoyaType {
 // MARK: - Zero-Emoji Text Sanitizer
 
 /// 过滤后端或历史字符串中残留的原生彩色 Emoji，确保全界面 0 Emoji 泄漏。
-enum XiaoyaTextSanitizer {
-    static func clean(_ raw: String) -> String {
+public enum XiaoyaTextSanitizer {
+    public static func clean(_ raw: String) -> String {
         let filteredScalars = raw.unicodeScalars.filter { scalar in
             if scalar.value == 0xFE0F || scalar.value == 0xFE0E || scalar.value == 0x200D || scalar.value == 0x20E3 {
                 return false
@@ -197,11 +197,16 @@ enum XiaoyaTextSanitizer {
 // MARK: - Refined Micro-Craft Primitives (Hairline Divider, Sleek Progress Track, Frosted HUD)
 
 /// 0.5pt 极细墨痕分隔线：替代卡片内部「框套框」的视觉重负。
-struct XiaoyaHairlineDivider: View {
-    var vertical: Bool = false
-    var inset: CGFloat = 0
+public struct XiaoyaHairlineDivider: View {
+    public var vertical: Bool = false
+    public var inset: CGFloat = 0
 
-    var body: some View {
+    public init(vertical: Bool = false, inset: CGFloat = 0) {
+        self.vertical = vertical
+        self.inset = inset
+    }
+
+    public var body: some View {
         Rectangle()
             .fill(XiaoyaPalette.hairline)
             .frame(width: vertical ? 0.6 : nil, height: vertical ? nil : 0.6)
@@ -210,18 +215,25 @@ struct XiaoyaHairlineDivider: View {
 }
 
 /// 定制 3.5pt 纤细圆头进度轨道（彻底取代粗糙厚重的默认 macOS ProgressView）。
-struct XiaoyaProgressTrack: View {
-    let value: Double
-    let total: Double
-    let accent: Color
-    var height: CGFloat = 3.5
+public struct XiaoyaProgressTrack: View {
+    public let value: Double
+    public let total: Double
+    public let accent: Color
+    public var height: CGFloat = 3.5
+
+    public init(value: Double, total: Double, accent: Color, height: CGFloat = 3.5) {
+        self.value = value
+        self.total = total
+        self.accent = accent
+        self.height = height
+    }
 
     private var fraction: CGFloat {
         guard total > 0 else { return 0 }
         return CGFloat(min(1.0, max(0.0, value / total)))
     }
 
-    var body: some View {
+    public var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule()
@@ -244,13 +256,20 @@ struct XiaoyaProgressTrack: View {
 }
 
 /// 通透柔光卡片修饰器：半透明暖白纸面 + 顶亮底柔镜面高光边 + 轻弥散环境影。
-struct XiaoyaPaperCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 18
-    var padding: CGFloat = 18
-    var borderColor: Color? = nil
-    var backgroundColor: Color = XiaoyaPalette.cardSurface.opacity(0.84)
+public struct XiaoyaPaperCardModifier: ViewModifier {
+    public var cornerRadius: CGFloat = 18
+    public var padding: CGFloat = 18
+    public var borderColor: Color? = nil
+    public var backgroundColor: Color = XiaoyaPalette.cardSurface.opacity(0.84)
 
-    func body(content: Content) -> some View {
+    public init(cornerRadius: CGFloat = 18, padding: CGFloat = 18, borderColor: Color? = nil, backgroundColor: Color = XiaoyaPalette.cardSurface.opacity(0.84)) {
+        self.cornerRadius = cornerRadius
+        self.padding = padding
+        self.borderColor = borderColor
+        self.backgroundColor = backgroundColor
+    }
+
+    public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
             .padding(padding)
@@ -270,11 +289,16 @@ struct XiaoyaPaperCardModifier: ViewModifier {
 }
 
 /// 真正通透的画布悬浮毛玻璃胶囊修饰器（用于小森林等画布 HUD，告别不透明白贴纸感）。
-struct XiaoyaFrostedHUDModifier<S: InsettableShape>: ViewModifier {
-    let shape: S
-    var borderTint: Color? = nil
+public struct XiaoyaFrostedHUDModifier<S: InsettableShape>: ViewModifier {
+    public let shape: S
+    public var borderTint: Color? = nil
 
-    func body(content: Content) -> some View {
+    public init(shape: S, borderTint: Color? = nil) {
+        self.shape = shape
+        self.borderTint = borderTint
+    }
+
+    public func body(content: Content) -> some View {
         content
             .background(.ultraThinMaterial, in: shape)
             .background(Color.white.opacity(0.32), in: shape)
@@ -291,7 +315,7 @@ struct XiaoyaFrostedHUDModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
-extension View {
+public extension View {
     func xiaoyaPaperCard(
         cornerRadius: CGFloat = 18,
         padding: CGFloat = 18,
@@ -316,11 +340,16 @@ extension View {
 // MARK: - Unified Button Styles (One-Primary-CTA Hierarchy)
 
 /// 1. 主操作按钮：精雕单一主色胶囊 + 极微顶部内高光 + 柔和主色光晕。每屏视野内最多 1 个。
-struct XiaoyaPrimaryButtonStyle: ButtonStyle {
-    let accent: Color
-    var compact: Bool = false
+public struct XiaoyaPrimaryButtonStyle: ButtonStyle {
+    public let accent: Color
+    public var compact: Bool = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, compact: Bool = false) {
+        self.accent = accent
+        self.compact = compact
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         BodyView(configuration: configuration, accent: accent, compact: compact)
     }
 
@@ -376,12 +405,18 @@ struct XiaoyaPrimaryButtonStyle: ButtonStyle {
 }
 
 /// 2. 次级操作按钮：柔光暖白玻璃感胶囊 + 精细描边；轻强调态仅微染描边与文字，绝不喧宾夺主。
-struct XiaoyaSecondaryButtonStyle: ButtonStyle {
-    let accent: Color
-    var emphasized: Bool = false
-    var compact: Bool = false
+public struct XiaoyaSecondaryButtonStyle: ButtonStyle {
+    public let accent: Color
+    public var emphasized: Bool = false
+    public var compact: Bool = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, emphasized: Bool = false, compact: Bool = false) {
+        self.accent = accent
+        self.emphasized = emphasized
+        self.compact = compact
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         BodyView(configuration: configuration, accent: accent, emphasized: emphasized, compact: compact)
     }
 
@@ -430,12 +465,18 @@ struct XiaoyaSecondaryButtonStyle: ButtonStyle {
 }
 
 /// 3. 轻毛玻璃胶囊按钮：用于顶栏入口与画布浮条，具备真实半透明玻璃呼吸感。
-struct XiaoyaGlassPillButtonStyle: ButtonStyle {
-    let accent: Color
-    var isActive: Bool = false
-    var compact: Bool = false
+public struct XiaoyaGlassPillButtonStyle: ButtonStyle {
+    public let accent: Color
+    public var isActive: Bool = false
+    public var compact: Bool = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, isActive: Bool = false, compact: Bool = false) {
+        self.accent = accent
+        self.isActive = isActive
+        self.compact = compact
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         BodyView(configuration: configuration, accent: accent, isActive: isActive, compact: compact)
     }
 
@@ -484,12 +525,18 @@ struct XiaoyaGlassPillButtonStyle: ButtonStyle {
 }
 
 /// 4. 精致轻图标按钮：统一 30×30pt 通透玻璃感圆/圆角钮。
-struct XiaoyaIconButtonStyle: ButtonStyle {
-    var size: CGFloat = 30
-    var tint: Color = XiaoyaPalette.secondaryInk
-    var circular: Bool = true
+public struct XiaoyaIconButtonStyle: ButtonStyle {
+    public var size: CGFloat = 30
+    public var tint: Color = XiaoyaPalette.secondaryInk
+    public var circular: Bool = true
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(size: CGFloat = 30, tint: Color = XiaoyaPalette.secondaryInk, circular: Bool = true) {
+        self.size = size
+        self.tint = tint
+        self.circular = circular
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         BodyView(configuration: configuration, size: size, tint: tint, circular: circular)
     }
 
@@ -528,22 +575,37 @@ struct XiaoyaIconButtonStyle: ButtonStyle {
 
 // MARK: - Unified Segmented Navigation Control
 
-struct XiaoyaSegmentItem: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let symbol: String
-    var badgeCount: Int = 0
-    var badgeTint: Color = XiaoyaPalette.statusCoral
+public struct XiaoyaSegmentItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let symbol: String
+    public var badgeCount: Int
+    public var badgeTint: Color
+
+    public init(id: String, title: String, symbol: String, badgeCount: Int = 0, badgeTint: Color = XiaoyaPalette.statusCoral) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.badgeCount = badgeCount
+        self.badgeTint = badgeTint
+    }
 }
 
 /// 统一顶栏液态玻璃胶囊分段器（0 Emoji、细腻镜面微高光、纯平单主色选中态）。
-struct XiaoyaSegmentedControl: View {
-    let items: [XiaoyaSegmentItem]
-    let selectedId: String
-    let accent: Color
-    let onSelect: (String) -> Void
+public struct XiaoyaSegmentedControl: View {
+    public let items: [XiaoyaSegmentItem]
+    public let selectedId: String
+    public let accent: Color
+    public let onSelect: (String) -> Void
 
-    var body: some View {
+    public init(items: [XiaoyaSegmentItem], selectedId: String, accent: Color, onSelect: @escaping (String) -> Void) {
+        self.items = items
+        self.selectedId = selectedId
+        self.accent = accent
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
         HStack(spacing: 2) {
             ForEach(items) { item in
                 let isSelected = item.id == selectedId
@@ -615,7 +677,7 @@ struct XiaoyaSegmentedControl: View {
 
 // MARK: - Unified Modal Overlay Shell (通透液态玻璃壳 + 柔暖纸韵透叠舞台)
 
-struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLayer: View>: View {
+public struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLayer: View>: View {
     let title: String
     let subtitle: String?
     let symbol: String
@@ -635,7 +697,7 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
     @ViewBuilder let content: () -> Content
     @ViewBuilder let overlayLayer: () -> OverlayLayer
 
-    init(
+    public init(
         title: String,
         subtitle: String? = nil,
         symbol: String = "leaf.fill",
@@ -675,7 +737,7 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
         self.overlayLayer = overlayLayer
     }
 
-    var body: some View {
+    public var body: some View {
         let outerCorner: CGFloat = isFullscreen ? 0 : 26
         ZStack {
             if !isFullscreen {
@@ -829,13 +891,20 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
 // MARK: - Restrained Inline Micro Components
 
 /// 极简状态标记：不再用厚重胶囊，改为极轻微染点/图标 + 精致文字。
-struct XiaoyaStatusBadge: View {
-    let text: String
-    var symbol: String? = nil
-    var tint: Color = XiaoyaPalette.secondaryInk
-    var showDot: Bool = true
+public struct XiaoyaStatusBadge: View {
+    public let text: String
+    public var symbol: String? = nil
+    public var tint: Color = XiaoyaPalette.secondaryInk
+    public var showDot: Bool = true
 
-    var body: some View {
+    public init(text: String, symbol: String? = nil, tint: Color = XiaoyaPalette.secondaryInk, showDot: Bool = true) {
+        self.text = text
+        self.symbol = symbol
+        self.tint = tint
+        self.showDot = showDot
+    }
+
+    public var body: some View {
         HStack(spacing: 5.5) {
             if let symbol {
                 Image(systemName: symbol)
@@ -858,13 +927,20 @@ struct XiaoyaStatusBadge: View {
 }
 
 /// 精致区块标题：14.5pt 单色细图标 + 17pt bold 墨色标题 + 右侧护眼说明。
-struct XiaoyaSectionHeader: View {
-    let title: String
-    let symbol: String
-    var trailingText: String? = nil
-    var tint: Color = XiaoyaPalette.secondaryInk
+public struct XiaoyaSectionHeader: View {
+    public let title: String
+    public let symbol: String
+    public var trailingText: String? = nil
+    public var tint: Color = XiaoyaPalette.secondaryInk
 
-    var body: some View {
+    public init(title: String, symbol: String, trailingText: String? = nil, tint: Color = XiaoyaPalette.secondaryInk) {
+        self.title = title
+        self.symbol = symbol
+        self.trailingText = trailingText
+        self.tint = tint
+    }
+
+    public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Image(systemName: symbol)
                 .font(.system(size: 14.5, weight: .semibold))
@@ -886,13 +962,20 @@ struct XiaoyaSectionHeader: View {
 // MARK: - Minimalist Monochrome Line-Art Vector Glyphs (100% Zero-Emoji Replacement)
 
 /// 果实与树种的极简细线矢量图标（植物图鉴手绘细线风格，完全替代原生彩色 Emoji）。
-struct XiaoyaFruitGlyph: View {
-    let speciesId: String
-    var unlocked: Bool = true
-    var tint: Color = XiaoyaPalette.ink
-    var size: CGFloat = 20
+public struct XiaoyaFruitGlyph: View {
+    public let speciesId: String
+    public var unlocked: Bool = true
+    public var tint: Color = XiaoyaPalette.ink
+    public var size: CGFloat = 20
 
-    var body: some View {
+    public init(speciesId: String, unlocked: Bool = true, tint: Color = XiaoyaPalette.ink, size: CGFloat = 20) {
+        self.speciesId = speciesId
+        self.unlocked = unlocked
+        self.tint = tint
+        self.size = size
+    }
+
+    public var body: some View {
         Canvas { ctx, canvasSize in
             let w = canvasSize.width
             let h = canvasSize.height
@@ -1088,10 +1171,14 @@ struct XiaoyaFruitGlyph: View {
 }
 
 /// Keep collection marks monochrome and aligned with adjacent text.
-struct XiaoyaOutfitGlyph: View {
-    let outfitId: String
+public struct XiaoyaOutfitGlyph: View {
+    public let outfitId: String
 
-    var body: some View {
+    public init(outfitId: String) {
+        self.outfitId = outfitId
+    }
+
+    public var body: some View {
         Image(systemName: XiaoyaCollectionSymbols.outfitSymbol(for: outfitId))
             .font(.system(size: 15, weight: .medium))
             .frame(width: 20, height: 20)
@@ -1099,10 +1186,14 @@ struct XiaoyaOutfitGlyph: View {
     }
 }
 
-struct XiaoyaGiftGlyph: View {
-    let costType: String
+public struct XiaoyaGiftGlyph: View {
+    public let costType: String
 
-    var body: some View {
+    public init(costType: String) {
+        self.costType = costType
+    }
+
+    public var body: some View {
         Image(systemName: XiaoyaCollectionSymbols.giftSymbol(for: costType))
             .font(.system(size: 15, weight: .medium))
             .frame(width: 20, height: 20)
@@ -1111,8 +1202,8 @@ struct XiaoyaGiftGlyph: View {
 }
 
 /// 装扮与心愿礼物的单色 SF Symbol 映射（零 Emoji）。
-enum XiaoyaCollectionSymbols {
-    static func outfitSymbol(for outfitId: String) -> String {
+public enum XiaoyaCollectionSymbols {
+    public static func outfitSymbol(for outfitId: String) -> String {
         switch outfitId {
         case "none": return "pawprint"
         case "santa_suit": return "sparkles"
@@ -1122,7 +1213,7 @@ enum XiaoyaCollectionSymbols {
         }
     }
 
-    static func giftSymbol(for costType: String) -> String {
+    public static func giftSymbol(for costType: String) -> String {
         switch costType {
         case "cards": return "rectangle.stack"
         case "tickets": return "ticket"
@@ -1133,7 +1224,7 @@ enum XiaoyaCollectionSymbols {
         }
     }
 
-    static func cleanCostText(costType: String, amount: Int) -> String {
+    public static func cleanCostText(costType: String, amount: Int) -> String {
         switch costType {
         case "cards": return "\(amount) 张守护兽卡"
         case "tickets": return "\(amount) 张礼券"

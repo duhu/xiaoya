@@ -112,7 +112,7 @@ final class HostWindowController: NSWindowController {
         case dabing
     }
 
-    let examCropTool = ExamCropTool()
+    let examCropController = ExamCropWindowController()
     let nativeDock = NativeDockApplications()
     let quickKeypad = QuickKeypadManager()
     let logiPopMousePTT = LogiPopMousePTTMonitor()
@@ -351,7 +351,6 @@ final class HostWindowController: NSWindowController {
 
     func closeLearningTools() {
         windowManager.handleSystemEvent(.learningModeExited)
-        examCropTool.stop()
         nativeDock.stopTracking()
         updateController.stopBackgroundChecks()
         quickKeypad.stop()

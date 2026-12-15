@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import XiaoyaAI
 
 // MARK: - Volcengine Homework Correction API Prototype Client (Direct-Connect via Env Vars)
 
@@ -161,7 +162,7 @@ public enum ExamVolcMarkClient {
         if saved.isCutReady {
             return saved.enableCrossJudge
         }
-        let raw = ProcessInfo.processInfo.environment["XIAOYA_VOLC_MARK_CROSS_JUDGE"]?
+        let raw = XiaoyaAIHelperEnvironment.effectiveEnvironment()["XIAOYA_VOLC_MARK_CROSS_JUDGE"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         return raw == "1" || raw == "true" || raw == "yes"
@@ -232,7 +233,7 @@ public enum ExamVolcMarkClient {
     }
 
     static func cutCredentials(
-        env: [String: String] = ProcessInfo.processInfo.environment,
+        env: [String: String] = XiaoyaAIHelperEnvironment.effectiveEnvironment(),
         defaults: UserDefaults? = .standard
     ) -> CutCredentials? {
         if let defaults {
@@ -260,7 +261,7 @@ public enum ExamVolcMarkClient {
     }
 
     static func credentials(
-        env: [String: String] = ProcessInfo.processInfo.environment,
+        env: [String: String] = XiaoyaAIHelperEnvironment.effectiveEnvironment(),
         defaults: UserDefaults? = .standard
     ) -> Credentials? {
         if let defaults {

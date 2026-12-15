@@ -14,6 +14,11 @@ public struct ExamStudioView: View {
     )
     private let initialFile: URL?
     private let revealExportsInFinder: Bool
+    private let embeddedInHostShell: Bool
+    private let hostAccent: Color?
+    private let hostModeBinding: Binding<ExamStudioRightMode>?
+    private let hostBankSheetBinding: Binding<Bool>?
+    private let onHostClose: (() -> Void)?
 
     @StateObject private var camera = ExamDeskCameraEngine()
     @StateObject private var castSession = ExamCastSession()
@@ -36,10 +41,20 @@ public struct ExamStudioView: View {
 
     public init(
         initialFile: URL? = nil,
-        revealExportsInFinder: Bool = true
+        revealExportsInFinder: Bool = true,
+        embeddedInHostShell: Bool = false,
+        hostAccent: Color? = nil,
+        hostModeBinding: Binding<ExamStudioRightMode>? = nil,
+        hostBankSheetBinding: Binding<Bool>? = nil,
+        onHostClose: (() -> Void)? = nil
     ) {
         self.initialFile = initialFile
         self.revealExportsInFinder = revealExportsInFinder
+        self.embeddedInHostShell = embeddedInHostShell
+        self.hostAccent = hostAccent
+        self.hostModeBinding = hostModeBinding
+        self.hostBankSheetBinding = hostBankSheetBinding
+        self.onHostClose = onHostClose
     }
 
     public var body: some View {
@@ -141,7 +156,7 @@ public struct ExamStudioView: View {
                 understatedFooterStrip
             }
         }
-        .frame(minWidth: 1080, minHeight: 700)
+        .frame(minWidth: embeddedInHostShell ? 720 : 1080, minHeight: embeddedInHostShell ? 520 : 700)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { studioSize = $0 }
         .onAppear {
             coordinator.deferAutoProcessing = (workspaceMode == .companionTutor)
@@ -170,18 +185,56 @@ public struct ExamStudioView: View {
                 camera.disconnectUSBAndroidDesk()
                 coordinator.statusMessage = "Android USB 机位已断开"
             }
-            castSession.configureRelay(ExamCastRelayConfiguration.fromEnvironment(title: "小芽作业台"))
+            castSession.configureRelay(
+                ExamCastRelayConfiguration.fromEnvironment(
+                    XiaoyaAIHelperEnvironment.effectiveEnvironment(),
+                    title: "小芽作业台"
+                )
+            )
             castSession.start()
             camera.startIfAuthorized()
+            if let hostAccent {
+                bankSession.accent = hostAccent
+            }
+            if let boundMode = hostModeBinding?.wrappedValue {
+                workspaceMode = boundMode
+            }
+            if let boundBank = hostBankSheetBinding?.wrappedValue {
+                showBankSheet = boundBank
+            }
             drainExternalInbox()
             if let initialFile {
                 workspaceMode = .cutAndGrade
+                hostModeBinding?.wrappedValue = .cutAndGrade
                 coordinator.deferAutoProcessing = false
                 coordinator.enqueueFileURLs([initialFile])
             }
             installKeyboardTriggerMonitor()
         }
+        .onChange(of: hostAccent) { _, nextAccent in
+            if let nextAccent {
+                bankSession.accent = nextAccent
+            }
+        }
+        .onChange(of: hostModeBinding?.wrappedValue) { _, nextBoundMode in
+            if let nextBoundMode, nextBoundMode != workspaceMode {
+                workspaceMode = nextBoundMode
+            }
+        }
+        .onChange(of: hostBankSheetBinding?.wrappedValue) { _, nextBoundBank in
+            if let nextBoundBank, nextBoundBank != showBankSheet {
+                showBankSheet = nextBoundBank
+            }
+        }
+        .onChange(of: showBankSheet) { _, isShown in
+            if let binding = hostBankSheetBinding, binding.wrappedValue != isShown {
+                binding.wrappedValue = isShown
+            }
+        }
         .onChange(of: workspaceMode) { _, nextMode in
+            if let binding = hostModeBinding, binding.wrappedValue != nextMode {
+                binding.wrappedValue = nextMode
+            }
             coordinator.deferAutoProcessing = (nextMode == .companionTutor)
             if nextMode == .cutAndGrade {
                 coordinator.processDeferredSheetsIfNeeded()
@@ -193,34 +246,28 @@ public struct ExamStudioView: View {
             }
         }
         .onDisappear {
-            remoteCaptureTimeoutTask?.cancel()
-            remoteCaptureTimeoutTask = nil
-            removeKeyboardTriggerMonitor()
-            companion.voice.shutdown()
-            camera.stop()
-            castSession.stop()
+            suspendAllHardware()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .examCropDidReceiveExternalFiles)) { _ in
-            drainExternalInbox()
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Self.closeChannel)) { _ in
-            requestClose()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .examCropOwnerDidExit)) { _ in
-            requestClose()
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: ExamBankAppearance.accentChanged)) { event in
-            if let hex = event.object as? String { bankSession.accent = ExamBankAppearance.color(from: hex) }
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.downNotification)) { _ in
-            handleHardwareVoicePTTDown()
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.upNotification)) { _ in
-            handleHardwareVoicePTTUp()
-        }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.cancelNotification)) { _ in
-            handleHardwareVoicePTTCancel()
-        }
+        .modifier(ExamStudioNotificationBridge(
+            embeddedInHostShell: embeddedInHostShell,
+            closeChannel: Self.closeChannel,
+            onSuspendHardware: suspendAllHardware,
+            onResumeFromBackground: resumeHardwareFromBackground,
+            onTerminateResources: {
+                suspendAllHardware()
+                companion.resetSession()
+                showBankSheet = false
+                showPrintPreview = false
+            },
+            onLocalPTTDown: handleHardwareVoicePTTDown,
+            onLocalPTTUp: handleHardwareVoicePTTUp,
+            onLocalPTTCancel: handleHardwareVoicePTTCancel,
+            onExternalFiles: drainExternalInbox,
+            onRequestClose: requestClose,
+            onAccentHexChanged: { hex in
+                bankSession.accent = ExamBankAppearance.color(from: hex)
+            }
+        ))
         .fileImporter(
             isPresented: $isPickingFiles,
             allowedContentTypes: [.image],
@@ -244,7 +291,13 @@ public struct ExamStudioView: View {
             )
         }
         .sheet(isPresented: $showBankSheet, onDismiss: {
-            if bankSession.consumeExitRequest() { NSApp.terminate(nil) }
+            if bankSession.consumeExitRequest() {
+                if embeddedInHostShell {
+                    onHostClose?()
+                } else {
+                    NSApp.terminate(nil)
+                }
+            }
         }) {
             ExamQuestionBankView(
                 store: .shared,
@@ -302,9 +355,35 @@ public struct ExamStudioView: View {
         }
     }
 
+    private func suspendAllHardware() {
+        remoteCaptureTimeoutTask?.cancel()
+        remoteCaptureTimeoutTask = nil
+        removeKeyboardTriggerMonitor()
+        companion.voice.shutdown()
+        camera.stop()
+        castSession.stop()
+    }
+
+    private func resumeHardwareFromBackground() {
+        castSession.configureRelay(
+            ExamCastRelayConfiguration.fromEnvironment(
+                XiaoyaAIHelperEnvironment.effectiveEnvironment(),
+                title: "小芽作业台"
+            )
+        )
+        castSession.start()
+        if coordinator.stageMode == .liveCamera {
+            camera.startIfAuthorized()
+        }
+        drainExternalInbox()
+        installKeyboardTriggerMonitor()
+    }
+
     private func requestClose() {
         if showBankSheet {
             bankSession.closeRequest &+= 1
+        } else if embeddedInHostShell {
+            onHostClose?()
         } else {
             NSApp.terminate(nil)
         }
@@ -314,65 +393,67 @@ public struct ExamStudioView: View {
 
     private var unifiedTopBar: some View {
         HStack(spacing: 14) {
-            // Xiaoya botanical brand badge
-            HStack(spacing: 9) {
-                ZStack {
-                    Circle()
-                        .fill(XiaoyaStudioPalette.forestLight)
-                        .frame(width: 32, height: 32)
-                    Image(systemName: "leaf.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+            if !embeddedInHostShell {
+                // Xiaoya botanical brand badge (omitted when hosted inside XiaoyaWindowShell)
+                HStack(spacing: 9) {
+                    ZStack {
+                        Circle()
+                            .fill(XiaoyaStudioPalette.forestLight)
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "leaf.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                    }
+                    Text("小芽作业台")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
                 }
-                Text("小芽作业台")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
-            }
 
-            // ONLY 2 Primary Task Modes: 「伴读答疑」 | 「作业批改」
-            HStack(spacing: 4) {
-                Button {
-                    withAnimation(XiaoyaStudioMotion.panel) {
-                        workspaceMode = .companionTutor
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("伴读答疑")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                }
-                .buttonStyle(XiaoyaStudioNavPillButtonStyle(isActive: workspaceMode == .companionTutor))
-
-                Button {
-                    withAnimation(XiaoyaStudioMotion.panel) {
-                        workspaceMode = .cutAndGrade
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("作业批改")
-                            .font(.system(size: 13, weight: .semibold))
-                        if coordinator.sheets.count > 0 {
-                            Text("\(coordinator.sheets.count)")
-                                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    workspaceMode == .cutAndGrade ? Color.white.opacity(0.24) : XiaoyaStudioPalette.forestAccent.opacity(0.14),
-                                    in: Capsule()
-                                )
+                // ONLY 2 Primary Task Modes: 「伴读答疑」 | 「作业批改」
+                HStack(spacing: 4) {
+                    Button {
+                        withAnimation(XiaoyaStudioMotion.panel) {
+                            workspaceMode = .companionTutor
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("伴读答疑")
+                                .font(.system(size: 13, weight: .semibold))
                         }
                     }
+                    .buttonStyle(XiaoyaStudioNavPillButtonStyle(isActive: workspaceMode == .companionTutor))
+
+                    Button {
+                        withAnimation(XiaoyaStudioMotion.panel) {
+                            workspaceMode = .cutAndGrade
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("作业批改")
+                                .font(.system(size: 13, weight: .semibold))
+                            if coordinator.sheets.count > 0 {
+                                Text("\(coordinator.sheets.count)")
+                                    .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        workspaceMode == .cutAndGrade ? Color.white.opacity(0.24) : XiaoyaStudioPalette.forestAccent.opacity(0.14),
+                                        in: Capsule()
+                                    )
+                            }
+                        }
+                    }
+                    .buttonStyle(XiaoyaStudioNavPillButtonStyle(isActive: workspaceMode == .cutAndGrade))
                 }
-                .buttonStyle(XiaoyaStudioNavPillButtonStyle(isActive: workspaceMode == .cutAndGrade))
+                .padding(4)
+                .background(XiaoyaStudioPalette.cardSurface, in: Capsule())
+                .overlay(Capsule().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
+                .shadow(color: .black.opacity(0.03), radius: 5, y: 2)
             }
-            .padding(4)
-            .background(XiaoyaStudioPalette.cardSurface, in: Capsule())
-            .overlay(Capsule().stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1))
-            .shadow(color: .black.opacity(0.03), radius: 5, y: 2)
 
             Spacer()
 
@@ -795,8 +876,23 @@ public struct ExamStudioView: View {
         let urls = ExamExternalFileInbox.shared.drain()
         if !urls.isEmpty {
             workspaceMode = .cutAndGrade
+            hostModeBinding?.wrappedValue = .cutAndGrade
             coordinator.deferAutoProcessing = false
             coordinator.enqueueFileURLs(urls)
+        }
+        let images = ExamExternalFileInbox.shared.drainImagePayloads()
+        if !images.isEmpty {
+            workspaceMode = .cutAndGrade
+            hostModeBinding?.wrappedValue = .cutAndGrade
+            coordinator.deferAutoProcessing = false
+            for payload in images {
+                coordinator.enqueueImageData(
+                    payload.data,
+                    title: payload.title,
+                    sourceLabel: payload.sourceLabel,
+                    keepLiveCameraStage: false
+                )
+            }
         }
     }
 
@@ -967,5 +1063,70 @@ public struct ExamStudioView: View {
         companion.isHardwarePTTHeld = false
         companion.voice.cancelListening()
         coordinator.statusMessage = "已取消语音提问"
+    }
+}
+
+private struct ExamStudioNotificationBridge: ViewModifier {
+    let embeddedInHostShell: Bool
+    let closeChannel: Notification.Name
+    let onSuspendHardware: () -> Void
+    let onResumeFromBackground: () -> Void
+    let onTerminateResources: () -> Void
+    let onLocalPTTDown: () -> Void
+    let onLocalPTTUp: () -> Void
+    let onLocalPTTCancel: () -> Void
+    let onExternalFiles: () -> Void
+    let onRequestClose: () -> Void
+    let onAccentHexChanged: (String) -> Void
+
+    func body(content: Content) -> some View {
+        let localBound = content
+            .onReceive(NotificationCenter.default.publisher(for: .examCropSuspendHardware)) { _ in
+                onSuspendHardware()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropResumeFromBackground)) { _ in
+                onResumeFromBackground()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropTerminateResources)) { _ in
+                onTerminateResources()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropLocalPTTDown)) { _ in
+                onLocalPTTDown()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropLocalPTTUp)) { _ in
+                onLocalPTTUp()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropLocalPTTCancel)) { _ in
+                onLocalPTTCancel()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropDidReceiveExternalFiles)) { _ in
+                onExternalFiles()
+            }
+
+        return localBound
+            .onReceive(DistributedNotificationCenter.default().publisher(for: closeChannel)) { _ in
+                guard !embeddedInHostShell else { return }
+                onRequestClose()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .examCropOwnerDidExit)) { _ in
+                guard !embeddedInHostShell else { return }
+                onRequestClose()
+            }
+            .onReceive(DistributedNotificationCenter.default().publisher(for: ExamBankAppearance.accentChanged)) { event in
+                guard !embeddedInHostShell else { return }
+                if let hex = event.object as? String { onAccentHexChanged(hex) }
+            }
+            .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.downNotification)) { _ in
+                guard !embeddedInHostShell else { return }
+                onLocalPTTDown()
+            }
+            .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.upNotification)) { _ in
+                guard !embeddedInHostShell else { return }
+                onLocalPTTUp()
+            }
+            .onReceive(DistributedNotificationCenter.default().publisher(for: XiaoyaHardwareVoicePTT.cancelNotification)) { _ in
+                guard !embeddedInHostShell else { return }
+                onLocalPTTCancel()
+            }
     }
 }

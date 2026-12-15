@@ -4,26 +4,26 @@ import SwiftUI
 // MARK: - Xiaoya Motion System (Unified Reusable Tokens & Interactive Button Styles)
 
 /// 小芽学习桌面统一动效令牌（参考 docs/小芽动效与交互规范.md）。
-enum XiaoyaMotion {
+public enum XiaoyaMotion {
     /// 悬停态、背景/描边高亮、图标微动（克制干脆、无多余抖动）
-    static let micro: Animation = .spring(response: 0.20, dampingFraction: 0.82)
+    public static let micro: Animation = .spring(response: 0.20, dampingFraction: 0.82)
 
     /// 按压回弹（轻度果冻触感，儿童友好）
-    static let press: Animation = .spring(response: 0.16, dampingFraction: 0.68)
+    public static let press: Animation = .spring(response: 0.16, dampingFraction: 0.68)
 
     /// 顶部浮层菜单、控制中心子页、Popover 进出场
-    static let panel: Animation = .spring(response: 0.26, dampingFraction: 0.84)
+    public static let panel: Animation = .spring(response: 0.26, dampingFraction: 0.84)
 
     /// Dock 图标弹起、糖果窗控、大饼情绪反馈等趣味微动效
-    static let playful: Animation = .spring(response: 0.30, dampingFraction: 0.64)
+    public static let playful: Animation = .spring(response: 0.30, dampingFraction: 0.64)
 
     /// 壁纸/主题色柔和渐变
-    static let ambient: Animation = .easeInOut(duration: 0.42)
+    public static let ambient: Animation = .easeInOut(duration: 0.42)
 
     /// 减弱动态效果（Reduce Motion）时的安全降级动画
-    static let reduced: Animation = .easeOut(duration: 0.12)
+    public static let reduced: Animation = .easeOut(duration: 0.12)
 
-    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
+    public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reduced : animation
     }
 }
@@ -72,7 +72,7 @@ private struct XiaoyaPointerHoverModifier: ViewModifier {
     }
 }
 
-extension View {
+public extension View {
     /// macOS 安全手型光标修饰器：自动处理禁用与视图销毁时的 `NSCursor.pop()`，防止光标残留。
     func xiaoyaPointerHover(enabled: Bool = true, onHoverChanged: ((Bool) -> Void)? = nil) -> some View {
         modifier(XiaoyaPointerHoverModifier(enabled: enabled, onHoverChanged: onHoverChanged))
@@ -83,12 +83,18 @@ extension View {
 
 /// 顶部栏胶囊按钮样式（如「学习工具」「成长空间」「控制中心」「添加组件」「完成编辑」）。
 /// 提供悬停提亮 + 柔和描边 + 轻抬 + 按压回弹 + 激活态染色 + 手型光标。
-struct XiaoyaTopBarPillButtonStyle: ButtonStyle {
-    let accent: Color
-    var isActive: Bool = false
-    var baseTint: Color? = nil
+public struct XiaoyaTopBarPillButtonStyle: ButtonStyle {
+    public let accent: Color
+    public var isActive: Bool = false
+    public var baseTint: Color? = nil
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, isActive: Bool = false, baseTint: Color? = nil) {
+        self.accent = accent
+        self.isActive = isActive
+        self.baseTint = baseTint
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         TopBarPillBody(
             configuration: configuration,
             accent: accent,
@@ -180,13 +186,20 @@ struct XiaoyaTopBarPillButtonStyle: ButtonStyle {
 // MARK: - 2. Floating Menu Action Row ButtonStyle
 
 /// 浮层菜单行按钮样式（如学习工具项、成长空间项、控制中心入口行、添加组件行）。
-struct XiaoyaMenuRowButtonStyle: ButtonStyle {
-    let accent: Color
-    var cornerRadius: CGFloat = 11
-    var baseFillOpacity: Double = 0.045
-    var subtleHover = false
+public struct XiaoyaMenuRowButtonStyle: ButtonStyle {
+    public let accent: Color
+    public var cornerRadius: CGFloat = 11
+    public var baseFillOpacity: Double = 0.045
+    public var subtleHover = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, cornerRadius: CGFloat = 11, baseFillOpacity: Double = 0.045, subtleHover: Bool = false) {
+        self.accent = accent
+        self.cornerRadius = cornerRadius
+        self.baseFillOpacity = baseFillOpacity
+        self.subtleHover = subtleHover
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         MenuRowBody(
             configuration: configuration,
             accent: accent,
@@ -246,12 +259,18 @@ struct XiaoyaMenuRowButtonStyle: ButtonStyle {
 // MARK: - 3. Interactive Tile / Card ButtonStyle
 
 /// 控制中心磁贴与卡片按钮样式（如「编辑桌面」「家长入口」「预设壁纸卡片」）。
-struct XiaoyaInteractiveTileButtonStyle: ButtonStyle {
-    let accent: Color
-    var isActive: Bool = false
-    var cornerRadius: CGFloat = 13
+public struct XiaoyaInteractiveTileButtonStyle: ButtonStyle {
+    public let accent: Color
+    public var isActive: Bool = false
+    public var cornerRadius: CGFloat = 13
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, isActive: Bool = false, cornerRadius: CGFloat = 13) {
+        self.accent = accent
+        self.isActive = isActive
+        self.cornerRadius = cornerRadius
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         TileBody(
             configuration: configuration,
             accent: accent,
@@ -319,14 +338,22 @@ struct XiaoyaInteractiveTileButtonStyle: ButtonStyle {
 // MARK: - 4. Compact Chip / Icon / Swatch ButtonStyle
 
 /// 紧凑型按钮样式（如主题选项胶囊、颜色圆点、窗口刷新按钮、返回按钮）。
-struct XiaoyaChipButtonStyle<S: InsettableShape>: ButtonStyle {
-    let accent: Color
-    var isSelected: Bool = false
-    var shape: S
-    var showBackground: Bool = true
-    var hoverScale: CGFloat = 1.05
+public struct XiaoyaChipButtonStyle<S: InsettableShape>: ButtonStyle {
+    public let accent: Color
+    public var isSelected: Bool = false
+    public var shape: S
+    public var showBackground: Bool = true
+    public var hoverScale: CGFloat = 1.05
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(accent: Color, isSelected: Bool = false, shape: S, showBackground: Bool = true, hoverScale: CGFloat = 1.05) {
+        self.accent = accent
+        self.isSelected = isSelected
+        self.shape = shape
+        self.showBackground = showBackground
+        self.hoverScale = hoverScale
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         ChipBody(
             configuration: configuration,
             accent: accent,

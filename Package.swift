@@ -22,6 +22,10 @@ let package = Package(
         .library(
             name: "XiaoyaPlatform",
             targets: ["XiaoyaPlatform"]
+        ),
+        .library(
+            name: "XiaoyaUI",
+            targets: ["XiaoyaUI"]
         )
     ],
     dependencies: [
@@ -57,6 +61,13 @@ let package = Package(
                 .product(name: "GRDB", package: "GRDB.swift")
             ],
             path: "Packages/XiaoyaPlatform/Sources/XiaoyaPlatform",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .target(
+            name: "XiaoyaUI",
+            path: "Packages/XiaoyaUI/Sources/XiaoyaUI",
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

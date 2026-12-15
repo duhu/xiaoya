@@ -16,7 +16,8 @@ let package = Package(
             name: "ExamCropKit",
             dependencies: [
                 .product(name: "XiaoyaAI", package: "XiaoyaLauncherWorkspace"),
-                .product(name: "XiaoyaDeskCapture", package: "XiaoyaLauncherWorkspace")
+                .product(name: "XiaoyaDeskCapture", package: "XiaoyaLauncherWorkspace"),
+                .product(name: "XiaoyaUI", package: "XiaoyaLauncherWorkspace")
             ]
         ),
         .executableTarget(name: "ExamCropPrototype", dependencies: ["ExamCropKit"]),

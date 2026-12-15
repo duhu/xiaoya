@@ -67,6 +67,7 @@ extension HostWindowController {
         windowManager.attachDelegate(XiaoyaOSKernel.shared.hanzi, forAppId: XiaoyaBuiltInAppID.hanziHelper)
         windowManager.attachDelegate(CastSessionManager.shared, forAppId: XiaoyaBuiltInAppID.castReceiver)
         windowManager.attachDelegate(XiaoyaOSKernel.shared.homeworkPraise, forAppId: XiaoyaBuiltInAppID.praiseArchive)
+        windowManager.attachDelegate(examCropController, forAppId: XiaoyaBuiltInAppID.examCrop)
         return LiquidGlassDesktopPrototypeView(
             viewModel: viewModel,
             windowManager: windowManager,
@@ -76,7 +77,8 @@ extension HostWindowController {
             homework: homeworkController,
             chineseStudy: chineseStudyController,
             learningResources: learningResourcesController,
-            examCropTool: examCropTool,
+            examCropController: examCropController,
+            revealExamExportsInFinder: !isKioskMode,
             allowsHomeworkMotionPreview: isDevFeaturesEnabled && !isKioskMode,
             onOpenApp: { [weak self] appId, taskId in
                 guard let self, let app = self.registry.app(id: appId) else { return }
@@ -98,38 +100,13 @@ extension HostWindowController {
             onExitLearningMode: { [weak self] in
                 self?.requestDirectExitToDesktop()
             },
-            onOpenExamCrop: { [weak self, weak viewModel] in
+            onOpenExamCrop: { [weak self] in
                 guard let self else { return }
-                Task { @MainActor in
-                    let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
-                    let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
-                    let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
-                    self.examCropTool.open(
-                        inKiosk: self.isKioskMode,
-                        examExtractCredentials: creds,
-                        aiChatCredentials: aiCreds,
-                        speechCredentials: speechCreds
-                    ) { message in
-                        viewModel?.showNotice(message, isError: true)
-                    }
-                }
+                self.openInProcessExamCrop(castImage: nil)
             },
-            onSendCastImageToExamCrop: { [weak self, weak viewModel] image in
+            onSendCastImageToExamCrop: { [weak self] image in
                 guard let self else { return }
-                Task { @MainActor in
-                    let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
-                    let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
-                    let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
-                    self.examCropTool.openWithCastImage(
-                        image,
-                        inKiosk: self.isKioskMode,
-                        examExtractCredentials: creds,
-                        aiChatCredentials: aiCreds,
-                        speechCredentials: speechCreds
-                    ) { message in
-                        viewModel?.showNotice(message, isError: true)
-                    }
-                }
+                self.openInProcessExamCrop(castImage: image)
             },
             onNativeDockCommand: { [weak self, weak viewModel] command in
                 Task { @MainActor in
@@ -227,6 +204,27 @@ extension HostWindowController {
                 }
             }
         )
+    }
+
+    func openInProcessExamCrop(castImage: NSImage?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
+            let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
+            let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
+            self.examCropController.syncCredentials(
+                examExtractCredentials: creds,
+                aiChatCredentials: aiCreds,
+                speechCredentials: speechCreds
+            )
+            if let castImage {
+                if !self.examCropController.enqueueCastImage(castImage) {
+                    self.glassDesktopViewModel?.showNotice("无法编码当前投屏画面，请重试。", isError: true)
+                    return
+                }
+            }
+            self.windowManager.launch(appId: XiaoyaBuiltInAppID.examCrop)
+        }
     }
 
     @objc func handleParentButton() {

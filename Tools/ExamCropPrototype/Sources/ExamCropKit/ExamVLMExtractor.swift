@@ -4,6 +4,7 @@ import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import XiaoyaAI
 
 // MARK: - Structured Clean Exam Document Models (VLM Extraction)
 
@@ -371,7 +372,7 @@ public enum ExamVLMExtractor {
     }
 
     static func endpointCredentials() -> (url: URL, authorization: String)? {
-        let env = ProcessInfo.processInfo.environment
+        let env = XiaoyaAIHelperEnvironment.effectiveEnvironment()
         guard let rawURL = env["XIAOYA_EXAM_EXTRACT_URL"],
               let url = URL(string: rawURL),
               let auth = env["XIAOYA_EXAM_EXTRACT_AUTH"],
@@ -393,7 +394,7 @@ public enum ExamVLMExtractor {
     }
 
     static func cutEndpointCredentials() -> (url: URL, authorization: String)? {
-        let env = ProcessInfo.processInfo.environment
+        let env = XiaoyaAIHelperEnvironment.effectiveEnvironment()
         if let rawURL = env["XIAOYA_EXAM_CUT_URL"],
            let url = URL(string: rawURL),
            let auth = env["XIAOYA_EXAM_EXTRACT_AUTH"],

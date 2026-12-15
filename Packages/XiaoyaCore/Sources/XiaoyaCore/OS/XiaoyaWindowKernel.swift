@@ -311,7 +311,7 @@ public enum XiaoyaBuiltInAppCatalog {
             title: "小芽作业台",
             subtitle: "伴读答疑 · 作业批改",
             symbol: "sparkles.rectangle.stack",
-            runtimeKind: .externalProcess,
+            runtimeKind: .nativeInStage,
             role: .primaryStage,
             entrySurface: .dockPinned,
             backgroundPolicy: .suspendWithTTL(seconds: 300),
