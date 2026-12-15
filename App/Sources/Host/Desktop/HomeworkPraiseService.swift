@@ -53,6 +53,19 @@ struct HomeworkAllClearCelebrationState: Identifiable, Equatable, Sendable {
     let record: HomeworkPraiseRecord
     let dabingLeveledUpTo: Int?
     let isFirstClearToday: Bool
+    let isReplay: Bool
+
+    init(
+        record: HomeworkPraiseRecord,
+        dabingLeveledUpTo: Int?,
+        isFirstClearToday: Bool,
+        isReplay: Bool = false
+    ) {
+        self.record = record
+        self.dabingLeveledUpTo = dabingLeveledUpTo
+        self.isFirstClearToday = isFirstClearToday
+        self.isReplay = isReplay
+    }
 }
 
 private struct HomeworkPraiseGenerationResult: Sendable {
@@ -165,6 +178,39 @@ final class HomeworkPraiseService: ObservableObject {
             cacheable: false,
             showBubble: false
         )
+    }
+
+    /// Replays a saved day's fullscreen celebration (fireworks, Dabing cheer, and praise audio)
+    /// without granting any duplicate rewards or modifying records.
+    func replayCelebration(for record: HomeworkPraiseRecord) {
+        XiaoyaOSKernel.shared.dabingVoice.stopProactiveIfSpeaking()
+        let nextState = HomeworkAllClearCelebrationState(
+            record: record,
+            dabingLeveledUpTo: nil,
+            isFirstClearToday: false,
+            isReplay: true
+        )
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+            activeCelebration = nextState
+        }
+        HomeworkBlockSoundPlayer.shared.play(.allCleared)
+
+        let voice = XiaoyaOSKernel.shared.dabingVoice
+        let replayId = nextState.id
+        if XiaoyaOSKernel.shared.focus.screen != .active,
+           voice.state == .idle || voice.state == .speaking,
+           !voice.isFollowUpListeningOrRecognizing {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(360))
+                guard self.activeCelebration?.id == replayId else { return }
+                voice.speakProactive(
+                    record.praiseText,
+                    emotion: .happy,
+                    cacheable: false,
+                    showBubble: false
+                )
+            }
+        }
     }
 
     func openArchive() {

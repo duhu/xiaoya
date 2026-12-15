@@ -182,13 +182,26 @@ struct HomeworkCelebrationOverlayView: View {
             HStack(spacing: 6) {
                 Image(systemName: record.isEarlyFinish ? "bolt.circle.fill" : "checkmark.seal.fill")
                     .font(.system(size: 14, weight: .bold))
-                Text(record.isEarlyFinish ? "提前通关达人 · \(record.deadlineTime) 前完成" : "今日作业全部通关")
+                Text(
+                    record.isEarlyFinish
+                        ? "提前通关达人 · \(record.deadlineTime) 前完成"
+                        : (state.isReplay ? "作业全部通关" : "今日作业全部通关")
+                )
                     .font(XiaoyaType.rounded(13.5, weight: .bold))
             }
             .foregroundStyle(contrast.onPaper)
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
             .background(accent.opacity(0.14), in: Capsule())
+
+            if state.isReplay {
+                Text("庆典回放 · \(record.day)")
+                    .font(XiaoyaType.rounded(13, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(XiaoyaPalette.subtleSurface, in: Capsule())
+            }
 
             if record.isPreview {
                 Text("预览体验")
@@ -219,7 +232,11 @@ struct HomeworkCelebrationOverlayView: View {
 
     private var celebrationHeadline: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("太棒啦！今日 \(record.tasks.count) 项作业全部清零")
+            Text(
+                state.isReplay
+                    ? "太棒啦！这天 \(record.tasks.count) 项作业全部清零"
+                    : "太棒啦！今日 \(record.tasks.count) 项作业全部清零"
+            )
                 .font(XiaoyaType.rounded(24, weight: .heavy))
                 .foregroundStyle(XiaoyaPalette.ink)
 
@@ -278,12 +295,14 @@ struct HomeworkCelebrationOverlayView: View {
 
     private var celebrationActionBar: some View {
         HStack(spacing: 10) {
-            Button {
-                onOpenArchive()
-            } label: {
-                Label("通关日记", systemImage: "book.closed")
+            if !state.isReplay {
+                Button {
+                    onOpenArchive()
+                } label: {
+                    Label("通关日记", systemImage: "book.closed")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
             }
-            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
 
             Button {
                 onOpenLittleForest()
@@ -297,7 +316,7 @@ struct HomeworkCelebrationOverlayView: View {
             Button {
                 onDismiss()
             } label: {
-                Label("开心收下", systemImage: "checkmark")
+                Label(state.isReplay ? "关闭回放" : "开心收下", systemImage: "checkmark")
             }
             .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
         }

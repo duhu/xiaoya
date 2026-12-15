@@ -565,6 +565,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                     },
                     onOpenLittleForest: {
                         homeworkPraise.dismissCelebration(triggerDabingTreat: false)
+                        showFootprints = false
+                        homeworkPraise.closeArchive()
                         openLittleForest()
                     },
                     onDismiss: {

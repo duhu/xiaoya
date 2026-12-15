@@ -106,6 +106,28 @@ struct HomeworkPraiseDiarySection: View {
                 Spacer(minLength: 6)
 
                 Button {
+                    playingPraiseDay = nil
+                    praiseService.replayCelebration(for: record)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("回放庆典")
+                            .font(XiaoyaType.rounded(13.5, weight: .semibold))
+                    }
+                    .foregroundStyle(XiaoyaPalette.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.9)
+                    )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                .help("重新播放当天的全屏烟花与大饼欢呼庆典")
+
+                Button {
                     playingPraiseDay = record.day
                     praiseService.replayPraiseVoice(record.praiseText)
                 } label: {
