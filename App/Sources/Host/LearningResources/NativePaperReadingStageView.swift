@@ -248,7 +248,7 @@ private final class XiaoyaBookSpineShadowView: NSView {
     }
 }
 
-// MARK: - Interactive PDFView Subclass (Smooth Wheel Flip + 3D Book-Fold / Slide Animations)
+// MARK: - Interactive PDFView Subclass (Smooth Wheel Flip + GPU-Native Horizontal Slide)
 
 final class XiaoyaInteractivePDFView: PDFView {
     enum PageTurnDirection {
@@ -256,12 +256,16 @@ final class XiaoyaInteractivePDFView: PDFView {
         case backward
     }
 
-    weak var animationOverlayView: NSView?
+    /// Container view wrapping `pdfView` (and spine shadow) so GPU slide moves the spread cleanly as one unit.
+    weak var slideContainerView: NSView?
+    /// Invoked immediately after the PDF page changes, before starting the slide animation.
+    var onDidFlipPage: (() -> Void)?
 
     private var accumulatedDelta: CGFloat = 0
     private var lastFlipTime: CFAbsoluteTime = 0
-    private var activeTransitionLayer: CALayer?
-    private var animationGeneration: Int = 0
+
+    private static let slideAnimationKey = "xiaoyaPDFHorizontalSlide"
+    private static let fadeAnimationKey = "xiaoyaPDFHorizontalFade"
 
     func flipNextAnimated() {
         guard canGoToNextPage else { return }
@@ -278,335 +282,51 @@ final class XiaoyaInteractivePDFView: PDFView {
     }
 
     func cancelPageTurnAnimation() {
-        animationGeneration += 1
-        activeTransitionLayer?.removeFromSuperlayer()
-        activeTransitionLayer = nil
+        guard let layer = slideContainerView?.layer else { return }
+        layer.removeAnimation(forKey: Self.slideAnimationKey)
+        layer.removeAnimation(forKey: Self.fadeAnimationKey)
     }
 
     private func performAnimatedFlip(direction: PageTurnDirection, performFlip: () -> Void) {
         let isContinuous = (displayMode == .singlePageContinuous || displayMode == .twoUpContinuous)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard !isContinuous, !reduceMotion,
-              let overlay = animationOverlayView,
-              bounds.width > 120, bounds.height > 120 else {
-            cancelPageTurnAnimation()
-            performFlip()
-            return
-        }
 
         cancelPageTurnAnimation()
         let beforePage = currentPage
-        let beforeImage = captureSnapshot()
-
         performFlip()
-
         guard currentPage !== beforePage else { return }
-        layoutSubtreeIfNeeded()
-        let afterImage = captureSnapshot()
+        onDidFlipPage?()
 
-        guard let beforeImage, let afterImage else { return }
-
-        if displayMode == .twoUp {
-            playTwoUpBookFoldAnimation(
-                on: overlay,
-                direction: direction,
-                beforeImage: beforeImage,
-                afterImage: afterImage
-            )
-        } else {
-            playSinglePageSlideAnimation(
-                on: overlay,
-                direction: direction,
-                beforeImage: beforeImage,
-                afterImage: afterImage
-            )
-        }
-    }
-
-    private func captureSnapshot() -> CGImage? {
-        let rect = bounds
-        guard rect.width > 2, rect.height > 2,
-              let rep = bitmapImageRepForCachingDisplay(in: rect) else {
-            return nil
-        }
-        cacheDisplay(in: rect, to: rep)
-        return rep.cgImage
-    }
-
-    /// Storybook 3D spine fold for two-up spread mode:
-    /// Forward: right page lifts toward viewer (0 -> -90°) & left new page unfolds (+90° -> 0).
-    /// Backward: left page lifts toward viewer (0 -> +90°) & right new page unfolds (-90° -> 0).
-    private func playTwoUpBookFoldAnimation(
-        on overlay: NSView,
-        direction: PageTurnDirection,
-        beforeImage: CGImage,
-        afterImage: CGImage
-    ) {
-        guard let rootLayer = overlay.layer else { return }
-        let width = overlay.bounds.width
-        let height = overlay.bounds.height
-        let halfW = width * 0.5
-        let scale = window?.backingScaleFactor ?? 2.0
-
-        animationGeneration += 1
-        let gen = animationGeneration
-
-        let host = CALayer()
-        host.frame = overlay.bounds
-        host.masksToBounds = true
-        var perspective = CATransform3DIdentity
-        perspective.m34 = -1.0 / 1500.0
-        host.sublayerTransform = perspective
-
-        let phase1Duration: CFTimeInterval = 0.145
-        let phase2Duration: CFTimeInterval = 0.155
-        let now = host.convertTime(CACurrentMediaTime(), from: nil)
-
-        // 1. Static opposite half keeps the old spread visible until the landing leaf covers it.
-        let staticOldHalf = CALayer()
-        staticOldHalf.contents = beforeImage
-        staticOldHalf.contentsScale = scale
-        staticOldHalf.contentsGravity = .resize
-        if direction == .forward {
-            staticOldHalf.frame = CGRect(x: 0, y: 0, width: halfW, height: height)
-            staticOldHalf.contentsRect = CGRect(x: 0.0, y: 0.0, width: 0.5, height: 1.0)
-        } else {
-            staticOldHalf.frame = CGRect(x: halfW, y: 0, width: halfW, height: height)
-            staticOldHalf.contentsRect = CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0)
-        }
-        host.addSublayer(staticOldHalf)
-
-        // 2. Soft cast shadow over the newly revealed half underneath the lifting page.
-        let revealShadow = CAGradientLayer()
-        revealShadow.startPoint = direction == .forward ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 1, y: 0.5)
-        revealShadow.endPoint = direction == .forward ? CGPoint(x: 1, y: 0.5) : CGPoint(x: 0, y: 0.5)
-        revealShadow.colors = [
-            NSColor.black.withAlphaComponent(0.18).cgColor,
-            NSColor.black.withAlphaComponent(0.05).cgColor,
-            NSColor.clear.cgColor,
-        ]
-        revealShadow.locations = [0.0, 0.35, 1.0]
-        revealShadow.frame = direction == .forward
-            ? CGRect(x: halfW, y: 0, width: halfW, height: height)
-            : CGRect(x: 0, y: 0, width: halfW, height: height)
-        revealShadow.opacity = 0.0
-        host.addSublayer(revealShadow)
-
-        // 3. Phase 1 turning leaf (lifts from table toward spine).
-        let turningLeaf = CALayer()
-        turningLeaf.contents = beforeImage
-        turningLeaf.contentsScale = scale
-        turningLeaf.contentsGravity = .resize
-        turningLeaf.bounds = CGRect(x: 0, y: 0, width: halfW, height: height)
-        turningLeaf.position = CGPoint(x: halfW, y: height * 0.5)
-        if direction == .forward {
-            turningLeaf.anchorPoint = CGPoint(x: 0.0, y: 0.5)
-            turningLeaf.contentsRect = CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0)
-        } else {
-            turningLeaf.anchorPoint = CGPoint(x: 1.0, y: 0.5)
-            turningLeaf.contentsRect = CGRect(x: 0.0, y: 0.0, width: 0.5, height: 1.0)
-        }
-        let turnShade = CALayer()
-        turnShade.frame = turningLeaf.bounds
-        turnShade.backgroundColor = NSColor.black.cgColor
-        turnShade.opacity = 0.0
-        turningLeaf.addSublayer(turnShade)
-        host.addSublayer(turningLeaf)
-
-        // 4. Phase 2 landing leaf (unfolds from spine onto the opposite side).
-        let landingLeaf = CALayer()
-        landingLeaf.contents = afterImage
-        landingLeaf.contentsScale = scale
-        landingLeaf.contentsGravity = .resize
-        landingLeaf.bounds = CGRect(x: 0, y: 0, width: halfW, height: height)
-        landingLeaf.position = CGPoint(x: halfW, y: height * 0.5)
-        landingLeaf.opacity = 0.0
-        if direction == .forward {
-            landingLeaf.anchorPoint = CGPoint(x: 1.0, y: 0.5)
-            landingLeaf.contentsRect = CGRect(x: 0.0, y: 0.0, width: 0.5, height: 1.0)
-        } else {
-            landingLeaf.anchorPoint = CGPoint(x: 0.0, y: 0.5)
-            landingLeaf.contentsRect = CGRect(x: 0.5, y: 0.0, width: 0.5, height: 1.0)
-        }
-        let landShade = CALayer()
-        landShade.frame = landingLeaf.bounds
-        landShade.backgroundColor = NSColor.black.cgColor
-        landShade.opacity = 0.22
-        landingLeaf.addSublayer(landShade)
-        host.addSublayer(landingLeaf)
-
-        rootLayer.addSublayer(host)
-        activeTransitionLayer = host
-
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            guard let self, self.animationGeneration == gen else { return }
-            self.activeTransitionLayer?.removeFromSuperlayer()
-            self.activeTransitionLayer = nil
+        guard !isContinuous, !reduceMotion,
+              let container = slideContainerView,
+              let layer = container.layer,
+              bounds.width > 120, bounds.height > 120 else {
+            return
         }
 
-        // Phase 1: lift & fold toward spine
-        let foldAngle: CGFloat = direction == .forward ? -CGFloat.pi / 2.0 : CGFloat.pi / 2.0
-        let foldAnim = CABasicAnimation(keyPath: "transform.rotation.y")
-        foldAnim.fromValue = 0.0
-        foldAnim.toValue = foldAngle
-        foldAnim.duration = phase1Duration
-        foldAnim.beginTime = now
-        foldAnim.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        foldAnim.fillMode = .both
-        foldAnim.isRemovedOnCompletion = false
-        turningLeaf.add(foldAnim, forKey: "fold")
+        // Pure GPU presentation-layer glide on the live PDFView (zero `cacheDisplay` CPU stall,
+        // zero blurry snapshot pop, smoothly interruptible at 60/120Hz for both two-up and single-page).
+        let travel = min(132.0, max(48.0, bounds.width * 0.09))
+        let startX: CGFloat = (direction == .forward) ? travel : -travel
+        let duration: CFTimeInterval = 0.21
+        let slideTiming = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
 
-        let turnShadeAnim = CABasicAnimation(keyPath: "opacity")
-        turnShadeAnim.fromValue = 0.0
-        turnShadeAnim.toValue = 0.22
-        turnShadeAnim.duration = phase1Duration
-        turnShadeAnim.beginTime = now
-        turnShadeAnim.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        turnShadeAnim.fillMode = .both
-        turnShadeAnim.isRemovedOnCompletion = false
-        turnShade.add(turnShadeAnim, forKey: "shade")
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = startX
+        slide.toValue = 0.0
+        slide.duration = duration
+        slide.timingFunction = slideTiming
+        slide.isRemovedOnCompletion = true
 
-        let hideTurning = CABasicAnimation(keyPath: "opacity")
-        hideTurning.fromValue = 1.0
-        hideTurning.toValue = 0.0
-        hideTurning.duration = 0.01
-        hideTurning.beginTime = now + phase1Duration
-        hideTurning.fillMode = .forwards
-        hideTurning.isRemovedOnCompletion = false
-        turningLeaf.add(hideTurning, forKey: "hide")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.36
+        fade.toValue = 1.0
+        fade.duration = 0.14
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.isRemovedOnCompletion = true
 
-        let shadowFade = CABasicAnimation(keyPath: "opacity")
-        shadowFade.fromValue = 1.0
-        shadowFade.toValue = 0.0
-        shadowFade.duration = phase1Duration + 0.04
-        shadowFade.beginTime = now
-        shadowFade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        shadowFade.fillMode = .both
-        shadowFade.isRemovedOnCompletion = false
-        revealShadow.add(shadowFade, forKey: "revealShadow")
-
-        // Phase 2: unfold from spine down onto opposite page
-        let startLandAngle: CGFloat = direction == .forward ? CGFloat.pi / 2.0 : -CGFloat.pi / 2.0
-        let unfoldAnim = CABasicAnimation(keyPath: "transform.rotation.y")
-        unfoldAnim.fromValue = startLandAngle
-        unfoldAnim.toValue = 0.0
-        unfoldAnim.duration = phase2Duration
-        unfoldAnim.beginTime = now + phase1Duration
-        unfoldAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        unfoldAnim.fillMode = .both
-        unfoldAnim.isRemovedOnCompletion = false
-        landingLeaf.add(unfoldAnim, forKey: "unfold")
-
-        let showLanding = CABasicAnimation(keyPath: "opacity")
-        showLanding.fromValue = 0.0
-        showLanding.toValue = 1.0
-        showLanding.duration = 0.01
-        showLanding.beginTime = now + phase1Duration
-        showLanding.fillMode = .forwards
-        showLanding.isRemovedOnCompletion = false
-        landingLeaf.add(showLanding, forKey: "show")
-
-        let landShadeAnim = CABasicAnimation(keyPath: "opacity")
-        landShadeAnim.fromValue = 0.22
-        landShadeAnim.toValue = 0.0
-        landShadeAnim.duration = phase2Duration
-        landShadeAnim.beginTime = now + phase1Duration
-        landShadeAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        landShadeAnim.fillMode = .both
-        landShadeAnim.isRemovedOnCompletion = false
-        landShade.add(landShadeAnim, forKey: "unshade")
-
-        CATransaction.commit()
-    }
-
-    /// Crisp directional paper slide for single-page focus mode.
-    private func playSinglePageSlideAnimation(
-        on overlay: NSView,
-        direction: PageTurnDirection,
-        beforeImage: CGImage,
-        afterImage: CGImage
-    ) {
-        guard let rootLayer = overlay.layer else { return }
-        let scale = window?.backingScaleFactor ?? 2.0
-        let duration: CFTimeInterval = 0.22
-        let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-
-        animationGeneration += 1
-        let gen = animationGeneration
-
-        let host = CALayer()
-        host.frame = overlay.bounds
-        host.masksToBounds = true
-
-        let outgoing = CALayer()
-        outgoing.frame = overlay.bounds
-        outgoing.contents = beforeImage
-        outgoing.contentsScale = scale
-        outgoing.contentsGravity = .resize
-
-        let incoming = CALayer()
-        incoming.frame = overlay.bounds
-        incoming.contents = afterImage
-        incoming.contentsScale = scale
-        incoming.contentsGravity = .resize
-        incoming.shadowColor = NSColor.black.cgColor
-        incoming.shadowOpacity = 0.16
-        incoming.shadowRadius = 18
-        incoming.shadowOffset = CGSize(width: direction == .forward ? -6 : 6, height: 0)
-
-        host.addSublayer(outgoing)
-        host.addSublayer(incoming)
-        rootLayer.addSublayer(host)
-        activeTransitionLayer = host
-
-        let outShift: CGFloat = direction == .forward ? -56 : 56
-        let inStart: CGFloat = direction == .forward ? 84 : -84
-
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            guard let self, self.animationGeneration == gen else { return }
-            self.activeTransitionLayer?.removeFromSuperlayer()
-            self.activeTransitionLayer = nil
-        }
-
-        let outMove = CABasicAnimation(keyPath: "transform.translation.x")
-        outMove.fromValue = 0.0
-        outMove.toValue = outShift
-        outMove.duration = duration
-        outMove.timingFunction = timing
-        outMove.fillMode = .forwards
-        outMove.isRemovedOnCompletion = false
-        outgoing.add(outMove, forKey: "outMove")
-
-        let outFade = CABasicAnimation(keyPath: "opacity")
-        outFade.fromValue = 1.0
-        outFade.toValue = 0.0
-        outFade.duration = duration
-        outFade.timingFunction = timing
-        outFade.fillMode = .forwards
-        outFade.isRemovedOnCompletion = false
-        outgoing.add(outFade, forKey: "outFade")
-
-        let inMove = CABasicAnimation(keyPath: "transform.translation.x")
-        inMove.fromValue = inStart
-        inMove.toValue = 0.0
-        inMove.duration = duration
-        inMove.timingFunction = timing
-        inMove.fillMode = .forwards
-        inMove.isRemovedOnCompletion = false
-        incoming.add(inMove, forKey: "inMove")
-
-        let inFade = CABasicAnimation(keyPath: "opacity")
-        inFade.fromValue = 0.72
-        inFade.toValue = 1.0
-        inFade.duration = duration * 0.75
-        inFade.timingFunction = timing
-        inFade.fillMode = .forwards
-        inFade.isRemovedOnCompletion = false
-        incoming.add(inFade, forKey: "inFade")
-
-        CATransaction.commit()
+        layer.add(slide, forKey: Self.slideAnimationKey)
+        layer.add(fade, forKey: Self.fadeAnimationKey)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -641,14 +361,14 @@ final class XiaoyaInteractivePDFView: PDFView {
 
         let now = CFAbsoluteTimeGetCurrent()
         let isPrecise = event.hasPreciseScrollingDeltas
-        let cooldown: CFAbsoluteTime = isPrecise ? 0.34 : 0.22
+        let cooldown: CFAbsoluteTime = isPrecise ? 0.28 : 0.16
         if now - lastFlipTime < cooldown {
             accumulatedDelta = 0
             return
         }
 
         accumulatedDelta += primaryDelta
-        let threshold: CGFloat = isPrecise ? 28.0 : 0.4
+        let threshold: CGFloat = isPrecise ? 24.0 : 0.4
 
         if accumulatedDelta <= -threshold {
             if canGoToNextPage {
@@ -676,7 +396,7 @@ final class XiaoyaInteractivePDFView: PDFView {
     }
 }
 
-// MARK: - Native Full-Document PDFKit Reader (with Thumbnails, 3D Flip, Warm Paper & Spine Shadow)
+// MARK: - Native Full-Document PDFKit Reader (with Thumbnails, Smooth Slide, Warm Paper & Spine Shadow)
 
 struct LearningNativePDFDocumentView: NSViewRepresentable {
     let fileURL: URL
@@ -692,6 +412,9 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
     @Binding var actualPageCount: Int
     var onZoomDelta: ((CGFloat) -> Void)? = nil
     var onZoomReset: (() -> Void)? = nil
+
+    private static let neutralDeskColor = NSColor(red: 0.976, green: 0.972, blue: 0.960, alpha: 1.0)
+    private static let warmDeskColor = NSColor(red: 0.958, green: 0.938, blue: 0.892, alpha: 1.0)
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -711,39 +434,45 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
 
-        // Stage host groups pdfView + spine shadow + flip animation layer + optical multiply warm tint.
+        // Stage host clips the GPU-animated slide container and provides seamless matching desk canvas.
         let stageHost = NSView(frame: .zero)
         stageHost.translatesAutoresizingMaskIntoConstraints = false
         stageHost.wantsLayer = true
+        stageHost.layer?.masksToBounds = true
+        let initialDeskColor = warmPaper ? Self.warmDeskColor : Self.neutralDeskColor
+        stageHost.layer?.backgroundColor = initialDeskColor.cgColor
+
+        // Slide stage moves pdfView + spineShadow together as a single hardware-composited layer.
+        let slideStage = NSView(frame: .zero)
+        slideStage.translatesAutoresizingMaskIntoConstraints = false
+        slideStage.wantsLayer = true
 
         let pdfView = XiaoyaInteractivePDFView(frame: .zero)
         pdfView.translatesAutoresizingMaskIntoConstraints = false
-        pdfView.backgroundColor = NSColor(red: 0.976, green: 0.972, blue: 0.960, alpha: 1.0)
+        pdfView.backgroundColor = initialDeskColor
         pdfView.minScaleFactor = 0.25
         pdfView.maxScaleFactor = 5.0
         pdfView.displaysAsBook = displaysAsBook
         pdfView.displaysPageBreaks = true
+        pdfView.pageShadowsEnabled = true
         pdfView.pageBreakMargins = NSEdgeInsets(top: 12, left: 6, bottom: 12, right: 6)
+        pdfView.slideContainerView = slideStage
 
         let spineShadow = XiaoyaBookSpineShadowView(frame: .zero)
         spineShadow.translatesAutoresizingMaskIntoConstraints = false
         spineShadow.isHidden = true
 
-        let animationOverlay = XiaoyaPassThroughOverlayView(frame: .zero)
-        animationOverlay.translatesAutoresizingMaskIntoConstraints = false
-        animationOverlay.wantsLayer = true
-        pdfView.animationOverlayView = animationOverlay
-
+        // Pure hardware alpha-blended warm glaze (no CoreImage compositingFilter offscreen stall).
         let warmPaperOverlay = XiaoyaPassThroughOverlayView(frame: .zero)
         warmPaperOverlay.translatesAutoresizingMaskIntoConstraints = false
         warmPaperOverlay.wantsLayer = true
-        warmPaperOverlay.layer?.backgroundColor = NSColor(red: 0.986, green: 0.950, blue: 0.862, alpha: 1.0).cgColor
-        warmPaperOverlay.layer?.compositingFilter = "multiplyBlendMode"
+        warmPaperOverlay.layer?.backgroundColor = NSColor(red: 0.955, green: 0.855, blue: 0.620, alpha: 0.12).cgColor
         warmPaperOverlay.isHidden = !warmPaper
 
-        stageHost.addSubview(pdfView)
-        stageHost.addSubview(spineShadow)
-        stageHost.addSubview(animationOverlay)
+        slideStage.addSubview(pdfView)
+        slideStage.addSubview(spineShadow)
+
+        stageHost.addSubview(slideStage)
         stageHost.addSubview(warmPaperOverlay)
 
         thumbnailView.pdfView = pdfView
@@ -773,20 +502,20 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
             stageHost.topAnchor.constraint(equalTo: container.topAnchor),
             stageHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
 
-            pdfView.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
-            pdfView.trailingAnchor.constraint(equalTo: stageHost.trailingAnchor),
-            pdfView.topAnchor.constraint(equalTo: stageHost.topAnchor),
-            pdfView.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor),
+            slideStage.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
+            slideStage.trailingAnchor.constraint(equalTo: stageHost.trailingAnchor),
+            slideStage.topAnchor.constraint(equalTo: stageHost.topAnchor),
+            slideStage.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor),
 
-            spineShadow.centerXAnchor.constraint(equalTo: stageHost.centerXAnchor),
-            spineShadow.topAnchor.constraint(equalTo: stageHost.topAnchor, constant: 12),
-            spineShadow.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor, constant: -12),
+            pdfView.leadingAnchor.constraint(equalTo: slideStage.leadingAnchor),
+            pdfView.trailingAnchor.constraint(equalTo: slideStage.trailingAnchor),
+            pdfView.topAnchor.constraint(equalTo: slideStage.topAnchor),
+            pdfView.bottomAnchor.constraint(equalTo: slideStage.bottomAnchor),
+
+            spineShadow.centerXAnchor.constraint(equalTo: slideStage.centerXAnchor),
+            spineShadow.topAnchor.constraint(equalTo: slideStage.topAnchor, constant: 12),
+            spineShadow.bottomAnchor.constraint(equalTo: slideStage.bottomAnchor, constant: -12),
             spineShadow.widthAnchor.constraint(equalToConstant: 36),
-
-            animationOverlay.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
-            animationOverlay.trailingAnchor.constraint(equalTo: stageHost.trailingAnchor),
-            animationOverlay.topAnchor.constraint(equalTo: stageHost.topAnchor),
-            animationOverlay.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor),
 
             warmPaperOverlay.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
             warmPaperOverlay.trailingAnchor.constraint(equalTo: stageHost.trailingAnchor),
@@ -795,6 +524,7 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         ])
 
         let coord = context.coordinator
+        coord.stageHostView = stageHost
         coord.pdfView = pdfView
         coord.thumbnailView = thumbnailView
         coord.dividerView = divider
@@ -802,6 +532,11 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         coord.warmPaperOverlayView = warmPaperOverlay
         coord.thumbnailWidthConstraint = thumbWidth
         coord.dividerWidthConstraint = dividerWidth
+        coord.appliedWarmPaper = warmPaper
+        coord.appliedShowThumbnails = showThumbnails
+        pdfView.onDidFlipPage = { [weak coord] in
+            coord?.updateSpineShadowVisibility()
+        }
         coord.attachObservers(to: pdfView)
         if enableKeyboardShortcuts {
             coord.installKeyboardMonitor()
@@ -832,8 +567,8 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         )
         coord.applyDisplayModeIfNeeded(displayMode, displaysAsBook: displaysAsBook, to: pdfView)
         coord.applyZoomIfNeeded(zoomMultiplier, to: pdfView)
-        coord.applyWarmPaper(warmPaper)
-        coord.applyThumbnailsVisibility(showThumbnails)
+        coord.applyWarmPaperIfNeeded(warmPaper, to: pdfView)
+        coord.applyThumbnailsVisibilityIfNeeded(showThumbnails)
 
         if let cmd = navigationCommand, cmd.id != coord.lastHandledCommandId {
             coord.lastHandledCommandId = cmd.id
@@ -848,6 +583,7 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         var parent: LearningNativePDFDocumentView
+        weak var stageHostView: NSView?
         weak var pdfView: XiaoyaInteractivePDFView?
         weak var thumbnailView: PDFThumbnailView?
         weak var dividerView: NSView?
@@ -861,6 +597,8 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         private var appliedDisplaysAsBook: Bool?
         private var appliedZoomMultiplier: CGFloat?
         private var hasAppliedZoom = false
+        var appliedWarmPaper: Bool?
+        var appliedShowThumbnails: Bool?
         var lastHandledCommandId: UUID?
         private var pageObserver: NSObjectProtocol?
         private var keyMonitor: Any?
@@ -987,11 +725,20 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
             updateSpineShadowVisibility()
         }
 
-        func applyWarmPaper(_ enabled: Bool) {
+        func applyWarmPaperIfNeeded(_ enabled: Bool, to pdfView: XiaoyaInteractivePDFView) {
+            guard appliedWarmPaper != enabled else { return }
+            appliedWarmPaper = enabled
             warmPaperOverlayView?.isHidden = !enabled
+            let deskColor = enabled
+                ? LearningNativePDFDocumentView.warmDeskColor
+                : LearningNativePDFDocumentView.neutralDeskColor
+            pdfView.backgroundColor = deskColor
+            stageHostView?.layer?.backgroundColor = deskColor.cgColor
         }
 
-        func applyThumbnailsVisibility(_ visible: Bool) {
+        func applyThumbnailsVisibilityIfNeeded(_ visible: Bool) {
+            guard appliedShowThumbnails != visible else { return }
+            appliedShowThumbnails = visible
             thumbnailView?.isHidden = !visible
             dividerView?.isHidden = !visible
             thumbnailWidthConstraint?.constant = visible ? 156 : 0
@@ -1006,44 +753,50 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
                 let idx = max(0, min(doc.pageCount - 1, pageNum - 1))
                 if let page = doc.page(at: idx) {
                     pdfView.go(to: page)
-                    syncCurrentPageFromView()
+                    syncCurrentPageFromView(deferBindingUpdate: true)
                 }
             case .stepNext:
                 if pdfView.canGoToNextPage {
                     pdfView.flipNextAnimated()
-                    syncCurrentPageFromView()
+                    syncCurrentPageFromView(deferBindingUpdate: true)
                 }
             case .stepPrevious:
                 if pdfView.canGoToPreviousPage {
                     pdfView.flipPreviousAnimated()
-                    syncCurrentPageFromView()
+                    syncCurrentPageFromView(deferBindingUpdate: true)
                 }
             case .firstPage:
                 pdfView.cancelPageTurnAnimation()
                 pdfView.goToFirstPage(nil)
-                syncCurrentPageFromView()
+                syncCurrentPageFromView(deferBindingUpdate: true)
             case .lastPage:
                 pdfView.cancelPageTurnAnimation()
                 pdfView.goToLastPage(nil)
-                syncCurrentPageFromView()
+                syncCurrentPageFromView(deferBindingUpdate: true)
             }
         }
 
-        private func updateSpineShadowVisibility() {
+        func updateSpineShadowVisibility() {
             guard let pdfView, let spineShadowView else { return }
             let isTwoUpFit = (pdfView.displayMode == .twoUp) && pdfView.autoScales
             let showingTwoPages = pdfView.visiblePages.count >= 2
             spineShadowView.isHidden = !(isTwoUpFit && showingTwoPages)
         }
 
-        private func syncCurrentPageFromView() {
+        private func syncCurrentPageFromView(deferBindingUpdate: Bool = false) {
             updateSpineShadowVisibility()
             guard let pdfView,
                   let doc = pdfView.document,
                   let page = pdfView.currentPage else { return }
             let oneBased = doc.index(for: page) + 1
             guard oneBased >= 1, oneBased <= doc.pageCount else { return }
-            if parent.currentPage != oneBased {
+            guard parent.currentPage != oneBased else { return }
+            if deferBindingUpdate {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.parent.currentPage != oneBased else { return }
+                    self.parent.currentPage = oneBased
+                }
+            } else {
                 parent.currentPage = oneBased
             }
         }
