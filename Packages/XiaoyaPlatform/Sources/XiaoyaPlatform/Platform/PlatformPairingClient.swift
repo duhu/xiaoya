@@ -176,15 +176,20 @@ final class PlatformDownloadProgressDelegate: NSObject, URLSessionDownloadDelega
 
 /// A client can switch families at runtime. Only requests to a Tailscale HTTP
 /// endpoint go directly through the system route for that IP.
-struct PlatformRequestSessions: Sendable {
+final class PlatformRequestSessions: Sendable {
     private let standard: URLSession
     private let direct: URLSession
 
     init(configuration: URLSessionConfiguration) {
         standard = URLSession(configuration: configuration, delegate: NoPlatformRedirects(), delegateQueue: nil)
-        let local = configuration.copy() as! URLSessionConfiguration
+        let local = (configuration.copy() as? URLSessionConfiguration) ?? URLSessionConfiguration.ephemeral
         local.connectionProxyDictionary = [:]
         direct = URLSession(configuration: local, delegate: NoPlatformRedirects(), delegateQueue: nil)
+    }
+
+    deinit {
+        standard.finishTasksAndInvalidate()
+        direct.finishTasksAndInvalidate()
     }
 
     func session(for request: URLRequest) -> URLSession {

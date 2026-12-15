@@ -412,7 +412,8 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         stageHost.addSubview(spineShadow)
         stageHost.addSubview(warmPaperOverlay)
 
-        thumbnailView.pdfView = pdfView
+        // Attach PDFThumbnailView lazily ONLY when visible so hidden sidebars do not rasterize thumbnails in RAM.
+        thumbnailView.pdfView = showThumbnails ? pdfView : nil
 
         container.addSubview(thumbnailView)
         container.addSubview(divider)
@@ -532,11 +533,31 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         var appliedWarmPaper: Bool?
         var appliedShowThumbnails: Bool?
         var lastHandledCommandId: UUID?
-        private var pageObserver: NSObjectProtocol?
-        private var keyMonitor: Any?
+        private nonisolated(unsafe) var pageObserver: NSObjectProtocol?
+        private nonisolated(unsafe) var keyMonitor: Any?
 
         init(parent: LearningNativePDFDocumentView) {
             self.parent = parent
+        }
+
+        deinit {
+            let obs = pageObserver
+            let mon = keyMonitor
+            pageObserver = nil
+            keyMonitor = nil
+            if let obs {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            if let mon {
+                if Thread.isMainThread {
+                    NSEvent.removeMonitor(mon)
+                } else {
+                    nonisolated(unsafe) let monitorRef = mon
+                    DispatchQueue.main.async {
+                        NSEvent.removeMonitor(monitorRef)
+                    }
+                }
+            }
         }
 
         func attachObservers(to pdfView: XiaoyaInteractivePDFView) {
@@ -568,6 +589,9 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
                 self.keyMonitor = nil
             }
             thumbnailView?.pdfView = nil
+            pdfView?.onDidFlipPage = nil
+            pdfView?.document = nil
+            loadedURL = nil
         }
 
         func loadDocumentIfNeeded(
@@ -669,6 +693,7 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         func applyThumbnailsVisibilityIfNeeded(_ visible: Bool) {
             guard appliedShowThumbnails != visible else { return }
             appliedShowThumbnails = visible
+            thumbnailView?.pdfView = visible ? pdfView : nil
             thumbnailView?.isHidden = !visible
             dividerView?.isHidden = !visible
             thumbnailWidthConstraint?.constant = visible ? 156 : 0
@@ -730,6 +755,7 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
 
         private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
             guard let pdfView,
+                  !pdfView.isHiddenOrHasHiddenAncestor,
                   let window = pdfView.window,
                   window.isKeyWindow else {
                 return event
@@ -830,6 +856,11 @@ struct LearningPDFSinglePageView: NSViewRepresentable {
             nsView.document = PDFDocument(data: data)
         }
         applyZoom(to: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: PDFView, coordinator: Coordinator) {
+        nsView.document = nil
+        coordinator.loadedData = nil
     }
 
     private func applyZoom(to view: PDFView) {
@@ -1008,7 +1039,7 @@ struct LearningBookPDFPreviewPane: View {
         downloadExpectedBytes = Int64(pdfSummary.byteSize)
         defer { isLoading = false }
         do {
-            pdfFileURL = try await controller.loadBookPDFFile(
+            let loadedURL = try await controller.loadBookPDFFile(
                 bookId: bookId,
                 revision: pdfSummary.revision
             ) { written, expected in
@@ -1019,7 +1050,12 @@ struct LearningBookPDFPreviewPane: View {
                     }
                 }
             }
+            guard !Task.isCancelled else { return }
+            pdfFileURL = loadedURL
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             loadError = LearningResourcesController.describe(error)
         }
     }
@@ -1692,7 +1728,7 @@ struct LearningFullScreenPDFModal: View {
             downloadExpectedBytes = Int64(summary.byteSize)
             hasCompletedInitialLoad = false
             do {
-                pdfFileURL = try await controller.loadBookPDFFile(
+                let loadedURL = try await controller.loadBookPDFFile(
                     bookId: bookId,
                     revision: summary.revision
                 ) { written, expected in
@@ -1703,12 +1739,17 @@ struct LearningFullScreenPDFModal: View {
                         }
                     }
                 }
+                guard !Task.isCancelled else { return }
+                pdfFileURL = loadedURL
                 // Slight delay before enabling turn toast so initial page-restore jump doesn't flash toast.
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 350_000_000)
                     hasCompletedInitialLoad = true
                 }
+            } catch is CancellationError {
+                return
             } catch let pairErr as PlatformPairingError {
+                guard !Task.isCancelled else { return }
                 if case .rejected(let code, let msg) = pairErr, code == "READING_PDF_REVISION_MISMATCH" {
                     errorIs409 = true
                     loadError = msg
@@ -1716,6 +1757,7 @@ struct LearningFullScreenPDFModal: View {
                     loadError = pairErr.localizedDescription
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 loadError = LearningResourcesController.describe(error)
             }
 
@@ -1727,10 +1769,15 @@ struct LearningFullScreenPDFModal: View {
             }
             let target = pages[refPageIndex]
             do {
-                refPageData = try await controller.loadQuestionPDFPage(
+                let data = try await controller.loadQuestionPDFPage(
                     logId: logId, questionId: q.id, revision: rev, pdfPage: target.pdf
                 )
+                guard !Task.isCancelled else { return }
+                refPageData = data
+            } catch is CancellationError {
+                return
             } catch let pairErr as PlatformPairingError {
+                guard !Task.isCancelled else { return }
                 if case .rejected(let code, let msg) = pairErr, code == "READING_PDF_REVISION_MISMATCH" {
                     errorIs409 = true
                     loadError = msg
@@ -1738,6 +1785,7 @@ struct LearningFullScreenPDFModal: View {
                     loadError = pairErr.localizedDescription
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 loadError = error.localizedDescription
             }
         }
@@ -1748,6 +1796,7 @@ struct LearningFullScreenPDFModal: View {
 
 struct LearningImmersiveVideoOverlay: View {
     @ObservedObject var controller: LearningResourcesController
+    @ObservedObject var mediaPlayer: ChineseReadingMediaPlayerModel
     let context: LearningFullscreenVideoContext
     let accent: Color
     let onSelectPart: (PlatformLessonPart) -> Void
@@ -1775,7 +1824,7 @@ struct LearningImmersiveVideoOverlay: View {
                         }
                     }
                     Spacer()
-                    Text(formatTheaterDuration(controller.mediaPlayer.currentTime) + " / " + formatTheaterDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(context.durationSeconds)))
+                    Text(formatTheaterDuration(mediaPlayer.currentTime) + " / " + formatTheaterDuration(mediaPlayer.duration > 0 ? mediaPlayer.duration : Double(context.durationSeconds)))
                         .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.82))
 
@@ -1796,7 +1845,7 @@ struct LearningImmersiveVideoOverlay: View {
                 .padding(.vertical, 14)
                 .background(Color.black.opacity(0.72))
 
-                if let player = controller.mediaPlayer.player {
+                if let player = mediaPlayer.player {
                     XiaoyaNativeVideoPlayerView(player: player)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -1899,6 +1948,7 @@ struct LearningImmersiveVideoOverlay: View {
 
 struct NativePaperReadingStageView: View {
     @ObservedObject var controller: LearningResourcesController
+    @ObservedObject var mediaPlayer: ChineseReadingMediaPlayerModel
     let accent: Color
 
     @State private var showBookmarkEditor = false
@@ -2049,7 +2099,17 @@ struct NativePaperReadingStageView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if isVideo {
                     ZStack(alignment: .topTrailing) {
-                        if let player = controller.mediaPlayer.player {
+                        // Strict single-AVPlayerView ownership: unmount inline AVPlayerView while fullscreen theater owns the player.
+                        if controller.fullscreenVideo != nil {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.black.opacity(0.92))
+                                .frame(maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
+                                .overlay {
+                                    Label("全屏影院播放中", systemImage: "tv")
+                                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.75))
+                                }
+                        } else if let player = mediaPlayer.player {
                             XiaoyaNativeVideoPlayerView(player: player)
                                 .frame(maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
                                 .background(Color.black)
@@ -2066,7 +2126,7 @@ struct NativePaperReadingStageView: View {
                         }
 
                         HStack(spacing: 8) {
-                            Text(formatDuration(controller.mediaPlayer.currentTime) + " / " + formatDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
+                            Text(formatDuration(mediaPlayer.currentTime) + " / " + formatDuration(mediaPlayer.duration > 0 ? mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
                                 .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
                                 .foregroundStyle(Color.white.opacity(0.92))
                                 .padding(.horizontal, 10)
@@ -2105,12 +2165,12 @@ struct NativePaperReadingStageView: View {
                         Button {
                             controller.loadAndToggleMedia(path: rawURL, isVideo: false)
                         } label: {
-                            Label(controller.mediaPlayer.isPlaying ? "暂停伴读音频" : "播放伴读音频", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
+                            Label(mediaPlayer.isPlaying ? "暂停伴读音频" : "播放伴读音频", systemImage: mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                         .xiaoyaPointerHover()
 
-                        Text(formatDuration(controller.mediaPlayer.currentTime) + " / " + formatDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
+                        Text(formatDuration(mediaPlayer.currentTime) + " / " + formatDuration(mediaPlayer.duration > 0 ? mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
                             .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                         Spacer()
@@ -2125,7 +2185,7 @@ struct NativePaperReadingStageView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
                 }
 
-                if let mediaErr = controller.mediaPlayer.errorMessage {
+                if let mediaErr = mediaPlayer.errorMessage {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(XiaoyaPalette.statusCoral)

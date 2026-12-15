@@ -110,7 +110,11 @@ struct NativeLearningResourcesOverlay: View {
                 }
 
                 if controller.stage != nil {
-                    NativePaperReadingStageView(controller: controller, accent: accent)
+                    NativePaperReadingStageView(
+                        controller: controller,
+                        mediaPlayer: controller.mediaPlayer,
+                        accent: accent
+                    )
                 } else if controller.activeTab == .today {
                     todayPaperReadingView
                 } else {
@@ -130,6 +134,7 @@ struct NativeLearningResourcesOverlay: View {
             if let videoCtx = controller.fullscreenVideo {
                 LearningImmersiveVideoOverlay(
                     controller: controller,
+                    mediaPlayer: controller.mediaPlayer,
                     context: videoCtx,
                     accent: accent,
                     onSelectPart: { part in
@@ -179,6 +184,9 @@ struct NativeLearningResourcesOverlay: View {
                 .transition(.opacity)
                 .zIndex(95)
             }
+        }
+        .onDisappear {
+            controller.cleanupOnClose()
         }
     }
 
@@ -797,121 +805,14 @@ struct NativeLearningResourcesOverlay: View {
         } else {
             let active = mediaItems.first(where: { $0.id == selectedMediaItemId }) ?? mediaItems[0]
             HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let file = active.file, file.available, let rawURL = file.url {
-                        if active.itemKind == "video" {
-                            ZStack(alignment: .topTrailing) {
-                                if let player = controller.mediaPlayer.player {
-                                    XiaoyaNativeVideoPlayerView(player: player)
-                                        .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
-                                        .background(Color.black)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                } else {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(Color.black.opacity(0.88))
-                                        .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
-                                        .overlay {
-                                            ProgressView("正在准备视频…")
-                                                .tint(.white)
-                                                .foregroundStyle(.white)
-                                        }
-                                }
-
-                                HStack(spacing: 8) {
-                                    Text(formatMediaTime(controller.mediaPlayer.currentTime) + " / " + formatMediaTime(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(active.durationSeconds)))
-                                        .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.92))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(Color.black.opacity(0.56), in: Capsule())
-
-                                    Button {
-                                        controller.fullscreenVideo = LearningFullscreenVideoContext(
-                                            title: active.title,
-                                            subtitle: detail.resource.title,
-                                            mediaPath: rawURL,
-                                            durationSeconds: active.durationSeconds,
-                                            lessonParts: [],
-                                            targetPartIds: [],
-                                            mediaPlaylist: mediaItems,
-                                            activeMediaItemId: active.id
-                                        )
-                                    } label: {
-                                        Label("全屏播放", systemImage: "arrow.up.left.and.arrow.down.right")
-                                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                            .foregroundStyle(Color.white)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 6)
-                                            .background(Color.black.opacity(0.62), in: Capsule())
-                                            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .xiaoyaPointerHover()
-                                }
-                                .padding(12)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else {
-                            HStack(spacing: 12) {
-                                Button {
-                                    controller.loadAndToggleMedia(path: rawURL)
-                                } label: {
-                                    Label(controller.mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
-                                }
-                                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                                .xiaoyaPointerHover()
-
-                                Text(formatMediaTime(controller.mediaPlayer.currentTime) + " / " + formatMediaTime(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(active.durationSeconds)))
-                                    .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                                Spacer()
-                            }
-                            .padding(16)
-                            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
-                        }
-
-                        if let mediaErr = controller.mediaPlayer.errorMessage {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(XiaoyaPalette.statusCoral)
-                                Text(XiaoyaTextSanitizer.clean(mediaErr))
-                                    .font(XiaoyaType.system(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.statusCoral)
-                            }
-                        }
-
-                        HStack(spacing: 10) {
-                            Text(XiaoyaTextSanitizer.clean(active.title))
-                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                                .foregroundStyle(XiaoyaPalette.ink)
-                                .lineLimit(1)
-                            Spacer()
-                            if active.itemKind == "video" {
-                                Button {
-                                    controller.loadAndToggleMedia(path: rawURL)
-                                } label: {
-                                    Label(controller.mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
-                                }
-                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                                .xiaoyaPointerHover()
-                            }
-                        }
-                        .onAppear { controller.preloadMedia(path: rawURL) }
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(XiaoyaTextSanitizer.clean(active.title))
-                                .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                            Text("该视频/音频尚未上传，请家长在家庭后台绑定后再播放。")
-                                .font(XiaoyaType.system(XiaoyaType.body))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        }
-                        .padding(20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                LearningMediaSetPlayerColumn(
+                    controller: controller,
+                    mediaPlayer: controller.mediaPlayer,
+                    detailTitle: detail.resource.title,
+                    active: active,
+                    mediaItems: mediaItems,
+                    accent: accent
+                )
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("选集列表（共 \(mediaItems.count) 项）")
@@ -1121,6 +1022,148 @@ struct NativeLearningResourcesOverlay: View {
     }
 }
 
+private struct LearningMediaSetPlayerColumn: View {
+    @ObservedObject var controller: LearningResourcesController
+    @ObservedObject var mediaPlayer: ChineseReadingMediaPlayerModel
+    let detailTitle: String
+    let active: PlatformResourceUnit
+    let mediaItems: [PlatformResourceUnit]
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let file = active.file, file.available, let rawURL = file.url {
+                if active.itemKind == "video" {
+                    ZStack(alignment: .topTrailing) {
+                        // Strict single-AVPlayerView ownership: unmount inline AVPlayerView while fullscreen theater owns the player.
+                        if controller.fullscreenVideo != nil {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.black.opacity(0.92))
+                                .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+                                .overlay {
+                                    Label("全屏影院播放中", systemImage: "tv")
+                                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.75))
+                                }
+                        } else if let player = mediaPlayer.player {
+                            XiaoyaNativeVideoPlayerView(player: player)
+                                .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+                                .background(Color.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        } else {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.black.opacity(0.88))
+                                .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+                                .overlay {
+                                    ProgressView("正在准备视频…")
+                                        .tint(.white)
+                                        .foregroundStyle(.white)
+                                }
+                        }
+
+                        HStack(spacing: 8) {
+                            Text(formatTime(mediaPlayer.currentTime) + " / " + formatTime(mediaPlayer.duration > 0 ? mediaPlayer.duration : Double(active.durationSeconds)))
+                                .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.56), in: Capsule())
+
+                            Button {
+                                controller.fullscreenVideo = LearningFullscreenVideoContext(
+                                    title: active.title,
+                                    subtitle: detailTitle,
+                                    mediaPath: rawURL,
+                                    durationSeconds: active.durationSeconds,
+                                    lessonParts: [],
+                                    targetPartIds: [],
+                                    mediaPlaylist: mediaItems,
+                                    activeMediaItemId: active.id
+                                )
+                            } label: {
+                                Label("全屏播放", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.62), in: Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+                        .padding(12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    HStack(spacing: 12) {
+                        Button {
+                            controller.loadAndToggleMedia(path: rawURL)
+                        } label: {
+                            Label(mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                        .xiaoyaPointerHover()
+
+                        Text(formatTime(mediaPlayer.currentTime) + " / " + formatTime(mediaPlayer.duration > 0 ? mediaPlayer.duration : Double(active.durationSeconds)))
+                            .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        Spacer()
+                    }
+                    .padding(16)
+                    .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
+                }
+
+                if let mediaErr = mediaPlayer.errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                        Text(XiaoyaTextSanitizer.clean(mediaErr))
+                            .font(XiaoyaType.system(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Text(XiaoyaTextSanitizer.clean(active.title))
+                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                        .lineLimit(1)
+                    Spacer()
+                    if active.itemKind == "video" {
+                        Button {
+                            controller.loadAndToggleMedia(path: rawURL)
+                        } label: {
+                            Label(mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .xiaoyaPointerHover()
+                    }
+                }
+                .onAppear { controller.preloadMedia(path: rawURL) }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(XiaoyaTextSanitizer.clean(active.title))
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                    Text("该视频/音频尚未上传，请家长在家庭后台绑定后再播放。")
+                        .font(XiaoyaType.system(XiaoyaType.body))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
 private struct LearningAsyncImageCanvas: View {
     @ObservedObject var controller: LearningResourcesController
     let urlPath: String
@@ -1148,10 +1191,18 @@ private struct LearningAsyncImageCanvas: View {
         .task(id: urlPath) {
             loadError = nil
             do {
-                image = try await controller.loadImage(path: urlPath)
+                let loaded = try await controller.loadImage(path: urlPath)
+                guard !Task.isCancelled else { return }
+                image = loaded
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled else { return }
                 loadError = LearningResourcesController.describe(error)
             }
+        }
+        .onDisappear {
+            image = nil
         }
     }
 }
