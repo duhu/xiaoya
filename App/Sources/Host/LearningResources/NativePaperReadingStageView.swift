@@ -1589,7 +1589,8 @@ struct LearningFullScreenPDFModal: View {
                     .truncationMode(.tail)
             }
             .frame(minWidth: 64, alignment: .leading)
-            .frame(minHeight: 34)
+            .frame(height: 34)
+            .layoutPriority(1)
             .contentShape(Rectangle())
             .gesture(titleBarDragGesture(in: stage))
             .onTapGesture(count: 2) {
@@ -1621,7 +1622,9 @@ struct LearningFullScreenPDFModal: View {
             }
 
             Color.clear
-                .frame(maxWidth: .infinity, minHeight: 34)
+                .frame(minWidth: 16, maxWidth: .infinity)
+                .frame(height: 34)
+                .layoutPriority(-1)
                 .contentShape(Rectangle())
                 .gesture(titleBarDragGesture(in: stage))
                 .onTapGesture(count: 2) {
@@ -1763,6 +1766,7 @@ struct LearningFullScreenPDFModal: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             XiaoyaPalette.cardSurface
                 .contentShape(Rectangle())
