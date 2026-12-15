@@ -59,11 +59,14 @@ extension LiquidGlassDesktopPrototypeView {
             }
 
             // Independent OS entry: 学习资料 (Finder-style Learning Resources & Paper Reading)
+            let lrDotColor: Color = isLearningResourcesMinimized
+                ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                : (showLearningResources ? effectiveAccent : .clear)
             dockTile(
                 id: "xiaoya-learning-resources",
-                title: "学习资料",
-                dotColor: showLearningResources ? effectiveAccent : .clear,
-                isRunning: showLearningResources
+                title: isLearningResourcesMinimized ? "学习资料（已收起，点此恢复）" : "学习资料",
+                dotColor: lrDotColor,
+                isRunning: showLearningResources || isLearningResourcesMinimized
             ) {
                 openLearningResources(initialTab: .library)
             } icon: {
@@ -95,11 +98,14 @@ extension LiquidGlassDesktopPrototypeView {
             }
 
             if !hasChineseStudyPlugin && canUseNativeChineseStudy {
+                let csDotColor: Color = isChineseStudyMinimized
+                    ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                    : (showChineseStudy ? effectiveAccent : .clear)
                 dockTile(
                     id: "native-chinese-study-core",
-                    title: "小芽语文",
-                    dotColor: showChineseStudy ? effectiveAccent : .clear,
-                    isRunning: showChineseStudy
+                    title: isChineseStudyMinimized ? "小芽语文（已收起，点此恢复）" : "小芽语文",
+                    dotColor: csDotColor,
+                    isRunning: showChineseStudy || isChineseStudyMinimized
                 ) {
                     openChineseStudy()
                 } icon: {
@@ -136,8 +142,10 @@ extension LiquidGlassDesktopPrototypeView {
                 let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
                 let isNativeOverlayActive =
                     (app.id == "chinese-dictation" && canUseNativeChineseStudy && showChineseStudy)
-                let isRunningWindow = viewModel.activeAppWindowId == app.id || isNativeOverlayActive
-                let isMinimizedWindow = viewModel.activeAppWindowId == app.id && viewModel.isAppWindowMinimized
+                let isNativeOverlayMinimized =
+                    (app.id == "chinese-dictation" && canUseNativeChineseStudy && isChineseStudyMinimized)
+                let isRunningWindow = viewModel.activeAppWindowId == app.id || isNativeOverlayActive || isNativeOverlayMinimized
+                let isMinimizedWindow = (viewModel.activeAppWindowId == app.id && viewModel.isAppWindowMinimized) || isNativeOverlayMinimized
                 let title = isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name
                 let dotColor = isMinimizedWindow ? Color(red: 0.98, green: 0.73, blue: 0.22)
                     : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)
@@ -601,7 +609,7 @@ extension LiquidGlassDesktopPrototypeView {
 
     func syncEmbeddedSlotsIfNeeded(force: Bool = false) {
         guard stageFrameInRoot.width > 0, stageFrameInRoot.height > 0 else { return }
-        let visible = !viewModel.isEditing && !showCastReceiver && !isImmersiveFocusVisible
+        let visible = !viewModel.isEditing && !showCastReceiver && !isImmersiveFocusVisible && !windowManager.coordination.blocksEmbeddedWebWidgets
         let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         let slots: [NativeEmbeddedSlotRequest] = projected.compactMap { widget in
             guard widget.type == "live-app",

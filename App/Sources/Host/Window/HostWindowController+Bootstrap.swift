@@ -66,6 +66,7 @@ extension HostWindowController {
             self.effectivePolicy = loaded.policy
             self.policySource = loaded.policySource
             self.policyDiagnostic = loaded.policyDiagnostic
+            windowManager.syncWebApps(loaded.discoveredApps.map(\.manifest))
             appRoots = loaded.appRootsById
             if let diag = loaded.policyDiagnostic {
                 NSLog("[XiaoyaLauncher][POLICY_FAIL_CLOSED] %@", diag)

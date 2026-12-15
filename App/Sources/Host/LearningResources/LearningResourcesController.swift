@@ -269,7 +269,7 @@ final class LearningResourcesController: ObservableObject {
         }
     }
 
-    private func stopAndReleaseMedia() {
+    func stopAndReleaseMedia() {
         cancelMediaLoad()
         mediaPlayer.stopAndRelease()
     }

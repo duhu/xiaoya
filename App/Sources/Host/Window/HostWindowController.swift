@@ -39,6 +39,7 @@ final class HostWindowController: NSWindowController {
     let assetsLayout: BundledAssetsLayout
     let installedAppManager = InstalledAppManager()
     let platformPairingClient: PlatformPairingClient
+    let windowManager = XiaoyaWindowManager()
     lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
     lazy var chineseStudyController = ChineseStudyController(pairing: platformPairingClient, homework: homeworkController)
     lazy var learningResourcesController: LearningResourcesController = {
@@ -225,7 +226,10 @@ final class HostWindowController: NSWindowController {
             onSuspend: { [weak self] reason in
                 Task { @MainActor in
                     guard let self else { return }
-                    if reason == .screenLocked { XiaoyaOSKernel.shared.focus.companion.stop() }
+                    if reason == .screenLocked {
+                        XiaoyaOSKernel.shared.focus.companion.stop()
+                        self.windowManager.handleSystemEvent(.screenLocked)
+                    }
                     let effects = await self.coordinator.handle(.sessionSuspended(reason: reason))
                     self.apply(effects: effects)
                 }
@@ -346,6 +350,7 @@ final class HostWindowController: NSWindowController {
     }
 
     func closeLearningTools() {
+        windowManager.handleSystemEvent(.learningModeExited)
         examCropTool.stop()
         nativeDock.stopTracking()
         updateController.stopBackgroundChecks()

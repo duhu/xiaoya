@@ -421,7 +421,7 @@ extension LiquidGlassDesktopPrototypeView {
                 accent: effectiveAccent,
                 onExpandFullOverlay: {
                     withAnimation(.easeOut(duration: 0.24)) {
-                        showHanziHelper = true
+                        windowManager.launch(appId: XiaoyaBuiltInAppID.hanziHelper)
                     }
                 }
             )

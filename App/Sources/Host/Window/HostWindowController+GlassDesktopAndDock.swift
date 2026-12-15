@@ -62,8 +62,12 @@ extension HostWindowController {
     }
 
     func makeGlassPreviewRootView(viewModel: NativeDesktopViewModel) -> LiquidGlassDesktopPrototypeView {
-        LiquidGlassDesktopPrototypeView(
+        windowManager.attachDelegate(chineseStudyController, forAppId: XiaoyaBuiltInAppID.chineseStudy)
+        windowManager.attachDelegate(learningResourcesController, forAppId: XiaoyaBuiltInAppID.learningResources)
+        windowManager.attachDelegate(XiaoyaOSKernel.shared.hanzi, forAppId: XiaoyaBuiltInAppID.hanziHelper)
+        return LiquidGlassDesktopPrototypeView(
             viewModel: viewModel,
+            windowManager: windowManager,
             nativeDock: nativeDock,
             updateController: updateController,
             homework: homeworkController,

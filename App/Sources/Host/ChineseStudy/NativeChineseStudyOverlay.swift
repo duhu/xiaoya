@@ -10,6 +10,7 @@ import XiaoyaPlatform
 @MainActor
 struct NativeChineseStudyOverlay: View {
     @ObservedObject var controller: ChineseStudyController
+    @ObservedObject var windowManager: XiaoyaWindowManager
     @ObservedObject private var growth = XiaoyaOSKernel.shared.growth
     let accent: Color
     let onClose: () -> Void
@@ -22,7 +23,29 @@ struct NativeChineseStudyOverlay: View {
     @State private var showDictationLessonPicker: Bool = false
     @State private var draftSelectedLessonIds: Set<String> = []
     @State private var keyDownMonitor: Any? = nil
-    @State private var isFullscreen: Bool = false
+
+    private var isFullscreen: Bool {
+        windowManager.session(for: XiaoyaBuiltInAppID.chineseStudy)?.isFullscreen ?? false
+    }
+
+    private var isSidebarCollapsed: Bool {
+        windowManager.isSidebarCollapsed(forAppId: XiaoyaBuiltInAppID.chineseStudy)
+    }
+
+    private var activePhotoCaptureMode: ChineseStudyCaptureMode? {
+        controller.aiGradingVisual?.mode ?? controller.activeCaptureMode
+    }
+
+    private var isShowingPhotoWorkbench: Bool {
+        activePhotoCaptureMode != nil
+    }
+
+    private var isInFocusedSubpage: Bool {
+        controller.inspectingStrokeWord != nil
+            || controller.showWordEntrySheet
+            || controller.showTodayDictationReport
+            || controller.screen == .dictation
+    }
 
     private enum WordBankFilter: String, CaseIterable {
         case all = "全部"
@@ -45,23 +68,27 @@ struct NativeChineseStudyOverlay: View {
     private var brandGreen: Color { accent }
     private var buttonContrast: XiaoyaAccentContrast { XiaoyaAccentContrast(accent) }
 
-    private var topSegmentItems: [XiaoyaSegmentItem] {
+    private var sidebarItems: [XiaoyaWindowSidebarItem] {
         let dueRec = controller.recitationPendingDueCount
         let wordCount = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
             .filter { $0.status != .ignored }.count
         return [
-            XiaoyaSegmentItem(id: "home", title: "今日功课", symbol: "sun.max"),
-            XiaoyaSegmentItem(id: "reading", title: "伴读阅读", symbol: "book"),
-            XiaoyaSegmentItem(
+            XiaoyaWindowSidebarItem(id: "home", title: "今日功课", symbol: "sun.max"),
+            XiaoyaWindowSidebarItem(id: "reading", title: "伴读阅读", symbol: "book"),
+            XiaoyaWindowSidebarItem(
                 id: "recitation",
-                title: dueRec > 0 ? "诗文背默 (\(dueRec))" : "诗文背默",
-                symbol: "text.book.closed"
+                title: "诗文背默",
+                symbol: "text.book.closed",
+                badgeCount: dueRec,
+                badgeIsWarning: dueRec > 0
             ),
-            XiaoyaSegmentItem(id: "handwriting", title: "练字打分", symbol: "pencil.and.outline"),
-            XiaoyaSegmentItem(
+            XiaoyaWindowSidebarItem(id: "handwriting", title: "练字打分", symbol: "pencil.and.outline"),
+            XiaoyaWindowSidebarItem(
                 id: "wordBank",
-                title: wordCount > 0 ? "词库 (\(wordCount))" : "词库",
-                symbol: "books.vertical"
+                title: "词库",
+                symbol: "books.vertical",
+                badgeCount: wordCount,
+                badgeIsWarning: false
             ),
         ]
     }
@@ -77,58 +104,180 @@ struct NativeChineseStudyOverlay: View {
         }
     }
 
+    private var currentSectionTitle: String {
+        switch controller.screen {
+        case .home: return "今日功课"
+        case .reading: return "伴读阅读"
+        case .recitation: return "诗文背默"
+        case .handwriting: return "练字打分"
+        case .wordBank: return "词库"
+        case .dictation: return controller.isComebackSession ? "错词翻盘听写" : "今日纸笔听写"
+        }
+    }
+
+    private func handleSelectSidebarModule(_ nextId: String) {
+        if nextId != "reading" {
+            controller.stopReadingMedia()
+        }
+        switch nextId {
+        case "home":
+            controller.stopDictationPlayback()
+            controller.stopRecitationPlayback()
+            controller.stopVoiceNoteCapture()
+            controller.screen = .home
+        case "reading":
+            if controller.screen != .reading || controller.readingToday == nil {
+                controller.openQuickTodayReading()
+            }
+        case "recitation":
+            controller.openRecitationWorkspace()
+        case "handwriting":
+            controller.stopRecitationPlayback()
+            controller.startHandwritingCheck()
+        case "wordBank":
+            controller.stopDictationPlayback()
+            controller.stopRecitationPlayback()
+            controller.stopVoiceNoteCapture()
+            controller.screen = .wordBank
+        default:
+            break
+        }
+    }
+
+    private func dismissPhotoWorkbench() {
+        controller.activeCaptureMode = nil
+        if controller.isRunningAI {
+            controller.cancelActiveAITask()
+        } else {
+            controller.aiGradingVisual = nil
+        }
+    }
+
     private var workspace: some View {
-        XiaoyaOverlayShell(
+        let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.chineseStudy)?.geometry
+            ?? XiaoyaWindowGeometrySpec(defaultWidth: 1320, defaultHeight: 840, minWidth: 920, minHeight: 600, usesSidebarByDefault: true)
+        let showSidebar = !isShowingPhotoWorkbench && !isInFocusedSubpage
+
+        return XiaoyaWindowShell(
+            appId: XiaoyaBuiltInAppID.chineseStudy,
             title: "小芽语文",
-            subtitle: "字词 · 诗文 · 练字",
+            subtitle: isShowingPhotoWorkbench ? "拍照打分工作台" : currentSectionTitle,
             emblemText: "芽",
             accent: brandGreen,
-            maxWidth: 1380,
-            maxHeight: 880,
+            geometrySpec: geometrySpec,
             isFullscreen: isFullscreen,
-            usePaperStage: true,
-            stagePadding: 20,
+            hasSidebar: showSidebar,
+            isSidebarCollapsed: isSidebarCollapsed,
+            usePaperStage: !isShowingPhotoWorkbench,
+            stagePadding: isShowingPhotoWorkbench ? 0 : 20,
             toastMessage: controller.statusBanner,
-            closeHelp: "关闭小芽语文",
-            onClose: closeOverlay,
-            center: {
-                topCenterNavigation
+            savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.chineseStudy],
+            onCommitRect: { rect in
+                windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.chineseStudy)
             },
-            trailing: {
-                let g = growth.snapshot
-                HStack(spacing: 8) {
-                    Label("\(g.fertilizerBalance)", systemImage: "leaf")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(ink)
-                        .help("成长肥料 \(g.fertilizerBalance) 袋")
-                    XiaoyaHairlineDivider(vertical: true)
-                        .frame(height: 11)
+            onCenterReset: {
+                windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.chineseStudy)
+            },
+            onToggleSidebar: {
+                windowManager.toggleSidebar(forAppId: XiaoyaBuiltInAppID.chineseStudy)
+            },
+            onMinimize: {
+                removeKeyDownMonitor()
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                    windowManager.minimize(appId: XiaoyaBuiltInAppID.chineseStudy)
+                }
+            },
+            onToggleFullscreen: {
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                    windowManager.toggleFullscreen(appId: XiaoyaBuiltInAppID.chineseStudy)
+                }
+            },
+            onClose: closeOverlay,
+            sidebar: {
+                XiaoyaWindowSidebar(
+                    sectionLabel: "学习模块",
+                    items: sidebarItems,
+                    selectedId: selectedSegmentId,
+                    accent: brandGreen,
+                    onSelect: handleSelectSidebarModule
+                ) {
+                    let g = growth.snapshot
                     let balance = g.cardsOnly ? (g.learningCards?.wallet.available ?? 0) : g.outfitTickets
-                    Label("\(balance)", systemImage: g.cardsOnly ? "rectangle.stack" : "ticket")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(ink)
-                        .help(g.cardsOnly ? "可用卡片 \(balance) 张" : "大饼装扮礼券 \(balance) 张")
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .xiaoyaFrostedHUD(in: Capsule())
-
-                Button {
-                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
-                        isFullscreen.toggle()
+                    VStack(spacing: 8) {
+                        XiaoyaHairlineDivider()
+                        HStack(spacing: 0) {
+                            Label("\(g.fertilizerBalance) 袋", systemImage: "leaf")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
+                                .help("成长肥料 \(g.fertilizerBalance) 袋")
+                            Spacer(minLength: 4)
+                            XiaoyaHairlineDivider(vertical: true)
+                                .frame(height: 12)
+                            Spacer(minLength: 4)
+                            Label("\(balance) 张", systemImage: g.cardsOnly ? "rectangle.stack" : "ticket")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(ink)
+                                .help(g.cardsOnly ? "可用卡片 \(balance) 张" : "大饼装扮礼券 \(balance) 张")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.58), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
+                        )
                     }
-                } label: {
-                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13.5, weight: .semibold))
                 }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: muted, circular: true))
-                .help(isFullscreen ? "退出全屏" : "全屏展开小芽语文")
+            },
+            headerLeading: {
+                if let mode = activePhotoCaptureMode {
+                    let modeLabel: String = {
+                        switch mode {
+                        case .extractWords: return "课本识词"
+                        case .gradeDictation: return "默写打分"
+                        case .scoreHandwriting: return "写字打分"
+                        }
+                    }()
+                    subpageReturnBar(backLabel: "返回小芽语文", title: modeLabel) {
+                        dismissPhotoWorkbench()
+                    }
+                } else if isInFocusedSubpage {
+                    topCenterNavigation
+                } else if !isSidebarCollapsed {
+                    Text(currentSectionTitle)
+                        .font(XiaoyaType.rounded(17.5, weight: .bold))
+                        .foregroundStyle(ink)
+                        .padding(.leading, 4)
+                }
+            },
+            headerTrailing: {
+                if !isShowingPhotoWorkbench && !isInFocusedSubpage {
+                    Button {
+                        Task { await controller.loadAndRefresh() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+                    .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: muted, circular: true))
+                    .help("刷新今日语文")
+                }
             },
             content: {
                 Group {
-                    if let word = controller.inspectingStrokeWord {
+                    if let mode = activePhotoCaptureMode {
+                        ChinesePhotoGradingWorkbenchView(
+                            controller: controller,
+                            initialMode: mode,
+                            brandGreen: brandGreen,
+                            embeddedInHostShell: true,
+                            onCloseWindow: {
+                                dismissPhotoWorkbench()
+                            }
+                        )
+                        .transition(.opacity)
+                    } else if let word = controller.inspectingStrokeWord {
                         ChineseStudyStrokeOverlay(
                             wordText: word,
                             accent: brandGreen,
@@ -181,25 +330,12 @@ struct NativeChineseStudyOverlay: View {
                 workspace
             }
         }
-        .onChange(of: controller.activeCaptureMode) { _, mode in
-            if let mode {
-                ChinesePhotoGradingWindowController.shared.present(
-                    controller: controller,
-                    initialMode: mode,
-                    brandGreen: brandGreen
-                )
-            }
-        }
-        .onChange(of: controller.aiGradingVisual != nil) { _, hasVisual in
-            if hasVisual, let mode = controller.aiGradingVisual?.mode {
-                ChinesePhotoGradingWindowController.shared.present(
-                    controller: controller,
-                    initialMode: mode,
-                    brandGreen: brandGreen
-                )
-            }
+        .onExitCommand {
+            _ = windowManager.handleEscapeKey()
         }
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.screen)
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.activeCaptureMode)
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.aiGradingVisual != nil)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.dictationPhase)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationPhase)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationMode)
@@ -225,13 +361,11 @@ struct NativeChineseStudyOverlay: View {
         }
         .onDisappear {
             removeKeyDownMonitor()
-            controller.cleanupOnClose()
         }
     }
 
     private func closeOverlay() {
         removeKeyDownMonitor()
-        controller.cleanupOnClose()
         onClose()
     }
 
@@ -335,39 +469,6 @@ struct NativeChineseStudyOverlay: View {
             ) {
                 controller.stopDictationPlayback()
                 controller.screen = .home
-            }
-        } else {
-            XiaoyaSegmentedControl(
-                items: topSegmentItems,
-                selectedId: selectedSegmentId,
-                accent: brandGreen
-            ) { nextId in
-                if nextId != "reading" {
-                    controller.stopReadingMedia()
-                }
-                switch nextId {
-                case "home":
-                    controller.stopDictationPlayback()
-                    controller.stopRecitationPlayback()
-                    controller.stopVoiceNoteCapture()
-                    controller.screen = .home
-                case "reading":
-                    if controller.screen != .reading || controller.readingToday == nil {
-                        controller.openQuickTodayReading()
-                    }
-                case "recitation":
-                    controller.openRecitationWorkspace()
-                case "handwriting":
-                    controller.stopRecitationPlayback()
-                    controller.startHandwritingCheck()
-                case "wordBank":
-                    controller.stopDictationPlayback()
-                    controller.stopRecitationPlayback()
-                    controller.stopVoiceNoteCapture()
-                    controller.screen = .wordBank
-                default:
-                    break
-                }
             }
         }
     }

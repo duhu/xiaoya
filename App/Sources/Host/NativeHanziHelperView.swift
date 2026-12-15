@@ -394,6 +394,7 @@ struct HanziDetailCardView: View {
 @MainActor
 struct NativeHanziOverlay: View {
     @ObservedObject var controller: HanziController
+    @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
     let onClose: () -> Void
 
@@ -413,22 +414,38 @@ struct NativeHanziOverlay: View {
     }
 
     var body: some View {
-        XiaoyaOverlayShell(
+        let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.hanziHelper)?.geometry
+            ?? XiaoyaWindowGeometrySpec(
+                defaultWidth: 1020,
+                defaultHeight: 660,
+                minWidth: 760,
+                minHeight: 520,
+                allowsResize: true,
+                allowsFullscreen: false,
+                allowsMinimize: false,
+                usesSidebarByDefault: false
+            )
+
+        XiaoyaWindowShell(
+            appId: XiaoyaBuiltInAppID.hanziHelper,
             title: "问生字",
             subtitle: "动态笔顺 · 结构拆解 · 常用组词",
             symbol: "character.book.closed",
             accent: brandAccent,
-            maxWidth: 1020,
-            maxHeight: 680,
+            geometrySpec: geometrySpec,
+            isFullscreen: false,
             usePaperStage: true,
             stagePadding: 20,
-            closeHelp: "关闭问生字",
-            onClose: onClose,
-            center: {
-                headerSearchField
+            savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.hanziHelper],
+            onCommitRect: { rect in
+                windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.hanziHelper)
             },
-            trailing: {
-                EmptyView()
+            onCenterReset: {
+                windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.hanziHelper)
+            },
+            onClose: onClose,
+            headerLeading: {
+                headerSearchField
             },
             content: {
                 HStack(alignment: .top, spacing: 16) {
@@ -447,6 +464,9 @@ struct NativeHanziOverlay: View {
                 }
             }
         )
+        .onExitCommand {
+            onClose()
+        }
         .task(id: playbackNonce) {
             await runStrokeAnimation()
         }

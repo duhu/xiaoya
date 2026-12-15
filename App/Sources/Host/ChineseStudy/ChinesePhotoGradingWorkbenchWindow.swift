@@ -95,6 +95,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @ObservedObject var controller: ChineseStudyController
     let initialMode: ChineseStudyCaptureMode
     let brandGreen: Color
+    var embeddedInHostShell: Bool = false
     let onCloseWindow: () -> Void
 
     @StateObject private var cameraEngine = ExamDeskCameraEngine()
@@ -1071,10 +1072,16 @@ struct ChinesePhotoGradingWorkbenchView: View {
                       NSApp.modalWindow == nil,
                       let keyWindow = NSApp.keyWindow,
                       !(keyWindow is NSPanel),
-                      keyWindow.attachedSheet == nil,
-                      let ourWindowNum = ChinesePhotoGradingWindowController.shared.activeWindowNumber,
-                      keyWindow.windowNumber == ourWindowNum,
-                      eventWindowNumber == 0 || eventWindowNumber == ourWindowNum else {
+                      keyWindow.attachedSheet == nil else {
+                    return false
+                }
+                if !embeddedInHostShell {
+                    guard let ourWindowNum = ChinesePhotoGradingWindowController.shared.activeWindowNumber,
+                          keyWindow.windowNumber == ourWindowNum,
+                          eventWindowNumber == 0 || eventWindowNumber == ourWindowNum else {
+                        return false
+                    }
+                } else if eventWindowNumber != 0 && eventWindowNumber != keyWindow.windowNumber {
                     return false
                 }
                 if keyWindow.firstResponder is NSTextView {

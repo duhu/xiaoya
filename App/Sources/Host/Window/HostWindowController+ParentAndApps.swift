@@ -85,6 +85,7 @@ extension HostWindowController {
             await bridgeService.updateRegistry(loaded.registry)
             await router.updateRegistry(loaded.registry)
             glassDesktopViewModel?.apps = discoveredApps
+            windowManager.syncWebApps(discoveredApps.map(\.manifest))
 
             dispatchStatusChangedToHome()
             if let grant {

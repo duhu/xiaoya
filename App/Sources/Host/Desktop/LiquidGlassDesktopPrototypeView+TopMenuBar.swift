@@ -302,9 +302,6 @@ extension LiquidGlassDesktopPrototypeView {
         }
         closeTopMenus()
         if showLittleForest { closeLittleForest() }
-        if showChineseStudy {
-            withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
-        }
         if showFootprints {
             withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
         }
@@ -313,7 +310,7 @@ extension LiquidGlassDesktopPrototypeView {
         }
         hanziOpenedInImmersive = inImmersive
         withAnimation(.easeInOut(duration: inImmersive ? 0.34 : 0.24)) {
-            showHanziHelper = true
+            windowManager.launch(appId: XiaoyaBuiltInAppID.hanziHelper)
         }
     }
 
@@ -322,7 +319,7 @@ extension LiquidGlassDesktopPrototypeView {
         if showHanziHelper {
             hanziOpenedInImmersive = false
             withAnimation(.easeInOut(duration: focusService.isImmersiveActive ? 0.34 : 0.2)) {
-                showHanziHelper = false
+                windowManager.close(appId: XiaoyaBuiltInAppID.hanziHelper)
             }
         } else {
             openHanziHelper()
@@ -431,11 +428,8 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 closeTopMenus()
                 homeworkPraise.closeArchive()
-                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
-                if showChineseStudy {
-                withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
-            }
-            if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                suspendManagedPrimaryWindowForLegacyOverlay()
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
                 if showLittleForest { closeLittleForest() }
                 withAnimation(XiaoyaMotion.panel) {
                     showCastReceiver = true
@@ -501,9 +495,8 @@ extension LiquidGlassDesktopPrototypeView {
         closeTopMenus()
         homeworkPraise.closeArchive()
         if showLittleForest { closeLittleForest() }
+        suspendManagedPrimaryWindowForLegacyOverlay()
         withAnimation(XiaoyaMotion.panel) {
-            showHanziHelper = false
-            showChineseStudy = false
             growthDashboardTab = tab
             showFootprints = true
         }
@@ -531,11 +524,8 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 closeTopMenus()
                 homeworkPraise.closeArchive()
-                if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
-                if showChineseStudy {
-                withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
-            }
-            if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
+                suspendManagedPrimaryWindowForLegacyOverlay()
+                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
                 openLittleForest()
             }
 

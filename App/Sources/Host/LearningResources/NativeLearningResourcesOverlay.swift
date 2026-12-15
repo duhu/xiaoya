@@ -20,6 +20,7 @@ private enum LearningPromptModal: Identifiable {
 
 struct NativeLearningResourcesOverlay: View {
     @ObservedObject var controller: LearningResourcesController
+    @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
     let onOpenChineseStudy: () -> Void
     let onClose: () -> Void
@@ -30,19 +31,107 @@ struct NativeLearningResourcesOverlay: View {
     @State private var pendingDeleteFolder: PlatformLearningFolder?
     @State private var pendingDeleteFile: PlatformLearningFile?
 
-    var body: some View {
-        ZStack {
-            if !controller.isShellFullscreen {
-                Color.black.opacity(0.20)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        controller.cleanupOnClose()
-                        onClose()
-                    }
-            }
+    private var isFullscreen: Bool {
+        windowManager.session(for: XiaoyaBuiltInAppID.learningResources)?.isFullscreen ?? false
+    }
 
-            mainWindowShell
-            modalOverlays
+    private var isSidebarCollapsed: Bool {
+        windowManager.isSidebarCollapsed(forAppId: XiaoyaBuiltInAppID.learningResources)
+    }
+
+    var body: some View {
+        let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.learningResources)?.geometry
+            ?? XiaoyaWindowGeometrySpec(defaultWidth: 1380, defaultHeight: 860, minWidth: 920, minHeight: 600, usesSidebarByDefault: true)
+        let showSidebar = (controller.stage == nil)
+
+        XiaoyaWindowShell(
+            appId: XiaoyaBuiltInAppID.learningResources,
+            title: "学习资料",
+            subtitle: controller.stage != nil ? "纸书伴读" : controller.currentDestinationTitle,
+            symbol: "books.vertical",
+            accent: accent,
+            geometrySpec: geometrySpec,
+            isFullscreen: isFullscreen,
+            hasSidebar: showSidebar,
+            isSidebarCollapsed: isSidebarCollapsed,
+            usePaperStage: false,
+            stagePadding: 0,
+            savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.learningResources],
+            onCommitRect: { rect in
+                windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.learningResources)
+            },
+            onCenterReset: {
+                windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.learningResources)
+            },
+            onToggleSidebar: {
+                windowManager.toggleSidebar(forAppId: XiaoyaBuiltInAppID.learningResources)
+            },
+            onMinimize: {
+                withAnimation(XiaoyaMotion.panel) {
+                    windowManager.minimize(appId: XiaoyaBuiltInAppID.learningResources)
+                }
+            },
+            onToggleFullscreen: {
+                withAnimation(XiaoyaMotion.panel) {
+                    windowManager.toggleFullscreen(appId: XiaoyaBuiltInAppID.learningResources)
+                }
+            },
+            onClose: onClose,
+            sidebar: {
+                booksSidebar
+            },
+            headerLeading: {
+                if controller.stage != nil {
+                    Text("纸书伴读")
+                        .font(XiaoyaType.rounded(17.5, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                        .padding(.leading, 4)
+                }
+            },
+            headerTrailing: {
+                if controller.stage == nil && controller.openedResource == nil {
+                    Button {
+                        Task { await controller.refreshAll() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+                    .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: XiaoyaPalette.secondaryInk, circular: true))
+                    .disabled(controller.isLoadingLibrary)
+                    .help("刷新资料库")
+                    .xiaoyaPointerHover(enabled: !controller.isLoadingLibrary)
+                }
+            },
+            content: {
+                Group {
+                    if controller.stage != nil {
+                        paperStageShell
+                    } else if let detail = controller.openedResource {
+                        resourceDetailPane(detail)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        booksMainCanvas
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .foregroundStyle(XiaoyaPalette.ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(red: 0.996, green: 0.996, blue: 0.992))
+            },
+            overlayLayer: {
+                modalOverlays
+            }
+        )
+        .task {
+            let needsInitialLoad = controller.resources.isEmpty
+                && controller.learningFiles.isEmpty
+                && controller.paperToday == nil
+            if needsInitialLoad {
+                await controller.refreshAll()
+            }
+        }
+        .onExitCommand {
+            handleEscapeKey()
         }
         .alert(
             "删除文件夹",
@@ -82,68 +171,13 @@ struct NativeLearningResourcesOverlay: View {
         } message: { file in
             Text("确定删除「\(file.title)」？删除后无法恢复。")
         }
-        .onDisappear {
-            controller.cleanupOnClose()
-        }
-    }
-
-    // MARK: - Window Shell & Overlays
-
-    private var mainWindowShell: some View {
-        let outerCorner: CGFloat = controller.isShellFullscreen ? 0 : 22
-        return Group {
-            if controller.stage != nil {
-                paperStageShell
-            } else {
-                booksSplitWorkspace
-            }
-        }
-        .foregroundStyle(XiaoyaPalette.ink)
-        .frame(
-            maxWidth: controller.isShellFullscreen ? .infinity : 1560,
-            maxHeight: controller.isShellFullscreen ? .infinity : 960
-        )
-        .background(Color(red: 0.996, green: 0.996, blue: 0.992))
-        .clipShape(RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
-        .overlay {
-            if !controller.isShellFullscreen {
-                RoundedRectangle(cornerRadius: outerCorner, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.10), lineWidth: 1)
-            }
-        }
-        .shadow(
-            color: controller.isShellFullscreen ? .clear : Color.black.opacity(0.22),
-            radius: 32,
-            y: 14
-        )
-        .padding(controller.isShellFullscreen ? 0 : 22)
-        .task {
-            let needsInitialLoad = controller.resources.isEmpty
-                && controller.learningFiles.isEmpty
-                && controller.paperToday == nil
-            if needsInitialLoad {
-                await controller.refreshAll()
-            }
-        }
-        .onExitCommand {
-            handleEscapeKey()
-        }
     }
 
     private func handleEscapeKey() {
         if activePrompt != nil {
             activePrompt = nil
-        } else if controller.openedAudioFile != nil {
-            controller.closeAudioFilePlayer()
-        } else if controller.imageGallery != nil {
-            controller.imageGallery = nil
-        } else if controller.pdfReader != nil {
-            controller.pdfReader = nil
-        } else if controller.fullscreenVideo != nil {
-            controller.fullscreenVideo = nil
         } else {
-            controller.cleanupOnClose()
-            onClose()
+            _ = windowManager.handleEscapeKey()
         }
     }
 
@@ -247,19 +281,6 @@ struct NativeLearningResourcesOverlay: View {
 
     private var paperStageShell: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("纸书伴读")
-                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
-                Spacer()
-                windowControlButtons(showRefresh: false)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(XiaoyaPalette.cardSurface.opacity(0.86))
-
-            XiaoyaHairlineDivider()
-
             statusBanners
 
             NativePaperReadingStageView(
@@ -269,41 +290,6 @@ struct NativeLearningResourcesOverlay: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(XiaoyaPalette.stagePaper)
-        }
-    }
-
-    // MARK: - macOS Books Full-Height Split Workspace (No Top Bar)
-
-    private var booksSplitWorkspace: some View {
-        HStack(spacing: 0) {
-            booksSidebar
-                .frame(width: 248)
-                .background(
-                    ZStack {
-                        Color(red: 0.949, green: 0.955, blue: 0.951)
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.35), Color.clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                )
-
-            Rectangle()
-                .fill(Color.black.opacity(0.08))
-                .frame(width: 1)
-
-            VStack(spacing: 0) {
-                if let detail = controller.openedResource {
-                    resourceDetailPane(detail)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    booksMainCanvas
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(red: 0.996, green: 0.996, blue: 0.992))
         }
     }
 
@@ -364,22 +350,6 @@ struct NativeLearningResourcesOverlay: View {
         let mediaCount = (controller.fileKindCounts["audio"] ?? 0) + (controller.fileKindCounts["video"] ?? 0)
 
         return VStack(spacing: 0) {
-            // Compact brand header at top of sidebar (no full-width top bar)
-            HStack(spacing: 10) {
-                Image(systemName: "books.vertical")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 28, height: 28)
-                    .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text("学习资料")
-                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 20)
-            .padding(.bottom, 12)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Group 1: 伴读
@@ -715,11 +685,9 @@ struct NativeLearningResourcesOverlay: View {
                         .xiaoyaPointerHover(enabled: !controller.isUploadingFiles)
                     }
                 }
-
-                windowControlButtons(showRefresh: true)
             }
             .padding(.horizontal, 26)
-            .padding(.top, 20)
+            .padding(.top, 16)
             .padding(.bottom, 14)
 
             if controller.isShowingFilesView && controller.isParentManageUnlocked {
@@ -799,46 +767,6 @@ struct NativeLearningResourcesOverlay: View {
             if imgs > 0 { parts.append("\(imgs) 张图片") }
             if media > 0 { parts.append("\(media) 个音视频") }
             return parts.joined(separator: " · ")
-        }
-    }
-
-    private func windowControlButtons(showRefresh: Bool) -> some View {
-        HStack(spacing: 6) {
-            if showRefresh {
-                Button {
-                    Task { await controller.refreshAll() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .buttonStyle(BooksCircleIconButtonStyle())
-                .disabled(controller.isLoadingLibrary)
-                .help("刷新资料库")
-                .xiaoyaPointerHover(enabled: !controller.isLoadingLibrary)
-            }
-
-            Button {
-                withAnimation(XiaoyaMotion.panel) {
-                    controller.isShellFullscreen.toggle()
-                }
-            } label: {
-                Image(systemName: controller.isShellFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 13.5, weight: .semibold))
-            }
-            .buttonStyle(BooksCircleIconButtonStyle())
-            .help(controller.isShellFullscreen ? "还原窗口" : "全屏窗口")
-            .xiaoyaPointerHover()
-
-            Button {
-                controller.cleanupOnClose()
-                onClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13.5, weight: .semibold))
-            }
-            .buttonStyle(BooksCircleIconButtonStyle())
-            .help("关闭学习资料")
-            .xiaoyaPointerHover()
         }
     }
 
@@ -1141,14 +1069,11 @@ struct NativeLearningResourcesOverlay: View {
                     }
                 } else if header.resourceType == "book" {
                     Button("前往小芽语文阅读") {
-                        controller.cleanupOnClose()
-                        onClose()
                         onOpenChineseStudy()
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                     .xiaoyaPointerHover()
                 }
-                windowControlButtons(showRefresh: false)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
