@@ -782,6 +782,7 @@ public struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, Ov
                 maxHeight: isFullscreen ? .infinity : maxHeight
             )
             .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
             .overlay(
                 Group {
                     if !isFullscreen {
@@ -869,22 +870,48 @@ public struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, Ov
 
             Spacer(minLength: 8)
 
-            // Right: Max 1~2 subtle glass controls + unified 30pt circular close button
-            HStack(spacing: 7) {
+            // Right: Max 1~2 subtle glass controls + unified floating glass close button
+            HStack(spacing: 8) {
                 trailing()
 
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: XiaoyaPalette.secondaryInk, circular: true))
-                .keyboardShortcut(.escape, modifiers: [])
-                .help(closeHelp)
+                XiaoyaOverlayCloseButton(helpText: closeHelp, action: onClose)
+                    .keyboardShortcut(.escape, modifiers: [])
             }
             .layoutPriority(1)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
+    }
+}
+
+private struct XiaoyaOverlayCloseButton: View {
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isHovered ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
+                .frame(width: 32, height: 32)
+                .background(
+                    isHovered ? XiaoyaPalette.statusCoral.opacity(0.14) : Color.white.opacity(0.64),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        isHovered ? XiaoyaPalette.statusCoral.opacity(0.28) : Color.white.opacity(0.78),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: XiaoyaPalette.ink.opacity(0.07), radius: 6, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .xiaoyaPointerHover { isHovered = $0 }
     }
 }
 

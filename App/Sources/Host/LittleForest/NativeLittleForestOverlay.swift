@@ -1123,22 +1123,51 @@ struct NativeLittleForestOverlay: View {
                         }
 
                         VStack(alignment: .leading, spacing: 5) {
-                            XiaoyaSectionHeader(title: "大饼装扮衣橱", symbol: "tshirt")
+                            HStack(spacing: 8) {
+                                XiaoyaSectionHeader(title: "大饼装扮衣橱", symbol: "tshirt")
+                                Spacer(minLength: 4)
+                                #if DEBUG
+                                if dabingPet.profile.outfitId != store.snapshot.equippedOutfit {
+                                    Button("还原已穿戴") {
+                                        dabingPet.applyLittleForestInteraction(outfitId: store.snapshot.equippedOutfit)
+                                        store.showToast("已还原为实际穿戴装扮")
+                                    }
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
+                                }
+                                #endif
+                            }
                             VStack(spacing: 0) {
                                 ForEach(store.snapshot.outfitCatalog) { outfit in
                                     if outfit.id != store.snapshot.outfitCatalog.first?.id { XiaoyaHairlineDivider() }
                                     let isEq = store.snapshot.equippedOutfit == outfit.id
                                     let isUnl = store.snapshot.unlockedOutfits.contains(outfit.id)
                                     let price = store.snapshot.learningCards?.price(for: outfit.id)
+                                    let requiredCost = store.snapshot.cardsOnly ? (price ?? Int.max) : outfit.ticketCost
+                                    let canAfford = isUnl || balance >= requiredCost
                                     let cost = store.snapshot.cardsOnly ? price.map { "\($0) 张卡兑换" } ?? "待定价" : "\(outfit.ticketCost) 券兑换"
                                     let btnLabel = isEq ? "已穿戴" : (isUnl ? "换上" : cost)
+                                    #if DEBUG
+                                    let isPreviewing = !isEq && dabingPet.profile.outfitId == outfit.id
+                                    #endif
                                     HStack(spacing: 9) {
                                         XiaoyaOutfitGlyph(outfitId: outfit.id)
                                             .foregroundStyle(isEq ? brandAccent : muted)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(XiaoyaTextSanitizer.clean(outfit.name))
-                                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                                .foregroundStyle(ink)
+                                            HStack(spacing: 6) {
+                                                Text(XiaoyaTextSanitizer.clean(outfit.name))
+                                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                                    .foregroundStyle(ink)
+                                                #if DEBUG
+                                                if isPreviewing {
+                                                    Text("DEV 试穿中")
+                                                        .font(XiaoyaType.rounded(13, weight: .bold))
+                                                        .foregroundStyle(XiaoyaPalette.statusAmber)
+                                                        .padding(.horizontal, 7)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(XiaoyaPalette.statusAmber.opacity(0.14), in: Capsule())
+                                                }
+                                                #endif
+                                            }
                                             Text(XiaoyaTextSanitizer.clean(outfit.description))
                                                 .font(XiaoyaType.rounded(XiaoyaType.subhead))
                                                 .foregroundStyle(muted)
@@ -1146,13 +1175,31 @@ struct NativeLittleForestOverlay: View {
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                         Spacer(minLength: 4)
+                                        #if DEBUG
+                                        if !isEq && !isUnl {
+                                            Button(isPreviewing ? "试穿中" : "DEV 试穿") {
+                                                dabingPet.applyLittleForestInteraction(outfitId: outfit.id)
+                                                yardSim.reactEnergyPulse()
+                                                showWardrobeSheet = false
+                                                store.showToast("DEV 试穿「\(outfit.name)」中（不扣券、不入库）")
+                                            }
+                                            .buttonStyle(
+                                                XiaoyaSecondaryButtonStyle(
+                                                    accent: XiaoyaPalette.statusAmber,
+                                                    emphasized: isPreviewing,
+                                                    compact: true
+                                                )
+                                            )
+                                            .fixedSize()
+                                        }
+                                        #endif
                                         if isEq {
                                             XiaoyaStatusBadge(text: "已穿戴", symbol: "checkmark", tint: brandAccent)
                                         } else if store.cardPurchaseInFlight {
                                             Text(btnLabel)
                                                 .font(XiaoyaType.rounded(XiaoyaType.body))
                                                 .foregroundStyle(muted)
-                                        } else {
+                                        } else if canAfford {
                                             Button(btnLabel) {
                                                 if !isUnl && store.snapshot.cardsOnly {
                                                     offer(.outfit(outfit), cost: price)
@@ -1169,7 +1216,30 @@ struct NativeLittleForestOverlay: View {
                                                     Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                                 }
                                             }
-                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
+                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true))
+                                            .fixedSize()
+                                        } else {
+                                            Button {
+                                                let unit = store.snapshot.cardsOnly ? "张卡" : "张礼券"
+                                                let missing = max(1, requiredCost - balance)
+                                                store.showToast("还差 \(missing) \(unit)就能兑换「\(outfit.name)」啦，继续学习攒起来！")
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    Image(systemName: "lock")
+                                                        .font(.system(size: 13, weight: .medium))
+                                                    Text(btnLabel)
+                                                        .font(XiaoyaType.rounded(14, weight: .medium))
+                                                }
+                                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                                .padding(.horizontal, 13)
+                                                .padding(.vertical, 7)
+                                                .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                                                .overlay(
+                                                    Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.85)
+                                                )
+                                            }
+                                            .buttonStyle(.plain)
+                                            .xiaoyaPointerHover()
                                             .fixedSize()
                                         }
                                     }
