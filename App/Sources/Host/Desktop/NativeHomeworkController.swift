@@ -6,6 +6,13 @@ import XiaoyaPlatform
 struct HomeworkUndoBanner: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
+    let remainingCount: Int
+
+    init(id: String, title: String, remainingCount: Int = 0) {
+        self.id = id
+        self.title = title
+        self.remainingCount = max(0, remainingCount)
+    }
 }
 
 struct HomeworkBatchEntry: Sendable {
@@ -52,6 +59,11 @@ final class NativeHomeworkController: ObservableObject {
     @Published private var deferring: Set<String> = []
 
     var onItemCompletedBonus: ((PlatformHomeworkBonusGranted) -> Void)?
+    var onLastItemPendingScheduled: (([HomeworkCompletedTaskSummary], PlatformHomeworkSummary?) -> Void)?
+    var onPendingCompletionUndone: (() -> Void)?
+    var onItemCommitted: ((PlatformHomeworkTask, Int) -> Void)?
+    var onAllClearedCommitted: (([HomeworkCompletedTaskSummary], PlatformHomeworkBonusGranted?, PlatformHomeworkSummary?) -> Void)?
+    var onExternalAllCleared: (([HomeworkCompletedTaskSummary], PlatformHomeworkSummary?) -> Void)?
     var onUrgentTensionAlert: ((String) -> Bool)?
     var onStatusNotice: ((String) -> Void)?
 
@@ -189,6 +201,8 @@ final class NativeHomeworkController: ObservableObject {
             guard !Task.isCancelled, self.scope == scope, day == currentDay, mutationVersion == version,
                   refreshVersion == readVersion,
                   result.date == currentDay else { return }
+            let wasAvailableSameDay = isAvailable && day == currentDay
+            let previousPendingCount = items.filter { $0.status == .pending }.count
             if let newest = result.tasks.first, !items.contains(where: { $0.id == newest.id }) {
                 latestInsertedID = newest.id
             }
@@ -196,6 +210,16 @@ final class NativeHomeworkController: ObservableObject {
             summary = result.summary
             isAvailable = true
             evaluateDeadlineTensionIfNeeded()
+            let nextPendingCount = items.filter { $0.status == .pending }.count
+            let completedSummaries = todayCompletedTaskSummaries()
+            if wasAvailableSameDay,
+               previousPendingCount > 0,
+               nextPendingCount == 0,
+               !completedSummaries.isEmpty,
+               completing.isEmpty,
+               deferredCompletions.isEmpty {
+                onExternalAllCleared?(completedSummaries, result.summary)
+            }
         } catch let PlatformPairingError.rejected(code, _) where code == "NOT_FOUND" {
             guard !Task.isCancelled, self.scope == scope, refreshVersion == readVersion else { return }
             isAvailable = false
@@ -437,9 +461,14 @@ final class NativeHomeworkController: ObservableObject {
         // Commit any earlier deferred item immediately so at most one undoable item is pending at a time.
         flushPendingDeferredCompletions(reportFailure: reportFailure)
 
+        let remainingAfter = paperTasks.filter { $0.id != id }.count
         deferredCompletions.insert(id)
-        pendingUndo = HomeworkUndoBanner(id: id, title: task.title)
+        pendingUndo = HomeworkUndoBanner(id: id, title: task.title, remainingCount: remainingAfter)
         evaluateDeadlineTensionIfNeeded()
+        if remainingAfter == 0 {
+            let summaries = todayCompletedTaskSummaries(includingPendingTask: task)
+            onLastItemPendingScheduled?(summaries, summary)
+        }
         deferredTasks[id]?.cancel()
         deferredTasks[id] = Task { @MainActor [weak self] in
             do {
@@ -474,6 +503,7 @@ final class NativeHomeworkController: ObservableObject {
         deferredCompletions.remove(banner.id)
         pendingUndo = nil
         evaluateDeadlineTensionIfNeeded()
+        onPendingCompletionUndone?()
     }
 
     func complete(id: String, reportFailure: @escaping (String) -> Void) {
@@ -509,8 +539,20 @@ final class NativeHomeworkController: ObservableObject {
                 }
                 self.completing.remove(id)
                 self.evaluateDeadlineTensionIfNeeded()
+                let remainingPendingCount = self.items.filter {
+                    $0.status == .pending && !self.deferring.contains($0.id)
+                }.count
                 if let bonus = response.bonusGranted, bonus.totalBonusStars > 0 {
                     self.onItemCompletedBonus?(bonus)
+                }
+                if remainingPendingCount == 0 {
+                    self.onAllClearedCommitted?(
+                        self.todayCompletedTaskSummaries(),
+                        response.bonusGranted,
+                        self.summary
+                    )
+                } else {
+                    self.onItemCommitted?(response.task, remainingPendingCount)
                 }
                 await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
                 await self.refresh()
@@ -664,5 +706,31 @@ final class NativeHomeworkController: ObservableObject {
         deferredTasks.removeAll()
         deferredCompletions.removeAll()
         pendingUndo = nil
+    }
+
+    func todayCompletedTaskSummaries(includingPendingTask extra: PlatformHomeworkTask? = nil) -> [HomeworkCompletedTaskSummary] {
+        var result: [HomeworkCompletedTaskSummary] = items.compactMap { task in
+            guard task.status == .completed || task.id == extra?.id else { return nil }
+            return HomeworkCompletedTaskSummary(
+                id: task.id,
+                subject: task.subject,
+                title: task.title,
+                estimatedMinutes: task.estimatedMinutes,
+                actualMinutes: task.actualMinutes
+            )
+        }
+        if let extra, !result.contains(where: { $0.id == extra.id }) {
+            result.insert(
+                HomeworkCompletedTaskSummary(
+                    id: extra.id,
+                    subject: extra.subject,
+                    title: extra.title,
+                    estimatedMinutes: extra.estimatedMinutes,
+                    actualMinutes: extra.actualMinutes
+                ),
+                at: 0
+            )
+        }
+        return result
     }
 }

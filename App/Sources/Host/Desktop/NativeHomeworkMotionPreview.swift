@@ -113,12 +113,16 @@ struct HomeworkMotionPreviewState {
     ]
 
     private(set) var samples: [Sample] = []
+    private(set) var completedSamples: [Sample] = []
     private(set) var latestInsertedID: String?
     private(set) var pendingUndo: HomeworkUndoBanner?
     private var lastRemoved: (sample: Sample, index: Int)?
     private var nextTitleIndex = 0
 
     mutating func addSample() {
+        if samples.isEmpty && pendingUndo == nil {
+            completedSamples.removeAll()
+        }
         let (subj, body, mins) = Self.presetSamples[nextTitleIndex]
         let sample = Sample(id: UUID().uuidString, subject: subj, body: body, estimatedMinutes: mins)
         nextTitleIndex = (nextTitleIndex + 1) % Self.presetSamples.count
@@ -129,14 +133,17 @@ struct HomeworkMotionPreviewState {
     mutating func complete(_ sample: Sample) {
         guard let idx = samples.firstIndex(of: sample) else { return }
         samples.remove(at: idx)
+        completedSamples.removeAll { $0.id == sample.id }
+        completedSamples.append(sample)
         lastRemoved = (sample, idx)
-        pendingUndo = HomeworkUndoBanner(id: sample.id, title: sample.body)
+        pendingUndo = HomeworkUndoBanner(id: sample.id, title: sample.body, remainingCount: samples.count)
     }
 
     mutating func undoLastComplete() {
         guard let removed = lastRemoved else { return }
         let safeIdx = min(removed.index, samples.count)
         samples.insert(removed.sample, at: safeIdx)
+        completedSamples.removeAll { $0.id == removed.sample.id }
         latestInsertedID = removed.sample.id
         lastRemoved = nil
         pendingUndo = nil
@@ -333,7 +340,6 @@ struct NativeHomeworkMotionPreview: View {
     let onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)?
     let onAddHomework: (() -> Void)?
     let onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)?
-    let onItemCompletedVoice: ((HomeworkMotionPreviewState.Sample, Bool) -> Void)?
 
     @State private var hoveredID: String?
     @State private var poppingIDs: Set<String> = []
@@ -365,8 +371,7 @@ struct NativeHomeworkMotionPreview: View {
         onUndo: (() -> Void)? = nil,
         onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
         onAddHomework: (() -> Void)? = nil,
-        onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
-        onItemCompletedVoice: ((HomeworkMotionPreviewState.Sample, Bool) -> Void)? = nil
+        onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil
     ) {
         self.samples = samples
         self.latestInsertedID = latestInsertedID
@@ -379,7 +384,6 @@ struct NativeHomeworkMotionPreview: View {
         self.onStartFocus = onStartFocus
         self.onAddHomework = onAddHomework
         self.onDefer = onDefer
-        self.onItemCompletedVoice = onItemCompletedVoice
         self._liveSampleCount = State(initialValue: samples.count)
     }
 
@@ -798,12 +802,12 @@ struct NativeHomeworkMotionPreview: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Color(red: 0.13, green: 0.60, blue: 0.43))
 
-            Text("已消掉「\(undo.title)」")
-                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+            Text(HomeworkPraiseCatalog.singleItemUndoBannerTitle(title: undo.title, remainingCount: undo.remainingCount))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color(red: 0.18, green: 0.16, blue: 0.14))
-                .lineLimit(1)
+                .lineLimit(2)
                 .truncationMode(.tail)
-                .frame(maxWidth: 185, alignment: .leading)
+                .frame(maxWidth: 270, alignment: .leading)
 
             Button {
                 onUndo()
@@ -832,8 +836,8 @@ struct NativeHomeworkMotionPreview: View {
             Image(systemName: "sparkles")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Color(red: 0.90, green: 0.58, blue: 0.10))
-            Text("今日作业全部清空！")
-                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+            Text(pendingUndo != nil ? "全部清空！3 秒后揭晓今日惊喜…" : "今日作业全部清空！")
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color(red: 0.20, green: 0.16, blue: 0.12))
         }
         .padding(.horizontal, 18)
@@ -886,11 +890,8 @@ struct NativeHomeworkMotionPreview: View {
 
         if reduceMotion {
             completedPendingRemovalIDs.insert(sample.id)
-            let isLastBlockNow = (liveSampleCount - completedPendingRemovalIDs.count) <= 0 || liveSampleCount <= 1
-            HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
+            HomeworkBlockSoundPlayer.shared.play(.clear)
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            emitDabingReaction(for: sample, isLastBlock: isLastBlockNow)
-            onItemCompletedVoice?(sample, isLastBlockNow)
             onComplete(sample)
             return
         }
@@ -907,10 +908,8 @@ struct NativeHomeworkMotionPreview: View {
             // Re-evaluate live count so rapid double-taps on the final two blocks still trigger the grand finale.
             let isLastBlockNow = (liveSampleCount - completedPendingRemovalIDs.count) <= 0 || liveSampleCount <= 1
 
-            // Stage 2 (110ms): Pop burst + stardust flight + crisp match-3 sound + Dabing cheer
-            HomeworkBlockSoundPlayer.shared.play(isLastBlockNow ? .allCleared : .clear)
-            emitDabingReaction(for: sample, isLastBlock: isLastBlockNow)
-            onItemCompletedVoice?(sample, isLastBlockNow)
+            // Stage 2 (110ms): Pop burst + stardust flight + crisp match-3 sound (XP & praise wait for 3s undo confirm)
+            HomeworkBlockSoundPlayer.shared.play(.clear)
 
             let burst = BurstEvent(
                 palette: palette,
@@ -956,30 +955,6 @@ struct NativeHomeworkMotionPreview: View {
         }
     }
 
-    private func emitDabingReaction(for sample: HomeworkMotionPreviewState.Sample, isLastBlock: Bool) {
-        if isLastBlock {
-            DabingPetEventBus.shared.emit(
-                PetCompanionEvent(
-                    sourceAppId: "native.homework",
-                    event: .milestoneAchieved,
-                    message: "哇塞！今日作业积木塔全部清空啦！",
-                    rewardXp: 12,
-                    priority: .high
-                )
-            )
-        } else {
-            DabingPetEventBus.shared.emit(
-                PetCompanionEvent(
-                    sourceAppId: "native.homework",
-                    event: .taskCompleted,
-                    message: "太棒啦！消掉一块「\(sample.subject)」作业积木！",
-                    rewardXp: 4,
-                    priority: .normal
-                )
-            )
-        }
-    }
-
     private func triggerDropLandingFeedback() {
         HomeworkBlockSoundPlayer.shared.play(.drop)
         if !reduceMotion {
@@ -1016,7 +991,7 @@ struct NativeHomeworkMotionPreview: View {
         showAllClearedBadge = true
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .default)
         allClearedTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(2800))
+            try? await Task.sleep(for: .milliseconds(3200))
             guard !Task.isCancelled else { return }
             showAllClearedBadge = false
         }

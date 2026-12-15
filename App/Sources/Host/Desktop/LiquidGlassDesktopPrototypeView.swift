@@ -21,16 +21,6 @@ struct ActiveWidgetDrag {
 }
 
 @MainActor
-private final class HomeworkCompletionVoiceBox {
-    var task: Task<Void, Never>?
-
-    func cancel() {
-        task?.cancel()
-        task = nil
-    }
-}
-
-@MainActor
 struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     @ObservedObject var nativeDock: NativeDockApplications
@@ -56,6 +46,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var osKernel = XiaoyaOSKernel.shared
     @ObservedObject var focusService: FocusSessionService = XiaoyaOSKernel.shared.focus
     @ObservedObject var littleForestStore: GrowthLedgerService = XiaoyaOSKernel.shared.growth
+    @ObservedObject var homeworkPraise: HomeworkPraiseService = XiaoyaOSKernel.shared.homeworkPraise
     @ObservedObject var castManager = CastSessionManager.shared
     var dabingPet: DabingCompanionService { osKernel.dabing }
 
@@ -81,7 +72,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var showCastReceiver = false
     @State var homeworkMotionPreview = HomeworkMotionPreviewState()
     @State var homeworkPreviewUndoTask: Task<Void, Never>?
-    @State private var homeworkCompletionVoiceBox = HomeworkCompletionVoiceBox()
+    @State private var singleItemPraiseSeed = 0
     @State var showHomeworkComposer = false
     @State var pendingTimerFocusRequest: NativeTimerFocusRequest?
     @State var activeTopMenu: TopBarMenuKind? = nil
@@ -151,9 +142,18 @@ struct LiquidGlassDesktopPrototypeView: View {
     private var canShowHomeworkOnDesktop: Bool {
         !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
             && !showHanziHelper && !showChineseStudy && !showLearningResources && !showLittleForest && !showFootprints && !showCastReceiver
+            && !homeworkPraise.isArchivePresented
+            && homeworkPraise.activeCelebration == nil
             && !isImmersiveFocusVisible
             && !showFallbackRestPromptOverlay
             && !focusService.isRestAlarmActive
+    }
+
+    private var isOverlayBlockingCelebration: Bool {
+        showHanziHelper || showChineseStudy || showLearningResources || showLittleForest
+            || showFootprints || showCastReceiver || isImmersiveFocusVisible
+            || viewModel.isForegroundAppWindowVisible || homeworkPraise.isArchivePresented
+            || focusService.isRestAlarmActive
     }
 
     var canShowHomeworkMotionPreview: Bool { allowsHomeworkMotionPreview && canShowHomeworkOnDesktop }
@@ -264,7 +264,7 @@ struct LiquidGlassDesktopPrototypeView: View {
         .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
         .animation(.easeInOut(duration: 0.22), value: focusService.isRestAlarmActive)
 
-            let isAppOverlayOpen = showHanziHelper || showChineseStudy || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible
+            let isAppOverlayOpen = showHanziHelper || showChineseStudy || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible || homeworkPraise.isArchivePresented || homeworkPraise.activeCelebration != nil
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
@@ -286,11 +286,11 @@ struct LiquidGlassDesktopPrototypeView: View {
                     ink: effectivePrimaryInk,
                     onComplete: { sample in
                         homeworkMotionPreview.complete(sample)
-                        schedulePreviewUndoDismiss(id: sample.id)
+                        schedulePreviewCommit(sample: sample)
                     },
                     onUndo: {
-                        homeworkCompletionVoiceBox.cancel()
                         homeworkPreviewUndoTask?.cancel()
+                        homeworkPraise.cancelPrewarm()
                         homeworkMotionPreview.undoLastComplete()
                     },
                     onStartFocus: { sample in
@@ -302,9 +302,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                     },
                     onAddHomework: {
                         homeworkMotionPreview.addSample()
-                    },
-                    onItemCompletedVoice: { _, isLastBlock in
-                        triggerHomeworkCompletionVoice(isLastBlock: isLastBlock)
                     }
                 )
                 .zIndex(46)
@@ -322,7 +319,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                         }
                     },
                     onUndo: {
-                        homeworkCompletionVoiceBox.cancel()
                         homework.undoPendingComplete()
                     },
                     onStartFocus: { task in
@@ -348,9 +344,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homework.deferToTomorrow(id: task.id) { err in
                             viewModel.showNotice(err, isError: true)
                         }
-                    },
-                    onItemCompletedVoice: { _, isLastBlock in
-                        triggerHomeworkCompletionVoice(isLastBlock: isLastBlock)
                     }
                 )
                 .zIndex(46)
@@ -532,6 +525,56 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(69.5)
             }
 
+            if homeworkPraise.isArchivePresented {
+                HomeworkPraiseArchiveOverlay(
+                    praiseService: homeworkPraise,
+                    dabingVoice: osKernel.dabingVoice,
+                    accent: effectiveAccent,
+                    onOpenFootprints: {
+                        homeworkPraise.closeArchive()
+                        growthDashboardTab = .footprints
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            showFootprints = true
+                        }
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            homeworkPraise.closeArchive()
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                .zIndex(66)
+            }
+
+            if let celebration = homeworkPraise.activeCelebration {
+                HomeworkCelebrationOverlayView(
+                    state: celebration,
+                    dabing: dabingPet,
+                    dabingVoice: osKernel.dabingVoice,
+                    accent: effectiveAccent,
+                    onReplayVoice: {
+                        homeworkPraise.replayPraiseVoice(celebration.record.praiseText)
+                    },
+                    onOpenArchive: {
+                        homeworkPraise.dismissCelebration(triggerDabingTreat: false)
+                        growthDashboardTab = .footprints
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            showFootprints = true
+                        }
+                    },
+                    onOpenLittleForest: {
+                        homeworkPraise.dismissCelebration(triggerDabingTreat: false)
+                        openLittleForest()
+                    },
+                    onDismiss: {
+                        homeworkPraise.dismissCelebration(triggerDabingTreat: true)
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(72)
+            }
+
             if let notice = viewModel.statusNotice {
                 VStack {
                     Spacer()
@@ -572,7 +615,14 @@ struct LiquidGlassDesktopPrototypeView: View {
             wireHomeworkAndFocusCallbacks()
         }
         .onDisappear {
-            homeworkCompletionVoiceBox.cancel()
+            homeworkPreviewUndoTask?.cancel()
+            homeworkPraise.cancelPrewarm()
+        }
+        .onChange(of: isOverlayBlockingCelebration) { _, blocking in
+            guard !blocking else { return }
+            Task {
+                await homeworkPraise.flushPendingCelebrationIfNeeded(isOverlayBlockingDesktop: false)
+            }
         }
         .onChange(of: viewModel.layout.widgets) { _, _ in
             syncEmbeddedSlotsIfNeeded()
@@ -739,6 +789,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 focusService.dismissRestPrompt()
                 focusService.dismissStandbyClock()
                 closeTopMenus()
+                homeworkPraise.closeArchive()
+                homeworkPraise.dismissCelebration(triggerDabingTreat: false)
                 if showLittleForest { closeLittleForest() }
                 withAnimation(.easeInOut(duration: 0.18)) {
                     showHanziHelper = false
@@ -783,12 +835,52 @@ struct LiquidGlassDesktopPrototypeView: View {
         .equatable()
     }
 
-    private func schedulePreviewUndoDismiss(id: String) {
+    private func schedulePreviewCommit(sample: HomeworkMotionPreviewState.Sample) {
         homeworkPreviewUndoTask?.cancel()
+        let isLastBlock = homeworkMotionPreview.samples.isEmpty
+        var prewarmInput: HomeworkPendingAllClearInput?
+        if isLastBlock {
+            let today = PlatformHomeworkTask.localDay()
+            let summaries = homeworkMotionPreview.completedSamples.map {
+                HomeworkCompletedTaskSummary(
+                    id: $0.id,
+                    subject: $0.subject,
+                    title: $0.body,
+                    estimatedMinutes: $0.estimatedMinutes,
+                    actualMinutes: $0.actualMinutes
+                )
+            }
+            let input = HomeworkPendingAllClearInput(
+                day: today,
+                tasks: summaries,
+                allDoneStars: 2,
+                earlyStars: 1,
+                bonusStars: 3,
+                deadlineTime: "21:00",
+                isEarlyFinish: true,
+                streakDays: max(1, littleForestStore.snapshot.streakDays),
+                isPreview: true
+            )
+            prewarmInput = input
+            homeworkPraise.prewarmRainbowPraise(for: input)
+        }
+
         homeworkPreviewUndoTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(nanoseconds: NativeHomeworkController.undoWindowNanoseconds)
             guard !Task.isCancelled else { return }
-            homeworkMotionPreview.dismissUndo(id: id)
+            homeworkMotionPreview.dismissUndo(id: sample.id)
+            if let prewarmInput, homeworkMotionPreview.samples.isEmpty {
+                await homeworkPraise.triggerCelebration(
+                    for: prewarmInput,
+                    isOverlayBlockingDesktop: isOverlayBlockingCelebration
+                )
+            } else {
+                triggerSingleItemCommittedFeedback(
+                    subject: sample.subject,
+                    title: sample.body,
+                    remainingCount: homeworkMotionPreview.samples.count
+                )
+            }
         }
     }
 
@@ -810,25 +902,82 @@ struct LiquidGlassDesktopPrototypeView: View {
         homework.onStatusNotice = { [weak viewModel] message in
             viewModel?.showNotice(message)
         }
-        homework.onItemCompletedBonus = { [weak viewModel, weak focusService, weak osKernel, weak voiceBox = homeworkCompletionVoiceBox] bonus in
-            voiceBox?.cancel()
-            let message: String
-            if bonus.earlyStars > 0 && bonus.allDoneStars > 0 {
-                message = "太棒啦！今日作业在 \(bonus.deadlineTime) 前全部完成，额外奖励 \(bonus.totalBonusStars) 颗星星！"
-            } else {
-                message = "太棒啦！今日作业全部完成，额外奖励 \(bonus.totalBonusStars) 颗星星！"
+        homework.onLastItemPendingScheduled = { [weak littleForestStore, weak homeworkPraise] completedTasks, summary in
+            guard let homeworkPraise else { return }
+            let today = PlatformHomeworkTask.localDay()
+            let deadline = summary?.deadlineTime ?? "21:00"
+            let early = Self.isCurrentTimeBeforeDeadline(deadline)
+            let allDoneStars = max(0, summary?.dailyBonusStars ?? 0)
+            let earlyStars = early ? max(0, summary?.earlyBonusStars ?? 0) : 0
+            let input = HomeworkPendingAllClearInput(
+                day: today,
+                tasks: completedTasks,
+                allDoneStars: allDoneStars,
+                earlyStars: earlyStars,
+                bonusStars: allDoneStars + earlyStars,
+                deadlineTime: deadline,
+                isEarlyFinish: early,
+                streakDays: littleForestStore?.snapshot.streakDays ?? 0,
+                isPreview: false
+            )
+            homeworkPraise.prewarmRainbowPraise(for: input)
+        }
+        homework.onPendingCompletionUndone = { [weak homeworkPraise] in
+            homeworkPraise?.cancelPrewarm()
+        }
+        homework.onItemCommitted = { task, remainingCount in
+            triggerSingleItemCommittedFeedback(
+                subject: task.subject,
+                title: task.title,
+                remainingCount: remainingCount
+            )
+        }
+        homework.onAllClearedCommitted = { [weak littleForestStore, weak homeworkPraise] completedTasks, bonus, summary in
+            guard let homeworkPraise else { return }
+            let today = PlatformHomeworkTask.localDay()
+            let deadline = bonus?.deadlineTime ?? summary?.deadlineTime ?? "21:00"
+            let allDoneStars = bonus?.allDoneStars ?? 0
+            let earlyStars = bonus?.earlyStars ?? 0
+            let totalStars = bonus?.totalBonusStars ?? (allDoneStars + earlyStars)
+            let input = HomeworkPendingAllClearInput(
+                day: today,
+                tasks: completedTasks,
+                allDoneStars: allDoneStars,
+                earlyStars: earlyStars,
+                bonusStars: totalStars,
+                deadlineTime: deadline,
+                isEarlyFinish: earlyStars > 0 || Self.isCurrentTimeBeforeDeadline(deadline),
+                streakDays: littleForestStore?.snapshot.streakDays ?? 0,
+                isPreview: false
+            )
+            Task { @MainActor in
+                await homeworkPraise.triggerCelebration(
+                    for: input,
+                    isOverlayBlockingDesktop: isOverlayBlockingCelebration
+                )
             }
-            viewModel?.showNotice(message)
-            if let focusService,
-               let osKernel,
-               focusService.screen != .active,
-               !Self.isDabingVoiceListening(osKernel.dabingVoice) {
-                osKernel.dabingVoice.speakProactive(
-                    message,
-                    emotion: .happy,
-                    cacheable: false,
-                    showBubble: true,
-                    bubbleDuration: 6.0
+        }
+        homework.onExternalAllCleared = { [weak littleForestStore, weak homeworkPraise] completedTasks, summary in
+            guard let homeworkPraise else { return }
+            let today = PlatformHomeworkTask.localDay()
+            let deadline = summary?.deadlineTime ?? "21:00"
+            let allDoneStars = (summary?.dailyBonusGranted == true) ? max(0, summary?.dailyBonusStars ?? 0) : 0
+            let earlyStars = (summary?.earlyBonusGranted == true) ? max(0, summary?.earlyBonusStars ?? 0) : 0
+            let input = HomeworkPendingAllClearInput(
+                day: today,
+                tasks: completedTasks,
+                allDoneStars: allDoneStars,
+                earlyStars: earlyStars,
+                bonusStars: allDoneStars + earlyStars,
+                deadlineTime: deadline,
+                isEarlyFinish: earlyStars > 0 || Self.isCurrentTimeBeforeDeadline(deadline),
+                streakDays: littleForestStore?.snapshot.streakDays ?? 0,
+                isPreview: false
+            )
+            Task { @MainActor in
+                await homeworkPraise.triggerCelebration(
+                    for: input,
+                    isOverlayBlockingDesktop: isOverlayBlockingCelebration
                 )
             }
         }
@@ -854,35 +1003,56 @@ struct LiquidGlassDesktopPrototypeView: View {
         }
     }
 
+    private func triggerSingleItemCommittedFeedback(subject: String, title: String, remainingCount: Int) {
+        singleItemPraiseSeed &+= 1
+        let line = HomeworkPraiseCatalog.singleItemShortPraise(
+            subject: subject,
+            title: title,
+            remainingCount: remainingCount,
+            variantSeed: singleItemPraiseSeed
+        )
+        let bubbleLine = remainingCount > 0 ? line : "太棒啦，最后一项也搞定啦！"
+        DabingPetEventBus.shared.emit(
+            PetCompanionEvent(
+                sourceAppId: "native.homework",
+                event: .taskCompleted,
+                message: bubbleLine,
+                rewardXp: 4,
+                priority: .normal
+            )
+        )
+        if remainingCount > 0 {
+            viewModel.showNotice("完成「\(title)」· 还剩 \(remainingCount) 项解锁今日终极惊喜")
+        }
+        guard focusService.screen != .active,
+              !Self.isDabingVoiceListening(osKernel.dabingVoice) else { return }
+        osKernel.dabingVoice.speakProactive(
+            bubbleLine,
+            emotion: .happy,
+            cacheable: false,
+            showBubble: false
+        )
+    }
+
+    private static func isCurrentTimeBeforeDeadline(_ deadlineHHMM: String) -> Bool {
+        let parts = deadlineHHMM.split(separator: ":")
+        guard parts.count == 2,
+              let h = Int(parts[0]),
+              let m = Int(parts[1]) else {
+            return false
+        }
+        let cal = Calendar.current
+        let now = Date()
+        let nowMinutes = cal.component(.hour, from: now) * 60 + cal.component(.minute, from: now)
+        return nowMinutes <= h * 60 + m
+    }
+
     private static func isDabingVoiceListening(_ voice: DabingVoiceController) -> Bool {
         voice.state == .preparing
             || voice.state == .listening
             || voice.state == .transcribing
             || voice.isFollowUpListeningOrRecognizing
             || voice.followUpState == .awaitingSpeechEnd
-    }
-
-    private func triggerHomeworkCompletionVoice(isLastBlock: Bool) {
-        homeworkCompletionVoiceBox.cancel()
-        guard focusService.screen != .active,
-              !Self.isDabingVoiceListening(osKernel.dabingVoice) else { return }
-        let delayMs = isLastBlock ? 450 : 220
-        let speechText = isLastBlock ? "太棒了，今天的作业全部完成啦！" : "恭喜你又完成一项！"
-        homeworkCompletionVoiceBox.task = Task { @MainActor [weak focusService, weak osKernel, weak voiceBox = homeworkCompletionVoiceBox] in
-            try? await Task.sleep(for: .milliseconds(delayMs))
-            guard !Task.isCancelled,
-                  let focusService,
-                  let osKernel,
-                  focusService.screen != .active,
-                  !Self.isDabingVoiceListening(osKernel.dabingVoice) else { return }
-            osKernel.dabingVoice.speakProactive(
-                speechText,
-                emotion: .happy,
-                cacheable: true,
-                showBubble: false
-            )
-            voiceBox?.task = nil
-        }
     }
 
     private func checkAutoStandbyClockIfNeeded() {
@@ -900,6 +1070,8 @@ struct LiquidGlassDesktopPrototypeView: View {
               !showFootprints,
               !showHanziHelper,
               !showChineseStudy,
+              !homeworkPraise.isArchivePresented,
+              homeworkPraise.activeCelebration == nil,
               activeTopMenu == nil,
               !castManager.isAnyCastStreaming else {
             return

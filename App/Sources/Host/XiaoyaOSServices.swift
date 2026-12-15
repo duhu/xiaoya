@@ -1321,6 +1321,7 @@ final class XiaoyaOSKernel: ObservableObject {
     let models: AIModelRegistryService
     let hanzi: HanziController
     let voice: XiaoyaVoicePlayer
+    let homeworkPraise: HomeworkPraiseService
 
     private var platformSync: PlatformDesktopSync?
     private var flushInFlight = false
@@ -1336,6 +1337,7 @@ final class XiaoyaOSKernel: ObservableObject {
         self.models = AIModelRegistryService()
         self.hanzi = HanziController()
         self.voice = XiaoyaVoicePlayer.shared
+        self.homeworkPraise = HomeworkPraiseService()
         self.dabingVoice = DabingVoiceController(
             dabing: dabing,
             focus: focus,
@@ -1585,6 +1587,7 @@ final class XiaoyaOSKernel: ObservableObject {
         focus.companion.updateScope(scope)
         growth.growthScope = scope
         models.updateScope(scope)
+        homeworkPraise.updateScope(scope)
         if let scope {
             growth.adoptLegacyDeviceQueue(for: scope)
             Task {
@@ -1614,6 +1617,13 @@ final class XiaoyaOSKernel: ObservableObject {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
         return try await platformSync.requestDabingTurn(request)
+    }
+
+    func streamAIChat(_ request: XiaoyaAIChatRequest) async throws -> AsyncThrowingStream<XiaoyaAIStreamEvent, Error> {
+        guard let platformSync else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        return try await platformSync.streamAIChat(request)
     }
 
     func synthesizeSpeech(_ request: PlatformSpeechTTSRequest) async throws -> PlatformSpeechTTSResult {

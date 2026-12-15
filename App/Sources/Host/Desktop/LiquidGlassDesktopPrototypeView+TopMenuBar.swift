@@ -430,6 +430,7 @@ extension LiquidGlassDesktopPrototypeView {
                 trailingBadge: castStreaming ? "投屏中" : (airPlayListening ? "广播中" : nil)
             ) {
                 closeTopMenus()
+                homeworkPraise.closeArchive()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
                 if showChineseStudy {
                 withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }
@@ -498,6 +499,7 @@ extension LiquidGlassDesktopPrototypeView {
 
     private func openGrowthDashboard(_ tab: GrowthDashboardTab) {
         closeTopMenus()
+        homeworkPraise.closeArchive()
         if showLittleForest { closeLittleForest() }
         withAnimation(XiaoyaMotion.panel) {
             showHanziHelper = false
@@ -528,6 +530,7 @@ extension LiquidGlassDesktopPrototypeView {
                 trailingBadge: ripe > 0 ? "\(ripe)果" : nil
             ) {
                 closeTopMenus()
+                homeworkPraise.closeArchive()
                 if showHanziHelper { withAnimation(.easeInOut(duration: 0.18)) { showHanziHelper = false } }
                 if showChineseStudy {
                 withAnimation(.easeInOut(duration: 0.18)) { showChineseStudy = false }

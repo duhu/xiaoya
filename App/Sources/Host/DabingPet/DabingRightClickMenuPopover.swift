@@ -1,11 +1,14 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
 
 // MARK: - Right-Click Floating Menu Popover (Actions + Care Status + Settings)
 
 @MainActor
 struct DabingRightClickMenuPopover: View {
     @ObservedObject var controller: NativeDabingPetController
+    @ObservedObject private var praiseService = XiaoyaOSKernel.shared.homeworkPraise
     let stageSize: CGSize
     let accent: Color
 
@@ -133,6 +136,32 @@ struct DabingRightClickMenuPopover: View {
                     controller.toggleVisible()
                 }
             }
+
+            Button {
+                controller.showMenuPopover = false
+                praiseService.openArchive()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("大饼通关日记")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(praiseService.records.isEmpty ? "暂无记录" : "\(praiseService.records.count) 篇")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .xiaoyaPointerHover()
 
             Divider()
 
@@ -364,6 +393,38 @@ struct DabingRightClickMenuPopover: View {
                     voiceController.debugPreviewSpeakingWithBundledVoice()
                 } label: {
                     Label("试播原声与嘴部动效", systemImage: "waveform")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onMaterial)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    controller.showMenuPopover = false
+                    let today = PlatformHomeworkTask.localDay()
+                    let sampleTasks = [
+                        HomeworkCompletedTaskSummary(id: "dbg-1", subject: "数学", title: "口算 20 题", estimatedMinutes: 15, actualMinutes: 12),
+                        HomeworkCompletedTaskSummary(id: "dbg-2", subject: "语文", title: "抄写词语两遍", estimatedMinutes: 20, actualMinutes: 18),
+                        HomeworkCompletedTaskSummary(id: "dbg-3", subject: "英语", title: "跟读课文两遍", estimatedMinutes: 15, actualMinutes: 14),
+                    ]
+                    let input = HomeworkPendingAllClearInput(
+                        day: today,
+                        tasks: sampleTasks,
+                        allDoneStars: 2,
+                        earlyStars: 1,
+                        bonusStars: 3,
+                        deadlineTime: "21:00",
+                        isEarlyFinish: true,
+                        streakDays: 5,
+                        isPreview: true
+                    )
+                    Task { @MainActor in
+                        await praiseService.triggerCelebration(for: input, isOverlayBlockingDesktop: false)
+                    }
+                } label: {
+                    Label("试看全屏通关庆典", systemImage: "sparkles")
                         .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)

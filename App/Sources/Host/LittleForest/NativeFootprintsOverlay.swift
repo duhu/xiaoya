@@ -1103,6 +1103,12 @@ struct NativeFootprintsOverlay: View {
             }
             .xiaoyaPaperCard(cornerRadius: 20, padding: 20)
 
+            HomeworkPraiseDiarySection(
+                praiseService: XiaoyaOSKernel.shared.homeworkPraise,
+                dabingVoice: XiaoyaOSKernel.shared.dabingVoice,
+                accent: brandAccent
+            )
+
             let badges = buildMilestones()
             let litCount = badges.filter(\.unlocked).count
             VStack(alignment: .leading, spacing: 14) {

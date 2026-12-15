@@ -557,6 +557,49 @@ final class NativeDabingPetController: ObservableObject {
         triggerHappy("完成「\(title)」啦！大饼给你比个心～", xpGain: 4, moodGain: 8, duration: 3.4)
     }
 
+    /// Grants the daily homework all-clear bonus to Dabing (bond XP, mood/energy refill, and happy celebration).
+    /// Returns the actual XP granted and the new level if Dabing leveled up.
+    @discardableResult
+    func grantHomeworkAllClearMegaReward(xpGain: Int = 20) -> (xpGranted: Int, leveledUpTo: Int?) {
+        let prevLevel = bondInfo.level
+        let clampedXp = max(0, xpGain)
+        if clampedXp > 0 {
+            profile.bondXp += clampedXp
+        }
+        profile.mood = 100
+        profile.energy = 100
+        profile.hydration = max(profile.hydration, 90)
+        profile.fluff = max(profile.fluff, 90)
+        mode = .happy
+        actionElapsed = 0
+        modeUntil = Date().addingTimeInterval(5.5)
+        yarnBall = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
+        performHaptic(.levelChange)
+        spawnParticles(.star, count: 10)
+        spawnParticles(.heart, count: 8)
+        persistProfile()
+        let nextLevel = bondInfo.level
+        return (clampedXp, nextLevel > prevLevel ? nextLevel : nil)
+    }
+
+    /// Launches a celebratory snack treat on the desktop after the fullscreen celebration closes.
+    func triggerCelebrationTreatIfVisible() {
+        guard profile.visible, !focusActive else { return }
+        let pick = Self.snacks.randomElement() ?? Self.snacks[0]
+        mode = .snack
+        actionElapsed = 0
+        crumbAccum = 0
+        modeUntil = Date().addingTimeInterval(4.2)
+        yarnBall = nil
+        patrolTargetX = nil
+        patrolTargetY = nil
+        snackFlight = DabingSnackFlight(emoji: pick.emoji, line: "通关特供小零食到啦！\(pick.line)", progress: 0)
+        performHaptic(.alignment)
+        persistProfile()
+    }
+
     func stateSnapshotJSON() -> JSONValue {
         let bond = bondInfo
         return .object([
