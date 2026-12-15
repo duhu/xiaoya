@@ -107,9 +107,38 @@ final class NoPlatformRedirects: NSObject, URLSessionTaskDelegate {
 
 final class PlatformDownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let onProgress: @Sendable (Int64, Int64) -> Void
+    private let minInterval: CFAbsoluteTime
+    private let lock = NSLock()
+    private var lastEmitTime: CFAbsoluteTime = 0
+    private var hasEmittedInitial = false
 
-    init(onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+    init(
+        minInterval: CFAbsoluteTime = 0.05,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) {
+        self.minInterval = max(0, minInterval)
         self.onProgress = onProgress
+    }
+
+    func reportProgress(
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64,
+        now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    ) {
+        let isComplete = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
+        let shouldEmit: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            if !hasEmittedInitial || isComplete || (now - lastEmitTime) >= minInterval {
+                hasEmittedInitial = true
+                lastEmitTime = now
+                return true
+            }
+            return false
+        }()
+        if shouldEmit {
+            onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+        }
     }
 
     func urlSession(
@@ -129,7 +158,10 @@ final class PlatformDownloadProgressDelegate: NSObject, URLSessionDownloadDelega
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+        reportProgress(
+            totalBytesWritten: totalBytesWritten,
+            totalBytesExpectedToWrite: totalBytesExpectedToWrite
+        )
     }
 
     func urlSession(

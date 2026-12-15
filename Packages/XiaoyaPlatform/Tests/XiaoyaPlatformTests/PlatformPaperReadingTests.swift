@@ -278,4 +278,111 @@ final class PlatformPaperReadingTests: XCTestCase {
             XCTAssertTrue(qPdf.starts(with: "%PDF-".utf8))
         }
     }
+
+    func testPDFCacheComponentSanitizationRejectsTraversalAndCapsLength() {
+        XCTAssertEqual(PlatformPairingClient.sanitizePDFCacheComponent("../bk_willows/../../etc"), "bk_willowsetc")
+        XCTAssertEqual(PlatformPairingClient.sanitizePDFCacheComponent("///...   "), "unknown")
+        let longInput = String(repeating: "a", count: 100)
+        XCTAssertEqual(PlatformPairingClient.sanitizePDFCacheComponent(longInput).count, 64)
+        XCTAssertEqual(PlatformPairingClient.sanitizePDFCacheComponent("bk_willows-01"), "bk_willows-01")
+    }
+
+    func testPDFCacheValidationAndAtomicPlacement() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("xiaoya-pdf-cache-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let invalidFile = root.appendingPathComponent("not-a-pdf.pdf")
+        try Data("<html>404</html>".utf8).write(to: invalidFile)
+        XCTAssertFalse(PlatformPairingClient.isValidCachedPDF(at: invalidFile))
+
+        let shortFile = root.appendingPathComponent("short.pdf")
+        try Data("%PDF-1".utf8).write(to: shortFile)
+        XCTAssertFalse(PlatformPairingClient.isValidCachedPDF(at: shortFile))
+
+        let temp1 = root.appendingPathComponent("download-1.tmp")
+        let pdfBytes1 = Data("%PDF-1.7\n%first-payload-content".utf8)
+        try pdfBytes1.write(to: temp1)
+        XCTAssertTrue(PlatformPairingClient.isValidCachedPDF(at: temp1))
+
+        let cacheDir = root.appendingPathComponent("ReadingPDFs", isDirectory: true)
+        let dest = cacheDir.appendingPathComponent("bk_willows_rev1.pdf")
+        try PlatformPairingClient.placeCachedPDFAtomically(from: temp1, to: dest)
+        XCTAssertEqual(try Data(contentsOf: dest), pdfBytes1)
+        XCTAssertFalse(fm.fileExists(atPath: temp1.path))
+
+        // Overwrite existing cached file atomically (simulating concurrent / repeat write).
+        let temp2 = root.appendingPathComponent("download-2.tmp")
+        let pdfBytes2 = Data("%PDF-1.7\n%second-payload-content-updated".utf8)
+        try pdfBytes2.write(to: temp2)
+        try PlatformPairingClient.placeCachedPDFAtomically(from: temp2, to: dest)
+        XCTAssertEqual(try Data(contentsOf: dest), pdfBytes2)
+        XCTAssertFalse(fm.fileExists(atPath: temp2.path))
+
+        // Ensure no leftover staging files remain.
+        let leftover = try fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil)
+        XCTAssertEqual(leftover.map(\.lastPathComponent), ["bk_willows_rev1.pdf"])
+    }
+
+    func testPDFCacheLRUPruningRespectsMaxFilesAndMaxBytes() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("xiaoya-pdf-lru-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let now = Date()
+        let payload = Data("%PDF-1.7\n".utf8) + Data(repeating: 0x41, count: 90) // ~99 bytes each
+        for idx in 1...4 {
+            let file = dir.appendingPathComponent("book_\(idx).pdf")
+            try payload.write(to: file)
+            try fm.setAttributes([.modificationDate: now.addingTimeInterval(Double(idx) * 10)], ofItemAtPath: file.path)
+        }
+
+        // Max 2 files -> keeps newest 2 (book_4, book_3)
+        PlatformPairingClient.prunePDFCacheDirectory(dir, maxFiles: 2, maxTotalBytes: 10_000)
+        let remainingAfterCount = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .map(\.lastPathComponent)
+            .sorted()
+        XCTAssertEqual(remainingAfterCount, ["book_3.pdf", "book_4.pdf"])
+
+        // Max 150 bytes -> keeps only newest 1 (book_4)
+        PlatformPairingClient.prunePDFCacheDirectory(dir, maxFiles: 10, maxTotalBytes: 150)
+        let remainingAfterBytes = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .map(\.lastPathComponent)
+            .sorted()
+        XCTAssertEqual(remainingAfterBytes, ["book_4.pdf"])
+    }
+
+    func testDownloadProgressDelegateThrottlesBurstUpdatesAndDeliversCompletion() {
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var events: [(Int64, Int64)] = []
+            func append(_ written: Int64, _ expected: Int64) {
+                lock.lock()
+                events.append((written, expected))
+                lock.unlock()
+            }
+        }
+        let recorder = Recorder()
+        let delegate = PlatformDownloadProgressDelegate(minInterval: 0.05) { written, expected in
+            recorder.append(written, expected)
+        }
+
+        // Initial chunk emits immediately at t=10.00
+        delegate.reportProgress(totalBytesWritten: 100, totalBytesExpectedToWrite: 1000, now: 10.00)
+        // Burst within 50ms window is throttled
+        delegate.reportProgress(totalBytesWritten: 200, totalBytesExpectedToWrite: 1000, now: 10.01)
+        delegate.reportProgress(totalBytesWritten: 300, totalBytesExpectedToWrite: 1000, now: 10.02)
+        delegate.reportProgress(totalBytesWritten: 400, totalBytesExpectedToWrite: 1000, now: 10.04)
+        // After >= 50ms, emits again
+        delegate.reportProgress(totalBytesWritten: 600, totalBytesExpectedToWrite: 1000, now: 10.06)
+        // Completion always emits immediately even within 50ms
+        delegate.reportProgress(totalBytesWritten: 1000, totalBytesExpectedToWrite: 1000, now: 10.07)
+
+        XCTAssertEqual(recorder.events.count, 3)
+        XCTAssertEqual(recorder.events[0].0, 100)
+        XCTAssertEqual(recorder.events[1].0, 600)
+        XCTAssertEqual(recorder.events[2].0, 1000)
+    }
 }

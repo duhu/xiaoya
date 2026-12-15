@@ -248,85 +248,31 @@ private final class XiaoyaBookSpineShadowView: NSView {
     }
 }
 
-// MARK: - Interactive PDFView Subclass (Smooth Wheel Flip + GPU-Native Horizontal Slide)
+// MARK: - Interactive PDFView Subclass (Crisp Instant Paging + Smooth Wheel / Trackpad Flip)
 
 final class XiaoyaInteractivePDFView: PDFView {
-    enum PageTurnDirection {
-        case forward
-        case backward
-    }
-
-    /// Container view wrapping `pdfView` (and spine shadow) so GPU slide moves the spread cleanly as one unit.
-    weak var slideContainerView: NSView?
-    /// Invoked immediately after the PDF page changes, before starting the slide animation.
+    /// Invoked immediately after the PDF page changes (e.g. to refresh spread spine shadow).
     var onDidFlipPage: (() -> Void)?
 
     private var accumulatedDelta: CGFloat = 0
     private var lastFlipTime: CFAbsoluteTime = 0
 
-    private static let slideAnimationKey = "xiaoyaPDFHorizontalSlide"
-    private static let fadeAnimationKey = "xiaoyaPDFHorizontalFade"
-
-    func flipNextAnimated() {
+    func stepToNextPage() {
         guard canGoToNextPage else { return }
-        performAnimatedFlip(direction: .forward) {
-            self.goToNextPage(nil)
-        }
-    }
-
-    func flipPreviousAnimated() {
-        guard canGoToPreviousPage else { return }
-        performAnimatedFlip(direction: .backward) {
-            self.goToPreviousPage(nil)
-        }
-    }
-
-    func cancelPageTurnAnimation() {
-        guard let layer = slideContainerView?.layer else { return }
-        layer.removeAnimation(forKey: Self.slideAnimationKey)
-        layer.removeAnimation(forKey: Self.fadeAnimationKey)
-    }
-
-    private func performAnimatedFlip(direction: PageTurnDirection, performFlip: () -> Void) {
-        let isContinuous = (displayMode == .singlePageContinuous || displayMode == .twoUpContinuous)
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-
-        cancelPageTurnAnimation()
         let beforePage = currentPage
-        performFlip()
-        guard currentPage !== beforePage else { return }
-        onDidFlipPage?()
-
-        guard !isContinuous, !reduceMotion,
-              let container = slideContainerView,
-              let layer = container.layer,
-              bounds.width > 120, bounds.height > 120 else {
-            return
+        goToNextPage(nil)
+        if currentPage !== beforePage {
+            onDidFlipPage?()
         }
+    }
 
-        // Pure GPU presentation-layer glide on the live PDFView (zero `cacheDisplay` CPU stall,
-        // zero blurry snapshot pop, smoothly interruptible at 60/120Hz for both two-up and single-page).
-        let travel = min(132.0, max(48.0, bounds.width * 0.09))
-        let startX: CGFloat = (direction == .forward) ? travel : -travel
-        let duration: CFTimeInterval = 0.21
-        let slideTiming = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-
-        let slide = CABasicAnimation(keyPath: "transform.translation.x")
-        slide.fromValue = startX
-        slide.toValue = 0.0
-        slide.duration = duration
-        slide.timingFunction = slideTiming
-        slide.isRemovedOnCompletion = true
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.36
-        fade.toValue = 1.0
-        fade.duration = 0.14
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        fade.isRemovedOnCompletion = true
-
-        layer.add(slide, forKey: Self.slideAnimationKey)
-        layer.add(fade, forKey: Self.fadeAnimationKey)
+    func stepToPreviousPage() {
+        guard canGoToPreviousPage else { return }
+        let beforePage = currentPage
+        goToPreviousPage(nil)
+        if currentPage !== beforePage {
+            onDidFlipPage?()
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -361,7 +307,7 @@ final class XiaoyaInteractivePDFView: PDFView {
 
         let now = CFAbsoluteTimeGetCurrent()
         let isPrecise = event.hasPreciseScrollingDeltas
-        let cooldown: CFAbsoluteTime = isPrecise ? 0.28 : 0.16
+        let cooldown: CFAbsoluteTime = isPrecise ? 0.24 : 0.14
         if now - lastFlipTime < cooldown {
             accumulatedDelta = 0
             return
@@ -372,13 +318,13 @@ final class XiaoyaInteractivePDFView: PDFView {
 
         if accumulatedDelta <= -threshold {
             if canGoToNextPage {
-                flipNextAnimated()
+                stepToNextPage()
                 lastFlipTime = now
             }
             accumulatedDelta = 0
         } else if accumulatedDelta >= threshold {
             if canGoToPreviousPage {
-                flipPreviousAnimated()
+                stepToPreviousPage()
                 lastFlipTime = now
             }
             accumulatedDelta = 0
@@ -396,7 +342,7 @@ final class XiaoyaInteractivePDFView: PDFView {
     }
 }
 
-// MARK: - Native Full-Document PDFKit Reader (with Thumbnails, Smooth Slide, Warm Paper & Spine Shadow)
+// MARK: - Native Full-Document PDFKit Reader (with Thumbnails, Crisp Paging, Warm Paper & Spine Shadow)
 
 struct LearningNativePDFDocumentView: NSViewRepresentable {
     let fileURL: URL
@@ -434,18 +380,12 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
 
-        // Stage host clips the GPU-animated slide container and provides seamless matching desk canvas.
+        // Stage host groups pdfView + spine shadow + hardware warm tint cleanly.
         let stageHost = NSView(frame: .zero)
         stageHost.translatesAutoresizingMaskIntoConstraints = false
         stageHost.wantsLayer = true
-        stageHost.layer?.masksToBounds = true
         let initialDeskColor = warmPaper ? Self.warmDeskColor : Self.neutralDeskColor
         stageHost.layer?.backgroundColor = initialDeskColor.cgColor
-
-        // Slide stage moves pdfView + spineShadow together as a single hardware-composited layer.
-        let slideStage = NSView(frame: .zero)
-        slideStage.translatesAutoresizingMaskIntoConstraints = false
-        slideStage.wantsLayer = true
 
         let pdfView = XiaoyaInteractivePDFView(frame: .zero)
         pdfView.translatesAutoresizingMaskIntoConstraints = false
@@ -456,7 +396,6 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         pdfView.displaysPageBreaks = true
         pdfView.pageShadowsEnabled = true
         pdfView.pageBreakMargins = NSEdgeInsets(top: 12, left: 6, bottom: 12, right: 6)
-        pdfView.slideContainerView = slideStage
 
         let spineShadow = XiaoyaBookSpineShadowView(frame: .zero)
         spineShadow.translatesAutoresizingMaskIntoConstraints = false
@@ -469,10 +408,8 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         warmPaperOverlay.layer?.backgroundColor = NSColor(red: 0.955, green: 0.855, blue: 0.620, alpha: 0.12).cgColor
         warmPaperOverlay.isHidden = !warmPaper
 
-        slideStage.addSubview(pdfView)
-        slideStage.addSubview(spineShadow)
-
-        stageHost.addSubview(slideStage)
+        stageHost.addSubview(pdfView)
+        stageHost.addSubview(spineShadow)
         stageHost.addSubview(warmPaperOverlay)
 
         thumbnailView.pdfView = pdfView
@@ -502,19 +439,14 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
             stageHost.topAnchor.constraint(equalTo: container.topAnchor),
             stageHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
 
-            slideStage.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
-            slideStage.trailingAnchor.constraint(equalTo: stageHost.trailingAnchor),
-            slideStage.topAnchor.constraint(equalTo: stageHost.topAnchor),
-            slideStage.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor),
+            pdfView.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
+            pdfView.trailingAnchor.constraint(equalTo: stageHost.trailingAnchor),
+            pdfView.topAnchor.constraint(equalTo: stageHost.topAnchor),
+            pdfView.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor),
 
-            pdfView.leadingAnchor.constraint(equalTo: slideStage.leadingAnchor),
-            pdfView.trailingAnchor.constraint(equalTo: slideStage.trailingAnchor),
-            pdfView.topAnchor.constraint(equalTo: slideStage.topAnchor),
-            pdfView.bottomAnchor.constraint(equalTo: slideStage.bottomAnchor),
-
-            spineShadow.centerXAnchor.constraint(equalTo: slideStage.centerXAnchor),
-            spineShadow.topAnchor.constraint(equalTo: slideStage.topAnchor, constant: 12),
-            spineShadow.bottomAnchor.constraint(equalTo: slideStage.bottomAnchor, constant: -12),
+            spineShadow.centerXAnchor.constraint(equalTo: stageHost.centerXAnchor),
+            spineShadow.topAnchor.constraint(equalTo: stageHost.topAnchor, constant: 12),
+            spineShadow.bottomAnchor.constraint(equalTo: stageHost.bottomAnchor, constant: -12),
             spineShadow.widthAnchor.constraint(equalToConstant: 36),
 
             warmPaperOverlay.leadingAnchor.constraint(equalTo: stageHost.leadingAnchor),
@@ -627,7 +559,6 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         }
 
         func teardown() {
-            pdfView?.cancelPageTurnAnimation()
             if let pageObserver {
                 NotificationCenter.default.removeObserver(pageObserver)
                 self.pageObserver = nil
@@ -683,7 +614,6 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         func applyDisplayModeIfNeeded(_ mode: LearningPDFDisplayMode, displaysAsBook: Bool, to pdfView: XiaoyaInteractivePDFView) {
             guard appliedDisplayMode != mode || appliedDisplaysAsBook != displaysAsBook else { return }
             let anchorPage = pdfView.currentPage
-            pdfView.cancelPageTurnAnimation()
             appliedDisplayMode = mode
             appliedDisplaysAsBook = displaysAsBook
 
@@ -748,7 +678,6 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
         func execute(_ action: LearningPDFNavigationCommand.Action, on pdfView: XiaoyaInteractivePDFView) {
             switch action {
             case .goToPage(let pageNum):
-                pdfView.cancelPageTurnAnimation()
                 guard let doc = pdfView.document, doc.pageCount > 0 else { return }
                 let idx = max(0, min(doc.pageCount - 1, pageNum - 1))
                 if let page = doc.page(at: idx) {
@@ -757,20 +686,18 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
                 }
             case .stepNext:
                 if pdfView.canGoToNextPage {
-                    pdfView.flipNextAnimated()
+                    pdfView.stepToNextPage()
                     syncCurrentPageFromView(deferBindingUpdate: true)
                 }
             case .stepPrevious:
                 if pdfView.canGoToPreviousPage {
-                    pdfView.flipPreviousAnimated()
+                    pdfView.stepToPreviousPage()
                     syncCurrentPageFromView(deferBindingUpdate: true)
                 }
             case .firstPage:
-                pdfView.cancelPageTurnAnimation()
                 pdfView.goToFirstPage(nil)
                 syncCurrentPageFromView(deferBindingUpdate: true)
             case .lastPage:
-                pdfView.cancelPageTurnAnimation()
                 pdfView.goToLastPage(nil)
                 syncCurrentPageFromView(deferBindingUpdate: true)
             }
@@ -837,38 +764,36 @@ struct LearningNativePDFDocumentView: NSViewRepresentable {
             let isContinuous = (pdfView.displayMode == .singlePageContinuous || pdfView.displayMode == .twoUpContinuous)
             switch event.keyCode {
             case 123: // Left Arrow
-                pdfView.flipPreviousAnimated()
+                pdfView.stepToPreviousPage()
                 return nil
             case 124: // Right Arrow
-                pdfView.flipNextAnimated()
+                pdfView.stepToNextPage()
                 return nil
             case 126: // Up Arrow
                 guard !isContinuous else { return event }
-                pdfView.flipPreviousAnimated()
+                pdfView.stepToPreviousPage()
                 return nil
             case 125: // Down Arrow
                 guard !isContinuous else { return event }
-                pdfView.flipNextAnimated()
+                pdfView.stepToNextPage()
                 return nil
             case 116: // Page Up
-                pdfView.flipPreviousAnimated()
+                pdfView.stepToPreviousPage()
                 return nil
             case 121: // Page Down
-                pdfView.flipNextAnimated()
+                pdfView.stepToNextPage()
                 return nil
             case 49: // Space / Shift+Space
                 if flags.contains(.shift) {
-                    pdfView.flipPreviousAnimated()
+                    pdfView.stepToPreviousPage()
                 } else {
-                    pdfView.flipNextAnimated()
+                    pdfView.stepToNextPage()
                 }
                 return nil
             case 115: // Home
-                pdfView.cancelPageTurnAnimation()
                 pdfView.goToFirstPage(nil)
                 return nil
             case 119: // End
-                pdfView.cancelPageTurnAnimation()
                 pdfView.goToLastPage(nil)
                 return nil
             default:
@@ -1058,6 +983,17 @@ struct LearningBookPDFPreviewPane: View {
         }
         .onChange(of: currentPage) { _, newPage in
             controller.savePDFPage(newPage, bookId: bookId, revision: pdfSummary.revision)
+        }
+        .onChange(of: controller.pdfReader == nil) { _, closed in
+            guard closed else { return }
+            let synced = controller.savedPDFPage(
+                bookId: bookId,
+                revision: pdfSummary.revision,
+                pageCount: max(actualPageCount, pdfSummary.pageCount)
+            )
+            if synced != currentPage {
+                navCommand = LearningPDFNavigationCommand(action: .goToPage(synced))
+            }
         }
         .task(id: "\(bookId)-\(pdfSummary.revision)-\(allowFullPreview)") {
             guard allowFullPreview else { return }

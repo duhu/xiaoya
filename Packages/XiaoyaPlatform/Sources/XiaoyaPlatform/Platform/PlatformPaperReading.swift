@@ -833,16 +833,41 @@ extension PlatformPairingClient {
             }
         }
 
-        if fm.fileExists(atPath: destination.path) {
-            try? fm.removeItem(at: destination)
-        }
-        try fm.moveItem(at: tempURL, to: destination)
-        try? fm.setAttributes([.posixPermissions: 0o600, .modificationDate: Date()], ofItemAtPath: destination.path)
+        try Self.placeCachedPDFAtomically(from: tempURL, to: destination)
         Self.prunePDFCacheDirectory(cacheDir, maxFiles: 12, maxTotalBytes: 450 * 1024 * 1024)
         return destination
     }
 
-    private static func sanitizePDFCacheComponent(_ raw: String) -> String {
+    static func placeCachedPDFAtomically(from tempURL: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        let dir = destination.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        let stagedURL = dir.appendingPathComponent(".staging-\(UUID().uuidString).pdf")
+        defer { try? fm.removeItem(at: stagedURL) }
+
+        try fm.moveItem(at: tempURL, to: stagedURL)
+        try? fm.setAttributes([.posixPermissions: 0o600, .modificationDate: Date()], ofItemAtPath: stagedURL.path)
+
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: stagedURL)
+        } else {
+            do {
+                try fm.moveItem(at: stagedURL, to: destination)
+            } catch let err as NSError
+                where err.domain == NSCocoaErrorDomain && err.code == CocoaError.fileWriteFileExists.rawValue {
+                // Concurrent download placed the same revision first; atomically replace or reuse if already valid.
+                if isValidCachedPDF(at: destination) {
+                    try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
+                } else {
+                    _ = try fm.replaceItemAt(destination, withItemAt: stagedURL)
+                }
+            }
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600, .modificationDate: Date()], ofItemAtPath: destination.path)
+    }
+
+    static func sanitizePDFCacheComponent(_ raw: String) -> String {
         let filtered = raw.unicodeScalars.filter {
             CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-"
         }
@@ -850,7 +875,7 @@ extension PlatformPairingClient {
         return s.isEmpty ? "unknown" : String(s.prefix(64))
     }
 
-    private static func isValidCachedPDF(at url: URL) -> Bool {
+    static func isValidCachedPDF(at url: URL) -> Bool {
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.int64Value,
@@ -863,7 +888,7 @@ extension PlatformPairingClient {
         return header.starts(with: "%PDF-".utf8)
     }
 
-    private static func prunePDFCacheDirectory(_ dir: URL, maxFiles: Int, maxTotalBytes: Int64) {
+    static func prunePDFCacheDirectory(_ dir: URL, maxFiles: Int, maxTotalBytes: Int64) {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(
             at: dir,
