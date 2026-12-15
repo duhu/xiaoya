@@ -159,7 +159,12 @@ final class LearningResourcesController: ObservableObject {
     private static let maxPDFPageCacheEntries = 10
     private static let maxPDFPageCacheBytes = 24 * 1024 * 1024
 
-    private var imageDataCache: [String: NSImage] = [:]
+    private struct CachedImageEntry {
+        let image: NSImage
+        let estimatedBytes: Int
+    }
+
+    private var imageDataCache: [String: CachedImageEntry] = [:]
     private var imageCacheOrder: [String] = []
     private var imageCacheEstimatedBytes: Int = 0
     private static let maxImageCacheEntries = 12
@@ -167,6 +172,9 @@ final class LearningResourcesController: ObservableObject {
 
     private var scope: PlatformGrowthScope?
     private var mediaLoadTask: Task<Void, Never>?
+    private var mediaLoadToken: UInt64 = 0
+    private var activeMediaLoadPath: String?
+    private var activeMediaLoadStartsPlayback = false
     private var hasAutoSelectedInitialTab = false
 
     init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
@@ -174,9 +182,39 @@ final class LearningResourcesController: ObservableObject {
         self.homework = homework
     }
 
-    private func stopAndReleaseMedia() {
+    private func cancelMediaLoad() {
         mediaLoadTask?.cancel()
         mediaLoadTask = nil
+        mediaLoadToken &+= 1
+        activeMediaLoadPath = nil
+        activeMediaLoadStartsPlayback = false
+    }
+
+    private func startMediaLoad(
+        path: String,
+        startsPlayback: Bool,
+        action: @escaping @MainActor (LearningResourcesController, URL) -> Void
+    ) {
+        cancelMediaLoad()
+        let token = mediaLoadToken
+        activeMediaLoadPath = path
+        activeMediaLoadStartsPlayback = startsPlayback
+        mediaLoadTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.mediaLoadToken == token {
+                    self.mediaLoadTask = nil
+                    self.activeMediaLoadPath = nil
+                    self.activeMediaLoadStartsPlayback = false
+                }
+            }
+            guard let url = await self.pairing.resolveReadingMediaURL(path), !Task.isCancelled else { return }
+            action(self, url)
+        }
+    }
+
+    private func stopAndReleaseMedia() {
+        cancelMediaLoad()
         mediaPlayer.stopAndRelease()
     }
 
@@ -634,18 +672,19 @@ final class LearningResourcesController: ObservableObject {
     }
 
     private func storeImageInCache(_ image: NSImage, estimatedBytes: Int, forKey key: String) {
-        if imageDataCache.removeValue(forKey: key) != nil {
+        let clampedBytes = max(0, estimatedBytes)
+        if let existing = imageDataCache.removeValue(forKey: key) {
+            imageCacheEstimatedBytes = max(0, imageCacheEstimatedBytes - existing.estimatedBytes)
             imageCacheOrder.removeAll { $0 == key }
         }
-        imageDataCache[key] = image
+        imageDataCache[key] = CachedImageEntry(image: image, estimatedBytes: clampedBytes)
         imageCacheOrder.append(key)
-        imageCacheEstimatedBytes += estimatedBytes
+        imageCacheEstimatedBytes += clampedBytes
         while imageCacheOrder.count > Self.maxImageCacheEntries || imageCacheEstimatedBytes > Self.maxImageCacheBytes {
             guard imageCacheOrder.count > 1 else { break }
             let oldest = imageCacheOrder.removeFirst()
             if let removed = imageDataCache.removeValue(forKey: oldest) {
-                let est = Self.estimatedImageBytes(removed, rawByteCount: 0)
-                imageCacheEstimatedBytes = max(0, imageCacheEstimatedBytes - est)
+                imageCacheEstimatedBytes = max(0, imageCacheEstimatedBytes - removed.estimatedBytes)
             }
         }
     }
@@ -669,7 +708,7 @@ final class LearningResourcesController: ObservableObject {
     }
 
     func loadImage(path: String) async throws -> NSImage {
-        if let cached = imageDataCache[path] { return cached }
+        if let cached = imageDataCache[path] { return cached.image }
         let data = try await pairing.fetchReadingMediaData(path)
         guard let image = NSImage(data: data) else {
             throw PlatformPairingError.invalidResponse
@@ -679,48 +718,39 @@ final class LearningResourcesController: ObservableObject {
     }
 
     func loadAndToggleMedia(path: String, isVideo: Bool? = nil) {
-        mediaLoadTask?.cancel()
-        mediaLoadTask = Task { [weak self] in
-            guard let self else { return }
-            guard let url = await self.pairing.resolveReadingMediaURL(path), !Task.isCancelled else { return }
-            self.mediaPlayer.loadIfNeeded(url: url)
-            self.mediaPlayer.togglePlayPause()
+        startMediaLoad(path: path, startsPlayback: true) { controller, url in
+            controller.mediaPlayer.loadIfNeeded(url: url)
+            controller.mediaPlayer.togglePlayPause()
             if let isVideo {
-                if isVideo { self.stage?.usedVideo = true }
-                else { self.stage?.usedAudio = true }
+                if isVideo { controller.stage?.usedVideo = true }
+                else { controller.stage?.usedAudio = true }
             }
         }
     }
 
     func loadAndPlayMedia(path: String, isVideo: Bool? = nil) {
-        mediaLoadTask?.cancel()
-        mediaLoadTask = Task { [weak self] in
-            guard let self else { return }
-            guard let url = await self.pairing.resolveReadingMediaURL(path), !Task.isCancelled else { return }
-            self.mediaPlayer.loadIfNeeded(url: url)
-            if !self.mediaPlayer.isPlaying {
-                self.mediaPlayer.togglePlayPause()
+        startMediaLoad(path: path, startsPlayback: true) { controller, url in
+            controller.mediaPlayer.loadIfNeeded(url: url)
+            if !controller.mediaPlayer.isPlaying {
+                controller.mediaPlayer.togglePlayPause()
             }
             if let isVideo {
-                if isVideo { self.stage?.usedVideo = true }
-                else { self.stage?.usedAudio = true }
+                if isVideo { controller.stage?.usedVideo = true }
+                else { controller.stage?.usedAudio = true }
             }
         }
     }
 
     func seekAndPlayMedia(path: String, to seconds: Double, isVideo: Bool? = nil) {
-        mediaLoadTask?.cancel()
-        mediaLoadTask = Task { [weak self] in
-            guard let self else { return }
-            guard let url = await self.pairing.resolveReadingMediaURL(path), !Task.isCancelled else { return }
-            self.mediaPlayer.loadIfNeeded(url: url)
-            self.mediaPlayer.seek(to: max(0, seconds))
-            if !self.mediaPlayer.isPlaying {
-                self.mediaPlayer.togglePlayPause()
+        startMediaLoad(path: path, startsPlayback: true) { controller, url in
+            controller.mediaPlayer.loadIfNeeded(url: url)
+            controller.mediaPlayer.seek(to: max(0, seconds))
+            if !controller.mediaPlayer.isPlaying {
+                controller.mediaPlayer.togglePlayPause()
             }
             if let isVideo {
-                if isVideo { self.stage?.usedVideo = true }
-                else { self.stage?.usedAudio = true }
+                if isVideo { controller.stage?.usedVideo = true }
+                else { controller.stage?.usedAudio = true }
             }
         }
     }
@@ -760,11 +790,11 @@ final class LearningResourcesController: ObservableObject {
     }
 
     func preloadMedia(path: String) {
-        mediaLoadTask?.cancel()
-        mediaLoadTask = Task { [weak self] in
-            guard let self else { return }
-            guard let url = await self.pairing.resolveReadingMediaURL(path), !Task.isCancelled else { return }
-            self.mediaPlayer.loadIfNeeded(url: url)
+        if mediaLoadTask != nil, activeMediaLoadStartsPlayback, activeMediaLoadPath == path {
+            return
+        }
+        startMediaLoad(path: path, startsPlayback: false) { controller, url in
+            controller.mediaPlayer.loadIfNeeded(url: url)
         }
     }
 
