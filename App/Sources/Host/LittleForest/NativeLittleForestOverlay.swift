@@ -110,22 +110,7 @@ struct NativeLittleForestOverlay: View {
                 }
             },
             content: {
-                ZStack(alignment: .top) {
-                    forestYardTab
-
-                    // In-canvas floating glass zone HUD (keeps OS window top bar tab-free)
-                    XiaoyaSegmentedControl(
-                        items: zoneSegments,
-                        selectedId: activeZone.id,
-                        accent: brandAccent
-                    ) { nextId in
-                        if let zone = ForestYardZone.allCases.first(where: { $0.id == nextId }) {
-                            activeZone = zone
-                            yardSim.jumpToZone(zone)
-                        }
-                    }
-                    .padding(.top, 14)
-                }
+                forestYardTab
             },
             overlayLayer: {
                 if showWardrobeSheet {
@@ -224,9 +209,20 @@ struct NativeLittleForestOverlay: View {
 
                 // Restrained Neutral Frosted HUD Overlays
                 VStack {
-                    HStack(alignment: .top, spacing: 8) {
-                        // Top-left: Single frosted glass whisper + optional alert
+                    HStack(alignment: .top, spacing: 12) {
+                        // Top-left: Zone switcher + whisper & optional alert (keeps center sky wide open, zero narrow-window collision)
                         VStack(alignment: .leading, spacing: 6) {
+                            XiaoyaSegmentedControl(
+                                items: zoneSegments,
+                                selectedId: activeZone.id,
+                                accent: brandAccent
+                            ) { nextId in
+                                if let zone = ForestYardZone.allCases.first(where: { $0.id == nextId }) {
+                                    activeZone = zone
+                                    yardSim.jumpToZone(zone)
+                                }
+                            }
+
                             Button {
                                 if let seed = store.firstFallenSeed {
                                     activeZone = seed.groundX < 820 ? .yard : (seed.groundX < 1425 ? .plaza : .slope)

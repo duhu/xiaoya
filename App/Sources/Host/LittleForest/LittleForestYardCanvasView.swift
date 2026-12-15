@@ -179,7 +179,6 @@ struct LittleForestYardCanvasView: View {
     /// Each surface owns its own harmonious day/sunset/night tones — zero muddy screen-wide veil.
     private struct ForestScenePalette {
         let skyColors: [Color]
-        let moonCutoutColor: Color
         let cloudFill: Color
         let cloudBelly: Color
         let farHillTop: Color
@@ -226,6 +225,8 @@ struct LittleForestYardCanvasView: View {
         let minimapZoneLeft: Color
         let minimapZoneMid: Color
         let minimapZoneRight: Color
+        let minimapPrimaryTree: Color
+        let minimapSecondaryTree: Color
 
         static func forTimeOfDay(_ tod: ForestTimeOfDay) -> ForestScenePalette {
             switch tod {
@@ -236,7 +237,6 @@ struct LittleForestYardCanvasView: View {
                         Color(red: 0.835, green: 0.945, blue: 0.988),
                         Color(red: 1.000, green: 0.949, blue: 0.867),
                     ],
-                    moonCutoutColor: Color(red: 0.545, green: 0.808, blue: 0.969),
                     cloudFill: Color(red: 1.000, green: 0.996, blue: 0.984).opacity(0.92),
                     cloudBelly: Color(red: 0.882, green: 0.941, blue: 0.980).opacity(0.75),
                     farHillTop: Color(red: 0.576, green: 0.804, blue: 0.788).opacity(0.82),
@@ -289,7 +289,9 @@ struct LittleForestYardCanvasView: View {
                     minimapStroke: Color(red: 0.463, green: 0.678, blue: 0.569).opacity(0.55),
                     minimapZoneLeft: Color(red: 0.557, green: 0.839, blue: 0.925).opacity(0.28),
                     minimapZoneMid: Color(red: 0.976, green: 0.945, blue: 0.867).opacity(0.58),
-                    minimapZoneRight: Color(red: 0.620, green: 0.863, blue: 0.514).opacity(0.42)
+                    minimapZoneRight: Color(red: 0.620, green: 0.863, blue: 0.514).opacity(0.42),
+                    minimapPrimaryTree: Color(red: 0.882, green: 0.388, blue: 0.549),
+                    minimapSecondaryTree: Color(red: 0.145, green: 0.514, blue: 0.341)
                 )
 
             case .day:
@@ -299,7 +301,6 @@ struct LittleForestYardCanvasView: View {
                         Color(red: 0.769, green: 0.925, blue: 0.996),
                         Color(red: 0.937, green: 0.984, blue: 1.000),
                     ],
-                    moonCutoutColor: Color(red: 0.478, green: 0.796, blue: 0.980),
                     cloudFill: Color.white.opacity(0.94),
                     cloudBelly: Color(red: 0.847, green: 0.937, blue: 0.988).opacity(0.80),
                     farHillTop: Color(red: 0.541, green: 0.792, blue: 0.769).opacity(0.84),
@@ -352,7 +353,9 @@ struct LittleForestYardCanvasView: View {
                     minimapStroke: Color(red: 0.443, green: 0.675, blue: 0.569).opacity(0.55),
                     minimapZoneLeft: Color(red: 0.522, green: 0.827, blue: 0.933).opacity(0.28),
                     minimapZoneMid: Color(red: 0.976, green: 0.949, blue: 0.875).opacity(0.58),
-                    minimapZoneRight: Color(red: 0.580, green: 0.847, blue: 0.478).opacity(0.42)
+                    minimapZoneRight: Color(red: 0.580, green: 0.847, blue: 0.478).opacity(0.42),
+                    minimapPrimaryTree: Color(red: 0.882, green: 0.388, blue: 0.549),
+                    minimapSecondaryTree: Color(red: 0.145, green: 0.514, blue: 0.341)
                 )
 
             case .sunset:
@@ -362,7 +365,6 @@ struct LittleForestYardCanvasView: View {
                         Color(red: 0.984, green: 0.725, blue: 0.588),
                         Color(red: 1.000, green: 0.894, blue: 0.678),
                     ],
-                    moonCutoutColor: Color(red: 0.467, green: 0.647, blue: 0.894),
                     cloudFill: Color(red: 1.000, green: 0.949, blue: 0.886).opacity(0.88),
                     cloudBelly: Color(red: 0.969, green: 0.788, blue: 0.690).opacity(0.74),
                     farHillTop: Color(red: 0.506, green: 0.616, blue: 0.733).opacity(0.84),
@@ -415,7 +417,9 @@ struct LittleForestYardCanvasView: View {
                     minimapStroke: Color(red: 0.745, green: 0.616, blue: 0.506).opacity(0.55),
                     minimapZoneLeft: Color(red: 0.569, green: 0.749, blue: 0.867).opacity(0.28),
                     minimapZoneMid: Color(red: 0.980, green: 0.914, blue: 0.816).opacity(0.58),
-                    minimapZoneRight: Color(red: 0.643, green: 0.788, blue: 0.459).opacity(0.42)
+                    minimapZoneRight: Color(red: 0.643, green: 0.788, blue: 0.459).opacity(0.42),
+                    minimapPrimaryTree: Color(red: 0.882, green: 0.388, blue: 0.549),
+                    minimapSecondaryTree: Color(red: 0.169, green: 0.486, blue: 0.314)
                 )
 
             case .night:
@@ -425,7 +429,6 @@ struct LittleForestYardCanvasView: View {
                         Color(red: 0.141, green: 0.243, blue: 0.455),
                         Color(red: 0.220, green: 0.376, blue: 0.604),
                     ],
-                    moonCutoutColor: Color(red: 0.114, green: 0.194, blue: 0.374),
                     cloudFill: Color(red: 0.765, green: 0.871, blue: 0.988).opacity(0.24),
                     cloudBelly: Color(red: 0.490, green: 0.659, blue: 0.878).opacity(0.18),
                     farHillTop: Color(red: 0.169, green: 0.310, blue: 0.455).opacity(0.90),
@@ -478,7 +481,9 @@ struct LittleForestYardCanvasView: View {
                     minimapStroke: Color(red: 0.522, green: 0.718, blue: 0.878).opacity(0.55),
                     minimapZoneLeft: Color(red: 0.243, green: 0.435, blue: 0.635).opacity(0.42),
                     minimapZoneMid: Color(red: 0.686, green: 0.784, blue: 0.878).opacity(0.48),
-                    minimapZoneRight: Color(red: 0.220, green: 0.506, blue: 0.467).opacity(0.52)
+                    minimapZoneRight: Color(red: 0.220, green: 0.506, blue: 0.467).opacity(0.52),
+                    minimapPrimaryTree: Color(red: 1.000, green: 0.569, blue: 0.686),
+                    minimapSecondaryTree: Color(red: 0.420, green: 0.922, blue: 0.639)
                 )
             }
         }
@@ -663,8 +668,27 @@ struct LittleForestYardCanvasView: View {
                 Path(ellipseIn: CGRect(x: sunX - 118, y: sunY - 118, width: 236, height: 236)),
                 with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.97, blue: 0.82).opacity(0.32), Color.clear]), center: CGPoint(x: sunX, y: sunY), startRadius: 8, endRadius: 118)
             )
-            rawCtx.fill(Path(ellipseIn: CGRect(x: sunX - 20, y: sunY - 20, width: 40, height: 40)), with: .color(Color(red: 1.0, green: 0.976, blue: 0.851)))
-            rawCtx.fill(Path(ellipseIn: CGRect(x: sunX - 11, y: sunY - 24, width: 34, height: 34)), with: .color(palette.moonCutoutColor))
+            // True geometric vector crescent moon (zero opaque cutout smudge over the glow halo)
+            var crescent = Path()
+            let mr: CGFloat = 20
+            let startDeg: Double = 48
+            let endDeg: Double = 236
+            crescent.addArc(
+                center: CGPoint(x: sunX, y: sunY),
+                radius: mr,
+                startAngle: .degrees(startDeg),
+                endAngle: .degrees(endDeg),
+                clockwise: false
+            )
+            crescent.addQuadCurve(
+                to: CGPoint(
+                    x: sunX + mr * CGFloat(cos(startDeg * .pi / 180.0)),
+                    y: sunY + mr * CGFloat(sin(startDeg * .pi / 180.0))
+                ),
+                control: CGPoint(x: sunX - 11, y: sunY + 10)
+            )
+            crescent.closeSubpath()
+            rawCtx.fill(crescent, with: .color(Color(red: 1.0, green: 0.976, blue: 0.851)))
         } else {
             let glowColor: Color = tod == .sunset
                 ? Color(red: 1.0, green: 0.84, blue: 0.54).opacity(0.68)
@@ -758,7 +782,15 @@ struct LittleForestYardCanvasView: View {
     }
 
     private func drawCourtyardGround(in ctx: GraphicsContext, timeSec: Double, tod: ForestTimeOfDay, palette: ForestScenePalette) {
-        let groundRect = CGRect(x: 0, y: 415, width: ForestYardGeometry.worldW, height: ForestYardGeometry.worldH - 415)
+        // Generous edge bleed keeps lawn seamless at minimum zoom (0.56x) and ultrawide fullscreen
+        let bleedX: Double = 1600
+        let bleedBottom: Double = 1400
+        let groundRect = CGRect(
+            x: -bleedX,
+            y: 415,
+            width: ForestYardGeometry.worldW + bleedX * 2,
+            height: ForestYardGeometry.worldH - 415 + bleedBottom
+        )
         ctx.fill(
             Path(groundRect),
             with: .linearGradient(
@@ -822,11 +854,11 @@ struct LittleForestYardCanvasView: View {
             }
         }
 
-        // Back creamy-white picket fence + fresh trailing garden ivy vines
-        ctx.fill(Path(CGRect(x: 70, y: 392, width: ForestYardGeometry.worldW - 140, height: 7)), with: .color(palette.fenceRail))
-        ctx.fill(Path(CGRect(x: 70, y: 412, width: ForestYardGeometry.worldW - 140, height: 7)), with: .color(palette.fenceRail))
-        var fx = 80.0
-        while fx <= ForestYardGeometry.worldW - 80 {
+        // Back creamy-white picket fence + fresh trailing garden ivy vines (extended for zoom-out continuity)
+        ctx.fill(Path(CGRect(x: -520, y: 392, width: ForestYardGeometry.worldW + 1040, height: 7)), with: .color(palette.fenceRail))
+        ctx.fill(Path(CGRect(x: -520, y: 412, width: ForestYardGeometry.worldW + 1040, height: 7)), with: .color(palette.fenceRail))
+        var fx = -498.0
+        while fx <= ForestYardGeometry.worldW + 498 {
             var post = Path()
             post.move(to: CGPoint(x: fx - 7, y: 428))
             post.addLine(to: CGPoint(x: fx - 7, y: 384))
@@ -1613,7 +1645,7 @@ struct LittleForestYardCanvasView: View {
             let pos = ForestYardGeometry.treeSlotPosition(t.slot)
             let tx = toMx(pos.x)
             let ty = toMy(pos.y)
-            ctx.fill(Path(ellipseIn: CGRect(x: tx - 3, y: ty - 3, width: 6, height: 6)), with: .color(t.isPrimary ? Color(red: 0.851, green: 0.420, blue: 0.576) : Color(red: 0.125, green: 0.400, blue: 0.306)))
+            ctx.fill(Path(ellipseIn: CGRect(x: tx - 3, y: ty - 3, width: 6, height: 6)), with: .color(t.isPrimary ? palette.minimapPrimaryTree : palette.minimapSecondaryTree))
         }
 
         let dx = toMx(sim.dogX)
