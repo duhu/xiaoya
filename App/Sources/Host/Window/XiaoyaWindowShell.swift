@@ -10,19 +10,22 @@ struct XiaoyaWindowSidebarItem: Identifiable, Equatable, Sendable {
     let symbol: String
     let badgeText: String?
     let badgeIsWarning: Bool
+    let badgeIsAccent: Bool
 
     init(
         id: String,
         title: String,
         symbol: String,
         badgeText: String? = nil,
-        badgeIsWarning: Bool = false
+        badgeIsWarning: Bool = false,
+        badgeIsAccent: Bool = false
     ) {
         self.id = id
         self.title = title
         self.symbol = symbol
         self.badgeText = badgeText
         self.badgeIsWarning = badgeIsWarning
+        self.badgeIsAccent = badgeIsAccent
     }
 
     init(
@@ -30,18 +33,164 @@ struct XiaoyaWindowSidebarItem: Identifiable, Equatable, Sendable {
         title: String,
         symbol: String,
         badgeCount: Int,
-        badgeIsWarning: Bool = false
+        badgeIsWarning: Bool = false,
+        badgeIsAccent: Bool = false
     ) {
         self.id = id
         self.title = title
         self.symbol = symbol
         self.badgeText = badgeCount > 0 ? "\(badgeCount)" : nil
         self.badgeIsWarning = badgeIsWarning
+        self.badgeIsAccent = badgeIsAccent
+    }
+}
+
+/// Unified container for multi-group sidebars (e.g. 学习资料) guaranteeing identical spacing,
+/// scroll behavior, divider rhythm, and pinned footer alignment with `XiaoyaWindowSidebar`.
+struct XiaoyaWindowSidebarContainer<Content: View, Footer: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let footer: () -> Footer
+
+    init(
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
+    ) {
+        self.content = content
+        self.footer = footer
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.vertical, showsIndicators: false) {
+                content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Spacer(minLength: 8)
+
+            footer()
+        }
+    }
+}
+
+/// Unified sidebar group heading with optional trailing action (e.g. "+ 新建文件夹").
+struct XiaoyaWindowSidebarSectionHeader<Trailing: View>: View {
+    let title: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(
+        _ title: String,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+        self.title = title
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(XiaoyaTextSanitizer.clean(title))
+                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            trailing()
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+}
+
+/// Unified low-frequency pinned sidebar footer action button (e.g. 家长管理 / 服务与模型设置 / 去小森林).
+/// Shares identical corner radius, icon rail alignment, hover elevation, and tactile press across all apps.
+struct XiaoyaWindowSidebarFooterAction: View {
+    let title: String
+    let symbol: String
+    let accent: Color
+    var isActive: Bool = false
+    var helpText: String? = nil
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        let activeColor = XiaoyaAccentContrast(accent).onPaper
+        let button = Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14.5, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(
+                        isActive || isHovered ? activeColor : XiaoyaPalette.secondaryInk
+                    )
+                    .frame(width: 20, alignment: .center)
+
+                Text(XiaoyaTextSanitizer.clean(title))
+                    .font(XiaoyaType.rounded(14.5, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(
+                        isActive ? activeColor : (isHovered ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk)
+                    )
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9.5)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        isActive
+                            ? accent.opacity(isHovered ? 0.16 : 0.11)
+                            : Color.white.opacity(isHovered ? 0.86 : 0.56)
+                    )
+                    .shadow(
+                        color: XiaoyaPalette.ink.opacity(isHovered ? 0.06 : 0.02),
+                        radius: isHovered ? 6 : 2,
+                        y: isHovered ? 2 : 1
+                    )
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isActive
+                            ? accent.opacity(0.28)
+                            : (isHovered ? XiaoyaPalette.strongHairline : XiaoyaPalette.hairline),
+                        lineWidth: 0.85
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isHovered)
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: isActive)
+        .xiaoyaPointerHover { isHovered = $0 }
+
+        if let helpText {
+            button.help(helpText)
+        } else {
+            button
+        }
+    }
+}
+
+/// Unified pinned sidebar footer read-only stat/metric strip (e.g. 肥料与礼券 / 连续坚持天数).
+struct XiaoyaWindowSidebarFooterStatCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.56), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.85)
+            )
     }
 }
 
 /// Standard collapsible Liquid Glass left sidebar for multi-module desktop apps
-/// (e.g., 小芽语文, 学习资料, 成长看板, 二期小芽作业台).
+/// (e.g., 小芽语文, 学习资料, 成长看板, 小芽作业台).
 /// Apps that do not need a sidebar (canvas / single-task / Web apps) simply omit it.
 struct XiaoyaWindowSidebar<Footer: View>: View {
     let sectionLabel: String?
@@ -68,36 +217,31 @@ struct XiaoyaWindowSidebar<Footer: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let sectionLabel, !sectionLabel.isEmpty {
-                Text(XiaoyaTextSanitizer.clean(sectionLabel))
-                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
-                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
-            }
+        XiaoyaWindowSidebarContainer(
+            content: {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let sectionLabel, !sectionLabel.isEmpty {
+                        XiaoyaWindowSidebarSectionHeader(sectionLabel)
+                    }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(items) { item in
-                        XiaoyaWindowSidebarRow(
-                            item: item,
-                            isSelected: item.id == selectedId,
-                            accent: accent,
-                            onSelect: { onSelect(item.id) }
-                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(items) { item in
+                            XiaoyaWindowSidebarRow(
+                                item: item,
+                                isSelected: item.id == selectedId,
+                                accent: accent,
+                                onSelect: { onSelect(item.id) }
+                            )
+                        }
                     }
                 }
-            }
-
-            Spacer(minLength: 8)
-
-            footer()
-        }
+            },
+            footer: footer
+        )
     }
 }
 
-private struct XiaoyaWindowSidebarRow: View {
+struct XiaoyaWindowSidebarRow: View {
     let item: XiaoyaWindowSidebarItem
     let isSelected: Bool
     let accent: Color
@@ -112,7 +256,7 @@ private struct XiaoyaWindowSidebarRow: View {
             HStack(spacing: 10) {
                 Image(systemName: item.symbol)
                     .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? activeColor : XiaoyaPalette.secondaryInk)
+                    .foregroundStyle(isSelected ? activeColor : (isHovered ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk))
                     .frame(width: 20, alignment: .center)
 
                 Text(XiaoyaTextSanitizer.clean(item.title))
@@ -123,18 +267,23 @@ private struct XiaoyaWindowSidebarRow: View {
                 Spacer(minLength: 6)
 
                 if let badge = item.badgeText, !badge.isEmpty {
+                    let badgeFg: Color = {
+                        if item.badgeIsWarning { return XiaoyaPalette.statusCoral }
+                        if item.badgeIsAccent { return XiaoyaAccentContrast(accent).onFill }
+                        return isSelected ? activeColor : XiaoyaPalette.secondaryInk
+                    }()
+                    let badgeBg: Color = {
+                        if item.badgeIsWarning { return XiaoyaPalette.statusCoral.opacity(0.14) }
+                        if item.badgeIsAccent { return accent }
+                        return isSelected ? accent.opacity(0.11) : XiaoyaPalette.subtleSurface
+                    }()
                     Text(badge)
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(item.badgeIsWarning ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
+                        .foregroundStyle(badgeFg)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(
-                            item.badgeIsWarning
-                                ? XiaoyaPalette.statusCoral.opacity(0.14)
-                                : XiaoyaPalette.subtleSurface,
-                            in: Capsule()
-                        )
+                        .background(badgeBg, in: Capsule())
                 }
             }
             .padding(.horizontal, 12)
@@ -146,7 +295,7 @@ private struct XiaoyaWindowSidebarRow: View {
                         .shadow(color: XiaoyaPalette.ink.opacity(0.06), radius: 6, y: 2)
                 } else if isHovered {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(XiaoyaPalette.ink.opacity(0.05))
+                        .fill(XiaoyaPalette.ink.opacity(0.055))
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

@@ -205,29 +205,24 @@ struct NativeChineseStudyOverlay: View {
                     let balance = g.cardsOnly ? (g.learningCards?.wallet.available ?? 0) : g.outfitTickets
                     VStack(spacing: 8) {
                         XiaoyaHairlineDivider()
-                        HStack(spacing: 0) {
-                            Label("\(g.fertilizerBalance) 袋", systemImage: "leaf")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
-                                .help("成长肥料 \(g.fertilizerBalance) 袋")
-                            Spacer(minLength: 4)
-                            XiaoyaHairlineDivider(vertical: true)
-                                .frame(height: 12)
-                            Spacer(minLength: 4)
-                            Label("\(balance) 张", systemImage: g.cardsOnly ? "rectangle.stack" : "ticket")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(ink)
-                                .help(g.cardsOnly ? "可用卡片 \(balance) 张" : "大饼装扮礼券 \(balance) 张")
+                        XiaoyaWindowSidebarFooterStatCard {
+                            HStack(spacing: 0) {
+                                Label("\(g.fertilizerBalance) 袋", systemImage: "leaf")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
+                                    .help("成长肥料 \(g.fertilizerBalance) 袋")
+                                Spacer(minLength: 4)
+                                XiaoyaHairlineDivider(vertical: true)
+                                    .frame(height: 12)
+                                Spacer(minLength: 4)
+                                Label("\(balance) 张", systemImage: g.cardsOnly ? "rectangle.stack" : "ticket")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(ink)
+                                    .help(g.cardsOnly ? "可用卡片 \(balance) 张" : "大饼装扮礼券 \(balance) 张")
+                            }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.58), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8)
-                        )
                     }
                 }
             },

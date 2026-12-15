@@ -143,20 +143,21 @@ struct NativeFootprintsOverlay: View {
                     VStack(alignment: .leading, spacing: 8) {
                         XiaoyaHairlineDivider()
                         if store.snapshot.streakDays > 0 {
-                            Label("连续坚持 \(store.snapshot.streakDays) 天", systemImage: "flame")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            XiaoyaWindowSidebarFooterStatCard {
+                                Label("连续坚持 \(store.snapshot.streakDays) 天", systemImage: "flame")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
+                            }
                         }
                         if let onOpenLittleForest {
-                            Button(action: onOpenLittleForest) {
-                                Label("去小森林", systemImage: "tree")
-                                    .frame(maxWidth: .infinity)
+                            XiaoyaWindowSidebarFooterAction(
+                                title: "去小森林",
+                                symbol: "tree",
+                                accent: brandAccent,
+                                helpText: "打开小米的小森林"
+                            ) {
+                                onOpenLittleForest()
                             }
-                            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
                         }
                     }
                 }

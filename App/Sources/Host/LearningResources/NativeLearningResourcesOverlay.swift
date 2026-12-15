@@ -349,27 +349,36 @@ struct NativeLearningResourcesOverlay: View {
         let imageCount = controller.fileKindCounts["image"] ?? 0
         let mediaCount = (controller.fileKindCounts["audio"] ?? 0) + (controller.fileKindCounts["video"] ?? 0)
 
-        return VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+        return XiaoyaWindowSidebarContainer(
+            content: {
+                VStack(alignment: .leading, spacing: 18) {
                     // Group 1: 伴读
-                    sidebarGroup("伴读") {
-                        sidebarRow(
-                            title: "今日伴读",
-                            symbol: "book.pages",
-                            count: controller.todoBadgeCount,
-                            highlightBadge: controller.todoBadgeCount > 0,
-                            active: controller.openedResource == nil && controller.sidebarDestination == .today
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("伴读")
+                        XiaoyaWindowSidebarRow(
+                            item: XiaoyaWindowSidebarItem(
+                                id: "today",
+                                title: "今日伴读",
+                                symbol: "book.pages",
+                                badgeCount: controller.todoBadgeCount,
+                                badgeIsAccent: controller.todoBadgeCount > 0
+                            ),
+                            isSelected: controller.openedResource == nil && controller.sidebarDestination == .today,
+                            accent: accent
                         ) {
                             controller.closeOpenedResource()
                             controller.sidebarDestination = .today
                             controller.activeTab = .today
                         }
-                        sidebarRow(
-                            title: "精读伴读书",
-                            symbol: "book.closed",
-                            count: controller.bookResources.count,
-                            active: controller.openedResource != nil || controller.sidebarDestination == .books
+                        XiaoyaWindowSidebarRow(
+                            item: XiaoyaWindowSidebarItem(
+                                id: "books",
+                                title: "精读伴读书",
+                                symbol: "book.closed",
+                                badgeCount: controller.bookResources.count
+                            ),
+                            isSelected: controller.openedResource != nil || controller.sidebarDestination == .books,
+                            accent: accent
                         ) {
                             controller.closeOpenedResource()
                             controller.sidebarDestination = .books
@@ -378,23 +387,32 @@ struct NativeLearningResourcesOverlay: View {
                     }
 
                     // Group 2: 资料库
-                    sidebarGroup("资料库") {
-                        sidebarRow(
-                            title: "全部文件",
-                            symbol: "square.grid.2x2",
-                            count: controller.totalLearningFiles,
-                            active: controller.openedResource == nil && controller.sidebarDestination == .allFiles
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("资料库")
+                        XiaoyaWindowSidebarRow(
+                            item: XiaoyaWindowSidebarItem(
+                                id: "allFiles",
+                                title: "全部文件",
+                                symbol: "square.grid.2x2",
+                                badgeCount: controller.totalLearningFiles
+                            ),
+                            isSelected: controller.openedResource == nil && controller.sidebarDestination == .allFiles,
+                            accent: accent
                         ) {
                             controller.closeOpenedResource()
                             controller.sidebarDestination = .allFiles
                             controller.activeTab = .library
                         }
                         if pdfCount > 0 {
-                            sidebarRow(
-                                title: "PDF 课本",
-                                symbol: "doc.richtext",
-                                count: pdfCount,
-                                active: controller.openedResource == nil && controller.sidebarDestination == .fileKind("pdf")
+                            XiaoyaWindowSidebarRow(
+                                item: XiaoyaWindowSidebarItem(
+                                    id: "pdf",
+                                    title: "PDF 课本",
+                                    symbol: "doc.richtext",
+                                    badgeCount: pdfCount
+                                ),
+                                isSelected: controller.openedResource == nil && controller.sidebarDestination == .fileKind("pdf"),
+                                accent: accent
                             ) {
                                 controller.closeOpenedResource()
                                 controller.sidebarDestination = .fileKind("pdf")
@@ -402,11 +420,15 @@ struct NativeLearningResourcesOverlay: View {
                             }
                         }
                         if imageCount > 0 {
-                            sidebarRow(
-                                title: "图片",
-                                symbol: "photo",
-                                count: imageCount,
-                                active: controller.openedResource == nil && controller.sidebarDestination == .fileKind("image")
+                            XiaoyaWindowSidebarRow(
+                                item: XiaoyaWindowSidebarItem(
+                                    id: "image",
+                                    title: "图片",
+                                    symbol: "photo",
+                                    badgeCount: imageCount
+                                ),
+                                isSelected: controller.openedResource == nil && controller.sidebarDestination == .fileKind("image"),
+                                accent: accent
                             ) {
                                 controller.closeOpenedResource()
                                 controller.sidebarDestination = .fileKind("image")
@@ -414,11 +436,15 @@ struct NativeLearningResourcesOverlay: View {
                             }
                         }
                         if mediaCount > 0 {
-                            sidebarRow(
-                                title: "音视频",
-                                symbol: "play.rectangle",
-                                count: mediaCount,
-                                active: controller.openedResource == nil && controller.sidebarDestination == .fileKind("media")
+                            XiaoyaWindowSidebarRow(
+                                item: XiaoyaWindowSidebarItem(
+                                    id: "media",
+                                    title: "音视频",
+                                    symbol: "play.rectangle",
+                                    badgeCount: mediaCount
+                                ),
+                                isSelected: controller.openedResource == nil && controller.sidebarDestination == .fileKind("media"),
+                                accent: accent
                             ) {
                                 controller.closeOpenedResource()
                                 controller.sidebarDestination = .fileKind("media")
@@ -426,11 +452,15 @@ struct NativeLearningResourcesOverlay: View {
                             }
                         }
                         if controller.uncategorizedFileCount > 0 || controller.isParentManageUnlocked {
-                            sidebarRow(
-                                title: "未归类",
-                                symbol: "tray",
-                                count: controller.uncategorizedFileCount,
-                                active: controller.openedResource == nil && controller.sidebarDestination == .uncategorized
+                            XiaoyaWindowSidebarRow(
+                                item: XiaoyaWindowSidebarItem(
+                                    id: "uncategorized",
+                                    title: "未归类",
+                                    symbol: "tray",
+                                    badgeCount: controller.uncategorizedFileCount
+                                ),
+                                isSelected: controller.openedResource == nil && controller.sidebarDestination == .uncategorized,
+                                accent: accent
                             ) {
                                 controller.closeOpenedResource()
                                 controller.sidebarDestination = .uncategorized
@@ -441,11 +471,7 @@ struct NativeLearningResourcesOverlay: View {
 
                     // Group 3: 文件夹 (flat folders)
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("文件夹")
-                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            Spacer()
+                        XiaoyaWindowSidebarSectionHeader("文件夹") {
                             if controller.isParentManageUnlocked {
                                 Button {
                                     activePrompt = .createFolder
@@ -461,7 +487,6 @@ struct NativeLearningResourcesOverlay: View {
                                 .xiaoyaPointerHover()
                             }
                         }
-                        .padding(.horizontal, 10)
 
                         if controller.learningFolders.isEmpty {
                             Text(controller.isParentManageUnlocked ? "点击 + 新建分类文件夹" : "暂无文件夹")
@@ -476,71 +501,50 @@ struct NativeLearningResourcesOverlay: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            }
-
-            XiaoyaHairlineDivider()
-
-            // Pinned Parent Manage PIN lock toggle
-            HStack {
-                if controller.isParentManageUnlocked {
-                    Button {
-                        withAnimation(XiaoyaMotion.panel) {
-                            controller.lockParentManageMode()
+            },
+            footer: {
+                VStack(spacing: 8) {
+                    XiaoyaHairlineDivider()
+                    if controller.isParentManageUnlocked {
+                        XiaoyaWindowSidebarFooterAction(
+                            title: "管理模式 · 点击锁定",
+                            symbol: "lock.open",
+                            accent: accent,
+                            isActive: true,
+                            helpText: "点击退出家长管理模式"
+                        ) {
+                            withAnimation(XiaoyaMotion.panel) {
+                                controller.lockParentManageMode()
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "lock.open")
-                                .font(.system(size: 13.5, weight: .semibold))
-                            Text("管理模式 · 点击锁定")
-                                .font(XiaoyaType.system(XiaoyaType.subhead, weight: .semibold))
-                            Spacer()
+                    } else {
+                        XiaoyaWindowSidebarFooterAction(
+                            title: "家长管理",
+                            symbol: "lock",
+                            accent: accent,
+                            isActive: false,
+                            helpText: "验证家长 PIN 后可添加、移动和整理文件"
+                        ) {
+                            controller.requestParentUnlock()
                         }
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
-                } else {
-                    Button {
-                        controller.requestParentUnlock()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "lock")
-                                .font(.system(size: 13.5, weight: .medium))
-                            Text("家长管理")
-                                .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
-                            Spacer()
-                        }
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.black.opacity(0.07), lineWidth: 0.8)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("验证家长 PIN 后可添加、移动和整理文件")
-                    .xiaoyaPointerHover()
                 }
             }
-            .padding(12)
-        }
+        )
     }
 
     private func folderSidebarRow(_ folder: PlatformLearningFolder) -> some View {
         let active = controller.openedResource == nil && controller.sidebarDestination == .folder(folder.id)
         return HStack(spacing: 4) {
-            sidebarRow(
-                title: folder.name,
-                symbol: "folder",
-                count: folder.fileCount,
-                active: active
+            XiaoyaWindowSidebarRow(
+                item: XiaoyaWindowSidebarItem(
+                    id: "folder-\(folder.id)",
+                    title: folder.name,
+                    symbol: "folder",
+                    badgeCount: folder.fileCount
+                ),
+                isSelected: active,
+                accent: accent
             ) {
                 controller.closeOpenedResource()
                 controller.sidebarDestination = .folder(folder.id)
@@ -579,56 +583,6 @@ struct NativeLearningResourcesOverlay: View {
                 Button(role: .destructive) { pendingDeleteFolder = folder } label: { Label("删除文件夹", systemImage: "trash") }
             }
         }
-    }
-
-    private func sidebarGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
-                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                .padding(.horizontal, 10)
-            content()
-        }
-    }
-
-    private func sidebarRow(
-        title: String,
-        symbol: String,
-        count: Int,
-        highlightBadge: Bool = false,
-        active: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(active ? accent : XiaoyaPalette.secondaryInk)
-                    .frame(width: 19)
-                Text(XiaoyaTextSanitizer.clean(title))
-                    .font(XiaoyaType.system(XiaoyaType.subhead, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk)
-                    .lineLimit(1)
-                Spacer()
-                if highlightBadge {
-                    Text("\(count)")
-                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 1)
-                        .background(accent, in: Capsule())
-                } else {
-                    Text("\(count)")
-                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .medium))
-                        .foregroundStyle(active ? accent : XiaoyaPalette.tertiaryInk)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(active ? accent.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .xiaoyaPointerHover()
     }
 
     // MARK: - Apple Books Main Canvas (Large Header + Content)
