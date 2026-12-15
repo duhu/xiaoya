@@ -22,6 +22,7 @@ struct NativeChineseStudyOverlay: View {
     @State private var showDictationLessonPicker: Bool = false
     @State private var draftSelectedLessonIds: Set<String> = []
     @State private var keyDownMonitor: Any? = nil
+    @State private var isFullscreen: Bool = false
 
     private enum WordBankFilter: String, CaseIterable {
         case all = "全部"
@@ -82,8 +83,9 @@ struct NativeChineseStudyOverlay: View {
             subtitle: "字词 · 诗文 · 练字",
             emblemText: "芽",
             accent: brandGreen,
-            maxWidth: 1040,
-            maxHeight: 690,
+            maxWidth: 1380,
+            maxHeight: 880,
+            isFullscreen: isFullscreen,
             usePaperStage: true,
             stagePadding: 20,
             toastMessage: controller.statusBanner,
@@ -112,6 +114,17 @@ struct NativeChineseStudyOverlay: View {
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
                 .xiaoyaFrostedHUD(in: Capsule())
+
+                Button {
+                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                        isFullscreen.toggle()
+                    }
+                } label: {
+                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 32, tint: muted, circular: true))
+                .help(isFullscreen ? "退出全屏" : "全屏展开小芽语文")
             },
             content: {
                 Group {
@@ -162,7 +175,7 @@ struct NativeChineseStudyOverlay: View {
     var body: some View {
         Group {
             if let day = controller.activeReadingQuiz {
-                NativeReadingQuizView(controller: controller, day: day, accent: brandGreen)
+                NativeReadingQuizView(controller: controller, day: day, accent: brandGreen, isFullscreen: isFullscreen)
                     .id(day.submissionID)
             } else {
                 workspace
@@ -606,9 +619,9 @@ struct NativeChineseStudyOverlay: View {
 
             XiaoyaHairlineDivider()
 
-            // Main Body: Breathing directly on luminous paper (ZERO nested boxes!)
+            // Main Body: Fixed header/footer with dedicated vertical ScrollView so long daily word lists never overflow the shell.
             if showCompletedLedger {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline) {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Text("\(rightCount)/\(submittedItems.count)")
@@ -635,74 +648,70 @@ struct NativeChineseStudyOverlay: View {
                         .xiaoyaPointerHover()
                     }
 
-                    // Clean 2-column notebook word ledger (no mini boxes!)
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 11) {
-                        ForEach(Array(submittedItems.prefix(8).enumerated()), id: \.offset) { _, entry in
-                            let isWrong = entry.kidWrong || entry.parentOverrideWrong
-                            HStack(spacing: 7) {
-                                Image(systemName: isWrong ? "xmark" : "checkmark")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(isWrong ? coralRed : brandGreen.opacity(0.85))
-                                Text(XiaoyaTextSanitizer.clean(entry.text))
-                                    .font(.custom("STKaiti", size: 20).weight(.bold))
-                                    .foregroundStyle(isWrong ? coralRed : ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            // Clean 2-column notebook word ledger showing all submitted items
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 10) {
+                                ForEach(Array(submittedItems.enumerated()), id: \.offset) { _, entry in
+                                    let isWrong = entry.kidWrong || entry.parentOverrideWrong
+                                    HStack(spacing: 7) {
+                                        Image(systemName: isWrong ? "xmark" : "checkmark")
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundStyle(isWrong ? coralRed : brandGreen.opacity(0.85))
+                                        Text(XiaoyaTextSanitizer.clean(entry.text))
+                                            .font(.custom("STKaiti", size: 20).weight(.bold))
+                                            .foregroundStyle(isWrong ? coralRed : ink)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.82)
+                                        Spacer(minLength: 0)
+                                    }
+                                }
                             }
-                        }
-                    }
 
-                    let pendingTodayLessons = controller.pendingTodayScheduledWordLessons
-                    if !pendingTodayLessons.isEmpty {
-                        let titles = pendingTodayLessons.prefix(2).map { ChineseStudyController.formattedLessonDisplayTitle($0) }.joined(separator: "、")
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "book.closed.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(warmAmber)
-                            Text("今日排课《\(titles)》还未默写")
-                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(warmAmber)
-                                .lineLimit(2)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(warmAmber.opacity(0.28), lineWidth: 1)
-                        )
-                    }
-
-                    if !remainingReviews.isEmpty {
-                        let previewText = remainingReviews.prefix(4).map { XiaoyaTextSanitizer.clean($0.label) }.joined(separator: "、")
-                        let suffix = remainingReviews.count > 4 ? " 等 \(remainingReviews.count) 题" : ""
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(coralRed)
-                            Text("今日另有到期复习：\(previewText)\(suffix)")
-                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(coralRed)
-                                .lineLimit(2)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(coralRed.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(coralRed.opacity(0.24), lineWidth: 1)
-                        )
-                    }
-
-                    if submittedItems.count > 8 || dictCount > 0 {
-                        VStack(alignment: .leading, spacing: 5) {
-                            if submittedItems.count > 8 {
-                                Text("共 \(submittedItems.count) 题，点下方默写单查看全部")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            let pendingTodayLessons = controller.pendingTodayScheduledWordLessons
+                            if !pendingTodayLessons.isEmpty {
+                                let titles = pendingTodayLessons.prefix(2).map { ChineseStudyController.formattedLessonDisplayTitle($0) }.joined(separator: "、")
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Image(systemName: "book.closed.fill")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(warmAmber)
+                                    Text("今日排课《\(titles)》还未默写")
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(warmAmber)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(warmAmber.opacity(0.28), lineWidth: 1)
+                                )
                             }
+
+                            if !remainingReviews.isEmpty {
+                                let previewText = remainingReviews.prefix(4).map { XiaoyaTextSanitizer.clean($0.label) }.joined(separator: "、")
+                                let suffix = remainingReviews.count > 4 ? " 等 \(remainingReviews.count) 题" : ""
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(coralRed)
+                                    Text("今日另有到期复习：\(previewText)\(suffix)")
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(coralRed)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(coralRed.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(coralRed.opacity(0.24), lineWidth: 1)
+                                )
+                            }
+
                             if dictCount > 0 {
                                 HStack(spacing: 6) {
                                     Circle()
@@ -712,157 +721,166 @@ struct NativeChineseStudyOverlay: View {
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(muted)
                                 }
+                                .padding(.top, 2)
                             }
                         }
-                        .padding(.top, 2)
+                        .padding(.trailing, 4)
+                        .padding(.vertical, 2)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if dictCount > 0 {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !reviewItems.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                Image(systemName: reviewErrorCount > 0 ? "arrow.counterclockwise.circle.fill" : "clock.arrow.circlepath")
-                                    .font(.system(size: 14, weight: .semibold))
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !reviewItems.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: reviewErrorCount > 0 ? "arrow.counterclockwise.circle.fill" : "clock.arrow.circlepath")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
+                                    Text(
+                                        reviewErrorCount > 0
+                                            ? "到期复习 \(reviewItems.count) 题 · 含 \(reviewErrorCount) 错词重默"
+                                            : "到期复习 \(reviewItems.count) 题"
+                                    )
+                                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
-                                Text(
-                                    reviewErrorCount > 0
-                                        ? "到期复习 \(reviewItems.count) 题 · 含 \(reviewErrorCount) 错词重默"
-                                        : "到期复习 \(reviewItems.count) 题"
-                                )
-                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
-                                .lineLimit(1)
-                                Spacer(minLength: 4)
-                                if !pests.isEmpty {
-                                    Label("\(pests.count) 错字虫", systemImage: "ant")
-                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(coralRed)
+                                    .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if !pests.isEmpty {
+                                        Label("\(pests.count) 错字虫", systemImage: "ant")
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(coralRed)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                }
+
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 8) {
+                                    ForEach(reviewItems) { item in
+                                        HStack(spacing: 6) {
+                                            Circle()
+                                                .fill(item.isError || item.isOverdue ? coralRed : warmAmber)
+                                                .frame(width: 5.5, height: 5.5)
+                                            Text(XiaoyaTextSanitizer.clean(item.label))
+                                                .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                                .foregroundStyle(ink)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.82)
+                                            Spacer(minLength: 2)
+                                            Text(
+                                                item.wrongCount > 0
+                                                    ? "错\(item.wrongCount)"
+                                                    : (item.isOverdue ? "逾期" : "复习")
+                                            )
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(item.isError || item.isOverdue ? coralRed : muted)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                }
+
+                                let deferredCount = controller.activeDeferredDueReviewCount
+                                if deferredCount > 0 {
+                                    Text("另有 \(deferredCount) 题顺延至下一批（防单次过量）")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(
+                                (reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.045),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke((reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.24), lineWidth: 1)
+                            )
+                        } else if !pests.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "ant")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(coralRed)
+                                Text("含 \(pests.count) 个错字虫，今天一起复习")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(coralRed)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        if !lessonLabels.isEmpty {
+                            let pCount = workout.pinyin.count
+                            let poCount = workout.polyphones.count
+                            let extraLabel = [
+                                pCount > 0 ? "注音 \(pCount) 字" : nil,
+                                poCount > 0 ? "多音字 \(poCount) 个" : nil
+                            ].compactMap { $0 }.joined(separator: " · ")
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(
+                                        isCustomLessons
+                                            ? (reviewItems.isEmpty ? "所选课表（\(lessonLabels.count) 题）" : "所选课词（\(lessonLabels.count) 题）")
+                                            : (reviewItems.isEmpty ? "今日题目（\(lessonLabels.count) 题）" : "本课新词（\(lessonLabels.count) 题）")
+                                    )
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                    .lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    Text("共 \(dictCount) 题")
+                                        .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(brandGreen)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+
+                                if !extraLabel.isEmpty {
+                                    Text("含 \(extraLabel)")
+                                        .font(.system(size: 13.5))
+                                        .foregroundStyle(muted)
+                                        .lineLimit(1)
                                 }
                             }
 
-                            let visibleReviews = Array(reviewItems.prefix(lessonLabels.isEmpty ? 10 : 6))
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 8) {
-                                ForEach(visibleReviews) { item in
-                                    HStack(spacing: 6) {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 10) {
+                                ForEach(Array(lessonLabels.enumerated()), id: \.offset) { _, text in
+                                    HStack(spacing: 8) {
                                         Circle()
-                                            .fill(item.isError || item.isOverdue ? coralRed : warmAmber)
+                                            .fill(brandGreen.opacity(0.5))
                                             .frame(width: 5.5, height: 5.5)
-                                        Text(XiaoyaTextSanitizer.clean(item.label))
-                                            .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                        Text(XiaoyaTextSanitizer.clean(text))
+                                            .font(.custom("STKaiti", size: 21).weight(.bold))
                                             .foregroundStyle(ink)
                                             .lineLimit(1)
-                                            .minimumScaleFactor(0.82)
-                                        Spacer(minLength: 2)
-                                        Text(
-                                            item.wrongCount > 0
-                                                ? "错\(item.wrongCount)"
-                                                : (item.isOverdue ? "逾期" : "复习")
-                                        )
-                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(item.isError || item.isOverdue ? coralRed : muted)
-                                        .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+                                        Spacer(minLength: 0)
                                     }
                                 }
                             }
 
-                            let deferredCount = controller.activeDeferredDueReviewCount
-                            if reviewItems.count > visibleReviews.count || deferredCount > 0 {
-                                let hiddenCount = max(0, reviewItems.count - visibleReviews.count)
-                                let noteParts = [
-                                    hiddenCount > 0 ? "还有 \(hiddenCount) 项到期复习，开默时自动加入" : nil,
-                                    deferredCount > 0 ? "另有 \(deferredCount) 题顺延至下一批（防单次过量）" : nil
-                                ].compactMap { $0 }
-                                Text(noteParts.joined(separator: " · "))
+                            if reviewItems.isEmpty {
+                                Text("请按题目顺序在纸上作答")
                                     .font(.system(size: 13))
-                                    .foregroundStyle(muted)
-                            }
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 9)
-                        .background(
-                            (reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.045),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke((reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.24), lineWidth: 1)
-                        )
-                    } else if !pests.isEmpty {
-                        HStack(spacing: 6) {
-                            Image(systemName: "ant")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(coralRed)
-                            Text("含 \(pests.count) 个错字虫，今天一起复习")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(coralRed)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    if !lessonLabels.isEmpty {
-                        let maxLessonPreview = reviewItems.isEmpty ? 10 : 6
-                        HStack {
-                            Text(
-                                isCustomLessons
-                                    ? (reviewItems.isEmpty ? "所选课表预览" : "所选课词（\(lessonLabels.count) 题）")
-                                    : (reviewItems.isEmpty ? "今日题目预览" : "本课新词（\(lessonLabels.count) 题）")
-                            )
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            Spacer()
-                            let pCount = workout.pinyin.count
-                            let poCount = workout.polyphones.count
-                            if pCount > 0 || poCount > 0 {
-                                let extraLabel = [
-                                    pCount > 0 ? "注音\(pCount)字" : nil,
-                                    poCount > 0 ? "多音字\(poCount)个" : nil
-                                ].compactMap { $0 }.joined(separator: "·")
-                                Text("含 \(extraLabel) · ")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(muted)
-                            }
-                            Text("共 \(dictCount) 题")
-                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(brandGreen)
-                        }
-
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 10) {
-                            ForEach(Array(lessonLabels.prefix(maxLessonPreview).enumerated()), id: \.offset) { _, text in
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(brandGreen.opacity(0.5))
-                                        .frame(width: 5.5, height: 5.5)
-                                    Text(XiaoyaTextSanitizer.clean(text))
-                                        .font(.custom("STKaiti", size: 21).weight(.bold))
-                                        .foregroundStyle(ink)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                    Spacer(minLength: 0)
-                                }
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                    .lineLimit(1)
                             }
                         }
 
-                        if lessonLabels.count > maxLessonPreview {
-                            Text("本课还有 \(lessonLabels.count - maxLessonPreview) 题，开始后逐题作答")
-                                .font(.system(size: 13))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                .lineLimit(2)
-                        } else if reviewItems.isEmpty {
-                            Text("请按题目顺序在纸上作答")
-                                .font(.system(size: 13))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                .lineLimit(1)
+                        if !isCustomLessons && !controller.todayCheckinLessonTitles.isEmpty {
+                            Text("另含爸妈报词：\(controller.todayCheckinLessonTitles.joined(separator: "、"))")
+                                .font(.system(size: 14))
+                                .foregroundStyle(muted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-
-                    if !isCustomLessons && !controller.todayCheckinLessonTitles.isEmpty {
-                        Text("另含爸妈报词：\(controller.todayCheckinLessonTitles.joined(separator: "、"))")
-                            .font(.system(size: 14))
-                            .foregroundStyle(muted)
-                            .lineLimit(1)
-                    }
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 2)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 HStack(alignment: .center, spacing: 14) {
                     ChineseTinyMatPreview(char: "词")
@@ -877,9 +895,13 @@ struct NativeChineseStudyOverlay: View {
                     }
                 }
                 .padding(.vertical, 8)
+
+                Spacer(minLength: 4)
             }
 
-            Spacer(minLength: 4)
+            if showCompletedLedger || dictCount > 0 {
+                XiaoyaHairlineDivider()
+            }
 
             if !controller.selectableDictationLessons.isEmpty {
                 homeDictationLessonSelectorBar(
@@ -1750,6 +1772,8 @@ struct NativeChineseStudyOverlay: View {
                             .font(.system(size: 16, weight: .semibold, design: .rounded))
                             .foregroundStyle(brandGreen)
                             .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .minimumScaleFactor(0.9)
                     }
 
                     if !controller.isComebackSession {

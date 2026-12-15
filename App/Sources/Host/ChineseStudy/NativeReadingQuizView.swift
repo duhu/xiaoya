@@ -21,7 +21,7 @@ struct NativeReadingQuizView: View {
     var body: some View {
         XiaoyaOverlayShell(
             title: "《\(clean(day.book?.title ?? "今日阅读"))》", symbol: "book", accent: accent,
-            maxWidth: 1040, maxHeight: 820, isFullscreen: isFullscreen, stagePadding: 18,
+            maxWidth: 1380, maxHeight: 880, isFullscreen: isFullscreen, stagePadding: 18,
             closeHelp: submitted ? "返回阅读" : "暂时退出", onClose: controller.pauseReadingQuiz
         ) {
             progress

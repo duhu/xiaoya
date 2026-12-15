@@ -691,21 +691,23 @@ struct XiaoyaOverlayShell<Center: View, Trailing: View, Content: View, OverlayLa
                     ))
 
                 if usePaperStage {
-                    ZStack {
-                        // Luminous translucent warm-paper wash so Liquid Glass breathes gently through
-                        XiaoyaPalette.luminousStageGradient
-
-                        content()
-                            .padding(stagePadding)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 0.9)
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
+                    // Use the flexible gradient as layout host and overlay `content()` so oversized
+                    // non-scrolling child subtrees can never inflate the VStack past `maxHeight`
+                    // and push `unifiedHeaderBar` out of the Liquid Glass frame.
+                    XiaoyaPalette.luminousStageGradient
+                        .overlay {
+                            content()
+                                .padding(stagePadding)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 0.9)
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
                 } else {
                     content()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
