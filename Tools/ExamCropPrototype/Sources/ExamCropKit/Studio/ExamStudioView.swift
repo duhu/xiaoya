@@ -69,10 +69,14 @@ public struct ExamStudioView: View {
                 // Floating dual-card workbench on warm morning-paper canvas
                 GeometryReader { geo in
                     let spacing: CGFloat = 14
-                    let availW = max(600, geo.size.width - 28 - spacing)
-                    let leftW = max(460, min(availW * 0.56, availW - 400))
+                    let padH: CGFloat = 14
+                    let padTop: CGFloat = embeddedInHostShell ? 2 : 4
+                    let padBottom: CGFloat = 8
+                    let availW = max(320, geo.size.width - padH * 2 - spacing)
+                    let leftW = max(300, min(availW * 0.55, availW - 360))
+                    let cardH = max(200, geo.size.height - padTop - padBottom)
 
-                    HStack(spacing: spacing) {
+                    HStack(alignment: .top, spacing: spacing) {
                         ExamStudioStageView(
                             camera: camera,
                             castSession: castSession,
@@ -108,8 +112,7 @@ public struct ExamStudioView: View {
                             onPasteFromClipboard: { pasteFromClipboard() },
                             onTriggerCapture: { force in triggerCameraCapture(force: force) }
                         )
-                        .frame(width: leftW)
-                        .frame(maxHeight: .infinity)
+                        .frame(width: leftW, height: cardH)
 
                         Group {
                             if workspaceMode == .companionTutor {
@@ -145,14 +148,17 @@ public struct ExamStudioView: View {
                                 .transition(.opacity)
                             }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: cardH)
                         .xiaoyaStudioCard(cornerRadius: 20)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 4)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, padH)
+                    .padding(.top, padTop)
+                    .padding(.bottom, padBottom)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                     .animation(XiaoyaStudioMotion.panel, value: workspaceMode)
                 }
+                .clipped()
 
                 understatedFooterStrip
             }
@@ -541,8 +547,9 @@ public struct ExamStudioView: View {
                 serviceConfigPopover
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .padding(.top, embeddedInHostShell ? 6 : 10)
+        .padding(.bottom, embeddedInHostShell ? 6 : 10)
     }
 
     private var isActiveModeReady: Bool {

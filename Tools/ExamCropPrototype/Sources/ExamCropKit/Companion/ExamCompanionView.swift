@@ -1034,60 +1034,67 @@ public struct ExamCompanionView: View {
     // MARK: - Warm Empty Guide
 
     private var emptyCompanionGuide: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(XiaoyaStudioPalette.forestLight)
-                    .frame(width: 60, height: 60)
-                Image(systemName: companion.activeQuestionContext != nil ? "graduationcap.fill" : "sparkles")
-                    .font(.system(size: 24))
-                    .foregroundStyle(XiaoyaStudioPalette.forestDeep)
-            }
+        GeometryReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 13) {
+                    ZStack {
+                        Circle()
+                            .fill(XiaoyaStudioPalette.forestLight)
+                            .frame(width: 54, height: 54)
+                        Image(systemName: companion.activeQuestionContext != nil ? "graduationcap.fill" : "sparkles")
+                            .font(.system(size: 22))
+                            .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+                    }
 
-            VStack(spacing: 5) {
-                Text(companion.activeQuestionContext != nil
-                     ? "已锁定单题，开始一步步引导思考"
-                     : "看桌面自由提问，或从「作业批改」点单题引导")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
-                    .multilineTextAlignment(.center)
-                Text(companion.activeQuestionContext != nil
-                     ? "结合当前题干与诊断信息循序点拨，不在思考前剧透答案"
-                     : "直接打字会自然看整页直答；画红框或点击拆出的题目可进入启发讲题")
-                    .font(.caption)
-                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    .multilineTextAlignment(.center)
-            }
+                    VStack(spacing: 5) {
+                        Text(companion.activeQuestionContext != nil
+                             ? "已锁定单题，开始一步步引导思考"
+                             : "看桌面自由提问，或从「作业批改」点单题引导")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                            .multilineTextAlignment(.center)
+                        Text(companion.activeQuestionContext != nil
+                             ? "结合当前题干与诊断信息循序点拨，不在思考前剧透答案"
+                             : "直接打字会自然看整页直答；画红框或点击拆出的题目可进入启发讲题")
+                            .font(.caption)
+                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                            .multilineTextAlignment(.center)
+                    }
 
-            VStack(alignment: .leading, spacing: 10) {
-                stepRow("1", "自由看桌面：直接打字问整页试卷情况、查错或辨认字词，自然直答")
-                stepRow("2", "单题启发引导：在「作业批改」切题后点任意题目「问小芽 / 引导订正」")
-                stepRow("3", "纸笔追帧复查：在原卷写下新步骤后，点「看我新写的步骤」即时核对")
-            }
-            .frame(maxWidth: 350, alignment: .leading)
-            .padding(16)
-            .background(XiaoyaStudioPalette.cardSoftSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1)
-            )
-
-            if companion.activeAnchor != nil || companion.activeQuestionContext != nil {
-                Button {
-                    triggerQuickPrompt(
-                        "这道题我不知道怎么下手，可以一步步引导我思考吗？",
-                        scenario: .questionTutor(stage: .understand, context: companion.activeQuestionContext),
-                        refreshFrame: false
+                    VStack(alignment: .leading, spacing: 9) {
+                        stepRow("1", "自由看桌面：直接打字问整页试卷情况、查错或辨认字词，自然直答")
+                        stepRow("2", "单题启发引导：在「作业批改」切题后点任意题目「问小芽 / 引导订正」")
+                        stepRow("3", "纸笔追帧复查：在原卷写下新步骤后，点「看我新写的步骤」即时核对")
+                    }
+                    .frame(maxWidth: 350, alignment: .leading)
+                    .padding(14)
+                    .background(XiaoyaStudioPalette.cardSoftSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(XiaoyaStudioPalette.sageBorder, lineWidth: 1)
                     )
-                } label: {
-                    Label("开始引导这道题", systemImage: "sparkles")
-                        .font(.system(size: 13.5, weight: .semibold))
+
+                    if companion.activeAnchor != nil || companion.activeQuestionContext != nil {
+                        Button {
+                            triggerQuickPrompt(
+                                "这道题我不知道怎么下手，可以一步步引导我思考吗？",
+                                scenario: .questionTutor(stage: .understand, context: companion.activeQuestionContext),
+                                refreshFrame: false
+                            )
+                        } label: {
+                            Label("开始引导这道题", systemImage: "sparkles")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(XiaoyaStudioPrimaryButtonStyle())
+                    }
                 }
-                .buttonStyle(XiaoyaStudioPrimaryButtonStyle())
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: proxy.size.height)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
     }
 
     private func stepRow(_ n: String, _ text: String) -> some View {
