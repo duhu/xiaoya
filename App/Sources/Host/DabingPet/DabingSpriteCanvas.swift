@@ -1488,7 +1488,9 @@ struct DabingSpriteCanvas: View {
         // Growth Engine v4 Seasonal & Achievement Outfits (rendered over head/crown)
         if outfitId != "none" {
             drawSeasonalOutfitOverlay(in: &ctx, cx: cx, eyeY: eyeY, topY: topY, scale: s, isSide: isSide)
-            if outfitId == "santa_suit" || outfitId == "star_crown" {
+            // Keep focus glasses when wearing a seasonal hat/crown, but suppress competing headwear (.bow/.cap/.sprout).
+            if (outfitId == "santa_suit" || outfitId == "winter_cape" || outfitId == "star_crown"),
+               activeAccessory != .glasses {
                 return
             }
         }
@@ -1658,7 +1660,18 @@ struct DabingSpriteCanvas: View {
             cape.closeSubpath()
             wCtx.fill(cape, with: .color(iceDeep.opacity(0.90)))
             wCtx.stroke(cape, with: .color(whiteMain), lineWidth: 1.5 * s)
-            wCtx.draw(Text("❄").font(.system(size: max(6, 7.5 * s), weight: .bold)).foregroundStyle(.white), at: CGPoint(x: 0, y: -4.2 * s))
+            // Crisp 6-spoke vector snowflake emblem on beret (zero native emoji)
+            let sfCenter = CGPoint(x: 0, y: -4.2 * s)
+            let sfR = 3.2 * s
+            var sfPath = Path()
+            for k in 0..<3 {
+                let angle = Double(k) * (.pi / 3.0)
+                let dx = CGFloat(cos(angle)) * sfR
+                let dy = CGFloat(sin(angle)) * sfR
+                sfPath.move(to: CGPoint(x: sfCenter.x - dx, y: sfCenter.y - dy))
+                sfPath.addLine(to: CGPoint(x: sfCenter.x + dx, y: sfCenter.y + dy))
+            }
+            wCtx.stroke(sfPath, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: max(0.9, 1.05 * s), lineCap: .round))
 
         case "star_crown":
             // Golden 3-point star crown with sparkling jewels

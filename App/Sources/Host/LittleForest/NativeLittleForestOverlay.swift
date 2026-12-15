@@ -1166,6 +1166,7 @@ struct NativeLittleForestOverlay: View {
                                                         outfitId: outfit.id
                                                     )
                                                     yardSim.reactEnergyPulse()
+                                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                                 }
                                             }
                                             .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
