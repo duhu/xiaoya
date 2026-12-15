@@ -681,19 +681,6 @@ struct XiaoyaWindowShell<
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .xiaoyaLiquidGlass(in: RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
-        .overlay {
-            if !isFullscreen {
-                RoundedRectangle(cornerRadius: outerCorner, style: .continuous)
-                    .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 1.0)
-                    .allowsHitTesting(false)
-            }
-        }
-        .shadow(
-            color: Color.black.opacity(isFullscreen ? 0 : 0.20),
-            radius: isFullscreen ? 0 : 32,
-            y: isFullscreen ? 0 : 14
-        )
         .overlay(alignment: .bottomTrailing) {
             if geometrySpec.allowsResize && !isFullscreen {
                 resizeGrip(baseRect: baseRect, stageBounds: stageBounds)
@@ -712,6 +699,9 @@ struct XiaoyaWindowShell<
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
+        }
+        .overlay {
+            overlayLayer()
         }
         .overlay(alignment: .bottom) {
             if let toast = toastMessage, !toast.isEmpty {
@@ -733,9 +723,19 @@ struct XiaoyaWindowShell<
                 }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
         .overlay {
-            overlayLayer()
+            if !isFullscreen {
+                RoundedRectangle(cornerRadius: outerCorner, style: .continuous)
+                    .strokeBorder(XiaoyaPalette.specularRim, lineWidth: 1.0)
+                    .allowsHitTesting(false)
+            }
         }
+        .shadow(
+            color: Color.black.opacity(isFullscreen ? 0 : 0.20),
+            radius: isFullscreen ? 0 : 32,
+            y: isFullscreen ? 0 : 14
+        )
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: isSidebarCollapsed)
     }
 

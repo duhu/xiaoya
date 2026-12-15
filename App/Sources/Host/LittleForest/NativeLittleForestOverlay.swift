@@ -734,7 +734,6 @@ struct NativeLittleForestOverlay: View {
     private func fruitChoiceDialog(_ fruit: ForestFruitInstance) -> some View {
         ZStack {
             Color.black.opacity(0.22)
-                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { pendingFruitChoice = nil }
 
             VStack(alignment: .leading, spacing: 13) {
@@ -802,7 +801,6 @@ struct NativeLittleForestOverlay: View {
         let need = max(1, LittleForestStore.sproutEnergyCost - seed.sproutEnergy)
         return ZStack {
             Color.black.opacity(0.22)
-                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { pendingSeedFeed = nil }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -850,7 +848,6 @@ struct NativeLittleForestOverlay: View {
         let ripeCount = store.snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }.count
         return ZStack {
             Color.black.opacity(0.22)
-                .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 26, style: .continuous))
                 .onTapGesture { inspectedTreeId = nil }
 
             VStack(alignment: .leading, spacing: 14) {
