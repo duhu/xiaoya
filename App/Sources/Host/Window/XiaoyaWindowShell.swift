@@ -201,7 +201,7 @@ struct XiaoyaWindowSidebar<Footer: View>: View {
     @ViewBuilder let footer: () -> Footer
 
     init(
-        sectionLabel: String? = "学习模块",
+        sectionLabel: String? = nil,
         items: [XiaoyaWindowSidebarItem],
         selectedId: String,
         accent: Color,

@@ -128,7 +128,6 @@ struct NativeFootprintsOverlay: View {
             onClose: onClose,
             sidebar: {
                 XiaoyaWindowSidebar(
-                    sectionLabel: "成长空间",
                     items: sidebarItems,
                     selectedId: selectedTab.rawValue,
                     accent: brandAccent,

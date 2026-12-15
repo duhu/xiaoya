@@ -188,7 +188,6 @@ struct NativeExamCropOverlay: View {
             onClose: onClose,
             sidebar: {
                 XiaoyaWindowSidebar(
-                    sectionLabel: "作业工作台",
                     items: sidebarItems,
                     selectedId: selectedSidebarId,
                     accent: accent,

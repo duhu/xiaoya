@@ -195,7 +195,6 @@ struct NativeChineseStudyOverlay: View {
             onClose: closeOverlay,
             sidebar: {
                 XiaoyaWindowSidebar(
-                    sectionLabel: "学习模块",
                     items: sidebarItems,
                     selectedId: selectedSegmentId,
                     accent: brandGreen,
