@@ -41,7 +41,17 @@ final class HostWindowController: NSWindowController {
     let platformPairingClient: PlatformPairingClient
     lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
     lazy var chineseStudyController = ChineseStudyController(pairing: platformPairingClient, homework: homeworkController)
-    lazy var learningResourcesController = LearningResourcesController(pairing: platformPairingClient, homework: homeworkController)
+    lazy var learningResourcesController: LearningResourcesController = {
+        let controller = LearningResourcesController(pairing: platformPairingClient, homework: homeworkController)
+        controller.requestParentPinAuth = { [weak self] completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.requestParentPinUnlock(completion: completion)
+        }
+        return controller
+    }()
     let updateController: LauncherUpdateController
     let pinVerifier: ParentPinVerifier
     let launchAgentManager = LaunchAgentServiceManager()

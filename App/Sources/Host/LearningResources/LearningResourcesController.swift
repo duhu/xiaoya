@@ -52,9 +52,30 @@ enum PaperReadingStagePhase: Equatable {
     case review
 }
 
+enum LearningSidebarDestination: Equatable, Hashable {
+    case today
+    case books
+    case allFiles
+    case fileKind(String)
+    case uncategorized
+    case folder(String)
+}
+
+struct LearningImageGalleryContext: Equatable, Identifiable {
+    let id = UUID()
+    let files: [PlatformLearningFile]
+    var currentIndex: Int
+
+    var currentFile: PlatformLearningFile? {
+        guard files.indices.contains(currentIndex) else { return nil }
+        return files[currentIndex]
+    }
+}
+
 struct LearningPDFReaderContext: Equatable, Identifiable {
     enum Mode: Equatable {
         case bookPreview(bookId: String, pdfSummary: PlatformResourcePDFSummary, allowFullPreview: Bool, initialPage: Int)
+        case learningFile(file: PlatformLearningFile, initialPage: Int)
         case questionReference(logId: String, question: PlatformPaperQuestion, pdfRevision: String?)
     }
 
@@ -127,7 +148,16 @@ final class LearningResourcesController: ObservableObject {
     let pairing: PlatformPairingClient
     private weak var homework: NativeHomeworkController?
 
-    @Published var activeTab: LearningResourcesTab = .library
+    @Published var activeTab: LearningResourcesTab = .library {
+        didSet {
+            if activeTab == .today && sidebarDestination != .today {
+                sidebarDestination = .today
+            } else if activeTab == .library && sidebarDestination == .today {
+                sidebarDestination = (!learningFiles.isEmpty || bookResources.isEmpty) ? .allFiles : .books
+            }
+        }
+    }
+    @Published var sidebarDestination: LearningSidebarDestination = .allFiles
     @Published var sidebarFilter: LearningSidebarFilter = .all
     @Published var searchQuery: String = ""
     @Published var viewMode: LearningBrowserViewMode = .grid
@@ -144,13 +174,36 @@ final class LearningResourcesController: ObservableObject {
     @Published var openedResource: PlatformLearningResourceDetailResponse?
     @Published var stage: PaperReadingStageContext?
 
+    // Standard flat-folder learning files state
+    @Published var learningFolders: [PlatformLearningFolder] = []
+    @Published var learningFiles: [PlatformLearningFile] = []
+    @Published var totalLearningFiles: Int = 0
+    @Published var uncategorizedFileCount: Int = 0
+    @Published var fileKindCounts: [String: Int] = [:]
+
+    // Parent PIN-unlocked file management mode
+    @Published var isParentManageUnlocked: Bool = false
+    @Published var isUploadingFiles: Bool = false
+    @Published var uploadProgressText: String?
+    @Published var uploadProgressFraction: Double = 0
+    var requestParentPinAuth: ((@escaping @MainActor (Bool) -> Void) -> Void)?
+    private var parentAutoLockTask: Task<Void, Never>?
+    private static let parentManageLockSeconds: UInt64 = 15 * 60
+
     // Viewers state
     @Published var isShellFullscreen = false
     @Published var fullscreenVideo: LearningFullscreenVideoContext?
     @Published var pdfReader: LearningPDFReaderContext?
+    @Published var imageGallery: LearningImageGalleryContext?
+    @Published var openedAudioFile: PlatformLearningFile?
     @Published var addedWordTexts: Set<String> = []
 
     let mediaPlayer = ChineseReadingMediaPlayerModel()
+
+    // Bounded in-memory thumbnail cache for file grid cards (image + PDF cover page 1).
+    private var thumbnailCache: [String: NSImage] = [:]
+    private var thumbnailCacheOrder: [String] = []
+    private static let maxThumbnailCacheEntries = 64
 
     // Bounded in-memory LRU caches (non-@Published to avoid overlay re-render storms; purged on close).
     private var pdfPageCache: [String: Data] = [:]
@@ -225,19 +278,29 @@ final class LearningResourcesController: ObservableObject {
         imageDataCache.removeAll(keepingCapacity: false)
         imageCacheOrder.removeAll(keepingCapacity: false)
         imageCacheEstimatedBytes = 0
+        thumbnailCache.removeAll(keepingCapacity: false)
+        thumbnailCacheOrder.removeAll(keepingCapacity: false)
     }
 
     func setScope(_ newScope: PlatformGrowthScope?) {
         guard scope != newScope else { return }
         scope = newScope
         stopAndReleaseMedia()
+        lockParentManageMode()
         openedResource = nil
         stage = nil
         fullscreenVideo = nil
         pdfReader = nil
+        imageGallery = nil
+        openedAudioFile = nil
         isShellFullscreen = false
         purgeMemoryCaches()
         resources = []
+        learningFolders = []
+        learningFiles = []
+        totalLearningFiles = 0
+        uncategorizedFileCount = 0
+        fileKindCounts = [:]
         paperToday = nil
         errorMessage = nil
         hasAutoSelectedInitialTab = false
@@ -245,11 +308,136 @@ final class LearningResourcesController: ObservableObject {
 
     func cleanupOnClose() {
         stopAndReleaseMedia()
+        lockParentManageMode()
         fullscreenVideo = nil
         pdfReader = nil
+        imageGallery = nil
+        openedAudioFile = nil
         purgeMemoryCaches()
         bannerNotice = nil
         errorMessage = nil
+    }
+
+    // MARK: - Parent PIN Manage Mode
+
+    func requestParentUnlock() {
+        guard !isParentManageUnlocked else { return }
+        guard let requestParentPinAuth else {
+            errorMessage = "当前环境无法发起家长 PIN 验证。"
+            return
+        }
+        requestParentPinAuth { [weak self] ok in
+            guard let self, ok else { return }
+            self.isParentManageUnlocked = true
+            self.bannerNotice = "家长管理模式已解锁：可添加、移动或整理学习文件。"
+            self.bumpParentAutoLockTimer()
+        }
+    }
+
+    func lockParentManageMode() {
+        parentAutoLockTask?.cancel()
+        parentAutoLockTask = nil
+        isParentManageUnlocked = false
+    }
+
+    func bumpParentAutoLockTimer() {
+        guard isParentManageUnlocked else { return }
+        parentAutoLockTask?.cancel()
+        parentAutoLockTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.parentManageLockSeconds * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.isParentManageUnlocked = false
+        }
+    }
+
+    // MARK: - Books & Standard Files Filtering
+
+    var bookResources: [PlatformLearningResourceItem] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return resources.filter { item in
+            guard item.resourceType == "book" else { return false }
+            guard !trimmed.isEmpty else { return true }
+            return item.title.lowercased().contains(trimmed)
+                || item.author.lowercased().contains(trimmed)
+                || item.subject.lowercased().contains(trimmed)
+                || item.folder.lowercased().contains(trimmed)
+                || item.gradeTerm.lowercased().contains(trimmed)
+        }.sorted { lhs, rhs in
+            if lhs.isPaperGuided != rhs.isPaperGuided { return lhs.isPaperGuided }
+            let cmp = lhs.title.localizedStandardCompare(rhs.title)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+    }
+
+    var isShowingFilesView: Bool {
+        switch sidebarDestination {
+        case .allFiles, .fileKind, .uncategorized, .folder:
+            return true
+        case .today, .books:
+            return false
+        }
+    }
+
+    var activeUploadFolderId: String? {
+        if case .folder(let folderId) = sidebarDestination {
+            return folderId
+        }
+        return nil
+    }
+
+    var activeUploadFolderName: String {
+        if case .folder(let folderId) = sidebarDestination,
+           let match = learningFolders.first(where: { $0.id == folderId }) {
+            return match.name
+        }
+        return "未归类"
+    }
+
+    var currentDestinationTitle: String {
+        switch sidebarDestination {
+        case .today: return "今日伴读"
+        case .books: return "精读伴读书"
+        case .allFiles: return "全部文件"
+        case .uncategorized: return "未归类"
+        case .fileKind(let kind):
+            switch kind {
+            case "pdf": return "PDF 课本"
+            case "image": return "图片"
+            case "audio": return "音频"
+            case "video": return "视频"
+            case "media": return "音视频"
+            default: return kind
+            }
+        case .folder(let folderId):
+            return learningFolders.first(where: { $0.id == folderId })?.name ?? "文件夹"
+        }
+    }
+
+    var filteredLearningFiles: [PlatformLearningFile] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return learningFiles.filter { file in
+            switch sidebarDestination {
+            case .allFiles:
+                break
+            case .uncategorized:
+                if file.folderId != nil { return false }
+            case .folder(let fid):
+                if file.folderId != fid { return false }
+            case .fileKind(let kind):
+                if kind == "media" {
+                    if !file.isAudio && !file.isVideo { return false }
+                } else if file.fileKind != kind {
+                    return false
+                }
+            case .today, .books:
+                return false
+            }
+            guard !trimmed.isEmpty else { return true }
+            return file.title.lowercased().contains(trimmed)
+                || file.filename.lowercased().contains(trimmed)
+                || file.folderName.lowercased().contains(trimmed)
+        }
     }
 
     var todoBadgeCount: Int {
@@ -317,16 +505,265 @@ final class LearningResourcesController: ObservableObject {
         do {
             async let libTask = pairing.fetchLearningResources()
             async let todayTask = pairing.fetchPaperReadingToday()
-            let (lib, today) = try await (libTask, todayTask)
+            async let filesTask = pairing.fetchLearningFiles()
+            let (lib, today, filesRes) = try await (libTask, todayTask, filesTask)
             resources = lib.books
             facets = lib.facets
             paperToday = today
+            applyLearningFilesResponse(filesRes)
             if !hasAutoSelectedInitialTab && stage == nil && openedResource == nil {
                 hasAutoSelectedInitialTab = true
-                activeTab = todoBadgeCount > 0 ? .today : .library
+                if todoBadgeCount > 0 {
+                    sidebarDestination = .today
+                    activeTab = .today
+                } else if !learningFiles.isEmpty || bookResources.isEmpty {
+                    sidebarDestination = .allFiles
+                    activeTab = .library
+                } else {
+                    sidebarDestination = .books
+                    activeTab = .library
+                }
             }
         } catch {
             errorMessage = Self.describe(error)
+        }
+    }
+
+    private func applyLearningFilesResponse(_ res: PlatformLearningFilesResponse) {
+        learningFolders = res.folders
+        learningFiles = res.files
+        totalLearningFiles = res.totalFiles
+        uncategorizedFileCount = res.uncategorizedCount
+        fileKindCounts = res.kindCounts
+        if case .folder(let fid) = sidebarDestination,
+           !res.folders.contains(where: { $0.id == fid }) {
+            sidebarDestination = .allFiles
+        }
+    }
+
+    func refreshLearningFilesOnly() async {
+        do {
+            let res = try await pairing.fetchLearningFiles()
+            applyLearningFilesResponse(res)
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    // MARK: - Learning Files Thumbnail & Viewers
+
+    func loadThumbnail(for file: PlatformLearningFile) async -> NSImage? {
+        let key = "\(file.id):\(file.updatedAt)"
+        if let cached = thumbnailCache[key] { return cached }
+        let rendered: NSImage?
+        if file.isImage {
+            if let data = try? await pairing.fetchReadingMediaData(file.streamUrl),
+               let raw = NSImage(data: data) {
+                rendered = Self.downsampledThumbnail(from: raw, maxEdge: 440)
+            } else {
+                rendered = nil
+            }
+        } else if file.isPDF, let coverPath = file.coverUrl {
+            if let pdfData = try? await pairing.fetchReadingMediaData(coverPath),
+               let doc = PDFDocument(data: pdfData),
+               let page = doc.page(at: 0) {
+                rendered = page.thumbnail(of: NSSize(width: 360, height: 480), for: .mediaBox)
+            } else {
+                rendered = nil
+            }
+        } else {
+            rendered = nil
+        }
+        if let rendered {
+            thumbnailCache[key] = rendered
+            thumbnailCacheOrder.removeAll(where: { $0 == key })
+            thumbnailCacheOrder.append(key)
+            while thumbnailCacheOrder.count > Self.maxThumbnailCacheEntries {
+                let oldest = thumbnailCacheOrder.removeFirst()
+                thumbnailCache.removeValue(forKey: oldest)
+            }
+        }
+        return rendered
+    }
+
+    private static func downsampledThumbnail(from image: NSImage, maxEdge: CGFloat) -> NSImage {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return image }
+        let longest = max(size.width, size.height)
+        guard longest > maxEdge else { return image }
+        let scale = maxEdge / longest
+        let target = NSSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
+        let out = NSImage(size: target)
+        out.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: NSRect(origin: .zero, size: target), from: .zero, operation: .copy, fraction: 1.0)
+        out.unlockFocus()
+        return out
+    }
+
+    func openLearningFile(_ file: PlatformLearningFile) {
+        if file.isPDF {
+            let pages = max(1, file.pageCount ?? 1)
+            let saved = savedPDFPage(bookId: "lf_\(file.id)", revision: String(file.updatedAt), pageCount: pages)
+            pdfReader = LearningPDFReaderContext(
+                title: file.title,
+                mode: .learningFile(file: file, initialPage: max(1, min(pages, saved)))
+            )
+        } else if file.isImage {
+            let images = filteredLearningFiles.filter(\.isImage)
+            let list = images.contains(where: { $0.id == file.id }) ? images : [file]
+            let idx = list.firstIndex(where: { $0.id == file.id }) ?? 0
+            imageGallery = LearningImageGalleryContext(files: list, currentIndex: idx)
+        } else if file.isVideo {
+            fullscreenVideo = LearningFullscreenVideoContext(
+                title: file.title,
+                subtitle: file.folderName.isEmpty ? "学习视频" : file.folderName,
+                mediaPath: file.streamUrl,
+                durationSeconds: 0,
+                lessonParts: [],
+                targetPartIds: [],
+                mediaPlaylist: [],
+                activeMediaItemId: nil
+            )
+            loadAndPlayMedia(path: file.streamUrl)
+        } else if file.isAudio {
+            openedAudioFile = file
+            loadAndPlayMedia(path: file.streamUrl)
+        }
+    }
+
+    func closeAudioFilePlayer() {
+        stopAndReleaseMedia()
+        openedAudioFile = nil
+    }
+
+    func loadLearningFilePDF(
+        file: PlatformLearningFile,
+        onProgress: (@Sendable (Int64, Int64) -> Void)? = nil
+    ) async throws -> URL {
+        try await pairing.fetchLearningFilePDFCached(file: file, onProgress: onProgress)
+    }
+
+    // MARK: - Parent-Unlocked Folder & File Management
+
+    func createLearningFolder(name: String) async {
+        guard isParentManageUnlocked else { return }
+        bumpParentAutoLockTimer()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        errorMessage = nil
+        do {
+            let created = try await pairing.createLearningFolder(name: trimmed)
+            await refreshLearningFilesOnly()
+            sidebarDestination = .folder(created.id)
+            bannerNotice = "已新建文件夹「\(created.name)」。"
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func renameLearningFolder(folderId: String, name: String) async {
+        guard isParentManageUnlocked else { return }
+        bumpParentAutoLockTimer()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        errorMessage = nil
+        do {
+            let updated = try await pairing.renameLearningFolder(folderId: folderId, name: trimmed)
+            await refreshLearningFilesOnly()
+            bannerNotice = "已将文件夹重命名为「\(updated.name)」。"
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func deleteLearningFolder(folderId: String) async {
+        guard isParentManageUnlocked else { return }
+        bumpParentAutoLockTimer()
+        errorMessage = nil
+        do {
+            let res = try await pairing.deleteLearningFolder(folderId: folderId)
+            await refreshLearningFilesOnly()
+            if res.uncategorizedFiles > 0 {
+                bannerNotice = "已删除文件夹，原文件夹内 \(res.uncategorizedFiles) 个文件已移至「未归类」。"
+            } else {
+                bannerNotice = "已删除文件夹。"
+            }
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func renameOrMoveLearningFile(fileId: String, title: String? = nil, folderId: String? = nil, updateFolder: Bool = false) async {
+        guard isParentManageUnlocked else { return }
+        bumpParentAutoLockTimer()
+        errorMessage = nil
+        do {
+            _ = try await pairing.updateLearningFile(fileId: fileId, title: title, folderId: folderId, updateFolder: updateFolder)
+            await refreshLearningFilesOnly()
+            bannerNotice = updateFolder && title == nil ? "已移动文件。" : "已更新文件信息。"
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func deleteLearningFile(fileId: String) async {
+        guard isParentManageUnlocked else { return }
+        bumpParentAutoLockTimer()
+        errorMessage = nil
+        do {
+            _ = try await pairing.deleteLearningFile(fileId: fileId)
+            await refreshLearningFilesOnly()
+            bannerNotice = "已删除文件。"
+        } catch {
+            errorMessage = Self.describe(error)
+        }
+    }
+
+    func uploadLocalFiles(_ urls: [URL], targetFolderId: String? = nil) async {
+        guard isParentManageUnlocked else { return }
+        bumpParentAutoLockTimer()
+        let sorted = urls
+            .filter { $0.isFileURL }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        guard !sorted.isEmpty else { return }
+
+        isUploadingFiles = true
+        errorMessage = nil
+        uploadProgressFraction = 0
+        defer {
+            isUploadingFiles = false
+            uploadProgressText = nil
+            uploadProgressFraction = 0
+        }
+
+        let resolvedFolder = targetFolderId ?? activeUploadFolderId
+        var uploadedCount = 0
+        var firstFailure: String?
+        var failedCount = 0
+
+        for (index, fileURL) in sorted.enumerated() {
+            uploadProgressText = "正在上传（\(index + 1) / \(sorted.count)）：\(fileURL.lastPathComponent)"
+            uploadProgressFraction = Double(index) / Double(sorted.count)
+            let accessed = fileURL.startAccessingSecurityScopedResource()
+            defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+            do {
+                _ = try await pairing.uploadLearningFile(fileURL: fileURL, folderId: resolvedFolder)
+                uploadedCount += 1
+            } catch {
+                failedCount += 1
+                if firstFailure == nil {
+                    firstFailure = "\(fileURL.lastPathComponent)：\(Self.describe(error))"
+                }
+            }
+            uploadProgressFraction = Double(index + 1) / Double(sorted.count)
+        }
+
+        await refreshLearningFilesOnly()
+        if failedCount > 0 {
+            errorMessage = "成功上传 \(uploadedCount) 个，\(failedCount) 个失败（\(firstFailure ?? "请检查文件格式与大小")）。"
+        } else if uploadedCount > 0 {
+            bannerNotice = "已上传 \(uploadedCount) 个文件到「\(activeUploadFolderName)」。"
         }
     }
 

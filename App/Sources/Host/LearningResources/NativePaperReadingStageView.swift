@@ -1106,14 +1106,18 @@ struct LearningFullScreenPDFModal: View {
     @State private var isLoading = false
 
     private var isBookPreviewMode: Bool {
-        if case .bookPreview = context.mode { return true }
-        return false
+        switch context.mode {
+        case .bookPreview, .learningFile: return true
+        case .questionReference: return false
+        }
     }
 
     private var totalPages: Int {
         switch context.mode {
         case .bookPreview(_, let summary, _, _):
             return max(1, max(summary.pageCount, actualPageCount))
+        case .learningFile(let file, _):
+            return max(1, max(file.pageCount ?? 1, actualPageCount))
         case .questionReference(_, let q, _):
             return max(1, q.sourcePages?.count ?? 1)
         }
@@ -1122,7 +1126,7 @@ struct LearningFullScreenPDFModal: View {
     private var allowFullPreview: Bool {
         switch context.mode {
         case .bookPreview(_, _, let allow, _): return allow
-        case .questionReference: return true
+        case .learningFile, .questionReference: return true
         }
     }
 
@@ -1130,6 +1134,8 @@ struct LearningFullScreenPDFModal: View {
         switch context.mode {
         case .bookPreview(let bookId, let summary, let allow, _):
             return "book-full:\(bookId):\(summary.revision):\(allow)"
+        case .learningFile(let file, _):
+            return "lf-full:\(file.id):\(file.updatedAt)"
         case .questionReference(let logId, let q, let rev):
             return "ref:\(logId):\(q.id):\(rev ?? ""):\(refPageIndex)"
         }
@@ -1167,7 +1173,8 @@ struct LearningFullScreenPDFModal: View {
             .padding(isFullscreen ? 0 : 24)
         }
         .onAppear {
-            if case .bookPreview(let bookId, let summary, _, let initPage) = context.mode {
+            switch context.mode {
+            case .bookPreview(let bookId, let summary, _, let initPage):
                 let clamped = max(1, min(max(1, summary.pageCount), initPage))
                 actualPageCount = max(1, summary.pageCount)
                 downloadExpectedBytes = Int64(summary.byteSize)
@@ -1175,6 +1182,17 @@ struct LearningFullScreenPDFModal: View {
                 initialTargetPage = clamped
                 currentPage = clamped
                 scrubPage = Double(clamped)
+            case .learningFile(let file, let initPage):
+                let pages = max(1, file.pageCount ?? 1)
+                let clamped = max(1, min(pages, initPage))
+                actualPageCount = pages
+                downloadExpectedBytes = Int64(file.byteSize)
+                displaysAsBook = controller.savedPDFDisplaysAsBook(bookId: "lf_\(file.id)")
+                initialTargetPage = clamped
+                currentPage = clamped
+                scrubPage = Double(clamped)
+            case .questionReference:
+                break
             }
         }
         .onDisappear {
@@ -1185,11 +1203,19 @@ struct LearningFullScreenPDFModal: View {
             if !isScrubbing {
                 scrubPage = Double(newPage)
             }
-            if case .bookPreview(let bookId, let summary, _, _) = context.mode {
+            switch context.mode {
+            case .bookPreview(let bookId, let summary, _, _):
                 controller.savePDFPage(newPage, bookId: bookId, revision: summary.revision)
                 if hasCompletedInitialLoad, oldPage != newPage, !isScrubbing {
                     flashPageTurnToast()
                 }
+            case .learningFile(let file, _):
+                controller.savePDFPage(newPage, bookId: "lf_\(file.id)", revision: String(file.updatedAt))
+                if hasCompletedInitialLoad, oldPage != newPage, !isScrubbing {
+                    flashPageTurnToast()
+                }
+            case .questionReference:
+                break
             }
         }
         .onChange(of: displayMode) { _, newMode in
@@ -1199,8 +1225,13 @@ struct LearningFullScreenPDFModal: View {
             LearningPDFDisplayMode.saveWarmPaper(enabled)
         }
         .onChange(of: displaysAsBook) { _, enabled in
-            if case .bookPreview(let bookId, _, _, _) = context.mode {
+            switch context.mode {
+            case .bookPreview(let bookId, _, _, _):
                 controller.savePDFDisplaysAsBook(enabled, bookId: bookId)
+            case .learningFile(let file, _):
+                controller.savePDFDisplaysAsBook(enabled, bookId: "lf_\(file.id)")
+            case .questionReference:
+                break
             }
         }
         .task(id: currentTaskKey) {
@@ -1756,6 +1787,32 @@ struct LearningFullScreenPDFModal: View {
                 } else {
                     loadError = pairErr.localizedDescription
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                loadError = LearningResourcesController.describe(error)
+            }
+
+        case .learningFile(let file, _):
+            downloadReceivedBytes = 0
+            downloadExpectedBytes = Int64(file.byteSize)
+            hasCompletedInitialLoad = false
+            do {
+                let loadedURL = try await controller.loadLearningFilePDF(file: file) { written, expected in
+                    Task { @MainActor in
+                        downloadReceivedBytes = written
+                        if expected > 0 {
+                            downloadExpectedBytes = expected
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                pdfFileURL = loadedURL
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    hasCompletedInitialLoad = true
+                }
+            } catch is CancellationError {
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 loadError = LearningResourcesController.describe(error)

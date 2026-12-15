@@ -647,6 +647,13 @@ extension HostWindowController {
         adminStore.hasAdminPolicyFile || adminStore.loadParentAuthState().source == .admin
     }
 
+    func requestParentPinUnlock(completion: @escaping @MainActor (Bool) -> Void) {
+        presentParentPinSheet(
+            onAuthenticated: { _ in completion(true) },
+            onCancel: { completion(false) }
+        )
+    }
+
     private func presentParentPinSheet(
         onAuthenticated: @escaping @MainActor (ParentAuthGrant) -> Void,
         onCancel: @escaping @MainActor () -> Void

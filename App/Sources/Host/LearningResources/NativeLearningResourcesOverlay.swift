@@ -1,6 +1,22 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import XiaoyaCore
 import XiaoyaPlatform
+
+private enum LearningPromptModal: Identifiable {
+    case createFolder
+    case renameFolder(PlatformLearningFolder)
+    case renameFile(PlatformLearningFile)
+
+    var id: String {
+        switch self {
+        case .createFolder: return "create-folder"
+        case .renameFolder(let f): return "rename-folder-\(f.id)"
+        case .renameFile(let f): return "rename-file-\(f.id)"
+        }
+    }
+}
 
 struct NativeLearningResourcesOverlay: View {
     @ObservedObject var controller: LearningResourcesController
@@ -10,365 +26,919 @@ struct NativeLearningResourcesOverlay: View {
 
     @State private var selectedImageIndex: Int = 0
     @State private var selectedMediaItemId: String?
+    @State private var activePrompt: LearningPromptModal?
+    @State private var pendingDeleteFolder: PlatformLearningFolder?
+    @State private var pendingDeleteFile: PlatformLearningFile?
 
     var body: some View {
         ZStack {
-            XiaoyaOverlayShell(
-                title: "学习资料",
-                symbol: "books.vertical",
-                accent: accent,
-                maxWidth: 1560,
-                maxHeight: 960,
-                isFullscreen: controller.isShellFullscreen,
-                stagePadding: 0,
-                closeHelp: "关闭学习资料",
-                onClose: {
-                    controller.cleanupOnClose()
-                    onClose()
-                }
-            ) {
-                if controller.stage == nil {
-                    XiaoyaSegmentedControl(
-                        items: [
-                            XiaoyaSegmentItem(
-                                id: LearningResourcesTab.today.rawValue,
-                                title: "今日伴读",
-                                symbol: "book.pages",
-                                badgeCount: controller.todoBadgeCount
-                            ),
-                            XiaoyaSegmentItem(id: LearningResourcesTab.library.rawValue, title: "全部资料", symbol: "folder"),
-                        ],
-                        selectedId: controller.activeTab.rawValue,
-                        accent: accent,
-                        onSelect: { raw in
-                            if let tab = LearningResourcesTab(rawValue: raw) {
-                                controller.activeTab = tab
-                            }
-                        }
-                    )
-                } else {
-                    Text("纸书伴读")
-                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                        .foregroundStyle(XiaoyaPalette.ink)
-                }
-            } trailing: {
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(XiaoyaMotion.panel) {
-                            controller.isShellFullscreen.toggle()
-                        }
-                    } label: {
-                        Label(
-                            controller.isShellFullscreen ? "还原窗口" : "全屏窗口",
-                            systemImage: controller.isShellFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-                        )
+            if !controller.isShellFullscreen {
+                Color.black.opacity(0.20)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        controller.cleanupOnClose()
+                        onClose()
                     }
-                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
-                    .xiaoyaPointerHover()
-
-                    Button {
-                        Task { await controller.refreshAll() }
-                    } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
-                    .disabled(controller.isLoadingLibrary)
-                    .xiaoyaPointerHover(enabled: !controller.isLoadingLibrary)
-                }
-            } content: {
-            VStack(spacing: 0) {
-                if let err = controller.errorMessage {
-                    HStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(XiaoyaPalette.statusCoral)
-                        Text(XiaoyaTextSanitizer.clean(err))
-                            .font(XiaoyaType.system(XiaoyaType.subhead))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                        Spacer()
-                        Button("知道了") { controller.errorMessage = nil }
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(XiaoyaPalette.statusCoral.opacity(0.08))
-                    XiaoyaHairlineDivider()
-                } else if let notice = controller.bannerNotice {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(accent)
-                        Text(XiaoyaTextSanitizer.clean(notice))
-                            .font(XiaoyaType.system(XiaoyaType.subhead))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                        Spacer()
-                        Button("关闭") { controller.bannerNotice = nil }
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(accent.opacity(0.08))
-                    XiaoyaHairlineDivider()
-                }
-
-                if controller.stage != nil {
-                    NativePaperReadingStageView(
-                        controller: controller,
-                        mediaPlayer: controller.mediaPlayer,
-                        accent: accent
-                    )
-                } else if controller.activeTab == .today {
-                    todayPaperReadingView
-                } else {
-                    finderLibraryWorkspace
-                }
-            }
-            .foregroundStyle(XiaoyaPalette.ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(XiaoyaPalette.stagePaper)
-            }
-            .task {
-                if controller.resources.isEmpty && controller.paperToday == nil {
-                    await controller.refreshAll()
-                }
             }
 
-            if let videoCtx = controller.fullscreenVideo {
-                LearningImmersiveVideoOverlay(
-                    controller: controller,
-                    mediaPlayer: controller.mediaPlayer,
-                    context: videoCtx,
-                    accent: accent,
-                    onSelectPart: { part in
-                        controller.seekAndPlayMedia(
-                            path: videoCtx.mediaPath,
-                            to: Double(part.timeOffsetSeconds),
-                            isVideo: true
-                        )
-                    },
-                    onSelectPlaylistItem: { item in
-                        selectedMediaItemId = item.id
-                        if let raw = item.file?.url, item.file?.available == true {
-                            controller.loadAndPlayMedia(path: raw, isVideo: item.itemKind == "video")
-                            controller.fullscreenVideo = LearningFullscreenVideoContext(
-                                title: item.title,
-                                subtitle: videoCtx.subtitle,
-                                mediaPath: raw,
-                                durationSeconds: item.durationSeconds,
-                                lessonParts: [],
-                                targetPartIds: [],
-                                mediaPlaylist: videoCtx.mediaPlaylist,
-                                activeMediaItemId: item.id
-                            )
-                        }
-                    },
-                    onClose: {
-                        withAnimation(XiaoyaMotion.panel) {
-                            controller.fullscreenVideo = nil
-                        }
-                    }
-                )
-                .transition(.opacity)
-                .zIndex(90)
+            mainWindowShell
+            modalOverlays
+        }
+        .alert(
+            "删除文件夹",
+            isPresented: Binding(
+                get: { pendingDeleteFolder != nil },
+                set: { if !$0 { pendingDeleteFolder = nil } }
+            ),
+            presenting: pendingDeleteFolder
+        ) { folder in
+            Button("取消", role: .cancel) { pendingDeleteFolder = nil }
+            Button("删除", role: .destructive) {
+                let id = folder.id
+                pendingDeleteFolder = nil
+                Task { await controller.deleteLearningFolder(folderId: id) }
             }
-
-            if let pdfCtx = controller.pdfReader {
-                LearningFullScreenPDFModal(
-                    controller: controller,
-                    context: pdfCtx,
-                    accent: accent,
-                    onClose: {
-                        withAnimation(XiaoyaMotion.panel) {
-                            controller.pdfReader = nil
-                        }
-                    }
-                )
-                .transition(.opacity)
-                .zIndex(95)
+        } message: { folder in
+            if folder.fileCount > 0 {
+                Text("确定删除文件夹「\(folder.name)」？其中的 \(folder.fileCount) 个文件不会被删除，会自动移至「未归类」。")
+            } else {
+                Text("确定删除空文件夹「\(folder.name)」？")
             }
+        }
+        .alert(
+            "删除学习文件",
+            isPresented: Binding(
+                get: { pendingDeleteFile != nil },
+                set: { if !$0 { pendingDeleteFile = nil } }
+            ),
+            presenting: pendingDeleteFile
+        ) { file in
+            Button("取消", role: .cancel) { pendingDeleteFile = nil }
+            Button("删除", role: .destructive) {
+                let id = file.id
+                pendingDeleteFile = nil
+                Task { await controller.deleteLearningFile(fileId: id) }
+            }
+        } message: { file in
+            Text("确定删除「\(file.title)」？删除后无法恢复。")
         }
         .onDisappear {
             controller.cleanupOnClose()
         }
     }
 
-    // MARK: - macOS Finder-Style Workspace
+    // MARK: - Window Shell & Overlays
 
-    private var finderLibraryWorkspace: some View {
-        HStack(spacing: 0) {
-            finderSidebar
-                .frame(width: 236)
-                .background(XiaoyaPalette.warmPaper)
-
-            XiaoyaHairlineDivider(vertical: true)
-
-            if let detail = controller.openedResource {
-                resourceDetailPane(detail)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var mainWindowShell: some View {
+        let outerCorner: CGFloat = controller.isShellFullscreen ? 0 : 22
+        return Group {
+            if controller.stage != nil {
+                paperStageShell
             } else {
-                finderBrowserPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                booksSplitWorkspace
             }
+        }
+        .foregroundStyle(XiaoyaPalette.ink)
+        .frame(
+            maxWidth: controller.isShellFullscreen ? .infinity : 1560,
+            maxHeight: controller.isShellFullscreen ? .infinity : 960
+        )
+        .background(Color(red: 0.996, green: 0.996, blue: 0.992))
+        .clipShape(RoundedRectangle(cornerRadius: outerCorner, style: .continuous))
+        .overlay {
+            if !controller.isShellFullscreen {
+                RoundedRectangle(cornerRadius: outerCorner, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.10), lineWidth: 1)
+            }
+        }
+        .shadow(
+            color: controller.isShellFullscreen ? .clear : Color.black.opacity(0.22),
+            radius: 32,
+            y: 14
+        )
+        .padding(controller.isShellFullscreen ? 0 : 22)
+        .task {
+            let needsInitialLoad = controller.resources.isEmpty
+                && controller.learningFiles.isEmpty
+                && controller.paperToday == nil
+            if needsInitialLoad {
+                await controller.refreshAll()
+            }
+        }
+        .onExitCommand {
+            handleEscapeKey()
         }
     }
 
-    private var finderSidebar: some View {
-        let nonEmptyTypes: [(String, String, String, Int)] = [
-            ("book", "精读伴读书", "book.closed"),
-            ("media", "视频与音频", "play.rectangle"),
-            ("pdf", "课本与讲义", "doc.richtext"),
-            ("image_set", "图片资料", "photo.on.rectangle.angled"),
-        ].compactMap { code, label, sym in
-            let cnt = controller.resources.filter { $0.resourceType == code }.count
-            return cnt > 0 ? (code, label, sym, cnt) : nil
+    private func handleEscapeKey() {
+        if activePrompt != nil {
+            activePrompt = nil
+        } else if controller.openedAudioFile != nil {
+            controller.closeAudioFilePlayer()
+        } else if controller.imageGallery != nil {
+            controller.imageGallery = nil
+        } else if controller.pdfReader != nil {
+            controller.pdfReader = nil
+        } else if controller.fullscreenVideo != nil {
+            controller.fullscreenVideo = nil
+        } else {
+            controller.cleanupOnClose()
+            onClose()
         }
-        let showSubjects = controller.facets.subjects.count > 1
+    }
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                sidebarGroup("书架") {
-                    sidebarRow(title: "全部资料", symbol: "books.vertical", count: controller.resources.count, active: controller.sidebarFilter == .all) {
-                        controller.closeOpenedResource()
-                        controller.sidebarFilter = .all
+    @ViewBuilder
+    private var modalOverlays: some View {
+        if let videoCtx = controller.fullscreenVideo {
+            LearningImmersiveVideoOverlay(
+                controller: controller,
+                mediaPlayer: controller.mediaPlayer,
+                context: videoCtx,
+                accent: accent,
+                onSelectPart: { part in
+                    controller.seekAndPlayMedia(
+                        path: videoCtx.mediaPath,
+                        to: Double(part.timeOffsetSeconds),
+                        isVideo: true
+                    )
+                },
+                onSelectPlaylistItem: { item in
+                    selectedMediaItemId = item.id
+                    if let raw = item.file?.url, item.file?.available == true {
+                        controller.loadAndPlayMedia(path: raw, isVideo: item.itemKind == "video")
+                        controller.fullscreenVideo = LearningFullscreenVideoContext(
+                            title: item.title,
+                            subtitle: videoCtx.subtitle,
+                            mediaPath: raw,
+                            durationSeconds: item.durationSeconds,
+                            lessonParts: [],
+                            targetPartIds: [],
+                            mediaPlaylist: videoCtx.mediaPlaylist,
+                            activeMediaItemId: item.id
+                        )
                     }
-                    ForEach(nonEmptyTypes, id: \.0) { code, label, sym, cnt in
-                        sidebarRow(title: label, symbol: sym, count: cnt, active: controller.sidebarFilter == .type(code)) {
-                            controller.closeOpenedResource()
-                            controller.sidebarFilter = .type(code)
-                        }
+                },
+                onClose: {
+                    withAnimation(XiaoyaMotion.panel) {
+                        controller.fullscreenVideo = nil
                     }
                 }
+            )
+            .transition(.opacity)
+            .zIndex(90)
+        }
 
-                if !controller.facets.folders.isEmpty {
-                    sidebarGroup("按合集") {
-                        ForEach(controller.facets.folders, id: \.self) { folder in
-                            let cnt = controller.resources.filter { $0.folder == folder }.count
-                            sidebarRow(title: folder, symbol: "folder", count: cnt, active: controller.sidebarFilter == .folder(folder)) {
-                                controller.closeOpenedResource()
-                                controller.sidebarFilter = .folder(folder)
-                            }
-                        }
+        if let audioFile = controller.openedAudioFile {
+            LearningFileAudioPlayerModal(
+                mediaPlayer: controller.mediaPlayer,
+                file: audioFile,
+                accent: accent,
+                onClose: {
+                    withAnimation(XiaoyaMotion.panel) {
+                        controller.closeAudioFilePlayer()
                     }
                 }
+            )
+            .transition(.opacity)
+            .zIndex(92)
+        }
 
-                if showSubjects {
-                    sidebarGroup("按学科") {
-                        ForEach(controller.facets.subjects, id: \.self) { subj in
-                            let cnt = controller.resources.filter { $0.subject == subj }.count
-                            sidebarRow(title: subj, symbol: "tag", count: cnt, active: controller.sidebarFilter == .subject(subj)) {
-                                controller.closeOpenedResource()
-                                controller.sidebarFilter = .subject(subj)
-                            }
-                        }
+        if controller.imageGallery != nil {
+            LearningFileImageLightbox(
+                controller: controller,
+                gallery: Binding(
+                    get: { controller.imageGallery ?? LearningImageGalleryContext(files: [], currentIndex: 0) },
+                    set: { controller.imageGallery = $0 }
+                ),
+                accent: accent,
+                onClose: {
+                    withAnimation(XiaoyaMotion.panel) {
+                        controller.imageGallery = nil
                     }
+                }
+            )
+            .transition(.opacity)
+            .zIndex(93)
+        }
+
+        if let pdfCtx = controller.pdfReader {
+            LearningFullScreenPDFModal(
+                controller: controller,
+                context: pdfCtx,
+                accent: accent,
+                onClose: {
+                    withAnimation(XiaoyaMotion.panel) {
+                        controller.pdfReader = nil
+                    }
+                }
+            )
+            .transition(.opacity)
+            .zIndex(95)
+        }
+
+        if let prompt = activePrompt {
+            promptModalView(prompt)
+                .transition(.opacity)
+                .zIndex(98)
+        }
+    }
+
+    // MARK: - Fullscreen Paper Reading Stage Container
+
+    private var paperStageShell: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("纸书伴读")
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                windowControlButtons(showRefresh: false)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(XiaoyaPalette.cardSurface.opacity(0.86))
+
+            XiaoyaHairlineDivider()
+
+            statusBanners
+
+            NativePaperReadingStageView(
+                controller: controller,
+                mediaPlayer: controller.mediaPlayer,
+                accent: accent
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(XiaoyaPalette.stagePaper)
+        }
+    }
+
+    // MARK: - macOS Books Full-Height Split Workspace (No Top Bar)
+
+    private var booksSplitWorkspace: some View {
+        HStack(spacing: 0) {
+            booksSidebar
+                .frame(width: 248)
+                .background(
+                    ZStack {
+                        Color(red: 0.949, green: 0.955, blue: 0.951)
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.35), Color.clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                )
+
+            Rectangle()
+                .fill(Color.black.opacity(0.08))
+                .frame(width: 1)
+
+            VStack(spacing: 0) {
+                if let detail = controller.openedResource {
+                    resourceDetailPane(detail)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    booksMainCanvas
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(red: 0.996, green: 0.996, blue: 0.992))
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanners: some View {
+        if let err = controller.errorMessage {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(XiaoyaPalette.statusCoral)
+                Text(XiaoyaTextSanitizer.clean(err))
+                    .font(XiaoyaType.system(XiaoyaType.subhead))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                Button("知道了") { controller.errorMessage = nil }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(XiaoyaPalette.statusCoral.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(XiaoyaPalette.statusCoral.opacity(0.22), lineWidth: 0.8)
+            )
+            .padding(.horizontal, 26)
+            .padding(.top, 12)
+        } else if let notice = controller.bannerNotice {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(accent)
+                Text(XiaoyaTextSanitizer.clean(notice))
+                    .font(XiaoyaType.system(XiaoyaType.subhead))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                Button("关闭") { controller.bannerNotice = nil }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(accent.opacity(0.22), lineWidth: 0.8)
+            )
+            .padding(.horizontal, 26)
+            .padding(.top, 12)
+        }
+    }
+
+    // MARK: - Apple Books Grouped Sidebar
+
+    private var booksSidebar: some View {
+        let pdfCount = controller.fileKindCounts["pdf"] ?? 0
+        let imageCount = controller.fileKindCounts["image"] ?? 0
+        let mediaCount = (controller.fileKindCounts["audio"] ?? 0) + (controller.fileKindCounts["video"] ?? 0)
+
+        return VStack(spacing: 0) {
+            // Compact brand header at top of sidebar (no full-width top bar)
+            HStack(spacing: 10) {
+                Image(systemName: "books.vertical")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 28, height: 28)
+                    .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("学习资料")
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Group 1: 伴读
+                    sidebarGroup("伴读") {
+                        sidebarRow(
+                            title: "今日伴读",
+                            symbol: "book.pages",
+                            count: controller.todoBadgeCount,
+                            highlightBadge: controller.todoBadgeCount > 0,
+                            active: controller.openedResource == nil && controller.sidebarDestination == .today
+                        ) {
+                            controller.closeOpenedResource()
+                            controller.sidebarDestination = .today
+                            controller.activeTab = .today
+                        }
+                        sidebarRow(
+                            title: "精读伴读书",
+                            symbol: "book.closed",
+                            count: controller.bookResources.count,
+                            active: controller.openedResource != nil || controller.sidebarDestination == .books
+                        ) {
+                            controller.closeOpenedResource()
+                            controller.sidebarDestination = .books
+                            controller.activeTab = .library
+                        }
+                    }
+
+                    // Group 2: 资料库
+                    sidebarGroup("资料库") {
+                        sidebarRow(
+                            title: "全部文件",
+                            symbol: "square.grid.2x2",
+                            count: controller.totalLearningFiles,
+                            active: controller.openedResource == nil && controller.sidebarDestination == .allFiles
+                        ) {
+                            controller.closeOpenedResource()
+                            controller.sidebarDestination = .allFiles
+                            controller.activeTab = .library
+                        }
+                        if pdfCount > 0 {
+                            sidebarRow(
+                                title: "PDF 课本",
+                                symbol: "doc.richtext",
+                                count: pdfCount,
+                                active: controller.openedResource == nil && controller.sidebarDestination == .fileKind("pdf")
+                            ) {
+                                controller.closeOpenedResource()
+                                controller.sidebarDestination = .fileKind("pdf")
+                                controller.activeTab = .library
+                            }
+                        }
+                        if imageCount > 0 {
+                            sidebarRow(
+                                title: "图片",
+                                symbol: "photo",
+                                count: imageCount,
+                                active: controller.openedResource == nil && controller.sidebarDestination == .fileKind("image")
+                            ) {
+                                controller.closeOpenedResource()
+                                controller.sidebarDestination = .fileKind("image")
+                                controller.activeTab = .library
+                            }
+                        }
+                        if mediaCount > 0 {
+                            sidebarRow(
+                                title: "音视频",
+                                symbol: "play.rectangle",
+                                count: mediaCount,
+                                active: controller.openedResource == nil && controller.sidebarDestination == .fileKind("media")
+                            ) {
+                                controller.closeOpenedResource()
+                                controller.sidebarDestination = .fileKind("media")
+                                controller.activeTab = .library
+                            }
+                        }
+                        if controller.uncategorizedFileCount > 0 || controller.isParentManageUnlocked {
+                            sidebarRow(
+                                title: "未归类",
+                                symbol: "tray",
+                                count: controller.uncategorizedFileCount,
+                                active: controller.openedResource == nil && controller.sidebarDestination == .uncategorized
+                            ) {
+                                controller.closeOpenedResource()
+                                controller.sidebarDestination = .uncategorized
+                                controller.activeTab = .library
+                            }
+                        }
+                    }
+
+                    // Group 3: 文件夹 (flat folders)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("文件夹")
+                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            Spacer()
+                            if controller.isParentManageUnlocked {
+                                Button {
+                                    activePrompt = .createFolder
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(accent)
+                                        .frame(width: 24, height: 24)
+                                        .background(accent.opacity(0.11), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("新建文件夹")
+                                .xiaoyaPointerHover()
+                            }
+                        }
+                        .padding(.horizontal, 10)
+
+                        if controller.learningFolders.isEmpty {
+                            Text(controller.isParentManageUnlocked ? "点击 + 新建分类文件夹" : "暂无文件夹")
+                                .font(XiaoyaType.system(XiaoyaType.floor))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                        } else {
+                            ForEach(controller.learningFolders) { folder in
+                                folderSidebarRow(folder)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+
+            XiaoyaHairlineDivider()
+
+            // Pinned Parent Manage PIN lock toggle
+            HStack {
+                if controller.isParentManageUnlocked {
+                    Button {
+                        withAnimation(XiaoyaMotion.panel) {
+                            controller.lockParentManageMode()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.open")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("管理模式 · 点击锁定")
+                                .font(XiaoyaType.system(XiaoyaType.subhead, weight: .semibold))
+                            Spacer()
+                        }
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                } else {
+                    Button {
+                        controller.requestParentUnlock()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock")
+                                .font(.system(size: 13.5, weight: .medium))
+                            Text("家长管理")
+                                .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.black.opacity(0.07), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("验证家长 PIN 后可添加、移动和整理文件")
+                    .xiaoyaPointerHover()
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func folderSidebarRow(_ folder: PlatformLearningFolder) -> some View {
+        let active = controller.openedResource == nil && controller.sidebarDestination == .folder(folder.id)
+        return HStack(spacing: 4) {
+            sidebarRow(
+                title: folder.name,
+                symbol: "folder",
+                count: folder.fileCount,
+                active: active
+            ) {
+                controller.closeOpenedResource()
+                controller.sidebarDestination = .folder(folder.id)
+                controller.activeTab = .library
+            }
+
+            if controller.isParentManageUnlocked {
+                Menu {
+                    Button {
+                        activePrompt = .renameFolder(folder)
+                    } label: {
+                        Label("重命名文件夹", systemImage: "pencil")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        pendingDeleteFolder = folder
+                    } label: {
+                        Label("删除文件夹", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24, height: 24)
+                .xiaoyaPointerHover()
+            }
+        }
+        .contextMenu {
+            if controller.isParentManageUnlocked {
+                Button { activePrompt = .renameFolder(folder) } label: { Label("重命名文件夹", systemImage: "pencil") }
+                Divider()
+                Button(role: .destructive) { pendingDeleteFolder = folder } label: { Label("删除文件夹", systemImage: "trash") }
+            }
         }
     }
 
     private func sidebarGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
             content()
         }
     }
 
-    private func sidebarRow(title: String, symbol: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
+    private func sidebarRow(
+        title: String,
+        symbol: String,
+        count: Int,
+        highlightBadge: Bool = false,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 14.5, weight: .medium))
                     .foregroundStyle(active ? accent : XiaoyaPalette.secondaryInk)
-                    .frame(width: 18)
+                    .frame(width: 19)
                 Text(XiaoyaTextSanitizer.clean(title))
                     .font(XiaoyaType.system(XiaoyaType.subhead, weight: active ? .semibold : .regular))
                     .foregroundStyle(active ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk)
                     .lineLimit(1)
                 Spacer()
-                Text("\(count)")
-                    .font(XiaoyaType.mono(XiaoyaType.floor, weight: .medium))
-                    .foregroundStyle(active ? accent : XiaoyaPalette.tertiaryInk)
+                if highlightBadge {
+                    Text("\(count)")
+                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .background(accent, in: Capsule())
+                } else {
+                    Text("\(count)")
+                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .medium))
+                        .foregroundStyle(active ? accent : XiaoyaPalette.tertiaryInk)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(active ? accent.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(active ? accent.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .xiaoyaPointerHover()
     }
 
-    private var finderBrowserPane: some View {
+    // MARK: - Apple Books Main Canvas (Large Header + Content)
+
+    private var booksMainCanvas: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(controller.sidebarFilter.breadcrumbTitle)
-                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(XiaoyaTextSanitizer.clean(controller.currentDestinationTitle))
+                        .font(XiaoyaType.rounded(26, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text(canvasSubtitle)
+                        .font(XiaoyaType.system(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+
                 Spacer()
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    TextField("搜索书名、学科或文件夹", text: $controller.searchQuery)
+
+                if controller.sidebarDestination != .today {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        TextField(
+                            controller.isShowingFilesView ? "搜索文件名或文件夹" : "搜索伴读书名或作者",
+                            text: $controller.searchQuery
+                        )
                         .textFieldStyle(.plain)
                         .font(XiaoyaType.system(XiaoyaType.subhead))
-                        .frame(width: 210)
+                        .frame(width: 196)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(XiaoyaPalette.cardSurface, in: Capsule())
+                    .overlay(Capsule().stroke(XiaoyaPalette.strongHairline, lineWidth: 1))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(XiaoyaPalette.cardSurface, in: Capsule())
-                .overlay(Capsule().stroke(XiaoyaPalette.strongHairline, lineWidth: 1))
 
-                HStack(spacing: 2) {
-                    viewModeButton(.grid, symbol: "square.grid.2x2")
-                    viewModeButton(.list, symbol: "list.bullet")
+                if controller.isShowingFilesView {
+                    HStack(spacing: 2) {
+                        viewModeButton(.grid, symbol: "square.grid.2x2")
+                        viewModeButton(.list, symbol: "list.bullet")
+                    }
+                    .padding(3)
+                    .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    if controller.isParentManageUnlocked {
+                        Button {
+                            presentLocalFilePicker()
+                        } label: {
+                            Label("添加文件", systemImage: "plus")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
+                        .disabled(controller.isUploadingFiles)
+                        .xiaoyaPointerHover(enabled: !controller.isUploadingFiles)
+                    }
                 }
-                .padding(3)
-                .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                windowControlButtons(showRefresh: true)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(XiaoyaPalette.cardSurface)
+            .padding(.horizontal, 26)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
 
-            XiaoyaHairlineDivider()
+            if controller.isShowingFilesView && controller.isParentManageUnlocked {
+                HStack(spacing: 12) {
+                    Image(systemName: "hand.draw")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(accent)
+                    Text("管理模式已解锁：可点击「添加文件」或直接将本机文件拖入窗口上传到「\(controller.activeUploadFolderName)」")
+                        .font(XiaoyaType.system(XiaoyaType.floor))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        activePrompt = .createFolder
+                    } label: {
+                        Label("新建文件夹", systemImage: "folder.badge.plus")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 9)
+                .background(accent.opacity(0.06))
+                XiaoyaHairlineDivider()
+            }
 
+            if controller.isUploadingFiles, let statusText = controller.uploadProgressText {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(statusText)
+                        .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    XiaoyaProgressTrack(value: controller.uploadProgressFraction, total: 1.0, accent: accent)
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 10)
+                .background(XiaoyaPalette.cardSurface)
+                XiaoyaHairlineDivider()
+            } else {
+                XiaoyaHairlineDivider()
+                    .padding(.horizontal, 26)
+            }
+
+            statusBanners
+
+            // Main destination content
+            switch controller.sidebarDestination {
+            case .today:
+                todayPaperReadingView
+            case .books:
+                booksShelfView
+            case .allFiles, .fileKind, .uncategorized, .folder:
+                LearningFilesBrowserView(
+                    controller: controller,
+                    accent: accent,
+                    onPickFiles: { presentLocalFilePicker() },
+                    onRenameFile: { file in activePrompt = .renameFile(file) },
+                    onConfirmDeleteFile: { file in pendingDeleteFile = file }
+                )
+            }
+        }
+    }
+
+    private var canvasSubtitle: String {
+        switch controller.sidebarDestination {
+        case .today:
+            let pending = controller.todoBadgeCount
+            return pending > 0 ? "今天还有 \(pending) 项伴读任务待完成" : "今天的伴读计划已全部完成"
+        case .books:
+            return "共 \(controller.bookResources.count) 本精读伴读书"
+        case .allFiles, .fileKind, .uncategorized, .folder:
+            let files = controller.filteredLearningFiles
+            let pdfs = files.filter(\.isPDF).count
+            let imgs = files.filter(\.isImage).count
+            let media = files.filter { $0.isAudio || $0.isVideo }.count
+            var parts = ["共 \(files.count) 个文件"]
+            if pdfs > 0 { parts.append("\(pdfs) 个 PDF") }
+            if imgs > 0 { parts.append("\(imgs) 张图片") }
+            if media > 0 { parts.append("\(media) 个音视频") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    private func windowControlButtons(showRefresh: Bool) -> some View {
+        HStack(spacing: 6) {
+            if showRefresh {
+                Button {
+                    Task { await controller.refreshAll() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .buttonStyle(BooksCircleIconButtonStyle())
+                .disabled(controller.isLoadingLibrary)
+                .help("刷新资料库")
+                .xiaoyaPointerHover(enabled: !controller.isLoadingLibrary)
+            }
+
+            Button {
+                withAnimation(XiaoyaMotion.panel) {
+                    controller.isShellFullscreen.toggle()
+                }
+            } label: {
+                Image(systemName: controller.isShellFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .buttonStyle(BooksCircleIconButtonStyle())
+            .help(controller.isShellFullscreen ? "还原窗口" : "全屏窗口")
+            .xiaoyaPointerHover()
+
+            Button {
+                controller.cleanupOnClose()
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+            .buttonStyle(BooksCircleIconButtonStyle())
+            .help("关闭学习资料")
+            .xiaoyaPointerHover()
+        }
+    }
+
+    private var booksShelfView: some View {
+        Group {
             if controller.isLoadingLibrary && controller.resources.isEmpty {
-                ProgressView("正在加载家庭学习资料库…")
+                ProgressView("正在加载精读伴读书…")
                     .font(XiaoyaType.system(XiaoyaType.body))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if controller.filteredResources.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 28, weight: .regular))
+            } else if controller.bookResources.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 32, weight: .regular))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    Text("当前分类下还没有学习资料")
+                    Text("书架上还没有精读伴读书")
                         .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("请家长在家庭后台「学习资源 → 学习资料」导入 v2 资料包或上传 PDF、图片与音视频。")
+                    Text("请家长在家庭后台「学习资源 → 精读伴读书」导入资料包 JSON 或新建伴读书。")
                         .font(XiaoyaType.system(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    if controller.viewMode == .grid {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                            ForEach(controller.filteredResources) { item in
-                                resourceGridCard(item)
-                            }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
+                        ForEach(controller.bookResources) { item in
+                            resourceGridCard(item)
                         }
-                        .padding(20)
-                    } else {
-                        LazyVStack(spacing: 8) {
-                            ForEach(controller.filteredResources) { item in
-                                resourceListRow(item)
-                            }
-                        }
-                        .padding(20)
                     }
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 20)
                 }
             }
+        }
+    }
+
+    private func presentLocalFilePicker() {
+        guard controller.isParentManageUnlocked else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择要添加到「\(controller.activeUploadFolderName)」的学习文件"
+        panel.prompt = "上传"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [
+            .pdf, .png, .jpeg, .webP, .gif,
+            .mp3, .mpeg4Audio, .wav, .aiff, .audio,
+            .mpeg4Movie, .quickTimeMovie, .movie,
+        ]
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let urls = panel.urls
+            Task { await controller.uploadLocalFiles(urls) }
+        }
+    }
+
+    @ViewBuilder
+    private func promptModalView(_ prompt: LearningPromptModal) -> some View {
+        switch prompt {
+        case .createFolder:
+            LearningTextPromptSheet(
+                title: "新建文件夹",
+                subtitle: "为孩子的学习资料创建一个分类文件夹",
+                placeholder: "例如：语文同步、英语听力、数学讲义",
+                confirmLabel: "创建",
+                accent: accent,
+                text: "",
+                onCancel: { activePrompt = nil },
+                onConfirm: { name in
+                    activePrompt = nil
+                    Task { await controller.createLearningFolder(name: name) }
+                }
+            )
+        case .renameFolder(let folder):
+            LearningTextPromptSheet(
+                title: "重命名文件夹",
+                subtitle: "原名称：\(folder.name)",
+                placeholder: "输入新文件夹名称",
+                confirmLabel: "保存",
+                accent: accent,
+                text: folder.name,
+                onCancel: { activePrompt = nil },
+                onConfirm: { name in
+                    activePrompt = nil
+                    Task { await controller.renameLearningFolder(folderId: folder.id, name: name) }
+                }
+            )
+        case .renameFile(let file):
+            LearningTextPromptSheet(
+                title: "重命名文件",
+                subtitle: "原文件名：\(file.filename)",
+                placeholder: "输入新的显示名称",
+                confirmLabel: "保存",
+                accent: accent,
+                text: file.title,
+                onCancel: { activePrompt = nil },
+                onConfirm: { name in
+                    activePrompt = nil
+                    Task { await controller.renameOrMoveLearningFile(fileId: file.id, title: name) }
+                }
+            )
         }
     }
 
@@ -505,7 +1075,7 @@ struct NativeLearningResourcesOverlay: View {
                 Button {
                     controller.closeOpenedResource()
                 } label: {
-                    Label("返回资料库", systemImage: "chevron.left")
+                    Label("返回书架", systemImage: "chevron.left")
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 .xiaoyaPointerHover()
@@ -578,12 +1148,15 @@ struct NativeLearningResourcesOverlay: View {
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                     .xiaoyaPointerHover()
                 }
+                windowControlButtons(showRefresh: false)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .background(XiaoyaPalette.cardSurface)
 
             XiaoyaHairlineDivider()
+
+            statusBanners
 
             if header.resourceType == "media" {
                 mediaSetViewer(detail)

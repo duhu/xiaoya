@@ -242,6 +242,7 @@ public actor PlatformPairingClient {
     private let persistence: any PlatformPairingPersistence
     private let request: Request
     private let downloadRequest: (@Sendable (URLRequest, (@Sendable (Int64, Int64) -> Void)?) async throws -> (URL, HTTPURLResponse))?
+    private let uploadFileRequest: (@Sendable (URLRequest, URL) async throws -> (Data, HTTPURLResponse))?
     private let studyCacheDirectory: URL?
     private let studyStore: GRDBStudyProgressStore?
     private let hanziStore: GRDBHanziLookupStore?
@@ -273,8 +274,8 @@ public actor PlatformPairingClient {
             return (body, response)
         }
         let downloadConfig = URLSessionConfiguration.ephemeral
-        downloadConfig.timeoutIntervalForRequest = 20
-        downloadConfig.timeoutIntervalForResource = 120
+        downloadConfig.timeoutIntervalForRequest = 30
+        downloadConfig.timeoutIntervalForResource = 300
         downloadConfig.httpShouldSetCookies = false
         downloadConfig.urlCache = nil
         let downloadSessions = PlatformRequestSessions(configuration: downloadConfig)
@@ -286,6 +287,13 @@ public actor PlatformPairingClient {
                 throw PlatformPairingError.invalidResponse
             }
             return (fileURL, response)
+        }
+        uploadFileRequest = { request, fileURL in
+            let (body, response) = try await downloadSessions.session(for: request).upload(for: request, fromFile: fileURL)
+            guard let response = response as? HTTPURLResponse else {
+                throw PlatformPairingError.invalidResponse
+            }
+            return (body, response)
         }
     }
 
@@ -300,6 +308,7 @@ public actor PlatformPairingClient {
         self.chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
         self.request = request
         self.downloadRequest = nil
+        self.uploadFileRequest = nil
     }
 
     #if DEBUG
@@ -834,6 +843,18 @@ public actor PlatformPairingClient {
             .appendingPathComponent("xiaoya-dl-\(UUID().uuidString).tmp")
         try body.write(to: tempURL, options: .atomic)
         return (tempURL, response)
+    }
+
+    func performUploadFileRequest(
+        _ request: URLRequest,
+        fromFile fileURL: URL
+    ) async throws -> (Data, HTTPURLResponse) {
+        if let uploadFileRequest {
+            return try await uploadFileRequest(request, fileURL)
+        }
+        var copy = request
+        copy.httpBody = try Data(contentsOf: fileURL)
+        return try await self.request(copy)
     }
 
     static func decodeError(_ body: Data) -> PlatformPairingError {
