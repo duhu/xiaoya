@@ -200,10 +200,13 @@ final class LearningResourcesController: ObservableObject {
 
     let mediaPlayer = ChineseReadingMediaPlayerModel()
 
-    // Bounded in-memory thumbnail cache for file grid cards (image + PDF cover page 1).
+    // Bounded in-memory + persistent disk thumbnail cache for file grid cards (image + PDF cover page 1).
     private var thumbnailCache: [String: NSImage] = [:]
     private var thumbnailCacheOrder: [String] = []
-    private static let maxThumbnailCacheEntries = 64
+    private var inFlightThumbnails: [String: Task<NSImage?, Never>] = [:]
+    private static let maxThumbnailCacheEntries = 96
+    private nonisolated static let maxDiskThumbnailFiles = 300
+    private nonisolated static let maxDiskThumbnailBytes: Int64 = 40 * 1024 * 1024
 
     // Bounded in-memory LRU caches (non-@Published to avoid overlay re-render storms; purged on close).
     private var pdfPageCache: [String: Data] = [:]
@@ -278,6 +281,8 @@ final class LearningResourcesController: ObservableObject {
         imageDataCache.removeAll(keepingCapacity: false)
         imageCacheOrder.removeAll(keepingCapacity: false)
         imageCacheEstimatedBytes = 0
+        for task in inFlightThumbnails.values { task.cancel() }
+        inFlightThumbnails.removeAll(keepingCapacity: false)
         thumbnailCache.removeAll(keepingCapacity: false)
         thumbnailCacheOrder.removeAll(keepingCapacity: false)
     }
@@ -550,40 +555,155 @@ final class LearningResourcesController: ObservableObject {
         }
     }
 
-    // MARK: - Learning Files Thumbnail & Viewers
+    // MARK: - Learning Files Thumbnail & Viewers (Memory + Persistent Disk Cache)
+
+    private static func thumbnailCacheKey(for file: PlatformLearningFile) -> String {
+        let safeId = file.id.unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" }
+        let cleanId = String(String.UnicodeScalarView(safeId).prefix(64))
+        return "\(cleanId.isEmpty ? "file" : cleanId)_\(max(0, file.byteSize))"
+    }
+
+    private static var thumbnailDiskDirectory: URL {
+        XiaoyaAppEnvironment.cachesDirectory.appendingPathComponent("LearningFileThumbs", isDirectory: true)
+    }
+
+    private static func thumbnailDiskURL(forKey key: String) -> URL {
+        thumbnailDiskDirectory.appendingPathComponent("\(key).jpg")
+    }
+
+    private func storeThumbnailInMemory(_ image: NSImage, forKey key: String) {
+        thumbnailCache[key] = image
+        thumbnailCacheOrder.removeAll(where: { $0 == key })
+        thumbnailCacheOrder.append(key)
+        while thumbnailCacheOrder.count > Self.maxThumbnailCacheEntries {
+            let oldest = thumbnailCacheOrder.removeFirst()
+            thumbnailCache.removeValue(forKey: oldest)
+        }
+    }
+
+    /// Synchronous memory -> disk lookup so cached covers render on the very first frame with zero flash.
+    func cachedThumbnailIfAvailable(for file: PlatformLearningFile) -> NSImage? {
+        guard file.isImage || file.isPDF else { return nil }
+        let key = Self.thumbnailCacheKey(for: file)
+        if let mem = thumbnailCache[key] {
+            return mem
+        }
+        let diskURL = Self.thumbnailDiskURL(forKey: key)
+        if FileManager.default.fileExists(atPath: diskURL.path),
+           let data = try? Data(contentsOf: diskURL),
+           let img = NSImage(data: data) {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: diskURL.path)
+            storeThumbnailInMemory(img, forKey: key)
+            return img
+        }
+        return nil
+    }
 
     func loadThumbnail(for file: PlatformLearningFile) async -> NSImage? {
-        let key = "\(file.id):\(file.updatedAt)"
-        if let cached = thumbnailCache[key] { return cached }
-        let rendered: NSImage?
-        if file.isImage {
-            if let data = try? await pairing.fetchReadingMediaData(file.streamUrl),
-               let raw = NSImage(data: data) {
-                rendered = Self.downsampledThumbnail(from: raw, maxEdge: 560)
-            } else {
-                rendered = nil
-            }
-        } else if file.isPDF, let coverPath = file.coverUrl {
-            if let pdfData = try? await pairing.fetchReadingMediaData(coverPath),
-               let doc = PDFDocument(data: pdfData),
-               let page = doc.page(at: 0) {
-                rendered = page.thumbnail(of: NSSize(width: 480, height: 660), for: .mediaBox)
-            } else {
-                rendered = nil
-            }
-        } else {
-            rendered = nil
+        guard file.isImage || file.isPDF else { return nil }
+        let key = Self.thumbnailCacheKey(for: file)
+        if let cached = cachedThumbnailIfAvailable(for: file) {
+            return cached
         }
-        if let rendered {
-            thumbnailCache[key] = rendered
+        if let existing = inFlightThumbnails[key] {
+            return await existing.value
+        }
+
+        let task = Task<NSImage?, Never> { [weak self] in
+            guard let self else { return nil }
+            let rendered: NSImage?
+            if file.isImage {
+                if let data = try? await self.pairing.fetchReadingMediaData(file.streamUrl),
+                   let raw = NSImage(data: data) {
+                    rendered = Self.downsampledThumbnail(from: raw, maxEdge: 560)
+                } else {
+                    rendered = nil
+                }
+            } else if file.isPDF, let coverPath = file.coverUrl {
+                if let pdfData = try? await self.pairing.fetchReadingMediaData(coverPath),
+                   let doc = PDFDocument(data: pdfData),
+                   let page = doc.page(at: 0) {
+                    rendered = page.thumbnail(of: NSSize(width: 480, height: 660), for: .mediaBox)
+                } else {
+                    rendered = nil
+                }
+            } else {
+                rendered = nil
+            }
+            if let rendered {
+                self.storeThumbnailInMemory(rendered, forKey: key)
+                Self.writeThumbnailToDisk(rendered, key: key)
+            }
+            self.inFlightThumbnails.removeValue(forKey: key)
+            return rendered
+        }
+        inFlightThumbnails[key] = task
+        return await task.value
+    }
+
+    private static func writeThumbnailToDisk(_ image: NSImage, key: String) {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.86]) else {
+            return
+        }
+        let dir = thumbnailDiskDirectory
+        let url = thumbnailDiskURL(forKey: key)
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? jpeg.write(to: url, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600, .modificationDate: Date()], ofItemAtPath: url.path)
+            pruneDiskThumbnails(in: dir)
+        }
+    }
+
+    nonisolated private static func pruneDiskThumbnails(in dir: URL) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        struct Item { let url: URL; let modified: Date; let size: Int64 }
+        var entries: [Item] = urls.compactMap { url in
+            guard url.pathExtension.lowercased() == "jpg",
+                  let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+                return nil
+            }
+            return Item(url: url, modified: vals.contentModificationDate ?? .distantPast, size: Int64(vals.fileSize ?? 0))
+        }
+        guard entries.count > maxDiskThumbnailFiles || entries.reduce(0, { $0 + $1.size }) > maxDiskThumbnailBytes else {
+            return
+        }
+        entries.sort { $0.modified > $1.modified }
+        var total: Int64 = 0
+        for (idx, item) in entries.enumerated() {
+            if idx < maxDiskThumbnailFiles && total + item.size <= maxDiskThumbnailBytes {
+                total += item.size
+            } else {
+                try? fm.removeItem(at: item.url)
+            }
+        }
+    }
+
+    private func removeCachedThumbnails(forFileId fileId: String) {
+        let safePrefix = String(fileId.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" }.prefix(64)) + "_"
+        let matchingKeys = thumbnailCache.keys.filter { $0.hasPrefix(safePrefix) }
+        for key in matchingKeys {
+            thumbnailCache.removeValue(forKey: key)
             thumbnailCacheOrder.removeAll(where: { $0 == key })
-            thumbnailCacheOrder.append(key)
-            while thumbnailCacheOrder.count > Self.maxThumbnailCacheEntries {
-                let oldest = thumbnailCacheOrder.removeFirst()
-                thumbnailCache.removeValue(forKey: oldest)
+            inFlightThumbnails.removeValue(forKey: key)?.cancel()
+        }
+        let dir = Self.thumbnailDiskDirectory
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+            for url in items where url.lastPathComponent.hasPrefix(safePrefix) {
+                try? fm.removeItem(at: url)
             }
         }
-        return rendered
     }
 
     private static func downsampledThumbnail(from image: NSImage, maxEdge: CGFloat) -> NSImage {
@@ -713,6 +833,7 @@ final class LearningResourcesController: ObservableObject {
         errorMessage = nil
         do {
             _ = try await pairing.deleteLearningFile(fileId: fileId)
+            removeCachedThumbnails(forFileId: fileId)
             await refreshLearningFilesOnly()
             bannerNotice = "已删除文件。"
         } catch {

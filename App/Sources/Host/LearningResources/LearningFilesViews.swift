@@ -49,21 +49,22 @@ struct LearningFileThumbnailView: View {
     @State private var isLoading = false
 
     var body: some View {
-        ZStack {
-            if let image {
+        let displayImage = image ?? controller.cachedThumbnailIfAvailable(for: file)
+        return ZStack {
+            if let displayImage {
                 if file.isPDF {
-                    let isLandscape = image.size.width > image.size.height * 1.05
+                    let isLandscape = displayImage.size.width > displayImage.size.height * 1.05
                     if isLandscape {
                         ZStack {
                             XiaoyaPalette.subtleSurface
-                            Image(nsImage: image)
+                            Image(nsImage: displayImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                                 .padding(10)
                         }
                     } else {
                         ZStack(alignment: .leading) {
-                            Image(nsImage: image)
+                            Image(nsImage: displayImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
                             // Subtle Apple Books spine sheen along the left edge
@@ -80,7 +81,7 @@ struct LearningFileThumbnailView: View {
                         }
                     }
                 } else {
-                    Image(nsImage: image)
+                    Image(nsImage: displayImage)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                 }
@@ -89,8 +90,13 @@ struct LearningFileThumbnailView: View {
             }
         }
         .clipped()
-        .task(id: "\(file.id):\(file.updatedAt)") {
+        .task(id: "\(file.id):\(file.byteSize)") {
             guard file.isImage || file.isPDF else { return }
+            if let instant = controller.cachedThumbnailIfAvailable(for: file) {
+                image = instant
+                isLoading = false
+                return
+            }
             isLoading = true
             let loaded = await controller.loadThumbnail(for: file)
             if !Task.isCancelled {
