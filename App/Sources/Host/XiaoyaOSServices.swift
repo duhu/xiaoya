@@ -961,6 +961,32 @@ final class FocusSessionService: ObservableObject {
         switchState(to: currentState == .focus ? .distracted : .focus)
     }
 
+    /// 专注进行中无缝切换「倒计时 ↔ 正计时」：
+    /// 保留已走时长、专注/走神分段、当前状态、关联作业与伴学观察，不打断走时。
+    func switchActiveTimerMode(to nextMode: FocusTimerMode) {
+        guard screen == .active else { return }
+        let resolved: FocusTimerMode = (nextMode == .alarm) ? .countdown : nextMode
+        guard resolved != timerMode else { return }
+
+        timerMode = resolved
+        if resolved == .countdown {
+            let elapsedMs = currentElapsedMs()
+            if elapsedMs >= targetMs {
+                overtimeNotified = true
+                overtimeMonitorTask?.cancel()
+                overtimeMonitorTask = nil
+            } else {
+                overtimeNotified = false
+                startOvertimeMonitor()
+            }
+        } else {
+            overtimeMonitorTask?.cancel()
+            overtimeMonitorTask = nil
+            overtimeNotified = false
+        }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+    }
+
     @discardableResult
     func finishAndReview() -> FocusSessionRecord {
         overtimeMonitorTask?.cancel()

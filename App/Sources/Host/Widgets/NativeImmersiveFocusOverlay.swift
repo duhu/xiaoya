@@ -71,7 +71,6 @@ struct NativeImmersiveFocusOverlay: View {
     @State private var lastPointerPoint: CGPoint? = nil
     @State private var dabingPostureChangedAt: Date? = nil
     @State private var isHanziTriggerHovered: Bool = false
-    @State private var isRestConvertCountUpHovered: Bool = false
 
     @State private var hudHideTask: Task<Void, Never>?
     @State private var transientLabelTask: Task<Void, Never>?
@@ -314,8 +313,13 @@ struct NativeImmersiveFocusOverlay: View {
         }
         .onChange(of: focusService.screen) { _, _ in
             dabingPostureChangedAt = Date()
-            isRestConvertCountUpHovered = false
             revealHudAndScheduleHide(delaySeconds: 1.8)
+        }
+        .onChange(of: focusService.timerMode) { _, newMode in
+            if newMode == .countUp {
+                overtimePulseTask?.cancel()
+                overtimeGlowBoost = false
+            }
         }
         .onChange(of: focusService.overtimePulseNonce) { _, _ in
             triggerOvertimeGentleBreath()
@@ -880,7 +884,39 @@ struct NativeImmersiveFocusOverlay: View {
         .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.9), value: overtimeGlowBoost)
     }
 
-    // MARK: - 4A. Auto-Hiding Whisper HUD — Focus Mode
+    // MARK: - 4. Shared Dark-Stage Dock Shell & Dividers
+
+    private func immersiveWhisperDockContainer<Content: View>(
+        hint: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                content()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.055), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.85))
+            .onHover { hovering in
+                handleControlHover(hovering)
+            }
+
+            Text(hint)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(Color.white.opacity(0.25))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var immersiveDockDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.10))
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 3)
+    }
+
+    // MARK: - 4A. Auto-Hiding Whisper HUD — Focus Mode (Countdown & Count-Up)
 
     private func topFocusWhisperBar(wallClockDate: Date) -> some View {
         HStack(spacing: 12) {
@@ -918,13 +954,8 @@ struct NativeImmersiveFocusOverlay: View {
                     Text("收起回桌面")
                         .font(.system(size: 14, weight: .medium))
                 }
-                .foregroundStyle(Color.white.opacity(0.56))
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary, horizontalPadding: 11, verticalPadding: 6))
             .help("收起暗场返回桌面（计时继续，快捷键 Esc）")
         }
         .onHover { hovering in
@@ -933,125 +964,106 @@ struct NativeImmersiveFocusOverlay: View {
     }
 
     private func bottomFocusWhisperDock(isOvertime: Bool) -> some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(FocusClockState.allCases, id: \.self) { state in
-                    let active = (currentState == state)
-                    Button {
-                        focusService.switchState(to: state)
-                    } label: {
-                        HStack(spacing: 5.5) {
-                            Circle()
-                                .fill(state.immersiveDotColor.opacity(active ? 0.92 : 0.42))
-                                .frame(width: 5.5, height: 5.5)
-                            Text(state.label)
-                                .font(.system(size: 14, weight: active ? .semibold : .medium))
-                                .foregroundStyle(Color.white.opacity(active ? 0.82 : 0.44))
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(
-                            Color.white.opacity(active ? 0.11 : 0.0),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                active ? state.immersiveDotColor.opacity(0.28) : Color.clear,
-                                lineWidth: 0.9
-                            )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
+        let primaryTint = isOvertime
+            ? FocusClockPalette.immersiveOvertimeDot
+            : FocusClockState.focus.immersiveDotColor
 
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(width: 1, height: 16)
-                    .padding(.horizontal, 4)
-
+        return immersiveWhisperDockContainer(
+            hint: "轻点时间切换专注/走神 · 1/2/3 切换状态 · H 问生字 · Esc 收起"
+        ) {
+            // Zone 1: Current mode controls (专注状态三选一)
+            ForEach(FocusClockState.allCases, id: \.self) { state in
+                let active = (currentState == state)
                 Button {
-                    showCompanionPopover.toggle()
+                    focusService.switchState(to: state)
                 } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: companion.isEnabled ? "camera.fill" : "camera")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(
-                                companion.isEnabled
-                                    ? FocusClockState.focus.immersiveDotColor.opacity(0.86)
-                                    : Color.white.opacity(0.46)
-                            )
-                            .frame(width: 30, height: 28)
-                            .background(
-                                Color.white.opacity(companion.isEnabled ? 0.09 : 0.0),
-                                in: Circle()
-                            )
-
-                        if companion.isEnabled {
-                            Circle()
-                                .fill(FocusClockState.focus.immersiveDotColor.opacity(0.9))
-                                .frame(width: 5, height: 5)
-                                .offset(x: -3, y: 3)
-                        }
+                    HStack(spacing: 5.5) {
+                        Circle()
+                            .fill(state.immersiveDotColor.opacity(active ? 0.92 : 0.44))
+                            .frame(width: 5.5, height: 5.5)
+                        Text(state.label)
+                            .font(.system(size: 14, weight: active ? .semibold : .medium))
                     }
                 }
-                .buttonStyle(.plain)
-                .help(companion.isEnabled ? "伴学观察运行中（点击查看或停止）" : "伴学观察")
-                .popover(isPresented: $showCompanionPopover, arrowEdge: .top) {
-                    immersiveCompanionPopover
-                }
+                .buttonStyle(
+                    ImmersiveDarkPillButtonStyle(
+                        role: .stateSegment(active: active, dotColor: state.immersiveDotColor),
+                        horizontalPadding: 11,
+                        verticalPadding: 7
+                    )
+                )
+            }
 
-                Button {
-                    showCompanionPopover = false
-                    focusService.finishAndReview()
-                } label: {
-                    Text(isOvertime ? "结束并保存" : "结束本轮")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.86))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(
-                            (isOvertime
-                                ? FocusClockPalette.immersiveOvertimeDot.opacity(0.32)
-                                : FocusClockState.focus.immersiveDotColor.opacity(0.24)),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                (isOvertime
-                                    ? FocusClockPalette.immersiveOvertimeDot.opacity(0.45)
-                                    : FocusClockState.focus.immersiveDotColor.opacity(0.36)),
-                                lineWidth: 0.9
-                            )
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("结束本轮并亮回桌面查看复盘")
+            immersiveDockDivider
 
-                Button {
-                    showCompanionPopover = false
-                    focusService.abort()
-                } label: {
-                    Image(systemName: "xmark")
+            // Zone 2: Quick mode switch (倒计时 ↔ 正计时无缝续接) + 伴学观察
+            Button {
+                focusService.switchActiveTimerMode(to: isCountUp ? .countdown : .countUp)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isCountUp ? "timer" : "stopwatch")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.42))
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.05), in: Circle())
+                    Text(isCountUp ? "转倒计时" : "转正计时")
+                        .font(.system(size: 14, weight: .medium))
                 }
-                .buttonStyle(.plain)
-                .help("放弃本轮并返回桌面")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.055), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.85))
-            .onHover { hovering in
-                handleControlHover(hovering)
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary))
+            .help(
+                isCountUp
+                    ? "无缝切换为 \(focusService.focusMinutes) 分钟倒计时，保留当前已专注时长"
+                    : "无缝切换为正计时，保留当前已专注时长"
+            )
+
+            Button {
+                showCompanionPopover.toggle()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: companion.isEnabled ? "camera.fill" : "camera")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .frame(width: 30, height: 30)
+
+                    if companion.isEnabled {
+                        Circle()
+                            .fill(FocusClockState.focus.immersiveDotColor.opacity(0.92))
+                            .frame(width: 5, height: 5)
+                            .offset(x: -4, y: 4)
+                    }
+                }
+            }
+            .buttonStyle(
+                ImmersiveDarkIconButtonStyle(
+                    active: companion.isEnabled,
+                    activeTint: FocusClockState.focus.immersiveDotColor
+                )
+            )
+            .help(companion.isEnabled ? "伴学观察运行中（点击查看或停止）" : "伴学观察")
+            .popover(isPresented: $showCompanionPopover, arrowEdge: .top) {
+                immersiveCompanionPopover
             }
 
-            Text("轻点时间切换专注/走神 · 1/2/3 切换状态 · H 问生字 · Esc 收起")
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.24))
-                .allowsHitTesting(false)
+            immersiveDockDivider
+
+            // Zone 3: Finish / Abort
+            Button {
+                showCompanionPopover = false
+                focusService.finishAndReview()
+            } label: {
+                Text(isOvertime ? "结束并保存" : "结束本轮")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .primary(tint: primaryTint), horizontalPadding: 13))
+            .help("结束本轮并亮回桌面查看复盘")
+
+            Button {
+                showCompanionPopover = false
+                focusService.abort()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(ImmersiveDarkIconButtonStyle(active: false, activeTint: nil))
+            .help("放弃本轮并返回桌面")
         }
     }
 
@@ -1088,13 +1100,8 @@ struct NativeImmersiveFocusOverlay: View {
                     Text("收起回桌面")
                         .font(.system(size: 14, weight: .medium))
                 }
-                .foregroundStyle(Color.white.opacity(0.58))
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary, horizontalPadding: 11, verticalPadding: 6))
             .help("收起暗场返回桌面（休息闹钟继续走时，快捷键 Esc）")
         }
         .onHover { hovering in
@@ -1103,103 +1110,70 @@ struct NativeImmersiveFocusOverlay: View {
     }
 
     private var bottomRestWhisperDock: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Button {
-                    focusService.extendRest(byMinutes: FocusRestAlarmRules.snoozeMinutes)
-                } label: {
-                    HStack(spacing: 4.5) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("延长 \(FocusRestAlarmRules.snoozeMinutes) 分")
-                            .font(.system(size: 14, weight: .medium))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.76))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.85))
-                }
-                .buttonStyle(.plain)
-                .help("给当前休息闹钟多加 \(FocusRestAlarmRules.snoozeMinutes) 分钟")
-
-                Button {
-                    focusService.returnToFocusFromRest(mode: .countUp)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "stopwatch")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("转为正计时")
-                            .font(.system(size: 14, weight: .medium))
-                    }
-                    .foregroundStyle(Color.white.opacity(isRestConvertCountUpHovered ? 0.90 : 0.76))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(
-                        Color.white.opacity(isRestConvertCountUpHovered ? 0.14 : 0.08),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule().stroke(
-                            Color.white.opacity(isRestConvertCountUpHovered ? 0.22 : 0.12),
-                            lineWidth: 0.85
-                        )
-                    )
-                }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover { isRestConvertCountUpHovered = $0 }
-                .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.18), value: isRestConvertCountUpHovered)
-                .help("结束休息闹钟并立即进入沉浸正计时")
-
-                Button {
-                    focusService.returnToFocusFromRest()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("提前回来学习")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.88))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 7)
-                    .background(FocusClockPalette.immersiveRestDot.opacity(0.24), in: Capsule())
-                    .overlay(
-                        Capsule().stroke(FocusClockPalette.immersiveRestDot.opacity(0.38), lineWidth: 0.9)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("结束休息并立即开始下一轮专注")
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(width: 1, height: 16)
-                    .padding(.horizontal, 3)
-
-                Button {
-                    focusService.cancelRest()
-                } label: {
-                    Text("结束休息")
+        immersiveWhisperDockContainer(
+            hint: "时间到会自动响铃提醒回来学习 · 按 Esc 收起回桌面"
+        ) {
+            // Zone 1: Current mode control (延长休息)
+            Button {
+                focusService.extendRest(byMinutes: FocusRestAlarmRules.snoozeMinutes)
+            } label: {
+                HStack(spacing: 4.5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("延长 \(FocusRestAlarmRules.snoozeMinutes) 分")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.50))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
+                        .monospacedDigit()
                 }
-                .buttonStyle(.plain)
-                .help("关闭休息闹钟并返回桌面")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.055), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.85))
-            .onHover { hovering in
-                handleControlHover(hovering)
-            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary))
+            .help("给当前休息闹钟多加 \(FocusRestAlarmRules.snoozeMinutes) 分钟")
 
-            Text("时间到会自动响铃提醒回来学习 · 按 Esc 收起回桌面")
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.26))
-                .allowsHitTesting(false)
+            immersiveDockDivider
+
+            // Zone 2: Quick mode switch (正计时 / 倒计时)
+            Button {
+                focusService.returnToFocusFromRest(mode: .countUp)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "stopwatch")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("正计时")
+                        .font(.system(size: 14, weight: .medium))
+                }
+            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary))
+            .help("结束休息闹钟并立即进入沉浸正计时")
+
+            Button {
+                focusService.returnToFocusFromRest(mode: .countdown)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("倒计时 · \(focusService.focusMinutes) 分")
+                        .font(.system(size: 14, weight: .semibold))
+                        .monospacedDigit()
+                }
+            }
+            .buttonStyle(
+                ImmersiveDarkPillButtonStyle(
+                    role: .primary(tint: FocusClockPalette.immersiveRestDot),
+                    horizontalPadding: 13
+                )
+            )
+            .help("结束休息并立即开始 \(focusService.focusMinutes) 分钟专注倒计时")
+
+            immersiveDockDivider
+
+            // Zone 3: Exit rest
+            Button {
+                focusService.cancelRest()
+            } label: {
+                Text("结束休息")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .subtle, horizontalPadding: 11))
+            .help("关闭休息闹钟并返回桌面")
         }
     }
 
@@ -1227,13 +1201,8 @@ struct NativeImmersiveFocusOverlay: View {
                     Text("回到桌面")
                         .font(.system(size: 14, weight: .medium))
                 }
-                .foregroundStyle(Color.white.opacity(0.58))
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary, horizontalPadding: 11, verticalPadding: 6))
             .help("退出暗场待机时钟（快捷键 Esc）")
         }
         .onHover { hovering in
@@ -1242,72 +1211,67 @@ struct NativeImmersiveFocusOverlay: View {
     }
 
     private var bottomStandbyWhisperDock: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Button {
-                    focusService.start(mode: .countdown)
-                } label: {
-                    HStack(spacing: 5.5) {
-                        Image(systemName: "timer")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("倒计时 · \(focusService.focusMinutes) 分")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.84))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 7)
-                    .background(FocusClockState.focus.immersiveDotColor.opacity(0.22), in: Capsule())
-                    .overlay(
-                        Capsule().stroke(FocusClockState.focus.immersiveDotColor.opacity(0.34), lineWidth: 0.9)
-                    )
+        immersiveWhisperDockContainer(
+            hint: "专注目标：\(focusService.focusTag) · 按 Esc 回到桌面"
+        ) {
+            // Zone 1: Quick mode launch (倒计时 / 正计时 / 闹钟)
+            Button {
+                focusService.start(mode: .countdown)
+            } label: {
+                HStack(spacing: 5.5) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("倒计时 · \(focusService.focusMinutes) 分")
+                        .font(.system(size: 14, weight: .semibold))
+                        .monospacedDigit()
                 }
-                .buttonStyle(.plain)
+            }
+            .buttonStyle(
+                ImmersiveDarkPillButtonStyle(
+                    role: .primary(tint: FocusClockState.focus.immersiveDotColor),
+                    horizontalPadding: 13
+                )
+            )
+            .help("立即开始 \(focusService.focusMinutes) 分钟专注倒计时")
 
-                Button {
-                    focusService.start(mode: .countUp)
-                } label: {
-                    HStack(spacing: 5.5) {
-                        Image(systemName: "stopwatch")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("开始正计时")
-                            .font(.system(size: 14, weight: .medium))
-                    }
-                    .foregroundStyle(Color.white.opacity(0.72))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.85))
-                }
-                .buttonStyle(.plain)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(width: 1, height: 16)
-                    .padding(.horizontal, 3)
-
-                Button {
-                    focusService.dismissStandbyClock()
-                } label: {
-                    Text("退出")
+            Button {
+                focusService.start(mode: .countUp)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "stopwatch")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("正计时")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.50))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.055), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 0.85))
-            .onHover { hovering in
-                handleControlHover(hovering)
-            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary))
+            .help("立即开始沉浸正计时")
 
-            Text("专注目标：\(focusService.focusTag) · 按 Esc 回到桌面")
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.24))
-                .allowsHitTesting(false)
+            Button {
+                focusService.startRest(minutes: focusService.restMinutes, persistPreference: false)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "bell")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("闹钟 · \(focusService.restMinutes) 分")
+                        .font(.system(size: 14, weight: .medium))
+                        .monospacedDigit()
+                }
+            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .secondary))
+            .help("开启 \(focusService.restMinutes) 分钟休息闹钟")
+
+            immersiveDockDivider
+
+            // Zone 2: Exit StandBy
+            Button {
+                focusService.dismissStandbyClock()
+            } label: {
+                Text("退出")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(ImmersiveDarkPillButtonStyle(role: .subtle, horizontalPadding: 11))
+            .help("退出暗场待机时钟（快捷键 Esc）")
         }
     }
 
@@ -1641,6 +1605,153 @@ struct NativeImmersiveFocusOverlay: View {
             }
         }
         keyMonitor.start()
+    }
+}
+
+// MARK: - Unified Dark-Stage Button Styles (Consistent Hover, Press & Pointer Cursor)
+
+private struct ImmersiveDarkPillButtonStyle: ButtonStyle {
+    enum Role {
+        case primary(tint: Color)
+        case secondary
+        case subtle
+        case stateSegment(active: Bool, dotColor: Color)
+    }
+
+    let role: Role
+    var horizontalPadding: CGFloat = 12
+    var verticalPadding: CGFloat = 7
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(
+            configuration: configuration,
+            role: role,
+            horizontalPadding: horizontalPadding,
+            verticalPadding: verticalPadding
+        )
+    }
+
+    private struct BodyView: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let role: Role
+        let horizontalPadding: CGFloat
+        let verticalPadding: CGFloat
+        @State private var isHovered = false
+
+        private var foregroundColor: Color {
+            switch role {
+            case .primary:
+                return Color.white.opacity(isHovered ? 0.96 : 0.88)
+            case .secondary:
+                return Color.white.opacity(isHovered ? 0.92 : 0.76)
+            case .subtle:
+                return Color.white.opacity(isHovered ? 0.84 : 0.52)
+            case let .stateSegment(active, _):
+                if active {
+                    return Color.white.opacity(isHovered ? 0.94 : 0.86)
+                }
+                return Color.white.opacity(isHovered ? 0.74 : 0.46)
+            }
+        }
+
+        private var backgroundColor: Color {
+            switch role {
+            case let .primary(tint):
+                return tint.opacity(configuration.isPressed ? 0.38 : (isHovered ? 0.34 : 0.24))
+            case .secondary:
+                return Color.white.opacity(configuration.isPressed ? 0.17 : (isHovered ? 0.14 : 0.075))
+            case .subtle:
+                return Color.white.opacity(configuration.isPressed ? 0.12 : (isHovered ? 0.09 : 0.0))
+            case let .stateSegment(active, _):
+                if active {
+                    return Color.white.opacity(configuration.isPressed ? 0.18 : (isHovered ? 0.15 : 0.11))
+                }
+                return Color.white.opacity(configuration.isPressed ? 0.10 : (isHovered ? 0.065 : 0.0))
+            }
+        }
+
+        private var borderColor: Color {
+            switch role {
+            case let .primary(tint):
+                return tint.opacity(isHovered ? 0.52 : 0.38)
+            case .secondary:
+                return Color.white.opacity(isHovered ? 0.22 : 0.12)
+            case .subtle:
+                return Color.white.opacity(isHovered ? 0.14 : 0.0)
+            case let .stateSegment(active, dotColor):
+                if active {
+                    return dotColor.opacity(isHovered ? 0.38 : 0.28)
+                }
+                return Color.white.opacity(isHovered ? 0.10 : 0.0)
+            }
+        }
+
+        var body: some View {
+            configuration.label
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(foregroundColor)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, verticalPadding)
+                .background(backgroundColor, in: Capsule())
+                .overlay(Capsule().stroke(borderColor, lineWidth: 0.85))
+                .contentShape(Capsule())
+                .scaleEffect(!reduceMotion && configuration.isPressed ? 0.97 : 1.0)
+                .animation(.easeInOut(duration: reduceMotion ? 0.10 : 0.16), value: isHovered)
+                .animation(.easeOut(duration: reduceMotion ? 0.08 : 0.12), value: configuration.isPressed)
+                .xiaoyaPointerHover { isHovered = $0 }
+        }
+    }
+}
+
+private struct ImmersiveDarkIconButtonStyle: ButtonStyle {
+    let active: Bool
+    let activeTint: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, active: active, activeTint: activeTint)
+    }
+
+    private struct BodyView: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+        let active: Bool
+        let activeTint: Color?
+        @State private var isHovered = false
+
+        private var foregroundColor: Color {
+            if active, let activeTint {
+                return activeTint.opacity(isHovered ? 0.96 : 0.88)
+            }
+            return Color.white.opacity(isHovered ? 0.84 : 0.46)
+        }
+
+        private var backgroundColor: Color {
+            if active {
+                return Color.white.opacity(configuration.isPressed ? 0.18 : (isHovered ? 0.15 : 0.10))
+            }
+            return Color.white.opacity(configuration.isPressed ? 0.16 : (isHovered ? 0.12 : 0.05))
+        }
+
+        private var borderColor: Color {
+            if active, let activeTint {
+                return activeTint.opacity(isHovered ? 0.40 : 0.26)
+            }
+            return Color.white.opacity(isHovered ? 0.18 : 0.08)
+        }
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(foregroundColor)
+                .background(backgroundColor, in: Circle())
+                .overlay(Circle().stroke(borderColor, lineWidth: 0.85))
+                .contentShape(Circle())
+                .scaleEffect(!reduceMotion && configuration.isPressed ? 0.95 : 1.0)
+                .animation(.easeInOut(duration: reduceMotion ? 0.10 : 0.16), value: isHovered)
+                .animation(.easeOut(duration: reduceMotion ? 0.08 : 0.12), value: configuration.isPressed)
+                .xiaoyaPointerHover { isHovered = $0 }
+        }
     }
 }
 
