@@ -140,12 +140,15 @@ extension LiquidGlassDesktopPrototypeView {
 
             ForEach(visibleDockApps) { app in
                 let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
+                let unifiedWebId = XiaoyaBuiltInAppID.webApp(id: app.id)
+                let isWebWindowActive = windowManager.coordination.activePrimaryAppId == unifiedWebId
+                let isWebWindowMinimized = windowManager.coordination.minimizedAppIds.contains(unifiedWebId)
                 let isNativeOverlayActive =
                     (app.id == "chinese-dictation" && canUseNativeChineseStudy && showChineseStudy)
                 let isNativeOverlayMinimized =
                     (app.id == "chinese-dictation" && canUseNativeChineseStudy && isChineseStudyMinimized)
-                let isRunningWindow = viewModel.activeAppWindowId == app.id || isNativeOverlayActive || isNativeOverlayMinimized
-                let isMinimizedWindow = (viewModel.activeAppWindowId == app.id && viewModel.isAppWindowMinimized) || isNativeOverlayMinimized
+                let isRunningWindow = isWebWindowActive || isWebWindowMinimized || isNativeOverlayActive || isNativeOverlayMinimized
+                let isMinimizedWindow = isWebWindowMinimized || isNativeOverlayMinimized
                 let title = isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name
                 let dotColor = isMinimizedWindow ? Color(red: 0.98, green: 0.73, blue: 0.22)
                     : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)
@@ -356,16 +359,17 @@ extension LiquidGlassDesktopPrototypeView {
 
     func openLittleForest() {
         guard !showLittleForest else { return }
+        closeTopMenus()
         dabingPet.beginEnterLittleForest()
         withAnimation(.easeOut(duration: 0.26)) {
-            showLittleForest = true
+            windowManager.launch(appId: XiaoyaBuiltInAppID.littleForest)
         }
     }
 
     func closeLittleForest() {
         guard showLittleForest || dabingPet.isTransitioningForest else { return }
         withAnimation(.easeInOut(duration: 0.24)) {
-            showLittleForest = false
+            windowManager.close(appId: XiaoyaBuiltInAppID.littleForest)
         }
         dabingPet.beginExitLittleForest()
     }
@@ -609,7 +613,7 @@ extension LiquidGlassDesktopPrototypeView {
 
     func syncEmbeddedSlotsIfNeeded(force: Bool = false) {
         guard stageFrameInRoot.width > 0, stageFrameInRoot.height > 0 else { return }
-        let visible = !viewModel.isEditing && !showCastReceiver && !isImmersiveFocusVisible && !windowManager.coordination.blocksEmbeddedWebWidgets
+        let visible = !viewModel.isEditing && !isImmersiveFocusVisible && !windowManager.coordination.blocksEmbeddedWebWidgets
         let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
         let slots: [NativeEmbeddedSlotRequest] = projected.compactMap { widget in
             guard widget.type == "live-app",

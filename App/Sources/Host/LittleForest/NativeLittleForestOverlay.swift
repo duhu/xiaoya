@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 
 // MARK: - Unified Restrained Native Little Forest Overlay (2.5D 大饼大院子 + 果园 + 围巾工坊)
 
@@ -7,6 +8,7 @@ import SwiftUI
 struct NativeLittleForestOverlay: View {
     @ObservedObject var store: LittleForestStore
     @ObservedObject var dabingPet: NativeDabingPetController
+    @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
     var onOpenFootprints: (() -> Void)? = nil
     var onOpenChineseStudy: (() -> Void)? = nil
@@ -14,7 +16,6 @@ struct NativeLittleForestOverlay: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var yardSim = LittleForestYardSim()
-    @State private var isFullscreen: Bool = false
     @State private var showBasketStrip: Bool = true
     @State private var showScarfDrawer: Bool = false
     @State private var showWardrobeSheet: Bool = false
@@ -23,6 +24,10 @@ struct NativeLittleForestOverlay: View {
     @State private var pendingSeedFeed: ForestFruitInstance? = nil
     @State private var inspectedTreeId: Int? = nil
     @State private var pendingPurchase: ForestCardPurchase?
+
+    private var isFullscreen: Bool {
+        windowManager.session(for: XiaoyaBuiltInAppID.littleForest)?.isFullscreen ?? false
+    }
 
     private var brandAccent: Color { accent }
     private var ink: Color { XiaoyaPalette.ink }
@@ -42,33 +47,40 @@ struct NativeLittleForestOverlay: View {
     }
 
     var body: some View {
-        XiaoyaOverlayShell(
+        let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.littleForest)?.geometry
+            ?? XiaoyaWindowGeometrySpec(defaultWidth: 1320, defaultHeight: 840, minWidth: 880, minHeight: 580, allowsMinimize: false)
+
+        XiaoyaWindowShell(
+            appId: XiaoyaBuiltInAppID.littleForest,
             title: "小米的小森林",
             subtitle: "与桌面小树、大饼实时同步",
             symbol: "tree",
             accent: brandAccent,
-            maxWidth: 1380,
-            maxHeight: 880,
+            geometrySpec: geometrySpec,
             isFullscreen: isFullscreen,
             usePaperStage: false,
+            stagePadding: 0,
             toastMessage: showWardrobeSheet ? nil : store.toastMessage,
-            closeHelp: "关闭小森林（大饼将回到桌面）",
-            onClose: {
-                if showWardrobeSheet { showWardrobeSheet = false } else { onClose() }
+            savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.littleForest],
+            onCommitRect: { rect in
+                windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.littleForest)
             },
-            center: {
-                XiaoyaSegmentedControl(
-                    items: zoneSegments,
-                    selectedId: activeZone.id,
-                    accent: brandAccent
-                ) { nextId in
-                    if let zone = ForestYardZone.allCases.first(where: { $0.id == nextId }) {
-                        activeZone = zone
-                        yardSim.jumpToZone(zone)
-                    }
+            onCenterReset: {
+                windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.littleForest)
+            },
+            onToggleFullscreen: {
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                    windowManager.toggleFullscreen(appId: XiaoyaBuiltInAppID.littleForest)
                 }
             },
-            trailing: {
+            onClose: {
+                if showWardrobeSheet {
+                    showWardrobeSheet = false
+                } else {
+                    onClose()
+                }
+            },
+            headerTrailing: {
                 Button {
                     showScarfDrawer = false
                     showWardrobeSheet = true
@@ -96,20 +108,24 @@ struct NativeLittleForestOverlay: View {
                     }
                     .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
                 }
-
-                Button {
-                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
-                        isFullscreen.toggle()
-                    }
-                } label: {
-                    Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: muted, circular: true))
-                .help(isFullscreen ? "退出全屏" : "全屏展开小森林")
             },
             content: {
-                forestYardTab
+                ZStack(alignment: .top) {
+                    forestYardTab
+
+                    // In-canvas floating glass zone HUD (keeps OS window top bar tab-free)
+                    XiaoyaSegmentedControl(
+                        items: zoneSegments,
+                        selectedId: activeZone.id,
+                        accent: brandAccent
+                    ) { nextId in
+                        if let zone = ForestYardZone.allCases.first(where: { $0.id == nextId }) {
+                            activeZone = zone
+                            yardSim.jumpToZone(zone)
+                        }
+                    }
+                    .padding(.top, 14)
+                }
             },
             overlayLayer: {
                 if showWardrobeSheet {
@@ -124,6 +140,19 @@ struct NativeLittleForestOverlay: View {
                 }
             }
         )
+        .onExitCommand {
+            if showWardrobeSheet {
+                showWardrobeSheet = false
+            } else if pendingFruitChoice != nil {
+                pendingFruitChoice = nil
+            } else if pendingSeedFeed != nil {
+                pendingSeedFeed = nil
+            } else if inspectedTreeId != nil {
+                inspectedTreeId = nil
+            } else {
+                onClose()
+            }
+        }
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: isFullscreen)
         .task {
             await XiaoyaOSKernel.shared.flushPendingGrowthEvents()

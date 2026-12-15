@@ -267,27 +267,36 @@ struct HomeworkPraiseDiarySection: View {
 struct HomeworkPraiseArchiveOverlay: View {
     @ObservedObject var praiseService: HomeworkPraiseService
     @ObservedObject var dabingVoice: DabingVoiceController
+    @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
     let onOpenFootprints: () -> Void
     let onClose: () -> Void
 
     var body: some View {
-        XiaoyaOverlayShell(
+        let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.praiseArchive)?.geometry
+            ?? XiaoyaWindowGeometrySpec(defaultWidth: 1020, defaultHeight: 680, minWidth: 760, minHeight: 520, allowsFullscreen: false, allowsMinimize: false)
+
+        XiaoyaWindowShell(
+            appId: XiaoyaBuiltInAppID.praiseArchive,
             title: "大饼通关日记",
             subtitle: praiseService.records.isEmpty
                 ? "每天清空全部作业后，大饼都会在这里记下通关日记"
                 : "共珍藏 \(praiseService.records.count) 篇通关日记",
             symbol: "sparkles",
             accent: accent,
-            maxWidth: 820,
-            maxHeight: 620,
+            geometrySpec: geometrySpec,
+            isFullscreen: false,
             usePaperStage: true,
             stagePadding: 20,
-            headerBackground: XiaoyaPalette.stagePaper.opacity(0.76),
-            closeHelp: "关闭大饼通关日记",
+            savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.praiseArchive],
+            onCommitRect: { rect in
+                windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.praiseArchive)
+            },
+            onCenterReset: {
+                windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.praiseArchive)
+            },
             onClose: onClose,
-            center: { EmptyView() },
-            trailing: {
+            headerTrailing: {
                 Button(action: onOpenFootprints) {
                     Label("去成长看板", systemImage: "chart.bar.doc.horizontal")
                 }
@@ -303,5 +312,8 @@ struct HomeworkPraiseArchiveOverlay: View {
                 }
             }
         )
+        .onExitCommand {
+            onClose()
+        }
     }
 }

@@ -115,9 +115,9 @@ final class XiaoyaWindowManager: ObservableObject {
 
     func unregister(appId: String) {
         let effects = kernel.unregister(appId: appId)
-        delegates.removeValue(forKey: appId)
         syncPublishedState()
         execute(effects)
+        delegates.removeValue(forKey: appId)
     }
 
     /// Synchronizes dynamically discovered Web plugin manifests into the unified app catalog.
@@ -130,13 +130,15 @@ final class XiaoyaWindowManager: ObservableObject {
         var effects: [XiaoyaWindowEffect] = []
         for staleId in staleWebIds {
             effects.append(contentsOf: kernel.unregister(appId: staleId))
-            delegates.removeValue(forKey: staleId)
         }
         for manifest in manifests {
             kernel.register(XiaoyaBuiltInAppCatalog.makeWebAppDescriptor(from: manifest))
         }
         syncPublishedState()
         execute(effects)
+        for staleId in staleWebIds {
+            delegates.removeValue(forKey: staleId)
+        }
     }
 
     func attachDelegate(_ delegate: any XiaoyaWindowLifecycleDelegate, forAppId appId: String) {

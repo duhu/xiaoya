@@ -1,18 +1,23 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 
 // MARK: - Child-Friendly Liquid Glass Wireless Cast Receiver Window
 
 /// 独立无线投屏接收窗口：支持 iPad AirPlay 接收、Android 扫码直连推流/拍作业上大屏，以及 Scrcpy 60fps 整屏镜像。
 struct NativeCastReceiverView: View {
     @ObservedObject var manager: CastSessionManager
+    @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
     var onSendToExamCrop: ((NSImage) -> Void)? = nil
     let onClose: () -> Void
 
-    @State private var isMaximized = false
     @State private var isImmersiveFullscreen = false
     @State private var isHoveringStage = false
+
+    private var isFullscreen: Bool {
+        windowManager.session(for: XiaoyaBuiltInAppID.castReceiver)?.isFullscreen ?? false
+    }
 
     private var isShowingLiveStage: Bool {
         (manager.selectedSource == .airPlay && manager.airPlayState.isStreaming)
@@ -24,29 +29,11 @@ struct NativeCastReceiverView: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let immersive = effectiveImmersiveFullscreen
-            let targetW = immersive ? proxy.size.width : (isMaximized ? proxy.size.width - 28 : min(980, proxy.size.width - 64))
-            let targetH = immersive ? proxy.size.height : (isMaximized ? proxy.size.height - 92 : min(660, proxy.size.height - 110))
-            let cornerRadius: CGFloat = immersive ? 0 : 22
+        Group {
+            if effectiveImmersiveFullscreen {
+                ZStack {
+                    Color.black.ignoresSafeArea()
 
-            ZStack {
-                if !immersive {
-                    Color.black.opacity(0.20)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            // Clicking backdrop closes only when idle/not streaming to prevent accidental drop
-                            if !manager.sessionState.isStreaming {
-                                onClose()
-                            }
-                        }
-                } else {
-                    Color.black
-                        .ignoresSafeArea()
-                }
-
-                // Hidden Esc shortcut to exit immersive fullscreen cleanly
-                if immersive {
                     Button("") {
                         withAnimation(XiaoyaMotion.panel) {
                             isImmersiveFullscreen = false
@@ -56,65 +43,99 @@ struct NativeCastReceiverView: View {
                     .frame(width: 0, height: 0)
                     .opacity(0)
                     .allowsHitTesting(false)
-                }
 
-                VStack(spacing: 0) {
-                    if !immersive {
-                        windowTitleBar
-                        Divider().opacity(0.45)
-                    }
+                    castStageContent
+                }
+                .ignoresSafeArea(.all)
+            } else {
+                let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.castReceiver)?.geometry
+                    ?? XiaoyaWindowGeometrySpec(defaultWidth: 1060, defaultHeight: 700, minWidth: 680, minHeight: 460)
 
-                    if manager.selectedSource == .airPlay,
-                       manager.airPlayState.isStreaming {
-                        airPlayEmbeddedStreamingStage
-                    } else if let frameImage = manager.currentFrame {
-                        streamingStage(image: frameImage)
-                    } else {
-                        standbySetupView
+                XiaoyaWindowShell(
+                    appId: XiaoyaBuiltInAppID.castReceiver,
+                    title: "小芽无线投屏",
+                    subtitle: manager.sessionState.statusLabel,
+                    symbol: "airplayvideo",
+                    accent: accent,
+                    geometrySpec: geometrySpec,
+                    isFullscreen: isFullscreen,
+                    usePaperStage: false,
+                    stagePadding: 0,
+                    toastMessage: manager.statusToast,
+                    savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.castReceiver],
+                    onCommitRect: { rect in
+                        windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.castReceiver)
+                    },
+                    onCenterReset: {
+                        windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.castReceiver)
+                    },
+                    onMinimize: {
+                        withAnimation(XiaoyaMotion.panel) {
+                            windowManager.minimize(appId: XiaoyaBuiltInAppID.castReceiver)
+                        }
+                    },
+                    onToggleFullscreen: {
+                        if isShowingLiveStage {
+                            withAnimation(XiaoyaMotion.panel) {
+                                isImmersiveFullscreen = true
+                            }
+                        } else {
+                            withAnimation(XiaoyaMotion.panel) {
+                                windowManager.toggleFullscreen(appId: XiaoyaBuiltInAppID.castReceiver)
+                            }
+                        }
+                    },
+                    onClose: onClose,
+                    content: {
+                        VStack(spacing: 0) {
+                            // In-stage source selector HUD (keeps OS window top bar tab-free)
+                            HStack {
+                                Spacer()
+                                XiaoyaSegmentedControl(
+                                    items: castSourceSegments,
+                                    selectedId: manager.selectedSource.id,
+                                    accent: accent
+                                ) { nextId in
+                                    if let source = CastSourceKind.allCases.first(where: { $0.id == nextId }) {
+                                        manager.selectSource(source)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(.top, 12)
+                            .padding(.bottom, 8)
+                            .background(XiaoyaPalette.luminousStageGradient)
+
+                            castStageContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .background(XiaoyaPalette.luminousStageGradient)
                     }
-                }
-                .frame(width: immersive ? proxy.size.width : max(560, targetW),
-                       height: immersive ? proxy.size.height : max(420, targetH))
-                .background {
-                    if immersive {
-                        Color.black
-                    } else {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                            .overlay(XiaoyaPalette.luminousStageGradient)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(XiaoyaPalette.specularRim, lineWidth: immersive ? 0 : 0.9)
                 )
-                .shadow(color: .black.opacity(immersive ? 0 : 0.18), radius: immersive ? 0 : 28, y: immersive ? 0 : 12)
-                .overlay(alignment: .bottom) {
-                    if let toast = manager.statusToast {
-                        Text(toast)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Color.black.opacity(0.75), in: Capsule())
-                            .padding(.bottom, 18)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
-                }
-                .animation(XiaoyaMotion.panel, value: isMaximized)
-                .animation(XiaoyaMotion.panel, value: isImmersiveFullscreen)
-                .animation(XiaoyaMotion.micro, value: manager.statusToast)
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .ignoresSafeArea(effectiveImmersiveFullscreen ? .all : [])
+        .onExitCommand {
+            if isImmersiveFullscreen {
+                withAnimation(XiaoyaMotion.panel) { isImmersiveFullscreen = false }
+            } else {
+                onClose()
+            }
+        }
         .onAppear {
             manager.activateReceiverWindow()
+            windowManager.setStreamingActive(
+                appId: XiaoyaBuiltInAppID.castReceiver,
+                isStreaming: manager.sessionState.isStreaming
+            )
         }
         .onDisappear {
             isImmersiveFullscreen = false
-            manager.deactivateReceiverWindow()
+        }
+        .onChange(of: manager.sessionState.isStreaming) { _, streaming in
+            windowManager.setStreamingActive(
+                appId: XiaoyaBuiltInAppID.castReceiver,
+                isStreaming: streaming
+            )
         }
         .onChange(of: isShowingLiveStage) { _, showing in
             if !showing && isImmersiveFullscreen {
@@ -125,99 +146,22 @@ struct NativeCastReceiverView: View {
         }
     }
 
-    // MARK: - Unified 3-Segment Header Bar
+    @ViewBuilder
+    private var castStageContent: some View {
+        if manager.selectedSource == .airPlay,
+           manager.airPlayState.isStreaming {
+            airPlayEmbeddedStreamingStage
+        } else if let frameImage = manager.currentFrame {
+            streamingStage(image: frameImage)
+        } else {
+            standbySetupView
+        }
+    }
 
     private var castSourceSegments: [XiaoyaSegmentItem] {
         CastSourceKind.allCases.map { source in
             XiaoyaSegmentItem(id: source.id, title: source.title, symbol: source.systemImage)
         }
-    }
-
-    private var windowTitleBar: some View {
-        let statusColor: Color = {
-            switch manager.sessionState {
-            case .streaming: return accent
-            case .listening, .connecting, .recovering: return XiaoyaPalette.statusAmber
-            case .error: return XiaoyaPalette.statusCoral
-            case .idle: return XiaoyaPalette.tertiaryInk
-            }
-        }()
-
-        return HStack(spacing: 12) {
-            // Left: Unified 28x28 subtle emblem + title + quiet status dot
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                        .fill(accent.opacity(0.10))
-                        .frame(width: 28, height: 28)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                .strokeBorder(accent.opacity(0.18), lineWidth: 0.8)
-                        )
-                    Image(systemName: "airplayvideo")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("小芽无线投屏")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(XiaoyaPalette.ink)
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: 5.5, height: 5.5)
-                        Text(manager.sessionState.statusLabel)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            .lineLimit(1)
-                    }
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            // Center: Unified Liquid Glass Segmented Source Switcher
-            XiaoyaSegmentedControl(
-                items: castSourceSegments,
-                selectedId: manager.selectedSource.id,
-                accent: accent
-            ) { nextId in
-                if let source = CastSourceKind.allCases.first(where: { $0.id == nextId }) {
-                    manager.selectSource(source)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            // Right: Unified 30pt Fullscreen + Close Buttons
-            HStack(spacing: 7) {
-                Button {
-                    if isShowingLiveStage {
-                        withAnimation(XiaoyaMotion.panel) {
-                            isImmersiveFullscreen = true
-                        }
-                    } else {
-                        isMaximized.toggle()
-                    }
-                } label: {
-                    Image(systemName: (!isShowingLiveStage && isMaximized) ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: XiaoyaPalette.secondaryInk, circular: true))
-                .help(isShowingLiveStage ? "沉浸全屏（隐藏窗口外壳）" : (isMaximized ? "还原窗口" : "放大窗口"))
-
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 30, tint: XiaoyaPalette.secondaryInk, circular: true))
-                .keyboardShortcut(.escape, modifiers: [])
-                .help("关闭投屏窗口")
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
     }
 
     // MARK: - Standby Guide Stage (Android LAN QR + iPad AirPlay + Scrcpy)

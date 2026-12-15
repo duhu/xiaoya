@@ -128,6 +128,10 @@ extension LiquidGlassDesktopPrototypeView {
                             Circle()
                                 .fill(Color.green)
                                 .frame(width: 6, height: 6)
+                        } else if isCastReceiverMinimized {
+                            Circle()
+                                .fill(Color(red: 0.98, green: 0.73, blue: 0.22))
+                                .frame(width: 6, height: 6)
                         }
                     }
                     .padding(.horizontal, 13)
@@ -301,13 +305,6 @@ extension LiquidGlassDesktopPrototypeView {
             focusService.dismissStandbyClock()
         }
         closeTopMenus()
-        if showLittleForest { closeLittleForest() }
-        if showFootprints {
-            withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false }
-        }
-        if showCastReceiver {
-            withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false }
-        }
         hanziOpenedInImmersive = inImmersive
         withAnimation(.easeInOut(duration: inImmersive ? 0.34 : 0.24)) {
             windowManager.launch(appId: XiaoyaBuiltInAppID.hanziHelper)
@@ -424,16 +421,9 @@ extension LiquidGlassDesktopPrototypeView {
                 subtitle: "iPad AirPlay 镜像 · Android 扫码投屏",
                 symbol: "airplayvideo",
                 tint: castStreaming ? Color.green : Color(red: 0.16, green: 0.44, blue: 0.76),
-                trailingBadge: castStreaming ? "投屏中" : (airPlayListening ? "广播中" : nil)
+                trailingBadge: castStreaming ? "投屏中" : (isCastReceiverMinimized ? "已收起" : (airPlayListening ? "广播中" : nil))
             ) {
-                closeTopMenus()
-                homeworkPraise.closeArchive()
-                suspendManagedPrimaryWindowForLegacyOverlay()
-                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
-                if showLittleForest { closeLittleForest() }
-                withAnimation(XiaoyaMotion.panel) {
-                    showCastReceiver = true
-                }
+                openCastReceiver()
             }
 
             Divider()
@@ -492,14 +482,7 @@ extension LiquidGlassDesktopPrototypeView {
     }
 
     private func openGrowthDashboard(_ tab: GrowthDashboardTab) {
-        closeTopMenus()
-        homeworkPraise.closeArchive()
-        if showLittleForest { closeLittleForest() }
-        suspendManagedPrimaryWindowForLegacyOverlay()
-        withAnimation(XiaoyaMotion.panel) {
-            growthDashboardTab = tab
-            showFootprints = true
-        }
+        openFootprints(tab: tab)
     }
 
     var growthSpacePopoverContent: some View {
@@ -522,10 +505,6 @@ extension LiquidGlassDesktopPrototypeView {
                 tint: effectiveAccent,
                 trailingBadge: ripe > 0 ? "\(ripe)果" : nil
             ) {
-                closeTopMenus()
-                homeworkPraise.closeArchive()
-                suspendManagedPrimaryWindowForLegacyOverlay()
-                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
                 openLittleForest()
             }
 

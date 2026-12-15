@@ -65,9 +65,12 @@ extension HostWindowController {
         windowManager.attachDelegate(chineseStudyController, forAppId: XiaoyaBuiltInAppID.chineseStudy)
         windowManager.attachDelegate(learningResourcesController, forAppId: XiaoyaBuiltInAppID.learningResources)
         windowManager.attachDelegate(XiaoyaOSKernel.shared.hanzi, forAppId: XiaoyaBuiltInAppID.hanziHelper)
+        windowManager.attachDelegate(CastSessionManager.shared, forAppId: XiaoyaBuiltInAppID.castReceiver)
+        windowManager.attachDelegate(XiaoyaOSKernel.shared.homeworkPraise, forAppId: XiaoyaBuiltInAppID.praiseArchive)
         return LiquidGlassDesktopPrototypeView(
             viewModel: viewModel,
             windowManager: windowManager,
+            webAppBridge: webAppBridge,
             nativeDock: nativeDock,
             updateController: updateController,
             homework: homeworkController,

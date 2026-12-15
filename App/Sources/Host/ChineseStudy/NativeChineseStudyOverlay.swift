@@ -271,7 +271,6 @@ struct NativeChineseStudyOverlay: View {
                             controller: controller,
                             initialMode: mode,
                             brandGreen: brandGreen,
-                            embeddedInHostShell: true,
                             onCloseWindow: {
                                 dismissPhotoWorkbench()
                             }

@@ -11,7 +11,7 @@ extension HostWindowController {
             switch effect {
             case .mountNativeBootScreen:
                 removeRecoveryScreen()
-                hideSimulatedAppWindow(clearSession: true)
+                teardownWebAppStage(clearSession: true)
                 bootOverlay.isHidden = false
                 bootOverlay.stringValue = "正在启动小芽学习桌面…"
 
@@ -19,7 +19,7 @@ extension HostWindowController {
                 if glassPreviewHostingView != nil { Task { await platformDesktopSync?.homeClosed() } }
                 glassPreviewHostingView?.removeFromSuperview()
                 glassPreviewHostingView = nil
-                hideSimulatedAppWindow(clearSession: true)
+                teardownWebAppStage(clearSession: true)
                 let vm = glassDesktopViewModel ?? NativeDesktopViewModel(
                     apps: discoveredApps,
                     wallpapersDirectory: fileDesktopStore?.wallpapersDirectory,
@@ -121,25 +121,18 @@ extension HostWindowController {
                 appContainer = container
                 activeAppWindowSession = session
                 isAppWindowMinimized = false
-                glassDesktopViewModel?.activeAppWindowId = session.appId
-                glassDesktopViewModel?.isAppWindowMinimized = false
-                let discovered = discoveredApps.first { $0.id == session.appId }
-                simulatedAppWindow.configure(
-                    appId: session.appId,
-                    title: registered?.manifest.name ?? session.appId,
-                    iconURL: discovered?.iconFileURL,
-                    spec: registered?.manifest.window,
-                    stageBounds: webContainerArea.bounds
-                )
-                simulatedAppWindow.mountContentView(container.webView)
-                simulatedAppWindow.alphaValue = 0
-                simulatedAppWindow.isHidden = false
-                webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.18
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    simulatedAppWindow.animator().alphaValue = 1
+                let unifiedId = XiaoyaBuiltInAppID.webApp(id: session.appId)
+                if windowManager.descriptor(for: unifiedId) == nil, let manifest = registered?.manifest {
+                    windowManager.register(XiaoyaBuiltInAppCatalog.makeWebAppDescriptor(from: manifest))
                 }
+                webAppBridge.mount(
+                    rawAppId: session.appId,
+                    title: registered?.manifest.name ?? session.appId,
+                    view: container.webView,
+                    isExpandedWidget: false
+                )
+                windowManager.attachDelegate(webAppBridge, forAppId: unifiedId)
+                windowManager.launch(appId: unifiedId)
                 loadWebView(container.webView, url: resolvedTarget.loadURL, authCookie: resolvedTarget.authCookie)
 
             case let .mountEmbeddedAppWebView(widgetId, session, entryURL, frame, visible):
@@ -207,33 +200,26 @@ extension HostWindowController {
                 expandedWidgetId = widgetId
                 activeAppWindowSession = session
                 isAppWindowMinimized = false
-                glassDesktopViewModel?.activeAppWindowId = session.appId
-                glassDesktopViewModel?.isAppWindowMinimized = false
                 for (otherId, otherHost) in embeddedHostViews where otherId != widgetId {
                     otherHost.isHidden = true
                     otherHost.setHoverRevealEnabled(false)
                 }
                 let registered = registry.app(id: session.appId)
-                let discovered = discoveredApps.first { $0.id == session.appId }
-                simulatedAppWindow.configure(
-                    appId: session.appId,
-                    title: registered?.manifest.name ?? session.appId,
-                    iconURL: discovered?.iconFileURL,
-                    spec: registered?.manifest.window,
-                    stageBounds: webContainerArea.bounds
-                )
+                let unifiedId = XiaoyaBuiltInAppID.webApp(id: session.appId)
+                if windowManager.descriptor(for: unifiedId) == nil, let manifest = registered?.manifest {
+                    windowManager.register(XiaoyaBuiltInAppCatalog.makeWebAppDescriptor(from: manifest))
+                }
                 hostView.setHoverRevealEnabled(false)
                 hostView.setGlassBackdropEnabled(false, cornerRadius: 0)
                 hostView.isHidden = false
-                simulatedAppWindow.mountContentView(hostView)
-                simulatedAppWindow.alphaValue = 0
-                simulatedAppWindow.isHidden = false
-                webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.22
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    simulatedAppWindow.animator().alphaValue = 1
-                }
+                webAppBridge.mount(
+                    rawAppId: session.appId,
+                    title: registered?.manifest.name ?? session.appId,
+                    view: hostView,
+                    isExpandedWidget: true
+                )
+                windowManager.attachDelegate(webAppBridge, forAppId: unifiedId)
+                windowManager.launch(appId: unifiedId)
                 container.webView.evaluateJavaScript(
                     HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0),
                     completionHandler: nil
@@ -241,7 +227,7 @@ extension HostWindowController {
 
             case let .demoteFullscreenAppToEmbeddedWidget(widgetId, _):
                 expandedWidgetId = nil
-                hideSimulatedAppWindow(clearSession: true)
+                teardownWebAppStage(clearSession: true)
                 setHomeSurfaceHidden(false)
                 if let hostView = embeddedHostViews[widgetId], let frame = embeddedFrames[widgetId] {
                     let targetRect = nsRect(for: frame)
@@ -313,7 +299,7 @@ extension HostWindowController {
                     appContainer = nil
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
-                    hideSimulatedAppWindow(clearSession: true)
+                    teardownWebAppStage(clearSession: true)
                     setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                     glassDesktopViewModel?.requestEmbeddedSync()
@@ -344,7 +330,7 @@ extension HostWindowController {
                     appContainer = nil
                     appContainerEpoch = nil
                     activeAppTracker.setActiveAppId(nil)
-                    hideSimulatedAppWindow(clearSession: true)
+                    teardownWebAppStage(clearSession: true)
                     setHomeSurfaceHidden(false)
                     setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                     glassDesktopViewModel?.requestEmbeddedSync()
@@ -362,7 +348,7 @@ extension HostWindowController {
                     }
                     if expandedWidgetId == widgetId {
                         expandedWidgetId = nil
-                        hideSimulatedAppWindow(clearSession: true)
+                        teardownWebAppStage(clearSession: true)
                         setHomeSurfaceHidden(false)
                         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
                         glassDesktopViewModel?.requestEmbeddedSync()
@@ -606,7 +592,7 @@ extension HostWindowController {
                 teardownAllEmbeddedContainers()
                 teardownAllClosingContainers()
                 activeAppTracker.setActiveAppId(nil)
-                hideSimulatedAppWindow(clearSession: true)
+                teardownWebAppStage(clearSession: true)
                 mountRecoveryScreen(failure: failure)
 
             case let .reportDiagnostic(code, message):

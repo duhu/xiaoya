@@ -21,7 +21,7 @@ extension HostWindowController {
             embeddedAppIds.removeValue(forKey: widgetId)
             if expandedWidgetId == widgetId {
                 expandedWidgetId = nil
-                hideSimulatedAppWindow(clearSession: true)
+                teardownWebAppStage(clearSession: true)
                 setHomeSurfaceHidden(false)
             }
         }

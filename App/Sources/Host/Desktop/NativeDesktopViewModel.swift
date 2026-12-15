@@ -58,16 +58,10 @@ final class NativeDesktopViewModel: ObservableObject {
     @Published var statusNotice: String?
     @Published var isErrorNotice = false
     @Published var syncGeneration = 0
-    @Published var activeAppWindowId: String? = nil
-    @Published var isAppWindowMinimized = false
     @Published var overlayCommand: DesktopOverlayCommandEvent?
 
     func sendOverlayCommand(_ command: DesktopOverlayCommand) {
         overlayCommand = DesktopOverlayCommandEvent(command: command)
-    }
-
-    var isForegroundAppWindowVisible: Bool {
-        activeAppWindowId != nil && !isAppWindowMinimized
     }
 
     let wallpapersDirectory: URL?

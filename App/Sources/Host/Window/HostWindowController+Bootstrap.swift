@@ -23,23 +23,29 @@ extension HostWindowController {
         bootOverlay.alignment = .center
         bootOverlay.translatesAutoresizingMaskIntoConstraints = false
 
-        simulatedAppWindow.translatesAutoresizingMaskIntoConstraints = true
-        simulatedAppWindow.isHidden = true
-        simulatedAppWindow.model.canMinimize = true
-        simulatedAppWindow.onCloseRequested = { [weak self] in
+        webAppBridge.onCloseRequested = { [weak self] in
             self?.handleCloseAppWindow()
         }
-        simulatedAppWindow.onMinimizeRequested = { [weak self] in
+        webAppBridge.onMinimizeRequested = { [weak self] in
             self?.handleMinimizeAppWindow()
         }
-        simulatedAppWindow.onReloadRequested = { [weak self] in
+        webAppBridge.onReloadRequested = { [weak self] in
             self?.handleReloadAppWindow()
+        }
+        webAppBridge.onEnteredBackground = { [weak self] in
+            self?.applyWebAppBackgrounded()
+        }
+        webAppBridge.onRestoredFromBackground = { [weak self] in
+            self?.applyWebAppRestored()
+        }
+        webAppBridge.onTerminated = { [weak self] rawAppId in
+            guard let self, self.activeAppWindowSession?.appId == rawAppId else { return }
+            self.handleBackHome()
         }
 
         contentHost.addSubview(webContainerArea)
         contentHost.addSubview(bootOverlay)
         mountFill(desktopFocusOverlay, inside: webContainerArea)
-        webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
 
         NSLayoutConstraint.activate([
             webContainerArea.topAnchor.constraint(equalTo: contentHost.topAnchor),

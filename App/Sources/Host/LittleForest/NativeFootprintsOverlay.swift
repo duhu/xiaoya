@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaCore
 import XiaoyaPlatform
 
 // MARK: - Editorial Luminous Growth Dashboard & Footprints Overlay (成长看板)
@@ -48,6 +49,7 @@ enum GrowthDashboardTab: String, CaseIterable, Identifiable {
 struct NativeFootprintsOverlay: View {
     @Binding var selectedTab: GrowthDashboardTab
     @ObservedObject var store: LittleForestStore
+    @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
     var onOpenLittleForest: (() -> Void)? = nil
     var onOpenChineseStudy: (() -> Void)? = nil
@@ -64,7 +66,15 @@ struct NativeFootprintsOverlay: View {
     private var ink: Color { XiaoyaPalette.ink }
     private var muted: Color { XiaoyaPalette.secondaryInk }
 
-    private func segmentItems(compact: Bool) -> [XiaoyaSegmentItem] {
+    private var isFullscreen: Bool {
+        windowManager.session(for: XiaoyaBuiltInAppID.footprints)?.isFullscreen ?? false
+    }
+
+    private var isSidebarCollapsed: Bool {
+        windowManager.isSidebarCollapsed(forAppId: XiaoyaBuiltInAppID.footprints)
+    }
+
+    private var sidebarItems: [XiaoyaWindowSidebarItem] {
         GrowthDashboardTab.allCases.filter { $0 != .cards || store.snapshot.learningCards != nil }.map { tab in
             let badge: Int = {
                 switch tab {
@@ -73,51 +83,94 @@ struct NativeFootprintsOverlay: View {
                 case .rules, .cards, .footprints: return 0
                 }
             }()
-            return XiaoyaSegmentItem(
-                id: tab.rawValue, title: compact ? tab.compactTitle : tab.title,
-                symbol: tab.symbol, badgeCount: badge,
-                badgeTint: tab == .gifts ? XiaoyaPalette.statusAmber : XiaoyaPalette.statusCoral
+            return XiaoyaWindowSidebarItem(
+                id: tab.rawValue,
+                title: tab.title,
+                symbol: tab.symbol,
+                badgeCount: badge,
+                badgeIsWarning: badge > 0 && tab != .gifts
             )
         }
     }
 
-    private func tabs(compact: Bool) -> some View {
-        XiaoyaSegmentedControl(items: segmentItems(compact: compact), selectedId: selectedTab.rawValue, accent: brandAccent) { nextId in
-            if let tab = GrowthDashboardTab(rawValue: nextId) {
-                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
-                    selectedTab = tab
-                }
-            }
-        }
-    }
-
     var body: some View {
-        XiaoyaOverlayShell(
+        let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.footprints)?.geometry
+            ?? XiaoyaWindowGeometrySpec(defaultWidth: 1180, defaultHeight: 740, minWidth: 840, minHeight: 560, allowsMinimize: false, usesSidebarByDefault: true)
+
+        XiaoyaWindowShell(
+            appId: XiaoyaBuiltInAppID.footprints,
             title: "成长看板",
-            subtitle: store.snapshot.streakDays > 0 ? "已连续坚持 \(store.snapshot.streakDays) 天" : nil,
+            subtitle: store.snapshot.streakDays > 0 ? "连续坚持 \(store.snapshot.streakDays) 天" : selectedTab.title,
             symbol: "chart.bar.doc.horizontal",
             accent: brandAccent,
-            maxWidth: 1120,
-            maxHeight: 718,
+            geometrySpec: geometrySpec,
+            isFullscreen: isFullscreen,
+            hasSidebar: true,
+            isSidebarCollapsed: isSidebarCollapsed,
             usePaperStage: true,
             stagePadding: 22,
-            headerBackground: XiaoyaPalette.stagePaper.opacity(0.76),
             toastMessage: store.toastMessage,
-            closeHelp: "关闭成长看板",
-            onClose: onClose,
-            center: {
-                ViewThatFits(in: .horizontal) {
-                    tabs(compact: false).fixedSize(horizontal: true, vertical: false)
-                    tabs(compact: true)
+            savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.footprints],
+            onCommitRect: { rect in
+                windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.footprints)
+            },
+            onCenterReset: {
+                windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.footprints)
+            },
+            onToggleSidebar: {
+                windowManager.toggleSidebar(forAppId: XiaoyaBuiltInAppID.footprints)
+            },
+            onToggleFullscreen: {
+                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                    windowManager.toggleFullscreen(appId: XiaoyaBuiltInAppID.footprints)
                 }
             },
-            trailing: {
-                if let onOpenLittleForest {
-                    Button(action: onOpenLittleForest) {
-                        Label("去小森林", systemImage: "tree")
+            onClose: onClose,
+            sidebar: {
+                XiaoyaWindowSidebar(
+                    sectionLabel: "成长空间",
+                    items: sidebarItems,
+                    selectedId: selectedTab.rawValue,
+                    accent: brandAccent,
+                    onSelect: { nextId in
+                        if let tab = GrowthDashboardTab(rawValue: nextId) {
+                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                                selectedTab = tab
+                            }
+                        }
                     }
-                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
+                ) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        XiaoyaHairlineDivider()
+                        if store.snapshot.streakDays > 0 {
+                            Label("连续坚持 \(store.snapshot.streakDays) 天", systemImage: "flame")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        if let onOpenLittleForest {
+                            Button(action: onOpenLittleForest) {
+                                Label("去小森林", systemImage: "tree")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
+                        }
+                    }
                 }
+            },
+            headerLeading: {
+                if !isSidebarCollapsed {
+                    Text(selectedTab.title)
+                        .font(XiaoyaType.rounded(17.5, weight: .bold))
+                        .foregroundStyle(ink)
+                        .padding(.leading, 4)
+                }
+            },
+            headerTrailing: {
+                EmptyView()
             },
             content: {
                 ScrollViewReader { proxy in

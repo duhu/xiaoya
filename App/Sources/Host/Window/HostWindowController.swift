@@ -74,7 +74,7 @@ final class HostWindowController: NSWindowController {
     var lastParentNotice: String?
 
     let contentHost = NSView()
-    let simulatedAppWindow = SimulatedAppWindowHostView(frame: .zero)
+    let webAppBridge = XiaoyaWebAppStageBridge()
     let webContainerArea = NSView()
     let desktopFocusOverlay = DesktopFocusOverlayView(frame: .zero)
     let bootOverlay = NSTextField(labelWithString: "正在启动小芽学习桌面…")

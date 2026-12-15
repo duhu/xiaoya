@@ -24,6 +24,7 @@ struct ActiveWidgetDrag {
 struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     @ObservedObject var windowManager: XiaoyaWindowManager
+    @ObservedObject var webAppBridge: XiaoyaWebAppStageBridge
     @ObservedObject var nativeDock: NativeDockApplications
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
@@ -53,28 +54,36 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     var isImmersiveFocusVisible: Bool {
         focusService.isDarkStagePresented
-            && !viewModel.isForegroundAppWindowVisible
-            && !showCastReceiver
-            && !showLittleForest
-            && !showFootprints
-            && !showChineseStudy
-            && !showLearningResources
+            && !windowManager.coordination.hasForegroundPrimaryWindow
     }
     enum ControlCenterPage { case main, wallpaper, addWidget }
     enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
 
-    @State var showLittleForest = false
-    @State var showFootprints = false
     @State var growthDashboardTab: GrowthDashboardTab = .overview
     @State var hanziOpenedInImmersive = false
-    @State var showCastReceiver = false
 
-    // Managed OS-level Window States (Phase 1B: driven by XiaoyaWindowManager)
+    // Single Source of Truth: ALL desktop windows driven by XiaoyaWindowManager
     var showChineseStudy: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.chineseStudy
     }
     var showLearningResources: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.learningResources
+    }
+    var showLittleForest: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.littleForest
+    }
+    var showFootprints: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.footprints
+    }
+    var showCastReceiver: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.castReceiver
+    }
+    var showPraiseArchive: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.praiseArchive
+    }
+    var showManagedWebApp: Bool {
+        guard let webId = webAppBridge.unifiedAppId else { return false }
+        return windowManager.coordination.activePrimaryAppId == webId
     }
     var showHanziHelper: Bool {
         windowManager.coordination.activeUtilityAppId == XiaoyaBuiltInAppID.hanziHelper
@@ -84,6 +93,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
     var isLearningResourcesMinimized: Bool {
         windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.learningResources)
+    }
+    var isCastReceiverMinimized: Bool {
+        windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.castReceiver)
     }
     var hanziHelperBinding: Binding<Bool> {
         Binding(
@@ -167,9 +179,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private var canShowHomeworkOnDesktop: Bool {
-        !viewModel.isEditing && !viewModel.isForegroundAppWindowVisible
-            && !showHanziHelper && !showChineseStudy && !showLearningResources && !showLittleForest && !showFootprints && !showCastReceiver
-            && !homeworkPraise.isArchivePresented
+        !viewModel.isEditing
+            && !windowManager.coordination.blocksHomeworkTower
             && homeworkPraise.activeCelebration == nil
             && !isImmersiveFocusVisible
             && !showFallbackRestPromptOverlay
@@ -177,9 +188,8 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
 
     private var isOverlayBlockingCelebration: Bool {
-        showHanziHelper || showChineseStudy || showLearningResources || showLittleForest
-            || showFootprints || showCastReceiver || isImmersiveFocusVisible
-            || viewModel.isForegroundAppWindowVisible || homeworkPraise.isArchivePresented
+        windowManager.coordination.blocksCelebration
+            || isImmersiveFocusVisible
             || focusService.isRestAlarmActive
     }
 
@@ -200,9 +210,6 @@ struct LiquidGlassDesktopPrototypeView: View {
         dockQuickMenuCloseTask?.cancel()
         hoveredDockQuickMenuId = nil
         hoveredDockAppId = nil
-        if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
-        if showCastReceiver { withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false } }
-        if showLittleForest { closeLittleForest() }
         withAnimation(.easeOut(duration: 0.24)) {
             windowManager.launch(appId: XiaoyaBuiltInAppID.chineseStudy)
         }
@@ -213,9 +220,6 @@ struct LiquidGlassDesktopPrototypeView: View {
         dockQuickMenuCloseTask?.cancel()
         hoveredDockQuickMenuId = nil
         hoveredDockAppId = nil
-        if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
-        if showCastReceiver { withAnimation(.easeInOut(duration: 0.18)) { showCastReceiver = false } }
-        if showLittleForest { closeLittleForest() }
         if !isLearningResourcesMinimized {
             learningResources.activeTab = initialTab
         }
@@ -224,17 +228,18 @@ struct LiquidGlassDesktopPrototypeView: View {
         }
     }
 
-    func suspendManagedPrimaryWindowForLegacyOverlay() {
-        if let activeId = windowManager.coordination.activePrimaryAppId {
-            let desc = windowManager.descriptor(for: activeId)
-            if desc?.geometry.allowsMinimize == true {
-                windowManager.minimize(appId: activeId)
-            } else {
-                windowManager.close(appId: activeId)
-            }
+    func openCastReceiver() {
+        closeTopMenus()
+        withAnimation(XiaoyaMotion.panel) {
+            windowManager.launch(appId: XiaoyaBuiltInAppID.castReceiver)
         }
-        if showHanziHelper {
-            windowManager.close(appId: XiaoyaBuiltInAppID.hanziHelper)
+    }
+
+    func openFootprints(tab: GrowthDashboardTab? = nil) {
+        closeTopMenus()
+        if let tab { growthDashboardTab = tab }
+        withAnimation(XiaoyaMotion.panel) {
+            windowManager.launch(appId: XiaoyaBuiltInAppID.footprints)
         }
     }
 
@@ -304,7 +309,7 @@ struct LiquidGlassDesktopPrototypeView: View {
         .animation(.easeInOut(duration: 0.22), value: focusService.isRestPromptPresented)
         .animation(.easeInOut(duration: 0.22), value: focusService.isRestAlarmActive)
 
-            let isAppOverlayOpen = windowManager.coordination.hasAnyForegroundWindow || showFootprints || showCastReceiver || viewModel.isForegroundAppWindowVisible || homeworkPraise.isArchivePresented || homeworkPraise.activeCelebration != nil
+            let isAppOverlayOpen = windowManager.coordination.hasAnyForegroundWindow || homeworkPraise.activeCelebration != nil
             NativeDabingPetOverlay(
                 controller: dabingPet,
                 isEditingDesktop: viewModel.isEditing,
@@ -460,8 +465,98 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(67)
             }
 
-            // Utility overlay (问生字 ⌘K) intentionally sits above primaryStage windows (zIndex 69 > 67)
-            if showHanziHelper && !isImmersiveFocusVisible && !hanziOpenedInImmersive && !viewModel.isForegroundAppWindowVisible {
+            if showManagedWebApp {
+                XiaoyaManagedWebAppOverlay(
+                    bridge: webAppBridge,
+                    windowManager: windowManager,
+                    accent: effectiveAccent
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
+            if showCastReceiver {
+                NativeCastReceiverView(
+                    manager: CastSessionManager.shared,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onSendToExamCrop: { image in
+                        onSendCastImageToExamCrop(image)
+                    },
+                    onClose: {
+                        withAnimation(XiaoyaMotion.panel) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.castReceiver)
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
+            if showFootprints {
+                NativeFootprintsOverlay(
+                    selectedTab: $growthDashboardTab,
+                    store: littleForestStore,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onOpenLittleForest: {
+                        openLittleForest()
+                    },
+                    onOpenChineseStudy: {
+                        openChineseStudy()
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.footprints)
+                        }
+                    }
+                )
+                .onDisappear { growthDashboardTab = .overview }
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
+            if showLittleForest {
+                NativeLittleForestOverlay(
+                    store: littleForestStore,
+                    dabingPet: dabingPet,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onOpenFootprints: {
+                        openFootprints()
+                    },
+                    onOpenChineseStudy: {
+                        openChineseStudy()
+                    },
+                    onClose: {
+                        closeLittleForest()
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
+            if showPraiseArchive {
+                HomeworkPraiseArchiveOverlay(
+                    praiseService: homeworkPraise,
+                    dabingVoice: osKernel.dabingVoice,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onOpenFootprints: {
+                        openFootprints(tab: .footprints)
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.praiseArchive)
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
+            // Utility overlay (问生字 ⌘K) intentionally sits above ALL primaryStage windows (zIndex 69 > 67)
+            if showHanziHelper && !isImmersiveFocusVisible && !hanziOpenedInImmersive {
                 NativeHanziOverlay(
                     controller: osKernel.hanzi,
                     windowManager: windowManager,
@@ -475,74 +570,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
                 .zIndex(69)
-            }
-
-            if showCastReceiver {
-                NativeCastReceiverView(
-                    manager: CastSessionManager.shared,
-                    accent: effectiveAccent,
-                    onSendToExamCrop: { image in
-                        onSendCastImageToExamCrop(image)
-                    },
-                    onClose: {
-                        withAnimation(XiaoyaMotion.panel) {
-                            showCastReceiver = false
-                        }
-                    }
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                .zIndex(69)
-            }
-
-            if showFootprints {
-                NativeFootprintsOverlay(
-                    selectedTab: $growthDashboardTab,
-                    store: littleForestStore,
-                    accent: effectiveAccent,
-                    onOpenLittleForest: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showFootprints = false
-                        }
-                        openLittleForest()
-                    },
-                    onOpenChineseStudy: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showFootprints = false
-                        }
-                        openChineseStudy()
-                    },
-                    onClose: {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            showFootprints = false
-                        }
-                    }
-                )
-                .onDisappear { growthDashboardTab = .overview }
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                .zIndex(65)
-            }
-
-            if showLittleForest {
-                NativeLittleForestOverlay(
-                    store: littleForestStore,
-                    dabingPet: dabingPet,
-                    accent: effectiveAccent,
-                    onOpenFootprints: {
-                        closeLittleForest()
-                        withAnimation(.easeOut(duration: 0.24)) {
-                            showFootprints = true
-                        }
-                    },
-                    onOpenChineseStudy: {
-                        closeLittleForest()
-                        openChineseStudy()
-                    },
-                    onClose: {
-                        closeLittleForest()
-                    }
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                .zIndex(65)
             }
 
             if showFallbackRestPromptOverlay {
@@ -569,28 +596,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(69.5)
             }
 
-            if homeworkPraise.isArchivePresented {
-                HomeworkPraiseArchiveOverlay(
-                    praiseService: homeworkPraise,
-                    dabingVoice: osKernel.dabingVoice,
-                    accent: effectiveAccent,
-                    onOpenFootprints: {
-                        homeworkPraise.closeArchive()
-                        growthDashboardTab = .footprints
-                        withAnimation(.easeOut(duration: 0.24)) {
-                            showFootprints = true
-                        }
-                    },
-                    onClose: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            homeworkPraise.closeArchive()
-                        }
-                    }
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                .zIndex(66)
-            }
-
             if let celebration = homeworkPraise.activeCelebration {
                 HomeworkCelebrationOverlayView(
                     state: celebration,
@@ -602,15 +607,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                     },
                     onOpenArchive: {
                         homeworkPraise.dismissCelebration(triggerDabingTreat: false)
-                        growthDashboardTab = .footprints
-                        withAnimation(.easeOut(duration: 0.24)) {
-                            showFootprints = true
-                        }
+                        openFootprints(tab: .footprints)
                     },
                     onOpenLittleForest: {
                         homeworkPraise.dismissCelebration(triggerDabingTreat: false)
-                        showFootprints = false
-                        homeworkPraise.closeArchive()
                         openLittleForest()
                     },
                     onDismiss: {
@@ -676,8 +676,20 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: viewModel.isEditing) { _, _ in
             syncEmbeddedSlotsIfNeeded()
         }
-        .onChange(of: showCastReceiver) { _, _ in
-            syncEmbeddedSlotsIfNeeded()
+        .onChange(of: showLittleForest) { wasOpen, isOpen in
+            if wasOpen && !isOpen {
+                dabingPet.beginExitLittleForest()
+            }
+        }
+        .onChange(of: homeworkPraise.isArchivePresented) { _, presented in
+            if presented && !showPraiseArchive {
+                closeTopMenus()
+                withAnimation(XiaoyaMotion.panel) {
+                    windowManager.launch(appId: XiaoyaBuiltInAppID.praiseArchive)
+                }
+            } else if !presented && showPraiseArchive {
+                windowManager.close(appId: XiaoyaBuiltInAppID.praiseArchive)
+            }
         }
         .onChange(of: isImmersiveFocusVisible) { _, _ in
             syncEmbeddedSlotsIfNeeded()
@@ -705,18 +717,12 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: focusService.isImmersivePresented) { _, presented in
             guard presented else { return }
             closeTopMenus()
-            if showLittleForest { closeLittleForest() }
             windowManager.handleSystemEvent(.immersiveFocusEntered)
-            showFootprints = false
-            showCastReceiver = false
         }
         .onChange(of: focusService.isRestImmersivePresented) { _, presented in
             guard presented else { return }
             closeTopMenus()
-            if showLittleForest { closeLittleForest() }
             windowManager.handleSystemEvent(.immersiveFocusEntered)
-            showFootprints = false
-            showCastReceiver = false
         }
         .onChange(of: focusService.isRestAlarmActive) { _, active in
             guard active else { return }
@@ -725,17 +731,20 @@ struct LiquidGlassDesktopPrototypeView: View {
         .onChange(of: focusService.isStandbyClockPresented) { _, presented in
             guard presented else { return }
             closeTopMenus()
-            if showLittleForest { closeLittleForest() }
             windowManager.handleSystemEvent(.immersiveFocusEntered)
-            showFootprints = false
-            showCastReceiver = false
         }
-        .onChange(of: viewModel.isForegroundAppWindowVisible) { _, visible in
+        .onChange(of: windowManager.coordination.hasForegroundPrimaryWindow) { _, visible in
             if visible {
                 focusService.minimizeImmersive()
                 focusService.minimizeRestImmersive()
                 focusService.dismissStandbyClock()
             }
+        }
+        .onChange(of: castManager.sessionState.isStreaming) { _, streaming in
+            windowManager.setStreamingActive(
+                appId: XiaoyaBuiltInAppID.castReceiver,
+                isStreaming: streaming
+            )
         }
         .task {
             while !Task.isCancelled {
@@ -770,29 +779,25 @@ struct LiquidGlassDesktopPrototypeView: View {
                 }
             case .toggleCastReceiver:
                 if showCastReceiver {
-                    withAnimation(.easeInOut(duration: 0.2)) { showCastReceiver = false }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        windowManager.close(appId: XiaoyaBuiltInAppID.castReceiver)
+                    }
                 } else {
                     focusService.minimizeImmersive()
                     focusService.minimizeRestImmersive()
                     focusService.dismissStandbyClock()
-                    closeTopMenus()
-                    if showLittleForest { closeLittleForest() }
-                    suspendManagedPrimaryWindowForLegacyOverlay()
-                    showFootprints = false
-                    withAnimation(.easeOut(duration: 0.24)) { showCastReceiver = true }
+                    openCastReceiver()
                 }
             case .toggleFootprints:
                 if showFootprints {
-                    withAnimation(.easeInOut(duration: 0.2)) { showFootprints = false }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        windowManager.close(appId: XiaoyaBuiltInAppID.footprints)
+                    }
                 } else {
                     focusService.minimizeImmersive()
                     focusService.minimizeRestImmersive()
                     focusService.dismissStandbyClock()
-                    closeTopMenus()
-                    if showLittleForest { closeLittleForest() }
-                    suspendManagedPrimaryWindowForLegacyOverlay()
-                    showCastReceiver = false
-                    withAnimation(.easeOut(duration: 0.24)) { showFootprints = true }
+                    openFootprints()
                 }
             case .toggleLittleForest:
                 if showLittleForest {
@@ -802,9 +807,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                     focusService.minimizeRestImmersive()
                     focusService.dismissStandbyClock()
                     closeTopMenus()
-                    suspendManagedPrimaryWindowForLegacyOverlay()
-                    showFootprints = false
-                    showCastReceiver = false
                     openLittleForest()
                 }
             case .openLittleForest:
@@ -813,9 +815,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                     focusService.minimizeRestImmersive()
                     focusService.dismissStandbyClock()
                     closeTopMenus()
-                    suspendManagedPrimaryWindowForLegacyOverlay()
-                    showFootprints = false
-                    showCastReceiver = false
                     openLittleForest()
                 }
             case .closeLittleForest:
@@ -830,11 +829,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 closeTopMenus()
                 homeworkPraise.closeArchive()
                 homeworkPraise.dismissCelebration(triggerDabingTreat: false)
-                if showLittleForest { closeLittleForest() }
                 withAnimation(.easeInOut(duration: 0.18)) {
                     windowManager.handleSystemEvent(.immersiveFocusEntered)
-                    showFootprints = false
-                    showCastReceiver = false
                 }
             }
         }
@@ -843,13 +839,7 @@ struct LiquidGlassDesktopPrototypeView: View {
             focusService.minimizeImmersive()
             focusService.dismissStandbyClock()
             if !showCastReceiver {
-                closeTopMenus()
-                suspendManagedPrimaryWindowForLegacyOverlay()
-                if showFootprints { withAnimation(.easeInOut(duration: 0.18)) { showFootprints = false } }
-                if showLittleForest { closeLittleForest() }
-                withAnimation(XiaoyaMotion.panel) {
-                    showCastReceiver = true
-                }
+                openCastReceiver()
             } else if castManager.selectedSource != .airPlay {
                 castManager.selectSource(.airPlay)
             }
@@ -1101,13 +1091,7 @@ struct LiquidGlassDesktopPrototypeView: View {
               !focusService.isStandbyClockPresented,
               NSApp.isActive,
               !viewModel.isEditing,
-              !viewModel.isForegroundAppWindowVisible,
-              !showCastReceiver,
-              !showLittleForest,
-              !showFootprints,
-              !showHanziHelper,
-              !showChineseStudy,
-              !homeworkPraise.isArchivePresented,
+              !windowManager.coordination.hasAnyForegroundWindow,
               homeworkPraise.activeCelebration == nil,
               activeTopMenu == nil,
               !castManager.isAnyCastStreaming else {

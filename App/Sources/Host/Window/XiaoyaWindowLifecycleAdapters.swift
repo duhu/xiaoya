@@ -58,6 +58,11 @@ extension ChineseStudyController: XiaoyaWindowLifecycleDelegate {
             showTodayDictationReport = false
             return true
         }
+        if screen == .dictation {
+            stopDictationPlayback()
+            screen = .home
+            return true
+        }
         return false
     }
 }
@@ -109,5 +114,31 @@ extension HanziController: XiaoyaWindowLifecycleDelegate {
 
     func windowWillTerminate(reason: XiaoyaTerminationReason) {
         endHoldToTalk(forceCancel: true)
+    }
+}
+
+// MARK: - Phase 1C Lifecycle Delegates: CastReceiver & PraiseArchive
+
+extension CastSessionManager: XiaoyaWindowLifecycleDelegate {
+    func windowDidBecomeActive(route: String?, restoredFromBackground: Bool) {
+        activateReceiverWindow()
+    }
+
+    func windowReleaseResources(_ resources: XiaoyaResourceClaims) {
+        if resources.contains(.castReceiver) && !sessionState.isStreaming {
+            deactivateReceiverWindow()
+        }
+    }
+
+    func windowWillTerminate(reason: XiaoyaTerminationReason) {
+        deactivateReceiverWindow()
+    }
+}
+
+extension HomeworkPraiseService: XiaoyaWindowLifecycleDelegate {
+    func windowWillTerminate(reason: XiaoyaTerminationReason) {
+        if isArchivePresented {
+            closeArchive()
+        }
     }
 }

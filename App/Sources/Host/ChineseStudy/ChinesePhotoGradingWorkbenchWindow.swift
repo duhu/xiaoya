@@ -7,95 +7,12 @@ import XiaoyaCore
 import XiaoyaDeskCapture
 import XiaoyaPlatform
 
-/// Standalone, freely resizable & full-screen-capable macOS Workbench Window for Chinese Photo Grading.
-/// Locks `NSHostingController.sizingOptions = []` so SwiftUI content changes NEVER auto-shrink or jump the window.
-@MainActor
-final class ChinesePhotoGradingWindowController: NSObject, NSWindowDelegate {
-    static let shared = ChinesePhotoGradingWindowController()
-
-    private var window: NSWindow?
-    private weak var boundController: ChineseStudyController?
-
-    var activeWindowNumber: Int? {
-        window?.windowNumber
-    }
-
-    func present(
-        controller: ChineseStudyController,
-        initialMode: ChineseStudyCaptureMode,
-        brandGreen: Color
-    ) {
-        if let existing = window, boundController === controller {
-            existing.title = windowTitle(for: initialMode)
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        boundController = controller
-        let rootView = ChinesePhotoGradingWorkbenchView(
-            controller: controller,
-            initialMode: initialMode,
-            brandGreen: brandGreen,
-            onCloseWindow: { [weak self] in
-                self?.close()
-            }
-        )
-
-        let hosting = NSHostingController(rootView: rootView)
-        // CRITICAL: Prevent NSHostingController from auto-resizing the NSWindow when SwiftUI subviews swap!
-        hosting.sizingOptions = []
-
-        let win = NSWindow(contentViewController: hosting)
-        win.title = windowTitle(for: initialMode)
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        win.collectionBehavior = [.fullScreenPrimary]
-        win.isReleasedWhenClosed = false
-        win.contentMinSize = NSSize(width: 1060, height: 700)
-        win.setContentSize(NSSize(width: 1360, height: 860))
-        win.center()
-        win.delegate = self
-        win.backgroundColor = NSColor(red: 0.957, green: 0.953, blue: 0.933, alpha: 1.0)
-        window = win
-
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func close() {
-        window?.close()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if let controller = boundController {
-            controller.activeCaptureMode = nil
-            if controller.isRunningAI {
-                controller.cancelActiveAITask()
-            } else if controller.aiGradingVisual != nil {
-                controller.aiGradingVisual = nil
-            }
-        }
-        window = nil
-    }
-
-    private func windowTitle(for mode: ChineseStudyCaptureMode) -> String {
-        switch mode {
-        case .extractWords: return "课本识词"
-        case .gradeDictation: return "默写打分"
-        case .scoreHandwriting: return "写字打分"
-        }
-    }
-}
-
-// MARK: - Standalone Workbench Root View
+// MARK: - Embedded Photo Grading Workbench View (Hosted Inside XiaoyaWindowShell)
 
 struct ChinesePhotoGradingWorkbenchView: View {
     @ObservedObject var controller: ChineseStudyController
     let initialMode: ChineseStudyCaptureMode
     let brandGreen: Color
-    var embeddedInHostShell: Bool = false
     let onCloseWindow: () -> Void
 
     @StateObject private var cameraEngine = ExamDeskCameraEngine()
@@ -1072,16 +989,8 @@ struct ChinesePhotoGradingWorkbenchView: View {
                       NSApp.modalWindow == nil,
                       let keyWindow = NSApp.keyWindow,
                       !(keyWindow is NSPanel),
-                      keyWindow.attachedSheet == nil else {
-                    return false
-                }
-                if !embeddedInHostShell {
-                    guard let ourWindowNum = ChinesePhotoGradingWindowController.shared.activeWindowNumber,
-                          keyWindow.windowNumber == ourWindowNum,
-                          eventWindowNumber == 0 || eventWindowNumber == ourWindowNum else {
-                        return false
-                    }
-                } else if eventWindowNumber != 0 && eventWindowNumber != keyWindow.windowNumber {
+                      keyWindow.attachedSheet == nil,
+                      eventWindowNumber == 0 || eventWindowNumber == keyWindow.windowNumber else {
                     return false
                 }
                 if keyWindow.firstResponder is NSTextView {

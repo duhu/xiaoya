@@ -191,7 +191,6 @@ final class LearningResourcesController: ObservableObject {
     private static let parentManageLockSeconds: UInt64 = 15 * 60
 
     // Viewers state
-    @Published var isShellFullscreen = false
     @Published var fullscreenVideo: LearningFullscreenVideoContext?
     @Published var pdfReader: LearningPDFReaderContext?
     @Published var imageGallery: LearningImageGalleryContext?
@@ -298,7 +297,6 @@ final class LearningResourcesController: ObservableObject {
         pdfReader = nil
         imageGallery = nil
         openedAudioFile = nil
-        isShellFullscreen = false
         purgeMemoryCaches()
         resources = []
         learningFolders = []

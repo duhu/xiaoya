@@ -4,40 +4,6 @@ import UniformTypeIdentifiers
 import XiaoyaCore
 import XiaoyaPlatform
 
-// MARK: - Clean Neutral Circle Icon Button Style (Apple Books Canvas Controls)
-
-struct BooksCircleIconButtonStyle: ButtonStyle {
-    var size: CGFloat = 30
-
-    func makeBody(configuration: Configuration) -> some View {
-        BodyView(configuration: configuration, size: size)
-    }
-
-    private struct BodyView: View {
-        @Environment(\.isEnabled) private var isEnabled
-        let configuration: Configuration
-        let size: CGFloat
-        @State private var isHovered = false
-
-        var body: some View {
-            configuration.label
-                .foregroundStyle(isHovered ? XiaoyaPalette.ink : XiaoyaPalette.secondaryInk)
-                .frame(width: size, height: size)
-                .background(
-                    isHovered
-                        ? Color(red: 0.905, green: 0.914, blue: 0.908)
-                        : Color(red: 0.945, green: 0.951, blue: 0.947),
-                    in: Circle()
-                )
-                .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
-                .opacity(isEnabled ? 1.0 : 0.45)
-                .animation(XiaoyaMotion.micro, value: configuration.isPressed)
-                .animation(XiaoyaMotion.micro, value: isHovered)
-                .onHover { isHovered = $0 }
-        }
-    }
-}
-
 // MARK: - Async Thumbnail Card View (Images & PDF Page 1 Cover)
 
 struct LearningFileThumbnailView: View {

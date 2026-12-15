@@ -84,7 +84,7 @@ extension HostWindowController {
         hostView.layer?.masksToBounds = true
         hostView.setGlassBackdropEnabled(true, cornerRadius: CGFloat(frame.cornerRadius))
         let hasUsableSize = frame.width >= 24 && frame.height >= 24
-        let isForegroundAppBlocking = isForegroundAppWindowVisible
+        let isForegroundAppBlocking = isForegroundAppWindowVisible || windowManager.coordination.blocksEmbeddedWebWidgets
         let hidden = !visible || !hasUsableSize || isForegroundAppBlocking
         hostView.isHidden = hidden
         hostView.setHoverRevealEnabled(!hidden)
@@ -111,7 +111,7 @@ extension HostWindowController {
     func applyDesktopFocus(target: DesktopFocusTarget?, revision: UInt64) {
         guard revision > latestDesktopFocusRevision else { return }
         latestDesktopFocusRevision = revision
-        let onDesktop = isHomeSurfaceVisible && !isForegroundAppWindowVisible
+        let onDesktop = isHomeSurfaceVisible && !isForegroundAppWindowVisible && !windowManager.coordination.blocksEmbeddedWebWidgets
         guard onDesktop, let target, embeddedHostViews[target.widgetId]?.isHidden == false else {
             desktopFocusOverlay.show(aperture: nil, cornerRadius: 0, animated: onDesktop)
             return
@@ -255,15 +255,15 @@ extension HostWindowController {
         (appContainer != nil && !isAppWindowMinimized) || (expandedWidgetId != nil)
     }
 
-    func hideSimulatedAppWindow(clearSession: Bool) {
-        simulatedAppWindow.isHidden = true
-        simulatedAppWindow.alphaValue = 1
+    func teardownWebAppStage(clearSession: Bool) {
+        let previousUnifiedId = webAppBridge.unifiedAppId
         if clearSession {
-            simulatedAppWindow.clearMountedContent()
+            webAppBridge.clear()
             activeAppWindowSession = nil
             isAppWindowMinimized = false
-            glassDesktopViewModel?.activeAppWindowId = nil
-            glassDesktopViewModel?.isAppWindowMinimized = false
+            if let previousUnifiedId {
+                windowManager.close(appId: previousUnifiedId)
+            }
         }
     }
 
@@ -295,40 +295,32 @@ extension HostWindowController {
             handleBackHome()
             return
         }
+        guard appContainer != nil, !isAppWindowMinimized, let unifiedId = webAppBridge.unifiedAppId else { return }
+        windowManager.minimize(appId: unifiedId)
+    }
+
+    func restoreMinimizedAppWindow() {
+        guard appContainer != nil, isAppWindowMinimized, let unifiedId = webAppBridge.unifiedAppId else { return }
+        windowManager.launch(appId: unifiedId)
+    }
+
+    func applyWebAppBackgrounded() {
+        if expandedWidgetId != nil {
+            handleBackHome()
+            return
+        }
         guard appContainer != nil, !isAppWindowMinimized else { return }
         isAppWindowMinimized = true
-        glassDesktopViewModel?.isAppWindowMinimized = true
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.18
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            simulatedAppWindow.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.isAppWindowMinimized else { return }
-                self.simulatedAppWindow.isHidden = true
-                self.simulatedAppWindow.alphaValue = 1
-            }
-        })
         dispatchAppWindowEvent("window.minimized")
         setHomeSurfaceHidden(false)
         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
         glassDesktopViewModel?.requestEmbeddedSync()
     }
 
-    func restoreMinimizedAppWindow() {
+    func applyWebAppRestored() {
         guard appContainer != nil, isAppWindowMinimized else { return }
         isAppWindowMinimized = false
-        glassDesktopViewModel?.isAppWindowMinimized = false
         setAllEmbeddedContainersVisible(false)
-        simulatedAppWindow.handleStageBoundsChanged(webContainerArea.bounds)
-        simulatedAppWindow.alphaValue = 0
-        simulatedAppWindow.isHidden = false
-        webContainerArea.addSubview(simulatedAppWindow, positioned: .above, relativeTo: desktopFocusOverlay)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            simulatedAppWindow.animator().alphaValue = 1
-        }
         dispatchAppWindowEvent("window.restored")
     }
 
@@ -349,9 +341,6 @@ extension HostWindowController {
     }
 
     @objc func handleWebContainerAreaFrameChanged() {
-        if !simulatedAppWindow.isHidden {
-            simulatedAppWindow.handleStageBoundsChanged(webContainerArea.bounds)
-        }
         guard !isForegroundAppWindowVisible else { return }
         setAllEmbeddedContainersVisible(lastEmbeddedVisible)
     }

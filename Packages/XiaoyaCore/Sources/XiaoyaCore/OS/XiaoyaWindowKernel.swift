@@ -617,6 +617,7 @@ public struct XiaoyaWindowKernel: Sendable {
     public private(set) var sessions: [String: XiaoyaWindowSession] = [:]
     public private(set) var activePrimaryAppId: String?
     public private(set) var activeUtilityAppId: String?
+    private var streamingAppIds: Set<String> = []
 
     public init(descriptors: [XiaoyaAppDescriptor] = XiaoyaBuiltInAppCatalog.all) {
         for desc in descriptors {
@@ -769,12 +770,17 @@ public struct XiaoyaWindowKernel: Sendable {
         return true
     }
 
-    /// Updates live streaming exemption (e.g., wireless cast actively streaming in background).
+    /// Updates live streaming exemption (e.g., wireless cast actively streaming in foreground or background).
     public mutating func setStreamingActive(
         appId: String,
         isStreaming: Bool,
         nowMs: Double
     ) -> [XiaoyaWindowEffect] {
+        if isStreaming {
+            streamingAppIds.insert(appId)
+        } else {
+            streamingAppIds.remove(appId)
+        }
         guard let descriptor = descriptors[appId],
               case let .keepAliveWhileStreaming(idleTTLSeconds) = descriptor.backgroundPolicy,
               var session = sessions[appId],
@@ -921,13 +927,14 @@ public struct XiaoyaWindowKernel: Sendable {
             return effects
 
         case let .keepAliveWhileStreaming(idleTTLSeconds):
-            // Keep castReceiver/audio claims intact if backgrounded; runtime will call setStreamingActive(false) if idle.
-            let deadline = nowMs + max(0, idleTTLSeconds) * 1000.0
+            // Honor already-active streaming state immediately when transitioning to background.
+            let isStreaming = streamingAppIds.contains(appId)
+            let deadline: Double? = isStreaming ? nil : (nowMs + max(0, idleTTLSeconds) * 1000.0)
             session.phase = .backgrounded(
                 reason: reason,
                 sinceMs: nowMs,
                 ttlDeadlineMs: deadline,
-                isStreamingExempt: false
+                isStreamingExempt: isStreaming
             )
             sessions[appId] = session
             return [.enterBackground(appId: appId, reason: reason)]
@@ -954,6 +961,7 @@ public struct XiaoyaWindowKernel: Sendable {
         appId: String,
         reason: XiaoyaTerminationReason
     ) -> [XiaoyaWindowEffect] {
+        streamingAppIds.remove(appId)
         guard let removed = sessions.removeValue(forKey: appId) else { return [] }
         if activePrimaryAppId == appId { activePrimaryAppId = nil }
         if activeUtilityAppId == appId { activeUtilityAppId = nil }

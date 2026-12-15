@@ -102,17 +102,11 @@ extension HostWindowController {
             openHanziHelper: { [weak self] in
                 guard let self else { return }
                 self.bringXiaoyaFrontForKeypad()
-                if self.isForegroundAppWindowVisible {
-                    self.handleMinimizeAppWindow()
-                }
                 self.glassDesktopViewModel?.sendOverlayCommand(.openHanziHelper)
             },
             setLittleForestOpen: { [weak self] open in
                 guard let self else { return }
                 self.bringXiaoyaFrontForKeypad()
-                if open && self.isForegroundAppWindowVisible {
-                    self.handleMinimizeAppWindow()
-                }
                 self.glassDesktopViewModel?.sendOverlayCommand(open ? .openLittleForest : .closeLittleForest)
             },
             openAppByIdOrKeyword: { [weak self] appId, keyword in
@@ -307,24 +301,16 @@ extension HostWindowController {
         switch action {
         case .holdToAskHanzi:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             glassDesktopViewModel?.sendOverlayCommand(.openHanziHelper)
             XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
 
         case .holdToTalkDabing:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
+            windowManager.handleSystemEvent(.immersiveFocusEntered)
             XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .keypad)
 
         case .returnToDesktop:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             examCropTool.closeWindow()
             glassDesktopViewModel?.sendOverlayCommand(.dismissAllOverlays)
             glassDesktopViewModel?.showNotice("已返回小芽学习桌面")
@@ -346,9 +332,7 @@ extension HostWindowController {
             let focus = XiaoyaOSKernel.shared.focus
             if focus.screen == .active {
                 bringXiaoyaFrontForKeypad()
-                if isForegroundAppWindowVisible {
-                    handleMinimizeAppWindow()
-                }
+                windowManager.handleSystemEvent(.immersiveFocusEntered)
                 _ = focus.finishAndReview()
             } else {
                 glassDesktopViewModel?.showNotice("当前尚未开始专注计时")
@@ -361,9 +345,7 @@ extension HostWindowController {
                 if focus.isImmersivePresented {
                     focus.minimizeImmersive()
                 } else {
-                    if isForegroundAppWindowVisible {
-                        handleMinimizeAppWindow()
-                    }
+                    windowManager.handleSystemEvent(.immersiveFocusEntered)
                     focus.presentImmersive()
                 }
             } else if focus.screen == .resting {
@@ -371,9 +353,7 @@ extension HostWindowController {
                 if focus.isRestImmersivePresented {
                     focus.minimizeRestImmersive()
                 } else {
-                    if isForegroundAppWindowVisible {
-                        handleMinimizeAppWindow()
-                    }
+                    windowManager.handleSystemEvent(.immersiveFocusEntered)
                     focus.presentRestImmersive()
                 }
             } else {
@@ -387,45 +367,28 @@ extension HostWindowController {
                 focus.dismissStandbyClock()
             } else {
                 bringXiaoyaFrontForKeypad()
-                if isForegroundAppWindowVisible {
-                    handleMinimizeAppWindow()
-                }
+                windowManager.handleSystemEvent(.immersiveFocusEntered)
                 focus.presentStandbyClock()
             }
 
         case .toggleHanziHelper:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             glassDesktopViewModel?.sendOverlayCommand(.toggleHanziHelper)
 
         case .toggleChineseStudy:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             glassDesktopViewModel?.sendOverlayCommand(.toggleChineseStudy)
 
         case .toggleCastReceiver:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             glassDesktopViewModel?.sendOverlayCommand(.toggleCastReceiver)
 
         case .toggleLittleForest:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             glassDesktopViewModel?.sendOverlayCommand(.toggleLittleForest)
 
         case .toggleFootprints:
             bringXiaoyaFrontForKeypad()
-            if isForegroundAppWindowVisible {
-                handleMinimizeAppWindow()
-            }
             glassDesktopViewModel?.sendOverlayCommand(.toggleFootprints)
 
         case .openExamCrop:

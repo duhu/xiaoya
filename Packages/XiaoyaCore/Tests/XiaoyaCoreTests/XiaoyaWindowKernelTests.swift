@@ -116,6 +116,27 @@ final class XiaoyaWindowKernelTests: XCTestCase {
         XCTAssertNil(kernel.sessions[XiaoyaBuiltInAppID.castReceiver])
     }
 
+    func testForegroundStreamingRemainsExemptImmediatelyUponMinimize() {
+        var kernel = XiaoyaWindowKernel()
+        _ = kernel.launch(appId: XiaoyaBuiltInAppID.castReceiver, nowMs: 1_000)
+        // Stream starts BEFORE minimizing (typical AirPlay/Android live cast flow).
+        _ = kernel.setStreamingActive(appId: XiaoyaBuiltInAppID.castReceiver, isStreaming: true, nowMs: 2_000)
+
+        let eMin = kernel.minimize(appId: XiaoyaBuiltInAppID.castReceiver, nowMs: 3_000)
+        XCTAssertTrue(eMin.contains(.cancelTTLCheck))
+        XCTAssertTrue(kernel.desktopCoordination.streamingBackgroundAppIds.contains(XiaoyaBuiltInAppID.castReceiver))
+
+        // Sweeping far in the future must NOT evict while streaming is active.
+        _ = kernel.sweepExpiredBackgroundSessions(nowMs: 999_000)
+        XCTAssertNotNil(kernel.sessions[XiaoyaBuiltInAppID.castReceiver])
+
+        // Once streaming stops in background, 120s TTL begins and evicts cleanly.
+        let eStop = kernel.setStreamingActive(appId: XiaoyaBuiltInAppID.castReceiver, isStreaming: false, nowMs: 1_000_000)
+        XCTAssertEqual(eStop, [.scheduleTTLCheck(deadlineMs: 1_120_000)])
+        let eEvict = kernel.sweepExpiredBackgroundSessions(nowMs: 1_120_000)
+        XCTAssertTrue(eEvict.contains(.terminate(appId: XiaoyaBuiltInAppID.castReceiver, reason: .idleTTLExpired)))
+    }
+
     func testSystemEventsReleaseHardwareAndEvictSessions() {
         var kernel = XiaoyaWindowKernel()
         _ = kernel.launch(appId: XiaoyaBuiltInAppID.chineseStudy, nowMs: 1_000)
