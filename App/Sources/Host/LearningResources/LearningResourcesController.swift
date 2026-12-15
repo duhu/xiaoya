@@ -559,7 +559,7 @@ final class LearningResourcesController: ObservableObject {
         if file.isImage {
             if let data = try? await pairing.fetchReadingMediaData(file.streamUrl),
                let raw = NSImage(data: data) {
-                rendered = Self.downsampledThumbnail(from: raw, maxEdge: 440)
+                rendered = Self.downsampledThumbnail(from: raw, maxEdge: 560)
             } else {
                 rendered = nil
             }
@@ -567,7 +567,7 @@ final class LearningResourcesController: ObservableObject {
             if let pdfData = try? await pairing.fetchReadingMediaData(coverPath),
                let doc = PDFDocument(data: pdfData),
                let page = doc.page(at: 0) {
-                rendered = page.thumbnail(of: NSSize(width: 360, height: 480), for: .mediaBox)
+                rendered = page.thumbnail(of: NSSize(width: 480, height: 660), for: .mediaBox)
             } else {
                 rendered = nil
             }

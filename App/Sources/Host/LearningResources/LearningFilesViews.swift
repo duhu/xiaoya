@@ -52,13 +52,32 @@ struct LearningFileThumbnailView: View {
         ZStack {
             if let image {
                 if file.isPDF {
-                    ZStack {
-                        XiaoyaPalette.subtleSurface
-                        Image(nsImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .padding(8)
-                            .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                    let isLandscape = image.size.width > image.size.height * 1.05
+                    if isLandscape {
+                        ZStack {
+                            XiaoyaPalette.subtleSurface
+                            Image(nsImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .padding(10)
+                        }
+                    } else {
+                        ZStack(alignment: .leading) {
+                            Image(nsImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                            // Subtle Apple Books spine sheen along the left edge
+                            LinearGradient(
+                                colors: [
+                                    Color.black.opacity(0.10),
+                                    Color.white.opacity(0.18),
+                                    Color.clear,
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 10)
+                        }
                     }
                 } else {
                     Image(nsImage: image)
@@ -139,7 +158,7 @@ struct LearningFilesBrowserView: View {
     @State private var isDropTargeted = false
 
     private let gridColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 204, maximum: 260), spacing: 18),
+        GridItem(.adaptive(minimum: 168, maximum: 204), spacing: 26, alignment: .top),
     ]
 
     var body: some View {
@@ -170,13 +189,13 @@ struct LearningFilesBrowserView: View {
             emptyState
         } else if controller.viewMode == .grid {
             ScrollView {
-                LazyVGrid(columns: gridColumns, spacing: 18) {
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 28) {
                     ForEach(files) { file in
                         fileGridCard(file)
                     }
                 }
-                .padding(.horizontal, 26)
-                .padding(.vertical, 20)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 24)
             }
         } else {
             ScrollView {
@@ -268,12 +287,13 @@ struct LearningFilesBrowserView: View {
                 ZStack(alignment: .bottomTrailing) {
                     LearningFileThumbnailView(controller: controller, file: file, accent: accent)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 158)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .aspectRatio(0.725, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(XiaoyaPalette.hairline, lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.black.opacity(0.09), lineWidth: 0.8)
                         )
+                        .shadow(color: Color.black.opacity(0.13), radius: 10, y: 5)
 
                     if file.isPDF, let pages = file.pageCount, pages > 0 {
                         Text("\(pages) 页")
@@ -282,7 +302,7 @@ struct LearningFilesBrowserView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.8))
+                            .overlay(Capsule().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.8))
                             .padding(8)
                     } else if !file.isImage {
                         Text(Self.shortKindLabel(file.fileKind))
@@ -310,12 +330,12 @@ struct LearningFilesBrowserView: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
 
-                        Text(Self.fileSubtitle(file))
+                        Text(Self.fileGridSubtitle(file))
                             .font(XiaoyaType.system(XiaoyaType.floor))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                             .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .buttonStyle(.plain)
                 .xiaoyaPointerHover()
@@ -326,6 +346,7 @@ struct LearningFilesBrowserView: View {
             }
             .padding(.horizontal, 2)
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .contextMenu {
             Button("打开") { controller.openLearningFile(file) }
             if controller.isParentManageUnlocked {
@@ -507,6 +528,14 @@ struct LearningFilesBrowserView: View {
         case "video": return "视频"
         default: return kind
         }
+    }
+
+    static func fileGridSubtitle(_ file: PlatformLearningFile) -> String {
+        var parts: [String] = [Self.formatBytes(file.byteSize)]
+        if !file.folderName.isEmpty {
+            parts.append(XiaoyaTextSanitizer.clean(file.folderName))
+        }
+        return parts.joined(separator: " · ")
     }
 
     static func fileSubtitle(_ file: PlatformLearningFile) -> String {
