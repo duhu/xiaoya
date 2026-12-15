@@ -424,14 +424,21 @@ public struct DictationWorkout: Equatable, Sendable {
     public var words: [TodayDictationPrompt] = []
     public var pinyin: [LessonPinyinItem] = []
     public var polyphones: [DictationPolyphoneQuestion] = []
+    public var reviewExerciseKeys: Set<String> = []
     public var count: Int { words.count + pinyin.count + polyphones.count }
+    public var reviewWordCount: Int { words.filter(\.isReview).count }
+    public var totalReviewCount: Int { reviewWordCount + reviewExerciseKeys.count }
+    public var totalLessonCount: Int { max(0, count - totalReviewCount) }
 
     public init() {}
 
-    public mutating func append(_ exercise: DictationExercise) {
+    public mutating func append(_ exercise: DictationExercise, isReview: Bool = false) {
         switch exercise {
         case .pinyin(let item): pinyin.append(item)
         case .polyphone(let item, let mode): polyphones.append(.init(item: item, mode: mode))
+        }
+        if isReview {
+            reviewExerciseKeys.insert(exercise.text)
         }
     }
 
@@ -512,12 +519,20 @@ public struct TodayDictationPrompt: Equatable, Sendable {
     public let poolWordId: String?
     public let lessonId: String?
     public let isSupplement: Bool
+    public let isReview: Bool
 
-    public init(text: String, poolWordId: String? = nil, lessonId: String? = nil, isSupplement: Bool = false) {
+    public init(
+        text: String,
+        poolWordId: String? = nil,
+        lessonId: String? = nil,
+        isSupplement: Bool = false,
+        isReview: Bool = false
+    ) {
         self.text = text
         self.poolWordId = poolWordId
         self.lessonId = lessonId
         self.isSupplement = isSupplement
+        self.isReview = isReview
     }
 }
 

@@ -569,4 +569,242 @@ struct ChineseStudyLogicTests {
         )
         #expect(workout.words.map(\.text) == ["清凉"])
     }
+
+    @Test("buildWorkout flags due review words and exercises separately from scheduled lesson items")
+    func buildWorkoutFlagsReviewItemsSeparatelyFromLessonItems() {
+        let today = StudyDay(year: 2026, month: 12, day: 15)
+        let lesson = DictationLesson(
+            id: "ls_today",
+            lessonNo: 6,
+            title: "秋天的雨",
+            scheduledDay: today,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "清凉"), LessonWordEntry(text: "留意")],
+            pinyinItems: [LessonPinyinItem(char: "匙", word: "钥匙", pinyin: "shi")],
+            status: .pending
+        )
+        let dueErrorWord = DictationWord(
+            id: "w_err",
+            text: "暴风雨",
+            sources: [.dictationError],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today,
+            wrongCount: 2
+        )
+        var dueReviewExercise = DictationWord(
+            id: "w_ex_err",
+            text: DictationExercise.pinyin(item: LessonPinyinItem(char: "绒", word: "绒球花", pinyin: "róng")).text,
+            sources: [.dictationError],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today.addingDays(-1),
+            wrongCount: 1
+        )
+        dueReviewExercise.exercise = .pinyin(item: LessonPinyinItem(char: "绒", word: "绒球花", pinyin: "róng"))
+
+        let workout = EbbinghausScheduler.buildWorkout(
+            lessons: [lesson],
+            words: [dueErrorWord, dueReviewExercise],
+            today: today
+        )
+
+        #expect(workout.words.filter { !$0.isReview }.map { $0.text } == ["清凉", "留意"])
+        #expect(workout.words.filter { $0.isReview }.map { $0.text } == ["暴风雨"])
+        #expect(workout.reviewWordCount == 1)
+        #expect(workout.reviewExerciseKeys == [dueReviewExercise.text])
+        #expect(workout.totalReviewCount == 2)
+        #expect(workout.totalLessonCount == 3)
+        #expect(workout.count == 5)
+    }
+
+    @Test("buildLessonWorkout overlays today's due review words and exercises while skipping other lessons' untouched vocabulary")
+    func buildLessonWorkoutOverlaysTodayDueReviewsWhenTodayIsProvided() {
+        let today = StudyDay(year: 2026, month: 12, day: 15)
+        let lesson1 = DictationLesson(
+            id: "ls_01",
+            lessonNo: 1,
+            title: "大青树下的小学",
+            scheduledDay: today.addingDays(-2),
+            mode: .wordList,
+            words: [LessonWordEntry(text: "阵雨"), LessonWordEntry(text: "飘扬")],
+            status: .pending
+        )
+        let dueError = DictationWord(
+            id: "w_err",
+            text: "暴风雨",
+            sources: [.dictationError],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today,
+            wrongCount: 2
+        )
+        let overlappingLessonError = DictationWord(
+            id: "w_overlap_err",
+            text: "阵雨",
+            lessonId: "ls_01",
+            sources: [.lessonImport, .dictationError],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today,
+            wrongCount: 1
+        )
+        let dueConsolidating = DictationWord(
+            id: "w_stage1",
+            text: "蜡烛",
+            lessonId: "ls_other",
+            sources: [.lessonImport],
+            status: .active,
+            srsStage: 1,
+            nextReviewDay: today,
+            wrongCount: 0
+        )
+        let untouchedOtherLesson = DictationWord(
+            id: "w_other_new",
+            text: "秋风",
+            lessonId: "ls_other",
+            sources: [.lessonImport],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today.addingDays(-1),
+            wrongCount: 0
+        )
+        var dueExercise = DictationWord(
+            id: "w_ex",
+            text: DictationExercise.pinyin(item: LessonPinyinItem(char: "假", word: "放假", pinyin: "jià")).text,
+            sources: [.dictationError],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today,
+            wrongCount: 1
+        )
+        dueExercise.exercise = .pinyin(item: LessonPinyinItem(char: "假", word: "放假", pinyin: "jià"))
+
+        let workout = EbbinghausScheduler.buildLessonWorkout(
+            lessons: [lesson1],
+            words: [dueError, overlappingLessonError, dueConsolidating, untouchedOtherLesson, dueExercise],
+            today: today
+        )
+
+        // "阵雨" appears once (deduplicated) and keeps isReview=true because it is a due error word
+        #expect(workout.words.filter { $0.text == "阵雨" }.count == 1)
+        #expect(workout.words.filter { !$0.isReview }.map { $0.text } == ["飘扬"])
+        #expect(Set(workout.words.filter { $0.isReview }.map { $0.text }) == ["阵雨", "暴风雨", "蜡烛"])
+        #expect(!workout.words.map { $0.text }.contains("秋风"))
+        #expect(workout.reviewExerciseKeys == [dueExercise.text])
+        #expect(workout.totalReviewCount == 4)
+        #expect(workout.totalLessonCount == 1)
+        #expect(workout.count == 5)
+    }
+
+    @Test("buildWorkout excludes untouched words from missed past lessons and computes deferredDueReviewCount accurately")
+    func buildWorkoutIsolatesMissedLessonVocabularyAndReportsDeferredCount() {
+        let today = StudyDay(year: 2026, month: 12, day: 15)
+        let missedLesson = DictationLesson(
+            id: "ls_missed",
+            lessonNo: 1,
+            title: "漏学旧课",
+            scheduledDay: today.addingDays(-2),
+            mode: .wordList,
+            words: (1...12).map { LessonWordEntry(text: "旧词\($0)") },
+            status: .pending
+        )
+        let untouchedMissedWords = (1...12).map { idx in
+            DictationWord(
+                id: "w_old_\(idx)",
+                text: "旧词\(idx)",
+                lessonId: "ls_missed",
+                sources: [.lessonImport],
+                status: .active,
+                srsStage: 0,
+                nextReviewDay: today.addingDays(-2),
+                wrongCount: 0
+            )
+        }
+        // Parent explicitly rescheduled one untouched word to today -> MUST be honored
+        let parentPinnedWord = DictationWord(
+            id: "w_parent_pin",
+            text: "旧词12",
+            lessonId: "ls_missed",
+            sources: [.lessonImport],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today,
+            wrongCount: 0
+        )
+        let realErrors = (1...5).map { idx in
+            DictationWord(
+                id: "w_err_\(idx)",
+                text: "真错词\(idx)",
+                sources: [.dictationError],
+                status: .active,
+                srsStage: 0,
+                nextReviewDay: today,
+                wrongCount: 1
+            )
+        }
+        let allWords = Array(untouchedMissedWords.dropLast()) + [parentPinnedWord] + realErrors
+        let rules = DictationRules(dailyReviewLimit: 3, dailyTargetMin: 10, dailyTargetMax: 20)
+
+        let workout = EbbinghausScheduler.buildWorkout(
+            lessons: [missedLesson],
+            words: allWords,
+            today: today,
+            rules: rules
+        )
+
+        // All 3 review slots go to real errors (NOT starved by 11 untouched missed-lesson words!)
+        #expect(workout.words.count == 3)
+        #expect(workout.words.allSatisfy { $0.text.hasPrefix("真错词") })
+        // 2 remaining real errors are deferred beyond dailyReviewLimit=3
+        let deferred = EbbinghausScheduler.deferredDueReviewCount(
+            lessons: [missedLesson],
+            words: allWords,
+            today: today,
+            workout: workout
+        )
+        #expect(deferred == 2)
+    }
+
+    @Test("buildLessonWorkout respects dailyTargetMax for non-error reviews while preserving all due error words")
+    func buildLessonWorkoutCapsNonErrorReviewsAboveDailyTargetMax() {
+        let today = StudyDay(year: 2026, month: 12, day: 15)
+        let bigLesson = DictationLesson(
+            id: "ls_big",
+            lessonNo: 1,
+            title: "大课",
+            scheduledDay: today,
+            mode: .wordList,
+            words: (1...22).map { LessonWordEntry(text: "新词\($0)") },
+            status: .pending
+        )
+        let wrongWord = DictationWord(
+            id: "w_err",
+            text: "暴风雨",
+            sources: [.dictationError],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: today,
+            wrongCount: 2
+        )
+        let nonErrorConsolidating = DictationWord(
+            id: "w_ok",
+            text: "巩固词",
+            sources: [.lessonImport],
+            status: .active,
+            srsStage: 2,
+            nextReviewDay: today,
+            wrongCount: 0
+        )
+        let workout = EbbinghausScheduler.buildLessonWorkout(
+            lessons: [bigLesson],
+            words: [wrongWord, nonErrorConsolidating],
+            today: today,
+            rules: DictationRules(dailyReviewLimit: 15, dailyTargetMin: 10, dailyTargetMax: 20),
+            allLessons: [bigLesson]
+        )
+        #expect(workout.words.contains { $0.text == "暴风雨" && $0.isReview })
+        #expect(!workout.words.contains { $0.text == "巩固词" })
+        #expect(workout.words.count == 23)
+    }
 }

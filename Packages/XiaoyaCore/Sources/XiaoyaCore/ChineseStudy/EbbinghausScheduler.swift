@@ -82,6 +82,23 @@ public enum EbbinghausScheduler {
         buildWorkout(lessons: lessons, words: words, today: today, rules: rules, activePestKeys: activePestKeys).words
     }
 
+    private static func isActiveDueReview(_ word: DictationWord?, today: StudyDay) -> Bool {
+        guard let word, word.status == .active else { return false }
+        guard (word.nextReviewDay ?? today) <= today else { return false }
+        return word.wrongCount > 0 || word.srsStage > 0 || !Set(word.sources).isSubset(of: [.lessonImport])
+    }
+
+    /// True for brand-new unlearned textbook vocabulary still sitting on its own lesson's scheduled day.
+    public static func isUntouchedBoundLessonWord(
+        _ word: DictationWord,
+        lessonById: [String: DictationLesson]
+    ) -> Bool {
+        guard let lid = word.lessonId, let lesson = lessonById[lid] else { return false }
+        guard word.wrongCount == 0, word.srsStage == 0, word.lastAdvancedDay == nil else { return false }
+        guard Set(word.sources).isSubset(of: [.lessonImport]) else { return false }
+        return word.nextReviewDay == nil || word.nextReviewDay == lesson.scheduledDay
+    }
+
     /// Keep all lesson questions. Only additional reviews consume the shared review allowance.
     public static func buildWorkout(
         lessons: [DictationLesson], words: [DictationWord], today: StudyDay,
@@ -89,6 +106,7 @@ public enum EbbinghausScheduler {
     ) -> DictationWorkout {
         let safe = rules.sanitized()
         let byText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        let lessonById = Dictionary(lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         var workout = DictationWorkout()
         let scheduled = lessons.filter {
@@ -102,34 +120,49 @@ public enum EbbinghausScheduler {
                 for entry in lesson.words {
                     let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty, seen.insert(text).inserted else { continue }
-                    workout.words.append(.init(text: text, poolWordId: byText[text]?.id,
-                                               lessonId: lesson.id, isSupplement: entry.isSupplement))
+                    let poolWord = byText[text]
+                    workout.words.append(.init(
+                        text: text,
+                        poolWordId: poolWord?.id,
+                        lessonId: lesson.id,
+                        isSupplement: entry.isSupplement,
+                        isReview: isActiveDueReview(poolWord, today: today)
+                    ))
                 }
             }
-            for item in lesson.pinyinItems where seen.insert(DictationExercise.pinyin(item: item).text).inserted {
-                workout.pinyin.append(item)
+            for item in lesson.pinyinItems {
+                let ex = DictationExercise.pinyin(item: item)
+                if seen.insert(ex.text).inserted {
+                    workout.append(ex, isReview: isActiveDueReview(byText[ex.text], today: today))
+                }
             }
             for item in lesson.polyphoneItems {
                 let question = DictationPolyphoneQuestion(item: item)
-                if seen.insert(question.id).inserted { workout.polyphones.append(question) }
+                if seen.insert(question.id).inserted {
+                    workout.append(.polyphone(item: item, mode: question.mode), isReview: isActiveDueReview(byText[question.id], today: today))
+                }
             }
         }
 
         // Apply the review limit after skipping vocabulary that no longer fits the word target.
-        // Otherwise a full lesson could still starve errors behind older, unused vocabulary.
+        // Also exclude untouched unlearned vocabulary still bound to other (missed/skipped) lessons
+        // so they never starve real wrong words or leak across lessons.
         var uncapped = safe
         uncapped.dailyReviewLimit = 0
-        let due = dueReviewQueue(words: words.filter { !seen.contains($0.text) }, today: today, rules: uncapped)
+        let reviewCandidates = words.filter {
+            !seen.contains($0.text) && !isUntouchedBoundLessonWord($0, lessonById: lessonById)
+        }
+        let due = dueReviewQueue(words: reviewCandidates, today: today, rules: uncapped)
         var priority: [TodayDictationPrompt] = []
         var reviews = 0
         for word in due.active {
             if safe.dailyReviewLimit > 0 && reviews >= safe.dailyReviewLimit { break }
             guard seen.insert(word.text).inserted else { continue }
             if let exercise = word.exercise {
-                workout.append(exercise)
+                workout.append(exercise, isReview: true)
             } else {
                 if word.wrongCount == 0 && workout.words.count + priority.count >= safe.dailyTargetMax { continue }
-                let prompt = TodayDictationPrompt(text: word.text, poolWordId: word.id, lessonId: word.lessonId)
+                let prompt = TodayDictationPrompt(text: word.text, poolWordId: word.id, lessonId: word.lessonId, isReview: true)
                 if activePestKeys.contains(word.text) { priority.append(prompt) }
                 else { workout.words.append(prompt) }
             }
@@ -159,40 +192,123 @@ public enum EbbinghausScheduler {
         return workout
     }
 
-    /// Builds a pure lesson-scoped workout from one or more user-selected lessons (ordered by lesson number),
-    /// combining their words, pinyin items, and polyphone items without mixing Ebbinghaus review words or auto-fill.
+    /// Builds a lesson-scoped workout from one or more user-selected lessons (ordered by lesson number).
+    /// When `today` is provided, also overlays today's genuine due reviews (wrong words, consolidating words,
+    /// and non-lesson lookup/manual words) while excluding untouched brand-new vocabulary from other unselected lessons.
     public static func buildLessonWorkout(
         lessons: [DictationLesson],
-        words: [DictationWord]
+        words: [DictationWord],
+        today: StudyDay? = nil,
+        rules: DictationRules = DictationRules(),
+        activePestKeys: Set<String> = [],
+        allLessons: [DictationLesson] = []
     ) -> DictationWorkout {
         let byText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        let allLessonById = Dictionary((allLessons.isEmpty ? lessons : allLessons).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         var workout = DictationWorkout()
         let ordered = lessons.sorted { ($0.lessonNo, $0.scheduledDay, $0.id) < ($1.lessonNo, $1.scheduledDay, $1.id) }
+        let chosenLessonIds = Set(ordered.map(\.id))
         for lesson in ordered {
             if lesson.mode == .wordList {
                 for entry in lesson.words {
                     let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty, seen.insert(text).inserted else { continue }
+                    let poolWord = byText[text]
+                    let dueReview = today.map { isActiveDueReview(poolWord, today: $0) } ?? false
                     workout.words.append(.init(
                         text: text,
-                        poolWordId: byText[text]?.id,
+                        poolWordId: poolWord?.id,
                         lessonId: lesson.id,
-                        isSupplement: entry.isSupplement
+                        isSupplement: entry.isSupplement,
+                        isReview: dueReview
                     ))
                 }
             }
-            for item in lesson.pinyinItems where seen.insert(DictationExercise.pinyin(item: item).text).inserted {
-                workout.pinyin.append(item)
+            for item in lesson.pinyinItems {
+                let ex = DictationExercise.pinyin(item: item)
+                if seen.insert(ex.text).inserted {
+                    let dueReview = today.map { isActiveDueReview(byText[ex.text], today: $0) } ?? false
+                    workout.append(ex, isReview: dueReview)
+                }
             }
             for item in lesson.polyphoneItems {
                 let question = DictationPolyphoneQuestion(item: item)
                 if seen.insert(question.id).inserted {
-                    workout.polyphones.append(question)
+                    let dueReview = today.map { isActiveDueReview(byText[question.id], today: $0) } ?? false
+                    workout.append(.polyphone(item: item, mode: question.mode), isReview: dueReview)
                 }
             }
         }
+
+        if let today {
+            let safe = rules.sanitized()
+            let reviewCandidates = words.filter { word in
+                guard !seen.contains(word.text) else { return false }
+                if isUntouchedBoundLessonWord(word, lessonById: allLessonById) {
+                    return false
+                }
+                let isUntouchedOtherLessonWord =
+                    word.wrongCount == 0
+                    && word.srsStage == 0
+                    && word.lastAdvancedDay == nil
+                    && word.lessonId != nil
+                    && !chosenLessonIds.contains(word.lessonId ?? "")
+                    && Set(word.sources).isSubset(of: [.lessonImport])
+                return !isUntouchedOtherLessonWord
+            }
+            var uncapped = safe
+            uncapped.dailyReviewLimit = 0
+            let due = dueReviewQueue(words: reviewCandidates, today: today, rules: uncapped)
+            var priority: [TodayDictationPrompt] = []
+            var reviews = 0
+            for word in due.active {
+                if safe.dailyReviewLimit > 0 && reviews >= safe.dailyReviewLimit { break }
+                guard seen.insert(word.text).inserted else { continue }
+                if let exercise = word.exercise {
+                    workout.append(exercise, isReview: true)
+                } else {
+                    if word.wrongCount == 0 && workout.words.count + priority.count >= safe.dailyTargetMax { continue }
+                    let prompt = TodayDictationPrompt(
+                        text: word.text,
+                        poolWordId: word.id,
+                        lessonId: word.lessonId,
+                        isReview: true
+                    )
+                    if activePestKeys.contains(word.text) { priority.append(prompt) }
+                    else { workout.words.append(prompt) }
+                }
+                reviews += 1
+            }
+            workout.words.insert(contentsOf: priority, at: 0)
+        }
+
         return workout
+    }
+
+    /// Counts how many genuine due review items were deferred by `dailyReviewLimit` (or `dailyTargetMax` for non-errors)
+    /// when building `workout`, so UI can transparently explain deferred batches.
+    public static func deferredDueReviewCount(
+        lessons: [DictationLesson],
+        words: [DictationWord],
+        today: StudyDay,
+        workout: DictationWorkout
+    ) -> Int {
+        let lessonById = Dictionary(lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var included = Set(workout.words.map(\.text))
+        for py in workout.pinyin {
+            included.insert(DictationExercise.pinyin(item: py).text)
+        }
+        for poly in workout.polyphones {
+            included.insert(DictationExercise.polyphone(item: poly.item, mode: poly.mode).text)
+        }
+        return words.filter { word in
+            guard word.status == .active else { return false }
+            guard (word.nextReviewDay ?? today) <= today else { return false }
+            guard !included.contains(word.text) else { return false }
+            guard !isUntouchedBoundLessonWord(word, lessonById: lessonById) else { return false }
+            return isActiveDueReview(word, today: today)
+        }.count
     }
 
     /// Applies dictation grading with single-day idempotent progression and lesson-pool boundary rules.

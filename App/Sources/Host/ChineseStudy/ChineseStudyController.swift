@@ -596,20 +596,321 @@ final class ChineseStudyController: ObservableObject {
     var activeDictationWorkout: DictationWorkout {
         let chosen = selectedDictationLessons
         if !chosen.isEmpty {
-            return EbbinghausScheduler.buildLessonWorkout(lessons: chosen, words: snapshot.words)
+            return EbbinghausScheduler.buildLessonWorkout(
+                lessons: chosen,
+                words: snapshot.words + (snapshot.exerciseReviews ?? []),
+                today: snapshot.day,
+                rules: snapshot.rules,
+                activePestKeys: Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey)),
+                allLessons: snapshot.lessons
+            )
         }
         return todayWorkout
+    }
+
+    /// Number of genuine due reviews deferred beyond `dailyReviewLimit` (or `dailyTargetMax` for non-errors).
+    var activeDeferredDueReviewCount: Int {
+        EbbinghausScheduler.deferredDueReviewCount(
+            lessons: snapshot.lessons,
+            words: snapshot.words + (snapshot.exerciseReviews ?? []),
+            today: snapshot.day,
+            workout: activeDictationWorkout
+        )
+    }
+
+    /// Scheduled word-list lessons for today that are still `pending` (e.g. when child submitted a custom lesson earlier).
+    var pendingTodayScheduledWordLessons: [DictationLesson] {
+        snapshot.lessons
+            .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
+            .sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
+    }
+
+    static func formattedLessonDisplayTitle(_ lesson: DictationLesson) -> String {
+        let cleanTitle = XiaoyaTextSanitizer.clean(lesson.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let compactPrefix = "第\(lesson.lessonNo)课"
+        let spacedPrefix = "第 \(lesson.lessonNo) 课"
+        if cleanTitle.hasPrefix(compactPrefix) || cleanTitle.hasPrefix(spacedPrefix) {
+            return cleanTitle
+        }
+        return "\(compactPrefix) \(cleanTitle)"
+    }
+
+    static func strippedLessonTitle(_ lesson: DictationLesson) -> String {
+        let cleanTitle = XiaoyaTextSanitizer.clean(lesson.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["第\(lesson.lessonNo)课", "第 \(lesson.lessonNo) 课"] {
+            if cleanTitle.hasPrefix(prefix) {
+                let rest = cleanTitle.dropFirst(prefix.count).trimmingCharacters(in: CharacterSet(charactersIn: " ·:：-"))
+                return rest.isEmpty ? cleanTitle : rest
+            }
+        }
+        return cleanTitle
     }
 
     var activeDictationItems: [ChineseStudyDictationItem] {
         wordItems(activeDictationWorkout.words)
     }
 
+    struct TodayReviewPreviewItem: Identifiable, Equatable {
+        let id: String
+        let textKey: String
+        let label: String
+        let isError: Bool
+        let isOverdue: Bool
+        let overdueDays: Int
+        let wrongCount: Int
+        let isPest: Bool
+    }
+
+    enum ReviewScheduleTone: Equatable {
+        case urgent
+        case soon
+        case scheduled
+        case mastered
+        case muted
+    }
+
+    struct WordReviewScheduleDisplay: Equatable {
+        let text: String
+        let detail: String
+        let tone: ReviewScheduleTone
+        let symbol: String
+    }
+
+    /// All due-review items included in the currently active dictation plan (today's schedule OR selected lessons),
+    /// sorted with error words and overdue items first.
+    var activeDueReviewPreviewItems: [TodayReviewPreviewItem] {
+        dueReviewPreviewItems(for: activeDictationWorkout)
+    }
+
+    /// All due-review items included in today's default dictation plan.
+    var todayDueReviewPreviewItems: [TodayReviewPreviewItem] {
+        dueReviewPreviewItems(for: todayWorkout)
+    }
+
+    private func dueReviewPreviewItems(for workout: DictationWorkout) -> [TodayReviewPreviewItem] {
+        let today = snapshot.day
+        let allPoolWords = snapshot.words + (snapshot.exerciseReviews ?? [])
+        let byText = Dictionary(allPoolWords.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        let pestKeys = Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey))
+        var items: [TodayReviewPreviewItem] = []
+
+        func makeItem(key: String, label: String, poolWord: DictationWord?) -> TodayReviewPreviewItem {
+            let wrongCount = poolWord?.wrongCount ?? 0
+            let isError = wrongCount > 0 || (poolWord?.sources.contains(.dictationError) ?? false)
+            let overdueDays = poolWord?.nextReviewDay.map { max(0, today.daysSince($0)) } ?? 0
+            return TodayReviewPreviewItem(
+                id: poolWord?.id ?? key,
+                textKey: key,
+                label: label,
+                isError: isError,
+                isOverdue: overdueDays > 0,
+                overdueDays: overdueDays,
+                wrongCount: wrongCount,
+                isPest: pestKeys.contains(key)
+            )
+        }
+
+        for prompt in workout.words where prompt.isReview {
+            items.append(makeItem(key: prompt.text, label: prompt.text, poolWord: byText[prompt.text]))
+        }
+        for py in workout.pinyin {
+            let key = DictationExercise.pinyin(item: py).text
+            if workout.reviewExerciseKeys.contains(key) {
+                items.append(makeItem(key: key, label: "注音·\(py.word)", poolWord: byText[key]))
+            }
+        }
+        for poly in workout.polyphones {
+            let key = DictationExercise.polyphone(item: poly.item, mode: poly.mode).text
+            if workout.reviewExerciseKeys.contains(key) {
+                items.append(makeItem(key: key, label: "多音字·\(poly.item.char)", poolWord: byText[key]))
+            }
+        }
+
+        return items.sorted { lhs, rhs in
+            if lhs.isError != rhs.isError { return lhs.isError }
+            if lhs.isPest != rhs.isPest { return lhs.isPest }
+            if lhs.isOverdue != rhs.isOverdue { return lhs.isOverdue }
+            if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
+            return lhs.label < rhs.label
+        }
+    }
+
+    /// Non-review items from the active dictation workout (today's scheduled lesson or user-selected lessons).
+    var activeLessonPreviewLabels: [String] {
+        let workout = activeDictationWorkout
+        let wordLabels = workout.words.filter { !$0.isReview }.map(\.text)
+        let pinyinLabels = workout.pinyin.compactMap { py -> String? in
+            let key = DictationExercise.pinyin(item: py).text
+            return workout.reviewExerciseKeys.contains(key) ? nil : "注音·\(py.word)"
+        }
+        let polyLabels = workout.polyphones.compactMap { poly -> String? in
+            let key = DictationExercise.polyphone(item: poly.item, mode: poly.mode).text
+            return workout.reviewExerciseKeys.contains(key) ? nil : "多音字·\(poly.item.char)"
+        }
+        return wordLabels + pinyinLabels + polyLabels
+    }
+
+    /// Due reviews still pending today even after a dictation session was already submitted (e.g. parent queued a retest).
+    var remainingTodayDueReviewItems: [TodayReviewPreviewItem] {
+        let today = snapshot.day
+        let allPoolWords = snapshot.words + (snapshot.exerciseReviews ?? [])
+        let byText = Dictionary(allPoolWords.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        return todayDueReviewPreviewItems.filter { item in
+            guard let word = byText[item.textKey] else { return false }
+            guard word.status == .active else { return false }
+            return (word.nextReviewDay ?? today) <= today && word.lastAdvancedDay != today
+        }
+    }
+
+    private func isUntouchedLessonVocabulary(_ word: DictationWord) -> Bool {
+        let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if EbbinghausScheduler.isUntouchedBoundLessonWord(word, lessonById: lessonById) {
+            return true
+        }
+        return word.wrongCount == 0
+            && word.srsStage == 0
+            && word.lastAdvancedDay == nil
+            && word.lessonId != nil
+            && Set(word.sources).isSubset(of: [.lessonImport])
+    }
+
+    func reviewScheduleDisplay(for word: DictationWord) -> WordReviewScheduleDisplay {
+        let today = snapshot.day
+        let stageRound = word.srsStage + 1
+        switch word.status {
+        case .mastered:
+            return WordReviewScheduleDisplay(
+                text: "已掌握",
+                detail: "全部过关，无需再默",
+                tone: .mastered,
+                symbol: "checkmark.circle.fill"
+            )
+        case .ignored:
+            return WordReviewScheduleDisplay(
+                text: "已剔除",
+                detail: "已从复习计划中剔除",
+                tone: .muted,
+                symbol: "minus.circle"
+            )
+        case .active:
+            let untouchedNewLesson = isUntouchedLessonVocabulary(word)
+            guard let nextDay = word.nextReviewDay else {
+                return WordReviewScheduleDisplay(
+                    text: untouchedNewLesson ? "今日首默" : "今日重默",
+                    detail: "\(today.rawValue) · 第 \(stageRound) 轮",
+                    tone: untouchedNewLesson ? .soon : .urgent,
+                    symbol: untouchedNewLesson ? "book.closed" : "clock.arrow.circlepath"
+                )
+            }
+            let overdue = today.daysSince(nextDay)
+            if untouchedNewLesson {
+                if overdue > 0 {
+                    return WordReviewScheduleDisplay(
+                        text: "待首默",
+                        detail: "原定 \(nextDay.rawValue) 新课 · 可通过「选课默写」学习",
+                        tone: .muted,
+                        symbol: "book.closed"
+                    )
+                }
+                if overdue == 0 {
+                    return WordReviewScheduleDisplay(
+                        text: "今日首默",
+                        detail: "\(nextDay.rawValue)（今天新课）",
+                        tone: .soon,
+                        symbol: "book.closed"
+                    )
+                }
+                if overdue == -1 {
+                    return WordReviewScheduleDisplay(
+                        text: "明天首默",
+                        detail: "\(nextDay.rawValue)（明天新课）",
+                        tone: .scheduled,
+                        symbol: "calendar"
+                    )
+                }
+                return WordReviewScheduleDisplay(
+                    text: "\(Self.shortMonthDay(nextDay))首默",
+                    detail: "\(nextDay.rawValue)（\(-overdue) 天后新课）",
+                    tone: .scheduled,
+                    symbol: "calendar"
+                )
+            }
+            if overdue > 0 {
+                return WordReviewScheduleDisplay(
+                    text: "已逾期 \(overdue) 天 · 今日重默",
+                    detail: "原定 \(nextDay.rawValue) 重默 · 第 \(stageRound) 轮",
+                    tone: .urgent,
+                    symbol: "exclamationmark.circle.fill"
+                )
+            }
+            if overdue == 0 {
+                return WordReviewScheduleDisplay(
+                    text: "今日重默",
+                    detail: "\(nextDay.rawValue)（今天）· 第 \(stageRound) 轮",
+                    tone: .urgent,
+                    symbol: "clock.arrow.circlepath"
+                )
+            }
+            if overdue == -1 {
+                return WordReviewScheduleDisplay(
+                    text: "明天重默",
+                    detail: "\(nextDay.rawValue)（明天）· 第 \(stageRound) 轮",
+                    tone: .soon,
+                    symbol: "calendar.badge.clock"
+                )
+            }
+            let daysAhead = -overdue
+            return WordReviewScheduleDisplay(
+                text: "\(Self.shortMonthDay(nextDay))重默",
+                detail: "\(nextDay.rawValue)（\(daysAhead) 天后）· 第 \(stageRound) 轮",
+                tone: .scheduled,
+                symbol: "calendar"
+            )
+        }
+    }
+
+    func sortedWordBankWords(_ words: [DictationWord]) -> [DictationWord] {
+        let today = snapshot.day
+        let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return words.sorted { lhs, rhs in
+            let lActive = lhs.status == .active
+            let rActive = rhs.status == .active
+            if lActive != rActive { return lActive }
+            if lActive {
+                let lUntouched = EbbinghausScheduler.isUntouchedBoundLessonWord(lhs, lessonById: lessonById)
+                let rUntouched = EbbinghausScheduler.isUntouchedBoundLessonWord(rhs, lessonById: lessonById)
+                let lDay = lhs.nextReviewDay ?? today
+                let rDay = rhs.nextReviewDay ?? today
+                let lDueNow = !lUntouched && lDay <= today
+                let rDueNow = !rUntouched && rDay <= today
+                if lDueNow != rDueNow { return lDueNow }
+                let lBucket = lDay < today ? today : lDay
+                let rBucket = rDay < today ? today : rDay
+                if lBucket != rBucket { return lBucket < rBucket }
+                if lUntouched != rUntouched { return !lUntouched }
+                let lErr = lhs.wrongCount > 0 || lhs.sources.contains(.dictationError)
+                let rErr = rhs.wrongCount > 0 || rhs.sources.contains(.dictationError)
+                if lErr != rErr { return lErr }
+                if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
+                if lDay != rDay { return lDay < rDay }
+            }
+            return lhs.text < rhs.text
+        }
+    }
+
+    private static func shortMonthDay(_ day: StudyDay) -> String {
+        let parts = day.rawValue.split(separator: "-")
+        guard parts.count == 3, let month = Int(parts[1]), let d = Int(parts[2]) else {
+            return day.rawValue
+        }
+        return "\(month)月\(d)日"
+    }
+
     var activePrintTitleHint: String? {
         let chosen = selectedDictationLessons
         guard !chosen.isEmpty else { return nil }
         if chosen.count == 1, let only = chosen.first {
-            return "第\(only.lessonNo)课 \(XiaoyaTextSanitizer.clean(only.title))"
+            return Self.formattedLessonDisplayTitle(only)
         }
         let nums = chosen.prefix(3).map { "第\($0.lessonNo)课" }.joined(separator: "、")
         let suffix = chosen.count > 3 ? "等共\(chosen.count)课" : ""
@@ -1151,7 +1452,7 @@ final class ChineseStudyController: ObservableObject {
     func startDictation() {
         let chosen = selectedDictationLessons
         if !chosen.isEmpty {
-            let titles = chosen.map { "第\($0.lessonNo)课 \(XiaoyaTextSanitizer.clean($0.title))" }
+            let titles = chosen.map { Self.formattedLessonDisplayTitle($0) }
             prepareDictation(
                 activeDictationWorkout,
                 isComeback: false,

@@ -25,6 +25,7 @@ struct NativeChineseStudyOverlay: View {
 
     private enum WordBankFilter: String, CaseIterable {
         case all = "全部"
+        case errors = "错词"
         case learning = "新学"
         case reviewing = "巩固中"
         case mastered = "已掌握"
@@ -45,7 +46,8 @@ struct NativeChineseStudyOverlay: View {
 
     private var topSegmentItems: [XiaoyaSegmentItem] {
         let dueRec = controller.recitationPendingDueCount
-        let wordCount = controller.snapshot.words.filter { $0.status != .ignored }.count
+        let wordCount = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
+            .filter { $0.status != .ignored }.count
         return [
             XiaoyaSegmentItem(id: "home", title: "今日功课", symbol: "sun.max"),
             XiaoyaSegmentItem(id: "reading", title: "伴读阅读", symbol: "book"),
@@ -541,32 +543,55 @@ struct NativeChineseStudyOverlay: View {
         let isCustomLessons = controller.isCustomLessonSelectionActive
         let selectedLessons = controller.selectedDictationLessons
         let workout = controller.activeDictationWorkout
-        let preview = workout.words.map(\.text) + workout.pinyin.map { "注音·\($0.word)" }
-            + workout.polyphones.map { "多音字·\($0.item.char)" }
+        let reviewItems = controller.activeDueReviewPreviewItems
+        let lessonLabels = controller.activeLessonPreviewLabels
+        let reviewErrorCount = reviewItems.filter(\.isError).count
         let dictCount = workout.count
         let dictDone = controller.snapshot.todaySession.submitted
         let submittedItems = controller.todaySubmittedDictationItems
+        let remainingReviews = isCustomLessons ? [] : controller.remainingTodayDueReviewItems
         let rightCount = controller.todayDictationCorrectCount
         let wrongCount = controller.todayDictationWrongTexts.count
-        let pests = isCustomLessons ? [] : growth.snapshot.activePests.filter { pest in workout.words.contains { $0.text == pest.refKey } }
+        let pests = growth.snapshot.activePests.filter { pest in workout.words.contains { $0.text == pest.refKey } }
         let isRec = recommendedHomeCardStep == 1
         let showCompletedLedger = dictDone && !submittedItems.isEmpty && !isCustomLessons
         let customSubtitle: String = {
-            if selectedLessons.count == 1, let only = selectedLessons.first {
-                return "自由选课：第 \(only.lessonNo) 课 \(XiaoyaTextSanitizer.clean(only.title))"
+            let lessonPart: String = {
+                if selectedLessons.count == 1, let only = selectedLessons.first {
+                    return ChineseStudyController.formattedLessonDisplayTitle(only)
+                }
+                return "已选 \(selectedLessons.count) 节课"
+            }()
+            if !reviewItems.isEmpty {
+                return "\(lessonPart) + 到期复习 \(reviewItems.count) 题，一起默完"
             }
-            return "自由选课：已合并 \(selectedLessons.count) 节课，不受排期限制"
+            return "自由选课：\(lessonPart)"
+        }()
+        let planSubtitle: String = {
+            if isCustomLessons { return customSubtitle }
+            if dictDone {
+                if !remainingReviews.isEmpty {
+                    return "已完成今日默写，另有 \(remainingReviews.count) 个到期复习待重默"
+                }
+                return wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日默写，错题可一键复测"
+            }
+            if dictCount > 0 {
+                if !reviewItems.isEmpty && !lessonLabels.isEmpty {
+                    return "本课 \(lessonLabels.count) 题 + 到期复习 \(reviewItems.count) 题，一次默完"
+                }
+                if !reviewItems.isEmpty {
+                    return "今日无新课，集中重默 \(reviewItems.count) 个到期复习词"
+                }
+                return "拿好铅笔和本子，按题目提示作答"
+            }
+            return "开口说词语或拍课本，10 秒开始听写"
         }()
 
         return VStack(alignment: .leading, spacing: 14) {
             homeCardStepHeader(
                 step: "01",
                 title: "每日字词默写",
-                subtitle: isCustomLessons
-                    ? customSubtitle
-                    : (dictDone
-                        ? (wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日默写，错题可一键复测")
-                        : (dictCount > 0 ? "拿好铅笔和本子，按题目提示作答" : "开口说词语或拍课本，10 秒开始听写")),
+                subtitle: planSubtitle,
                 done: showCompletedLedger,
                 recommended: isRec || isCustomLessons,
                 statusText: isCustomLessons
@@ -576,7 +601,7 @@ struct NativeChineseStudyOverlay: View {
                         : (dictCount > 0 ? "待默写 \(dictCount) 题" : "等你加词")),
                 statusTint: isCustomLessons
                     ? brandGreen
-                    : (dictDone ? (wrongCount == 0 ? brandGreen : warmAmber) : (isRec ? brandGreen : muted))
+                    : (dictDone ? (wrongCount == 0 && remainingReviews.isEmpty ? brandGreen : warmAmber) : (isRec ? brandGreen : muted))
             )
 
             XiaoyaHairlineDivider()
@@ -627,6 +652,50 @@ struct NativeChineseStudyOverlay: View {
                         }
                     }
 
+                    let pendingTodayLessons = controller.pendingTodayScheduledWordLessons
+                    if !pendingTodayLessons.isEmpty {
+                        let titles = pendingTodayLessons.prefix(2).map { ChineseStudyController.formattedLessonDisplayTitle($0) }.joined(separator: "、")
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "book.closed.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(warmAmber)
+                            Text("今日排课《\(titles)》还未默写")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(warmAmber)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(warmAmber.opacity(0.28), lineWidth: 1)
+                        )
+                    }
+
+                    if !remainingReviews.isEmpty {
+                        let previewText = remainingReviews.prefix(4).map { XiaoyaTextSanitizer.clean($0.label) }.joined(separator: "、")
+                        let suffix = remainingReviews.count > 4 ? " 等 \(remainingReviews.count) 题" : ""
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(coralRed)
+                            Text("今日另有到期复习：\(previewText)\(suffix)")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(coralRed)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(coralRed.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(coralRed.opacity(0.24), lineWidth: 1)
+                        )
+                    }
+
                     if submittedItems.count > 8 || dictCount > 0 {
                         VStack(alignment: .leading, spacing: 5) {
                             if submittedItems.count > 8 {
@@ -649,8 +718,77 @@ struct NativeChineseStudyOverlay: View {
                     }
                 }
             } else if dictCount > 0 {
-                VStack(alignment: .leading, spacing: 13) {
-                    if !pests.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !reviewItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: reviewErrorCount > 0 ? "arrow.counterclockwise.circle.fill" : "clock.arrow.circlepath")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
+                                Text(
+                                    reviewErrorCount > 0
+                                        ? "到期复习 \(reviewItems.count) 题 · 含 \(reviewErrorCount) 错词重默"
+                                        : "到期复习 \(reviewItems.count) 题"
+                                )
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
+                                .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if !pests.isEmpty {
+                                    Label("\(pests.count) 错字虫", systemImage: "ant")
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(coralRed)
+                                }
+                            }
+
+                            let visibleReviews = Array(reviewItems.prefix(lessonLabels.isEmpty ? 10 : 6))
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 8) {
+                                ForEach(visibleReviews) { item in
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(item.isError || item.isOverdue ? coralRed : warmAmber)
+                                            .frame(width: 5.5, height: 5.5)
+                                        Text(XiaoyaTextSanitizer.clean(item.label))
+                                            .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                            .foregroundStyle(ink)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.82)
+                                        Spacer(minLength: 2)
+                                        Text(
+                                            item.wrongCount > 0
+                                                ? "错\(item.wrongCount)"
+                                                : (item.isOverdue ? "逾期" : "复习")
+                                        )
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(item.isError || item.isOverdue ? coralRed : muted)
+                                        .lineLimit(1)
+                                    }
+                                }
+                            }
+
+                            let deferredCount = controller.activeDeferredDueReviewCount
+                            if reviewItems.count > visibleReviews.count || deferredCount > 0 {
+                                let hiddenCount = max(0, reviewItems.count - visibleReviews.count)
+                                let noteParts = [
+                                    hiddenCount > 0 ? "还有 \(hiddenCount) 项到期复习，开默时自动加入" : nil,
+                                    deferredCount > 0 ? "另有 \(deferredCount) 题顺延至下一批（防单次过量）" : nil
+                                ].compactMap { $0 }
+                                Text(noteParts.joined(separator: " · "))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(muted)
+                            }
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(
+                            (reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.045),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke((reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.24), lineWidth: 1)
+                        )
+                    } else if !pests.isEmpty {
                         HStack(spacing: 6) {
                             Image(systemName: "ant")
                                 .font(.system(size: 15, weight: .semibold))
@@ -662,58 +800,65 @@ struct NativeChineseStudyOverlay: View {
                         }
                     }
 
-                    HStack {
-                        Text(isCustomLessons ? "所选课表预览" : "今日题目预览")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                        Spacer()
-                        let pCount = workout.pinyin.count
-                        let poCount = workout.polyphones.count
-                        if pCount > 0 || poCount > 0 {
-                            let extraLabel = [
-                                pCount > 0 ? "注音\(pCount)字" : nil,
-                                poCount > 0 ? "多音字\(poCount)个" : nil
-                            ].compactMap { $0 }.joined(separator: "·")
-                            Text("含 \(extraLabel) · ")
-                                .font(.system(size: 15))
-                                .foregroundStyle(muted)
+                    if !lessonLabels.isEmpty {
+                        let maxLessonPreview = reviewItems.isEmpty ? 10 : 6
+                        HStack {
+                            Text(
+                                isCustomLessons
+                                    ? (reviewItems.isEmpty ? "所选课表预览" : "所选课词（\(lessonLabels.count) 题）")
+                                    : (reviewItems.isEmpty ? "今日题目预览" : "本课新词（\(lessonLabels.count) 题）")
+                            )
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            Spacer()
+                            let pCount = workout.pinyin.count
+                            let poCount = workout.polyphones.count
+                            if pCount > 0 || poCount > 0 {
+                                let extraLabel = [
+                                    pCount > 0 ? "注音\(pCount)字" : nil,
+                                    poCount > 0 ? "多音字\(poCount)个" : nil
+                                ].compactMap { $0 }.joined(separator: "·")
+                                Text("含 \(extraLabel) · ")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(muted)
+                            }
+                            Text("共 \(dictCount) 题")
+                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(brandGreen)
                         }
-                        Text("共 \(dictCount) 题")
-                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(brandGreen)
-                    }
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 12) {
-                        ForEach(Array(preview.prefix(10).enumerated()), id: \.offset) { _, text in
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(brandGreen.opacity(0.5))
-                                    .frame(width: 5.5, height: 5.5)
-                                Text(XiaoyaTextSanitizer.clean(text))
-                                    .font(.custom("STKaiti", size: 21).weight(.bold))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                Spacer(minLength: 0)
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 10) {
+                            ForEach(Array(lessonLabels.prefix(maxLessonPreview).enumerated()), id: \.offset) { _, text in
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(brandGreen.opacity(0.5))
+                                        .frame(width: 5.5, height: 5.5)
+                                    Text(XiaoyaTextSanitizer.clean(text))
+                                        .font(.custom("STKaiti", size: 21).weight(.bold))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                    Spacer(minLength: 0)
+                                }
                             }
                         }
-                    }
 
-                    if dictCount > 10 {
-                        Text("还有 \(dictCount - 10) 题，开始后逐题作答")
-                            .font(.system(size: 13))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .lineLimit(2)
-                    } else {
-                        Text("请按题目顺序在纸上作答")
-                            .font(.system(size: 13))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .lineLimit(1)
+                        if lessonLabels.count > maxLessonPreview {
+                            Text("本课还有 \(lessonLabels.count - maxLessonPreview) 题，开始后逐题作答")
+                                .font(.system(size: 13))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                .lineLimit(2)
+                        } else if reviewItems.isEmpty {
+                            Text("请按题目顺序在纸上作答")
+                                .font(.system(size: 13))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                .lineLimit(1)
+                        }
                     }
 
                     if !isCustomLessons && !controller.todayCheckinLessonTitles.isEmpty {
                         Text("另含爸妈报词：\(controller.todayCheckinLessonTitles.joined(separator: "、"))")
-                            .font(.system(size: 15))
+                            .font(.system(size: 14))
                             .foregroundStyle(muted)
                             .lineLimit(1)
                     }
@@ -747,10 +892,11 @@ struct NativeChineseStudyOverlay: View {
             if showCompletedLedger {
                 HStack(spacing: 8) {
                     if dictCount > 0 {
+                        let hasPendingTodayLesson = !controller.pendingTodayScheduledWordLessons.isEmpty
                         Button {
                             controller.startDictation()
                         } label: {
-                            Label("再次练习", systemImage: "play.fill")
+                            Label(hasPendingTodayLesson ? "继续默今日课" : "再次练习", systemImage: "play.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: true, compact: true))
@@ -846,7 +992,7 @@ struct NativeChineseStudyOverlay: View {
                 return "当前：今日计划"
             }
             if selectedLessons.count == 1, let only = selectedLessons.first {
-                return "第\(only.lessonNo)课 \(XiaoyaTextSanitizer.clean(only.title))"
+                return ChineseStudyController.formattedLessonDisplayTitle(only)
             }
             let nums = selectedLessons.prefix(3).map { "第\($0.lessonNo)课" }.joined(separator: "、")
             let suffix = selectedLessons.count > 3 ? " 等\(selectedLessons.count)课" : ""
@@ -928,7 +1074,14 @@ struct NativeChineseStudyOverlay: View {
     private var dictationLessonPickerPopover: some View {
         let lessons = controller.selectableDictationLessons
         let draftLessons = lessons.filter { draftSelectedLessonIds.contains($0.id) }
-        let draftWorkout = EbbinghausScheduler.buildLessonWorkout(lessons: draftLessons, words: controller.snapshot.words)
+        let draftWorkout = EbbinghausScheduler.buildLessonWorkout(
+            lessons: draftLessons,
+            words: controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []),
+            today: controller.snapshot.day,
+            rules: controller.snapshot.rules,
+            activePestKeys: Set(growth.snapshot.activePests.map(\.refKey)),
+            allLessons: controller.snapshot.lessons
+        )
         let today = controller.snapshot.day
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -937,7 +1090,7 @@ struct NativeChineseStudyOverlay: View {
                     Text("选择默写课表")
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(ink)
-                    Text("可多选合并默写，不受排期日期限制")
+                    Text("可多选合并默写，自动叠加今日到期复习词")
                         .font(.system(size: 13.5, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                 }
@@ -1005,7 +1158,7 @@ struct NativeChineseStudyOverlay: View {
                                         Text("第\(lesson.lessonNo)课")
                                             .font(.system(size: 13.5, weight: .bold, design: .monospaced))
                                             .foregroundStyle(checked ? buttonContrast.onPaper : muted)
-                                        Text(XiaoyaTextSanitizer.clean(lesson.title))
+                                        Text(ChineseStudyController.strippedLessonTitle(lesson))
                                             .font(.system(size: 15, weight: .bold, design: .rounded))
                                             .foregroundStyle(ink)
                                             .lineLimit(1)
@@ -1062,7 +1215,9 @@ struct NativeChineseStudyOverlay: View {
                 Text(
                     draftSelectedLessonIds.isEmpty
                         ? "未选课（使用今日计划）"
-                        : "已选 \(draftSelectedLessonIds.count) 课 · 合并 \(draftWorkout.count) 题"
+                        : (draftWorkout.totalReviewCount > 0
+                            ? "已选 \(draftSelectedLessonIds.count) 课 + \(draftWorkout.totalReviewCount) 复习 · 共 \(draftWorkout.count) 题"
+                            : "已选 \(draftSelectedLessonIds.count) 课 · 合并 \(draftWorkout.count) 题")
                 )
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(draftSelectedLessonIds.isEmpty ? muted : ink)
@@ -1364,7 +1519,10 @@ struct NativeChineseStudyOverlay: View {
         let rightCount = controller.todayDictationCorrectCount
         let wrongTexts = controller.todayDictationWrongTexts
         let wrongCount = wrongTexts.count
-        let wordLookup = Dictionary(controller.snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        let wordLookup = Dictionary(
+            (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? [])).map { ($0.text, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         return VStack(spacing: 14) {
             // Header
@@ -1473,7 +1631,11 @@ struct NativeChineseStudyOverlay: View {
                                     }
                                     .padding(.vertical, 3)
 
-                                    if let nextDay = entry.nextReviewDay {
+                                    if pool?.status == .mastered {
+                                        Text("已掌握")
+                                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(brandGreen)
+                                    } else if let nextDay = pool?.nextReviewDay ?? entry.nextReviewDay {
                                         Text("下次复习 \(nextDay.rawValue)")
                                             .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                                             .foregroundStyle(isWrong ? coralRed.opacity(0.85) : muted.opacity(0.85))
@@ -1588,6 +1750,27 @@ struct NativeChineseStudyOverlay: View {
                             .font(.system(size: 16, weight: .semibold, design: .rounded))
                             .foregroundStyle(brandGreen)
                             .multilineTextAlignment(.center)
+                    }
+
+                    if !controller.isComebackSession {
+                        let dueReviews = controller.activeDueReviewPreviewItems
+                        let deferredCount = controller.activeDeferredDueReviewCount
+                        if !dueReviews.isEmpty {
+                            let errCount = dueReviews.filter(\.isError).count
+                            let lessonTotal = controller.activeLessonPreviewLabels.count
+                            let deferSuffix = deferredCount > 0 ? " · 另有 \(deferredCount) 题顺延" : ""
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                Text(
+                                    lessonTotal > 0
+                                        ? "\(controller.activeSessionIsCustomLessons ? "所选课" : "本课") \(lessonTotal) 题 + 到期复习 \(dueReviews.count) 题\(errCount > 0 ? "（含 \(errCount) 错词重默）" : "")\(deferSuffix)"
+                                        : "今日共 \(dueReviews.count) 题到期复习\(errCount > 0 ? "（含 \(errCount) 错词重默）" : "")\(deferSuffix)"
+                                )
+                                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(errCount > 0 ? coralRed : brandGreen)
+                        }
                     }
                 }
 
@@ -3878,17 +4061,24 @@ struct NativeChineseStudyOverlay: View {
     // MARK: - Screen 4: Clean Kid Word Bank
 
     private var wordBankWorkspaceView: some View {
-        let visibleWords = controller.snapshot.words.filter { $0.status != .ignored }
+        let visibleWords = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
+            .filter { $0.status != .ignored }
         let pestKeys = Set(growth.snapshot.activePests.map(\.refKey))
-        let filtered: [DictationWord] = visibleWords.filter { w in
-            switch wordBankFilter {
-            case .all: return true
-            case .learning: return w.status == .active && w.srsStage == 0
-            case .reviewing: return w.status == .active && w.srsStage > 0
-            case .mastered: return w.status == .mastered
-            case .pests: return pestKeys.contains(w.text)
-            }
+        let isErrorWord: (DictationWord) -> Bool = { w in
+            w.status == .active && (w.wrongCount > 0 || w.sources.contains(.dictationError))
         }
+        let filtered: [DictationWord] = controller.sortedWordBankWords(
+            visibleWords.filter { w in
+                switch wordBankFilter {
+                case .all: return true
+                case .errors: return isErrorWord(w)
+                case .learning: return w.status == .active && w.srsStage == 0 && !isErrorWord(w)
+                case .reviewing: return w.status == .active && w.srsStage > 0
+                case .mastered: return w.status == .mastered
+                case .pests: return pestKeys.contains(w.text)
+                }
+            }
+        )
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
@@ -3898,14 +4088,15 @@ struct NativeChineseStudyOverlay: View {
                         let count: Int = {
                             switch f {
                             case .all: return visibleWords.count
-                            case .learning: return visibleWords.filter { $0.status == .active && $0.srsStage == 0 }.count
+                            case .errors: return visibleWords.filter(isErrorWord).count
+                            case .learning: return visibleWords.filter { $0.status == .active && $0.srsStage == 0 && !isErrorWord($0) }.count
                             case .reviewing: return visibleWords.filter { $0.status == .active && $0.srsStage > 0 }.count
                             case .mastered: return visibleWords.filter { $0.status == .mastered }.count
                             case .pests: return visibleWords.filter { pestKeys.contains($0.text) }.count
                             }
                         }()
-                        if f != .pests || count > 0 {
-                            let chipAccent = f == .pests ? coralRed : brandGreen
+                        if (f != .pests && f != .errors) || count > 0 {
+                            let chipAccent = (f == .pests || f == .errors) ? coralRed : brandGreen
                             let isSelected = wordBankFilter == f
                             Button {
                                 withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
@@ -3965,9 +4156,29 @@ struct NativeChineseStudyOverlay: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 162, maximum: 196), spacing: 12)], spacing: 12) {
                         ForEach(filtered) { w in
                             let isPest = pestKeys.contains(w.text)
-                            let resolvedPinyin = w.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: w.text) : w.pinyin
+                            let isErr = isErrorWord(w)
+                            let isExercise = w.exercise != nil
+                            let cardTitle: String = {
+                                if case .pinyin(let item) = w.exercise { return "注音·\(item.word)" }
+                                if case .polyphone(let item, _) = w.exercise { return "多音字·\(item.char)" }
+                                return w.text
+                            }()
+                            let resolvedPinyin: String = {
+                                if let answer = w.exercise?.answer { return answer }
+                                return w.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: w.text) : w.pinyin
+                            }()
+                            let schedule = controller.reviewScheduleDisplay(for: w)
+                            let scheduleColor: Color = {
+                                switch schedule.tone {
+                                case .urgent: return coralRed
+                                case .soon: return warmAmber
+                                case .scheduled: return muted
+                                case .mastered: return brandGreen
+                                case .muted: return XiaoyaPalette.tertiaryInk
+                                }
+                            }()
                             VStack(spacing: 6) {
-                                HStack(alignment: .center) {
+                                HStack(alignment: .center, spacing: 5) {
                                     if isPest {
                                         Label("错字虫", systemImage: "ant.fill")
                                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
@@ -3982,6 +4193,13 @@ struct NativeChineseStudyOverlay: View {
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 2.5)
                                             .background(brandGreen.opacity(0.11), in: Capsule())
+                                    } else if isErr {
+                                        Text(w.wrongCount > 0 ? "错词 · 错\(w.wrongCount)" : "错词")
+                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(coralRed)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(coralRed.opacity(0.10), in: Capsule())
                                     } else {
                                         Text(w.srsStage > 0 ? "巩固中" : "新学")
                                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
@@ -3991,52 +4209,84 @@ struct NativeChineseStudyOverlay: View {
                                             .background(paperBg, in: Capsule())
                                     }
 
+                                    if isPest && w.status == .active && w.wrongCount > 0 {
+                                        Text("错\(w.wrongCount)")
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                                            .foregroundStyle(coralRed)
+                                            .lineLimit(1)
+                                    }
+
                                     Spacer()
 
-                                    Button {
-                                        controller.speakPlainText(w.text)
-                                    } label: {
-                                        Image(systemName: "speaker.wave.2.fill")
-                                            .font(.system(size: 14, weight: .bold))
-                                            .foregroundStyle(buttonContrast.onPaper)
-                                            .frame(width: 26, height: 26)
-                                            .background(brandGreen.opacity(0.10), in: Circle())
+                                    if !isExercise {
+                                        Button {
+                                            controller.speakPlainText(w.text)
+                                        } label: {
+                                            Image(systemName: "speaker.wave.2.fill")
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundStyle(buttonContrast.onPaper)
+                                                .frame(width: 26, height: 26)
+                                                .background(brandGreen.opacity(0.10), in: Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .xiaoyaPointerHover()
+                                        .help("听读音")
                                     }
-                                    .buttonStyle(.plain)
-                                    .xiaoyaPointerHover()
-                                    .help("听读音")
                                 }
 
                                 VStack(spacing: 3) {
                                     if !resolvedPinyin.isEmpty {
-                                        Text(resolvedPinyin)
+                                        Text(XiaoyaTextSanitizer.clean(resolvedPinyin))
                                             .font(.system(size: 15, weight: .medium, design: .rounded))
                                             .foregroundStyle(muted)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.8)
                                     }
-                                    Text(w.text)
-                                        .font(.custom("STKaiti", size: 28).weight(.bold))
+                                    Text(XiaoyaTextSanitizer.clean(cardTitle))
+                                        .font(.custom("STKaiti", size: isExercise ? 23 : 28).weight(.bold))
                                         .foregroundStyle(ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.72)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 2)
-                                .padding(.bottom, 6)
+                                .padding(.bottom, 2)
+
+                                XiaoyaHairlineDivider()
+
+                                HStack(spacing: 4) {
+                                    Image(systemName: schedule.symbol)
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(schedule.text)
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.82)
+                                }
+                                .foregroundStyle(scheduleColor)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 1)
+                                .help(schedule.detail)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity)
-                            .background(isPest ? coralRed.opacity(0.05) : Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(
+                                (isPest || schedule.tone == .urgent) ? coralRed.opacity(0.045) : Color.white,
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(isPest ? coralRed.opacity(0.35) : ink.opacity(0.08), lineWidth: 1.2)
+                                    .stroke(
+                                        (isPest || schedule.tone == .urgent) ? coralRed.opacity(0.32) : ink.opacity(0.08),
+                                        lineWidth: 1.2
+                                    )
                             )
                             .shadow(color: ink.opacity(0.04), radius: 6, y: 2)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                controller.inspectingStrokeWord = w.text
+                                if !isExercise {
+                                    controller.inspectingStrokeWord = w.text
+                                }
                             }
                             .xiaoyaPointerHover()
                         }
