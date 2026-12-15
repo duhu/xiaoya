@@ -6,20 +6,33 @@ import XiaoyaPlatform
 
 struct LearningPDFSinglePageView: NSViewRepresentable {
     let data: Data
+    var zoomScale: CGFloat? = nil
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
-        view.autoScales = true
         view.displayMode = .singlePage
         view.displaysPageBreaks = false
         view.backgroundColor = NSColor(red: 0.988, green: 0.985, blue: 0.976, alpha: 1.0)
         view.document = PDFDocument(data: data)
+        applyZoom(to: view)
         return view
     }
 
     func updateNSView(_ nsView: PDFView, context: Context) {
-        nsView.document = PDFDocument(data: data)
-        nsView.autoScales = true
+        let currentBytes = nsView.document?.dataRepresentation()
+        if currentBytes != data {
+            nsView.document = PDFDocument(data: data)
+        }
+        applyZoom(to: nsView)
+    }
+
+    private func applyZoom(to view: PDFView) {
+        if let zoomScale {
+            view.autoScales = false
+            view.scaleFactor = max(0.5, min(3.0, zoomScale))
+        } else {
+            view.autoScales = true
+        }
     }
 }
 
@@ -30,6 +43,7 @@ struct LearningBookPDFPreviewPane: View {
     let pdfSummary: PlatformResourcePDFSummary
     let allowFullPreview: Bool
     let accent: Color
+    var onOpenFullscreen: ((Int) -> Void)? = nil
 
     @State private var currentPage: Int = 1
     @State private var pageData: Data?
@@ -68,13 +82,23 @@ struct LearningBookPDFPreviewPane: View {
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         .disabled(currentPage >= pdfSummary.pageCount || isLoading)
+
+                        if let onOpenFullscreen {
+                            Button {
+                                onOpenFullscreen(currentPage)
+                            } label: {
+                                Label("全屏阅读", systemImage: "arrow.up.left.and.arrow.down.right")
+                            }
+                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                            .xiaoyaPointerHover()
+                        }
                     }
                 }
             }
 
             if !allowFullPreview {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("家长已关闭该资料的电脑整本翻阅", systemImage: "lock.fill")
+                    Label("当前设为纸书阅读模式", systemImage: "lock.fill")
                         .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.statusAmber)
                     Text("请直接使用纸质书阅读；完成阅读进入回顾时，仍可按题回看原页。")
@@ -132,20 +156,483 @@ struct LearningBookPDFPreviewPane: View {
     }
 }
 
+// MARK: - Dedicated Fullscreen-Capable PDF Reader Modal
+
+struct LearningFullScreenPDFModal: View {
+    @ObservedObject var controller: LearningResourcesController
+    let context: LearningPDFReaderContext
+    let accent: Color
+    let onClose: () -> Void
+
+    @State private var isFullscreen = true
+    @State private var currentPage: Int = 1
+    @State private var refPageIndex: Int = 0
+    @State private var jumpPageText: String = ""
+    @State private var zoomScale: CGFloat? = nil
+    @State private var pageData: Data?
+    @State private var loadError: String?
+    @State private var errorIs409 = false
+    @State private var isLoading = false
+
+    private var totalPages: Int {
+        switch context.mode {
+        case .bookPreview(_, let summary, _, _):
+            return max(1, summary.pageCount)
+        case .questionReference(_, let q, _):
+            return max(1, q.sourcePages?.count ?? 1)
+        }
+    }
+
+    private var allowFullPreview: Bool {
+        switch context.mode {
+        case .bookPreview(_, _, let allow, _): return allow
+        case .questionReference: return true
+        }
+    }
+
+    private var currentTaskKey: String {
+        switch context.mode {
+        case .bookPreview(let bookId, let summary, let allow, _):
+            return "book:\(bookId):\(summary.revision):\(allow):\(currentPage)"
+        case .questionReference(let logId, let q, let rev):
+            return "ref:\(logId):\(q.id):\(rev ?? ""):\(refPageIndex)"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(isFullscreen ? 0.92 : 0.45)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    if !isFullscreen { onClose() }
+                }
+
+            VStack(spacing: 0) {
+                toolbar
+                XiaoyaHairlineDivider()
+                readerBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(XiaoyaPalette.stagePaper)
+            }
+            .frame(
+                maxWidth: isFullscreen ? .infinity : 1240,
+                maxHeight: isFullscreen ? .infinity : 860
+            )
+            .background(XiaoyaPalette.cardSurface)
+            .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: isFullscreen ? 0 : 20, style: .continuous)
+                    .stroke(isFullscreen ? Color.clear : XiaoyaPalette.strongHairline, lineWidth: 1)
+            )
+            .padding(isFullscreen ? 0 : 28)
+        }
+        .onAppear {
+            if case .bookPreview(_, _, _, let initPage) = context.mode {
+                currentPage = initPage
+            }
+        }
+        .task(id: currentTaskKey) {
+            await loadActivePage()
+        }
+        .onExitCommand {
+            onClose()
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "doc.richtext")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(accent)
+
+            Text(XiaoyaTextSanitizer.clean(context.title))
+                .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                .foregroundStyle(XiaoyaPalette.ink)
+                .lineLimit(1)
+
+            Spacer()
+
+            if allowFullPreview {
+                HStack(spacing: 6) {
+                    Button {
+                        stepPage(-1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(!canStep(-1) || isLoading)
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+
+                    Text(pageIndicatorText)
+                        .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                        .frame(minWidth: 110)
+
+                    Button {
+                        stepPage(1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(!canStep(1) || isLoading)
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                }
+
+                if case .bookPreview = context.mode {
+                    HStack(spacing: 4) {
+                        TextField("页码", text: $jumpPageText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(XiaoyaType.mono(XiaoyaType.subhead))
+                            .frame(width: 66)
+                            .onSubmit { commitJumpPage() }
+                        Button("跳转") { commitJumpPage() }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            .xiaoyaPointerHover()
+                    }
+                }
+
+                XiaoyaHairlineDivider(vertical: true)
+                    .frame(height: 20)
+
+                HStack(spacing: 4) {
+                    Button {
+                        let base = zoomScale ?? 1.0
+                        zoomScale = max(0.75, (base - 0.25))
+                    } label: {
+                        Image(systemName: "minus.magnifyingglass")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+
+                    Button(zoomScale == nil ? "适应页面" : "\(Int((zoomScale ?? 1.0) * 100))%") {
+                        zoomScale = nil
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+
+                    Button {
+                        let base = zoomScale ?? 1.0
+                        zoomScale = min(2.5, (base + 0.25))
+                    } label: {
+                        Image(systemName: "plus.magnifyingglass")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+                }
+            }
+
+            Button {
+                withAnimation(XiaoyaMotion.panel) { isFullscreen.toggle() }
+            } label: {
+                Label(
+                    isFullscreen ? "退出全屏" : "全屏阅读",
+                    systemImage: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                )
+            }
+            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+            .xiaoyaPointerHover()
+
+            Button {
+                onClose()
+            } label: {
+                Label("关闭", systemImage: "xmark")
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            .xiaoyaPointerHover()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(XiaoyaPalette.cardSurface)
+    }
+
+    @ViewBuilder
+    private var readerBody: some View {
+        if !allowFullPreview {
+            VStack(spacing: 12) {
+                Image(systemName: "book.closed")
+                    .font(.system(size: 32))
+                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                Text("家长已将本书设为「纸书阅读」")
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Text("请直接使用纸质书阅读；完成阅读做巩固回顾时，仍可按题回看对应原页。")
+                    .font(XiaoyaType.system(XiaoyaType.body))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let loadError {
+            VStack(spacing: 12) {
+                Image(systemName: errorIs409 ? "book.pages" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(errorIs409 ? XiaoyaPalette.statusAmber : XiaoyaPalette.statusCoral)
+                Text(errorIs409 ? "PDF 已换版，请对照纸书原页" : "页面加载失败")
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                Text(XiaoyaTextSanitizer.clean(loadError))
+                    .font(XiaoyaType.system(XiaoyaType.body))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if !errorIs409 {
+                    Button("重试加载") {
+                        Task { await loadActivePage() }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let pageData {
+            LearningPDFSinglePageView(data: pageData, zoomScale: zoomScale)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(isFullscreen ? 8 : 14)
+        } else {
+            ProgressView("正在加载原书页面…")
+                .font(XiaoyaType.system(XiaoyaType.body))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var pageIndicatorText: String {
+        switch context.mode {
+        case .bookPreview:
+            return "第 \(currentPage) / \(totalPages) 页"
+        case .questionReference(_, let q, _):
+            if let pages = q.sourcePages, refPageIndex < pages.count {
+                let sp = pages[refPageIndex]
+                return pages.count > 1
+                    ? "纸书 P\(sp.printed)（\(refPageIndex + 1)/\(pages.count)）"
+                    : "纸书第 \(sp.printed) 页"
+            }
+            return "纸书第 \(q.pageStart) 页"
+        }
+    }
+
+    private func canStep(_ delta: Int) -> Bool {
+        switch context.mode {
+        case .bookPreview:
+            let next = currentPage + delta
+            return next >= 1 && next <= totalPages
+        case .questionReference(_, let q, _):
+            let count = q.sourcePages?.count ?? 0
+            let next = refPageIndex + delta
+            return count > 1 && next >= 0 && next < count
+        }
+    }
+
+    private func stepPage(_ delta: Int) {
+        guard canStep(delta) else { return }
+        switch context.mode {
+        case .bookPreview:
+            currentPage += delta
+        case .questionReference:
+            refPageIndex += delta
+        }
+    }
+
+    private func commitJumpPage() {
+        let trimmed = jumpPageText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let n = Int(trimmed), n >= 1, n <= totalPages else { return }
+        currentPage = n
+        jumpPageText = ""
+    }
+
+    private func loadActivePage() async {
+        guard allowFullPreview else { return }
+        isLoading = true
+        loadError = nil
+        errorIs409 = false
+        defer { isLoading = false }
+        switch context.mode {
+        case .bookPreview(let bookId, let summary, _, _):
+            do {
+                pageData = try await controller.loadBookPreviewPDFPage(
+                    bookId: bookId, pdfPage: currentPage, revision: summary.revision
+                )
+            } catch {
+                loadError = LearningResourcesController.describe(error)
+            }
+        case .questionReference(let logId, let q, let rev):
+            guard let pages = q.sourcePages, refPageIndex < pages.count, let rev else {
+                errorIs409 = true
+                loadError = "该记录未绑定原书 PDF，请直接对照纸书第 \(q.pageStart) 页查看。"
+                return
+            }
+            let target = pages[refPageIndex]
+            do {
+                pageData = try await controller.loadQuestionPDFPage(
+                    logId: logId, questionId: q.id, revision: rev, pdfPage: target.pdf
+                )
+            } catch let pairErr as PlatformPairingError {
+                if case .rejected(let code, let msg) = pairErr, code == "READING_PDF_REVISION_MISMATCH" {
+                    errorIs409 = true
+                    loadError = msg
+                } else {
+                    loadError = pairErr.localizedDescription
+                }
+            } catch {
+                loadError = error.localizedDescription
+            }
+        }
+    }
+}
+
+// MARK: - Dedicated 100% Full-Window Theater Video Overlay
+
+struct LearningImmersiveVideoOverlay: View {
+    @ObservedObject var controller: LearningResourcesController
+    let context: LearningFullscreenVideoContext
+    let accent: Color
+    let onSelectPart: (PlatformLessonPart) -> Void
+    let onSelectPlaylistItem: (PlatformResourceUnit) -> Void
+    let onClose: () -> Void
+
+    @State private var activePartId: String?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(XiaoyaTextSanitizer.clean(context.title))
+                            .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .lineLimit(1)
+                        if !context.subtitle.isEmpty {
+                            Text(XiaoyaTextSanitizer.clean(context.subtitle))
+                                .font(XiaoyaType.system(XiaoyaType.caption))
+                                .foregroundStyle(Color.white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    Text(formatTheaterDuration(controller.mediaPlayer.currentTime) + " / " + formatTheaterDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(context.durationSeconds)))
+                        .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.82))
+
+                    Button {
+                        onClose()
+                    } label: {
+                        Label("退出全屏", systemImage: "arrow.down.right.and.arrow.up.left")
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
+                .background(Color.black.opacity(0.72))
+
+                if let player = controller.mediaPlayer.player {
+                    XiaoyaNativeVideoPlayerView(player: player)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("正在加载视频…")
+                        .tint(.white)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if !context.lessonParts.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(context.lessonParts) { part in
+                                let selected = activePartId == part.id
+                                Button {
+                                    activePartId = part.id
+                                    onSelectPart(part)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(part.typeDisplayName)
+                                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.85))
+                                        Text(part.pageRangeText)
+                                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .bold))
+                                            .foregroundStyle(Color.white)
+                                        if part.timeOffsetSeconds > 0 {
+                                            Text(formatTheaterDuration(Double(part.timeOffsetSeconds)))
+                                                .font(XiaoyaType.mono(XiaoyaType.caption))
+                                                .foregroundStyle(Color.white.opacity(0.72))
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(selected ? accent : Color.white.opacity(0.14), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .xiaoyaPointerHover()
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                    }
+                    .background(Color.black.opacity(0.76))
+                } else if context.mediaPlaylist.count > 1 {
+                    let items = context.mediaPlaylist
+                    let curIdx = items.firstIndex(where: { $0.id == context.activeMediaItemId }) ?? 0
+                    HStack(spacing: 14) {
+                        Button {
+                            if curIdx > 0 { onSelectPlaylistItem(items[curIdx - 1]) }
+                        } label: {
+                            Label("上一集", systemImage: "chevron.left")
+                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                .foregroundStyle(curIdx > 0 ? Color.white : Color.white.opacity(0.35))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(curIdx <= 0)
+                        .xiaoyaPointerHover(enabled: curIdx > 0)
+
+                        Text("第 \(curIdx + 1) / \(items.count) 集")
+                            .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.85))
+
+                        Button {
+                            if curIdx + 1 < items.count { onSelectPlaylistItem(items[curIdx + 1]) }
+                        } label: {
+                            Label("下一集", systemImage: "chevron.right")
+                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                .foregroundStyle(curIdx + 1 < items.count ? Color.white : Color.white.opacity(0.35))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(curIdx + 1 >= items.count)
+                        .xiaoyaPointerHover(enabled: curIdx + 1 < items.count)
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .background(Color.black.opacity(0.76))
+                }
+            }
+        }
+        .onExitCommand {
+            onClose()
+        }
+    }
+
+    private func formatTheaterDuration(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
 // MARK: - Paper Reading Two-Step Manual Closure Stage
 
 struct NativePaperReadingStageView: View {
     @ObservedObject var controller: LearningResourcesController
     let accent: Color
 
-    @State private var showPDFDrawer = false
     @State private var showBookmarkEditor = false
     @State private var activePartId: String?
-    @State private var referenceQuestion: PlatformPaperQuestion?
-    @State private var referencePDFData: Data?
-    @State private var referenceError: String?
-    @State private var referenceErrorIs409 = false
-    @State private var referenceLoading = false
 
     var body: some View {
         if let ctx = controller.stage {
@@ -196,11 +683,16 @@ struct NativePaperReadingStageView: View {
                 stepBadge("3. 巩固回顾", active: ctx.phase == .review, done: ctx.lastReviewResult != nil)
             }
 
-            if ctx.phase == .reading, ctx.book.originalPDF != nil {
+            if ctx.phase == .reading, let pdf = ctx.book.originalPDF {
                 Button {
-                    withAnimation(XiaoyaMotion.panel) { showPDFDrawer.toggle() }
+                    controller.openBookPDFReader(
+                        bookId: ctx.book.id,
+                        title: "《\(ctx.book.title)》原书 PDF",
+                        pdfSummary: pdf,
+                        allowFullPreview: ctx.book.allowFullPreview
+                    )
                 } label: {
-                    Label(showPDFDrawer ? "收起原书" : "电脑翻看原书", systemImage: "doc.text.magnifyingglass")
+                    Label("翻看原书 PDF", systemImage: "doc.richtext")
                 }
                 .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
                 .xiaoyaPointerHover()
@@ -227,59 +719,40 @@ struct NativePaperReadingStageView: View {
         .background(active ? accent.opacity(0.11) : XiaoyaPalette.subtleSurface, in: Capsule())
     }
 
-    // MARK: Phase 1 — Guided / Paper Reading Stage
+    // MARK: Phase 1 — Guided / Paper Reading Stage (Big Video + Horizontal Parts Rail)
 
     private func readingPhase(_ ctx: PaperReadingStageContext) -> some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let bm = ctx.activeBookmark {
-                        HStack(spacing: 10) {
-                            Circle().fill(XiaoyaPalette.statusAmber).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("上次停读：第 \(bm.page) 页" + (bm.note.isEmpty ? "" : " · \(XiaoyaTextSanitizer.clean(bm.note))"))
-                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
-                                Text("半页停读不计入整页覆盖；今天读完并勾选第 \(bm.page) 页整页后将自动消除。")
-                                    .font(XiaoyaType.system(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            }
-                            Spacer()
-                        }
-                        .padding(14)
-                        .background(XiaoyaPalette.statusAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(XiaoyaPalette.statusAmber.opacity(0.28), lineWidth: 1))
-                    }
+            VStack(alignment: .leading, spacing: 12) {
+                lessonMediaSection(ctx)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            lessonMediaSection(ctx)
-                            lessonPartsSection(ctx)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-
-                        if showPDFDrawer, let pdf = ctx.book.originalPDF {
-                            LearningBookPDFPreviewPane(
-                                controller: controller,
-                                bookId: ctx.book.id,
-                                title: "电脑翻看原书（建议优先读纸质书）",
-                                pdfSummary: pdf,
-                                allowFullPreview: ctx.book.allowFullPreview,
-                                accent: accent
-                            )
-                            .frame(width: 420)
-                        }
-                    }
-                }
-                .padding(18)
+                lessonPartsHorizontalRail(ctx)
             }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Sticky bottom action bar keeping primary CTA above the fold
             XiaoyaHairlineDivider()
-            HStack(spacing: 14) {
-                Label("边看伴读边读纸书，读完后点右侧「结束阅读」记录页数", systemImage: "book.closed")
-                    .font(XiaoyaType.system(XiaoyaType.subhead))
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            HStack(spacing: 12) {
+                if let bm = ctx.activeBookmark {
+                    HStack(spacing: 6) {
+                        Circle().fill(XiaoyaPalette.statusAmber).frame(width: 8, height: 8)
+                        Text("上次停读：第 \(bm.page) 页" + (bm.note.isEmpty ? "" : "（\(XiaoyaTextSanitizer.clean(bm.note))）"))
+                            .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(XiaoyaPalette.statusAmber.opacity(0.10), in: Capsule())
+                } else {
+                    Label("边看伴读边读纸书，读完后点右侧「结束阅读」记录页数", systemImage: "book.closed")
+                        .font(XiaoyaType.system(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
                 Spacer()
                 Button {
                     controller.proceedToConfirmPages()
@@ -291,7 +764,7 @@ struct NativePaperReadingStageView: View {
                 .xiaoyaPointerHover()
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.vertical, 12)
             .background(XiaoyaPalette.cardSurface)
         }
     }
@@ -303,23 +776,83 @@ struct NativePaperReadingStageView: View {
         if let media = (videoInfo?.available == true ? videoInfo : (audioInfo?.available == true ? audioInfo : nil)),
            let rawURL = media.url {
             let isVideo = videoInfo?.available == true
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label(isVideo ? "伴读视频讲解" : "伴读音频讲解", systemImage: isVideo ? "play.rectangle" : "headphones")
-                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                        .foregroundStyle(XiaoyaPalette.ink)
-                    Spacer()
-                    if let name = media.filename {
-                        Text(XiaoyaTextSanitizer.clean(name))
-                            .font(XiaoyaType.system(XiaoyaType.caption))
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                if isVideo {
+                    ZStack(alignment: .topTrailing) {
+                        if let player = controller.mediaPlayer.player {
+                            XiaoyaNativeVideoPlayerView(player: player)
+                                .frame(maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
+                                .background(Color.black)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        } else {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.black.opacity(0.88))
+                                .frame(maxWidth: .infinity, minHeight: 340, maxHeight: .infinity)
+                                .overlay {
+                                    ProgressView("正在准备伴读视频…")
+                                        .tint(.white)
+                                        .foregroundStyle(.white)
+                                }
+                        }
 
-                if isVideo, let player = controller.mediaPlayer.player {
-                    XiaoyaNativeVideoPlayerView(player: player)
-                        .frame(height: 280)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        HStack(spacing: 8) {
+                            Text(formatDuration(controller.mediaPlayer.currentTime) + " / " + formatDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
+                                .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.56), in: Capsule())
+
+                            Button {
+                                let lessonTitle = ctx.lesson.map { "第 \($0.lessonNo ?? $0.itemNo) 讲 · \($0.title)" } ?? ""
+                                controller.fullscreenVideo = LearningFullscreenVideoContext(
+                                    title: "《\(ctx.book.title)》\(lessonTitle)",
+                                    subtitle: media.filename ?? "",
+                                    mediaPath: rawURL,
+                                    durationSeconds: ctx.lesson?.durationSeconds ?? 0,
+                                    lessonParts: ctx.lesson?.parts ?? [],
+                                    targetPartIds: Set(ctx.schedule?.targetPartIds ?? []),
+                                    mediaPlaylist: [],
+                                    activeMediaItemId: nil
+                                )
+                            } label: {
+                                Label("全屏播放", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.62), in: Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+                        .padding(12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    HStack(spacing: 12) {
+                        Button {
+                            controller.loadAndToggleMedia(path: rawURL, isVideo: false)
+                        } label: {
+                            Label(controller.mediaPlayer.isPlaying ? "暂停伴读音频" : "播放伴读音频", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                        .xiaoyaPointerHover()
+
+                        Text(formatDuration(controller.mediaPlayer.currentTime) + " / " + formatDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
+                            .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        Spacer()
+                        if let name = media.filename {
+                            Text(XiaoyaTextSanitizer.clean(name))
+                                .font(XiaoyaType.system(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
+                    }
+                    .padding(16)
+                    .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
                 }
 
                 if let mediaErr = controller.mediaPlayer.errorMessage {
@@ -331,98 +864,106 @@ struct NativePaperReadingStageView: View {
                             .foregroundStyle(XiaoyaPalette.statusCoral)
                     }
                 }
-
-                HStack(spacing: 10) {
-                    Button {
-                        controller.loadAndToggleMedia(path: rawURL, isVideo: isVideo)
-                    } label: {
-                        Label(controller.mediaPlayer.isPlaying ? "暂停播放" : "播放伴读", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    .xiaoyaPointerHover()
-
-                    Text(formatDuration(controller.mediaPlayer.currentTime) + " / " + formatDuration(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(ctx.lesson?.durationSeconds ?? 0)))
-                        .font(XiaoyaType.mono(XiaoyaType.caption, weight: .medium))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                    Spacer()
-                }
             }
-            .padding(16)
-            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
             .onAppear {
                 controller.preloadMedia(path: rawURL)
             }
         } else {
-            HStack(spacing: 10) {
+            VStack(spacing: 10) {
                 Image(systemName: "book.pages")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 28, weight: .regular))
                     .foregroundStyle(accent)
-                Text("当前讲次未绑定伴读音视频，可以直接对照纸质书阅读并点右下角「结束阅读」记录实读页。")
+                Text("当前讲次未绑定伴读视频")
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Text("可以直接对照纸质书阅读，读完后点右下角「结束阅读」记录页数。")
                     .font(XiaoyaType.system(XiaoyaType.body))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
         }
     }
 
     @ViewBuilder
-    private func lessonPartsSection(_ ctx: PaperReadingStageContext) -> some View {
+    private func lessonPartsHorizontalRail(_ ctx: PaperReadingStageContext) -> some View {
         if let lesson = ctx.lesson, !lesson.parts.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("第 \(lesson.lessonNo ?? lesson.itemNo) 讲页段指引（点击可跳转时间点）")
-                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
-                ForEach(lesson.parts) { part in
-                    let isTargeted = ctx.schedule?.targetPartIds.contains(part.id) == true
-                    let isSelected = activePartId == part.id
-                    Button {
-                        activePartId = part.id
-                        if part.timeOffsetSeconds > 0 {
-                            controller.mediaPlayer.seek(to: Double(part.timeOffsetSeconds))
-                        }
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            Text(part.typeDisplayName)
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .foregroundStyle(isTargeted ? accent : XiaoyaPalette.secondaryInk)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background((isTargeted ? accent : XiaoyaPalette.secondaryInk).opacity(0.11), in: Capsule())
+            let mediaURL = (lesson.video?.available == true ? lesson.video?.url : lesson.audio?.url)
+            let isVideo = lesson.video?.available == true
+            let activePart = lesson.parts.first(where: { $0.id == activePartId }) ?? lesson.parts.first
 
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 8) {
-                                    Text("纸书 \(part.pageRangeText)")
-                                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                                        .foregroundStyle(XiaoyaPalette.ink)
-                                    if part.timeOffsetSeconds > 0 {
-                                        Text(formatDuration(Double(part.timeOffsetSeconds)))
-                                            .font(XiaoyaType.mono(XiaoyaType.caption, weight: .medium))
-                                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                    }
-                                    if isTargeted {
-                                        Text("今日建议")
-                                            .font(XiaoyaType.system(XiaoyaType.caption, weight: .semibold))
-                                            .foregroundStyle(accent)
-                                    }
-                                }
-                                if !part.hint.isEmpty {
-                                    Text(XiaoyaTextSanitizer.clean(part.hint))
-                                        .font(XiaoyaType.system(XiaoyaType.subhead))
-                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                                }
-                            }
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(isSelected ? accent.opacity(0.08) : XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(isSelected ? accent.opacity(0.4) : XiaoyaPalette.hairline, lineWidth: 1))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("页段跳转（共 \(lesson.parts.count) 段，点击即跳时间点）")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    if let activePart, !activePart.hint.isEmpty {
+                        Text("·  \(XiaoyaTextSanitizer.clean(activePart.hint))")
+                            .font(XiaoyaType.system(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
+                    Spacer()
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(lesson.parts) { part in
+                            let isTargeted = ctx.schedule?.targetPartIds.contains(part.id) == true
+                            let isSelected = activePartId == part.id
+                            Button {
+                                activePartId = part.id
+                                if let mediaURL {
+                                    controller.seekAndPlayMedia(path: mediaURL, to: Double(part.timeOffsetSeconds), isVideo: isVideo)
+                                } else if part.timeOffsetSeconds > 0 {
+                                    controller.mediaPlayer.seek(to: Double(part.timeOffsetSeconds))
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        Text(part.typeDisplayName)
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                            .foregroundStyle(isSelected ? Color.white : (isTargeted ? accent : XiaoyaPalette.secondaryInk))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                            .background(isSelected ? accent : (isTargeted ? accent : XiaoyaPalette.secondaryInk).opacity(0.11), in: Capsule())
+
+                                        Text(part.pageRangeText)
+                                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .bold))
+                                            .foregroundStyle(XiaoyaPalette.ink)
+
+                                        Spacer(minLength: 4)
+
+                                        if part.timeOffsetSeconds > 0 {
+                                            Text(formatDuration(Double(part.timeOffsetSeconds)))
+                                                .font(XiaoyaType.mono(XiaoyaType.floor, weight: .medium))
+                                                .foregroundStyle(isSelected ? accent : XiaoyaPalette.tertiaryInk)
+                                        }
+                                    }
+
+                                    if !part.hint.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(part.hint))
+                                            .font(XiaoyaType.system(XiaoyaType.caption))
+                                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                }
+                                .padding(11)
+                                .frame(width: 244, height: 84, alignment: .topLeading)
+                                .background(isSelected ? accent.opacity(0.10) : XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(isSelected ? accent.opacity(0.55) : (isTargeted ? accent.opacity(0.24) : XiaoyaPalette.hairline), lineWidth: isSelected ? 1.4 : 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
             }
         }
@@ -647,10 +1188,6 @@ struct NativePaperReadingStageView: View {
                             }
                         }
 
-                        if let refQ = referenceQuestion {
-                            questionPDFReferenceCard(refQ, log: log)
-                        }
-
                         if !log.snapshot.words.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("本段好词积累")
@@ -772,8 +1309,14 @@ struct NativePaperReadingStageView: View {
                 }
                 Spacer()
                 if isReviewed, let pages = question.sourcePages, !pages.isEmpty {
-                    Button("回看 PDF 原页") {
-                        Task { await loadReferencePDF(question: question, log: log) }
+                    Button {
+                        controller.openQuestionPDFReader(
+                            logId: log.id,
+                            question: question,
+                            pdfRevision: log.pdfRevision
+                        )
+                    } label: {
+                        Label("全屏回看原页", systemImage: "doc.richtext")
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     .xiaoyaPointerHover()
@@ -840,69 +1383,6 @@ struct NativePaperReadingStageView: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-        }
-        .padding(16)
-        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
-    }
-
-    private func loadReferencePDF(question: PlatformPaperQuestion, log: PlatformPaperLog) async {
-        referenceQuestion = question
-        referencePDFData = nil
-        referenceError = nil
-        referenceErrorIs409 = false
-        guard let first = question.sourcePages?.first, let rev = log.pdfRevision else {
-            referenceErrorIs409 = true
-            referenceError = "该历史记录未绑定原书 PDF，请直接对照纸书第 \(question.pageStart) 页查看。"
-            return
-        }
-        referenceLoading = true
-        defer { referenceLoading = false }
-        do {
-            referencePDFData = try await controller.loadQuestionPDFPage(
-                logId: log.id, questionId: question.id, revision: rev, pdfPage: first.pdf
-            )
-        } catch let pairErr as PlatformPairingError {
-            if case .rejected(let code, let msg) = pairErr, code == "READING_PDF_REVISION_MISMATCH" {
-                referenceErrorIs409 = true
-                referenceError = msg
-            } else {
-                referenceError = pairErr.localizedDescription
-            }
-        } catch {
-            referenceError = error.localizedDescription
-        }
-    }
-
-    private func questionPDFReferenceCard(_ question: PlatformPaperQuestion, log: PlatformPaperLog) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("原页回看 · 纸书第 \(question.pageStart) 页", systemImage: "doc.text.magnifyingglass")
-                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
-                Spacer()
-                Button("收起") { referenceQuestion = nil }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-            }
-            if referenceLoading {
-                ProgressView("正在加载原书页面…").font(XiaoyaType.system(XiaoyaType.subhead))
-            } else if let err = referenceError {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(referenceErrorIs409 ? "PDF 已换版，请对照纸书原页" : "无法打开原页", systemImage: "exclamationmark.triangle.fill")
-                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                        .foregroundStyle(referenceErrorIs409 ? XiaoyaPalette.statusAmber : XiaoyaPalette.statusCoral)
-                    Text(XiaoyaTextSanitizer.clean(err))
-                        .font(XiaoyaType.system(XiaoyaType.subhead))
-                        .foregroundStyle(XiaoyaPalette.ink)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(XiaoyaPalette.statusAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            } else if let data = referencePDFData {
-                LearningPDFSinglePageView(data: data)
-                    .frame(height: 360)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
         .padding(16)

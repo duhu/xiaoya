@@ -52,6 +52,29 @@ enum PaperReadingStagePhase: Equatable {
     case review
 }
 
+struct LearningPDFReaderContext: Equatable, Identifiable {
+    enum Mode: Equatable {
+        case bookPreview(bookId: String, pdfSummary: PlatformResourcePDFSummary, allowFullPreview: Bool, initialPage: Int)
+        case questionReference(logId: String, question: PlatformPaperQuestion, pdfRevision: String?)
+    }
+
+    let id = UUID()
+    let title: String
+    let mode: Mode
+}
+
+struct LearningFullscreenVideoContext: Equatable, Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let mediaPath: String
+    let durationSeconds: Int
+    let lessonParts: [PlatformLessonPart]
+    let targetPartIds: Set<String>
+    let mediaPlaylist: [PlatformResourceUnit]
+    var activeMediaItemId: String?
+}
+
 struct PaperReadingStageContext: Equatable {
     let book: PlatformResourceHeader
     let lesson: PlatformResourceUnit?
@@ -122,6 +145,9 @@ final class LearningResourcesController: ObservableObject {
     @Published var stage: PaperReadingStageContext?
 
     // Viewers state
+    @Published var isShellFullscreen = false
+    @Published var fullscreenVideo: LearningFullscreenVideoContext?
+    @Published var pdfReader: LearningPDFReaderContext?
     @Published var pdfPageCache: [String: Data] = [:]
     @Published var imageDataCache: [String: NSImage] = [:]
     @Published var addedWordTexts: Set<String> = []
@@ -146,6 +172,9 @@ final class LearningResourcesController: ObservableObject {
         mediaPlayer.stopAndRelease()
         openedResource = nil
         stage = nil
+        fullscreenVideo = nil
+        pdfReader = nil
+        isShellFullscreen = false
         pdfPageCache.removeAll()
         imageDataCache.removeAll()
         resources = []
@@ -156,6 +185,8 @@ final class LearningResourcesController: ObservableObject {
 
     func cleanupOnClose() {
         mediaPlayer.stopAndRelease()
+        fullscreenVideo = nil
+        pdfReader = nil
         bannerNotice = nil
         errorMessage = nil
     }
@@ -166,10 +197,20 @@ final class LearningResourcesController: ObservableObject {
         return pendingScheds + pendingReviews
     }
 
+    private static func resourceTypeRank(_ type: String) -> Int {
+        switch type {
+        case "book": return 0
+        case "media": return 1
+        case "pdf": return 2
+        case "image_set": return 3
+        default: return 9
+        }
+    }
+
     var filteredResources: [PlatformLearningResourceItem] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        return resources.filter { item in
+        let matched = resources.filter { item in
             switch sidebarFilter {
             case .all: break
             case .type(let t):
@@ -185,6 +226,17 @@ final class LearningResourcesController: ObservableObject {
                 || item.subject.lowercased().contains(trimmed)
                 || item.folder.lowercased().contains(trimmed)
                 || item.gradeTerm.lowercased().contains(trimmed)
+        }
+
+        return matched.sorted { lhs, rhs in
+            let lr = Self.resourceTypeRank(lhs.resourceType)
+            let rr = Self.resourceTypeRank(rhs.resourceType)
+            if lr != rr { return lr < rr }
+            let folderCmp = lhs.folder.localizedStandardCompare(rhs.folder)
+            if folderCmp != .orderedSame { return folderCmp == .orderedAscending }
+            let titleCmp = lhs.title.localizedStandardCompare(rhs.title)
+            if titleCmp != .orderedSame { return titleCmp == .orderedAscending }
+            return lhs.id < rhs.id
         }
     }
 
@@ -551,6 +603,50 @@ final class LearningResourcesController: ObservableObject {
                 else { stage?.usedAudio = true }
             }
         }
+    }
+
+    func seekAndPlayMedia(path: String, to seconds: Double, isVideo: Bool? = nil) {
+        Task {
+            guard let url = await pairing.resolveReadingMediaURL(path) else { return }
+            mediaPlayer.loadIfNeeded(url: url)
+            mediaPlayer.seek(to: max(0, seconds))
+            if !mediaPlayer.isPlaying {
+                mediaPlayer.togglePlayPause()
+            }
+            if let isVideo {
+                if isVideo { stage?.usedVideo = true }
+                else { stage?.usedAudio = true }
+            }
+        }
+    }
+
+    func openBookPDFReader(
+        bookId: String,
+        title: String,
+        pdfSummary: PlatformResourcePDFSummary,
+        allowFullPreview: Bool,
+        initialPage: Int = 1
+    ) {
+        pdfReader = LearningPDFReaderContext(
+            title: title,
+            mode: .bookPreview(
+                bookId: bookId,
+                pdfSummary: pdfSummary,
+                allowFullPreview: allowFullPreview,
+                initialPage: max(1, min(pdfSummary.pageCount, initialPage))
+            )
+        )
+    }
+
+    func openQuestionPDFReader(
+        logId: String,
+        question: PlatformPaperQuestion,
+        pdfRevision: String?
+    ) {
+        pdfReader = LearningPDFReaderContext(
+            title: "原页回看 · 纸书第 \(question.pageStart) 页",
+            mode: .questionReference(logId: logId, question: question, pdfRevision: pdfRevision)
+        )
     }
 
     func preloadMedia(path: String) {

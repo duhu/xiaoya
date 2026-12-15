@@ -12,53 +12,70 @@ struct NativeLearningResourcesOverlay: View {
     @State private var selectedMediaItemId: String?
 
     var body: some View {
-        XiaoyaOverlayShell(
-            title: "学习资料",
-            symbol: "books.vertical",
-            accent: accent,
-            maxWidth: 1180,
-            maxHeight: 820,
-            stagePadding: 0,
-            closeHelp: "关闭学习资料",
-            onClose: {
-                controller.cleanupOnClose()
-                onClose()
-            }
-        ) {
-            if controller.stage == nil {
-                XiaoyaSegmentedControl(
-                    items: [
-                        XiaoyaSegmentItem(
-                            id: LearningResourcesTab.today.rawValue,
-                            title: "今日伴读",
-                            symbol: "book.pages",
-                            badgeCount: controller.todoBadgeCount
-                        ),
-                        XiaoyaSegmentItem(id: LearningResourcesTab.library.rawValue, title: "全部资料", symbol: "folder"),
-                    ],
-                    selectedId: controller.activeTab.rawValue,
-                    accent: accent,
-                    onSelect: { raw in
-                        if let tab = LearningResourcesTab(rawValue: raw) {
-                            controller.activeTab = tab
+        ZStack {
+            XiaoyaOverlayShell(
+                title: "学习资料",
+                symbol: "books.vertical",
+                accent: accent,
+                maxWidth: 1560,
+                maxHeight: 960,
+                isFullscreen: controller.isShellFullscreen,
+                stagePadding: 0,
+                closeHelp: "关闭学习资料",
+                onClose: {
+                    controller.cleanupOnClose()
+                    onClose()
+                }
+            ) {
+                if controller.stage == nil {
+                    XiaoyaSegmentedControl(
+                        items: [
+                            XiaoyaSegmentItem(
+                                id: LearningResourcesTab.today.rawValue,
+                                title: "今日伴读",
+                                symbol: "book.pages",
+                                badgeCount: controller.todoBadgeCount
+                            ),
+                            XiaoyaSegmentItem(id: LearningResourcesTab.library.rawValue, title: "全部资料", symbol: "folder"),
+                        ],
+                        selectedId: controller.activeTab.rawValue,
+                        accent: accent,
+                        onSelect: { raw in
+                            if let tab = LearningResourcesTab(rawValue: raw) {
+                                controller.activeTab = tab
+                            }
                         }
+                    )
+                } else {
+                    Text("纸书伴读")
+                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                }
+            } trailing: {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(XiaoyaMotion.panel) {
+                            controller.isShellFullscreen.toggle()
+                        }
+                    } label: {
+                        Label(
+                            controller.isShellFullscreen ? "还原窗口" : "全屏窗口",
+                            systemImage: controller.isShellFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                        )
                     }
-                )
-            } else {
-                Text("纸书伴读")
-                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
-            }
-        } trailing: {
-            Button {
-                Task { await controller.refreshAll() }
-            } label: {
-                Label("刷新", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
-            .disabled(controller.isLoadingLibrary)
-            .xiaoyaPointerHover(enabled: !controller.isLoadingLibrary)
-        } content: {
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+
+                    Button {
+                        Task { await controller.refreshAll() }
+                    } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+                    .disabled(controller.isLoadingLibrary)
+                    .xiaoyaPointerHover(enabled: !controller.isLoadingLibrary)
+                }
+            } content: {
             VStack(spacing: 0) {
                 if let err = controller.errorMessage {
                     HStack(spacing: 10) {
@@ -103,10 +120,64 @@ struct NativeLearningResourcesOverlay: View {
             .foregroundStyle(XiaoyaPalette.ink)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(XiaoyaPalette.stagePaper)
-        }
-        .task {
-            if controller.resources.isEmpty && controller.paperToday == nil {
-                await controller.refreshAll()
+            }
+            .task {
+                if controller.resources.isEmpty && controller.paperToday == nil {
+                    await controller.refreshAll()
+                }
+            }
+
+            if let videoCtx = controller.fullscreenVideo {
+                LearningImmersiveVideoOverlay(
+                    controller: controller,
+                    context: videoCtx,
+                    accent: accent,
+                    onSelectPart: { part in
+                        controller.seekAndPlayMedia(
+                            path: videoCtx.mediaPath,
+                            to: Double(part.timeOffsetSeconds),
+                            isVideo: true
+                        )
+                    },
+                    onSelectPlaylistItem: { item in
+                        selectedMediaItemId = item.id
+                        if let raw = item.file?.url, item.file?.available == true {
+                            controller.loadAndPlayMedia(path: raw, isVideo: item.itemKind == "video")
+                            controller.fullscreenVideo = LearningFullscreenVideoContext(
+                                title: item.title,
+                                subtitle: videoCtx.subtitle,
+                                mediaPath: raw,
+                                durationSeconds: item.durationSeconds,
+                                lessonParts: [],
+                                targetPartIds: [],
+                                mediaPlaylist: videoCtx.mediaPlaylist,
+                                activeMediaItemId: item.id
+                            )
+                        }
+                    },
+                    onClose: {
+                        withAnimation(XiaoyaMotion.panel) {
+                            controller.fullscreenVideo = nil
+                        }
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(90)
+            }
+
+            if let pdfCtx = controller.pdfReader {
+                LearningFullScreenPDFModal(
+                    controller: controller,
+                    context: pdfCtx,
+                    accent: accent,
+                    onClose: {
+                        withAnimation(XiaoyaMotion.panel) {
+                            controller.pdfReader = nil
+                        }
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(95)
             }
         }
     }
@@ -440,6 +511,20 @@ struct NativeLearningResourcesOverlay: View {
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
+                if let pdf = detail.originalPDF, header.resourceType == "book" {
+                    Button {
+                        controller.openBookPDFReader(
+                            bookId: header.id,
+                            title: "《\(header.title)》原书 PDF",
+                            pdfSummary: pdf,
+                            allowFullPreview: header.allowFullPreview
+                        )
+                    } label: {
+                        Label("翻看原书 PDF（\(pdf.pageCount) 页）", systemImage: "doc.richtext")
+                    }
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+                    .xiaoyaPointerHover()
+                }
                 if header.readingMode == "paper_guided" {
                     let todaySched = controller.todaySchedule(forBookId: header.id)
                     let pendingLog = controller.pendingReviewLog(forBookId: header.id)
@@ -492,35 +577,52 @@ struct NativeLearningResourcesOverlay: View {
 
             XiaoyaHairlineDivider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch header.resourceType {
-                    case "pdf":
-                        if let pdf = detail.originalPDF {
-                            LearningBookPDFPreviewPane(
-                                controller: controller,
-                                bookId: header.id,
-                                title: header.title,
-                                pdfSummary: pdf,
-                                allowFullPreview: header.allowFullPreview,
-                                accent: accent
-                            )
-                        } else {
-                            emptyDetailHint("该 PDF 资料尚未绑定原文件，请家长在家庭后台上传 PDF。")
-                        }
-                    case "image_set":
-                        imageSetViewer(detail)
-                    case "media":
-                        mediaSetViewer(detail)
-                    default:
-                        if header.readingMode == "paper_guided" {
-                            paperBookDetailBody(detail)
-                        } else {
-                            chapterBookDetailBody(detail)
-                        }
+            if header.resourceType == "media" {
+                mediaSetViewer(detail)
+                    .padding(18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if header.resourceType == "pdf" {
+                Group {
+                    if let pdf = detail.originalPDF {
+                        LearningBookPDFPreviewPane(
+                            controller: controller,
+                            bookId: header.id,
+                            title: header.title,
+                            pdfSummary: pdf,
+                            allowFullPreview: header.allowFullPreview,
+                            accent: accent,
+                            onOpenFullscreen: { page in
+                                controller.openBookPDFReader(
+                                    bookId: header.id,
+                                    title: header.title,
+                                    pdfSummary: pdf,
+                                    allowFullPreview: header.allowFullPreview,
+                                    initialPage: page
+                                )
+                            }
+                        )
+                    } else {
+                        emptyDetailHint("该 PDF 资料尚未绑定原文件，请家长在家庭后台上传 PDF。")
                     }
                 }
-                .padding(20)
+                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        switch header.resourceType {
+                        case "image_set":
+                            imageSetViewer(detail)
+                        default:
+                            if header.readingMode == "paper_guided" {
+                                paperBookDetailBody(detail)
+                            } else {
+                                chapterBookDetailBody(detail)
+                            }
+                        }
+                    }
+                    .padding(20)
+                }
             }
         }
     }
@@ -598,14 +700,35 @@ struct NativeLearningResourcesOverlay: View {
         }
 
         if let pdf = detail.originalPDF {
-            LearningBookPDFPreviewPane(
-                controller: controller,
-                bookId: detail.resource.id,
-                title: "原书 PDF 翻阅",
-                pdfSummary: pdf,
-                allowFullPreview: detail.resource.allowFullPreview,
-                accent: accent
-            )
+            HStack(spacing: 12) {
+                Image(systemName: "doc.richtext")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("原书 PDF 电子版（共 \(pdf.pageCount) 页）")
+                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text(detail.resource.allowFullPreview ? "点击右侧按钮可全屏清晰翻阅与缩放" : "当前设为纸书阅读模式，答题回顾时仍可按题回看原页")
+                        .font(XiaoyaType.system(XiaoyaType.caption))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                Button {
+                    controller.openBookPDFReader(
+                        bookId: detail.resource.id,
+                        title: "《\(detail.resource.title)》原书 PDF",
+                        pdfSummary: pdf,
+                        allowFullPreview: detail.resource.allowFullPreview
+                    )
+                } label: {
+                    Label("全屏翻看原书", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                .xiaoyaPointerHover()
+            }
+            .padding(14)
+            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
         }
     }
 
@@ -674,16 +797,80 @@ struct NativeLearningResourcesOverlay: View {
         } else {
             let active = mediaItems.first(where: { $0.id == selectedMediaItemId }) ?? mediaItems[0]
             HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     if let file = active.file, file.available, let rawURL = file.url {
-                        Text(XiaoyaTextSanitizer.clean(active.title))
-                            .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                        if active.itemKind == "video", let player = controller.mediaPlayer.player {
-                            XiaoyaNativeVideoPlayerView(player: player)
-                                .frame(minHeight: 360, maxHeight: 440)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        if active.itemKind == "video" {
+                            ZStack(alignment: .topTrailing) {
+                                if let player = controller.mediaPlayer.player {
+                                    XiaoyaNativeVideoPlayerView(player: player)
+                                        .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+                                        .background(Color.black)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.black.opacity(0.88))
+                                        .frame(maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+                                        .overlay {
+                                            ProgressView("正在准备视频…")
+                                                .tint(.white)
+                                                .foregroundStyle(.white)
+                                        }
+                                }
+
+                                HStack(spacing: 8) {
+                                    Text(formatMediaTime(controller.mediaPlayer.currentTime) + " / " + formatMediaTime(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(active.durationSeconds)))
+                                        .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.92))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(Color.black.opacity(0.56), in: Capsule())
+
+                                    Button {
+                                        controller.fullscreenVideo = LearningFullscreenVideoContext(
+                                            title: active.title,
+                                            subtitle: detail.resource.title,
+                                            mediaPath: rawURL,
+                                            durationSeconds: active.durationSeconds,
+                                            lessonParts: [],
+                                            targetPartIds: [],
+                                            mediaPlaylist: mediaItems,
+                                            activeMediaItemId: active.id
+                                        )
+                                    } label: {
+                                        Label("全屏播放", systemImage: "arrow.up.left.and.arrow.down.right")
+                                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                            .foregroundStyle(Color.white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(Color.black.opacity(0.62), in: Capsule())
+                                            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .xiaoyaPointerHover()
+                                }
+                                .padding(12)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            HStack(spacing: 12) {
+                                Button {
+                                    controller.loadAndToggleMedia(path: rawURL)
+                                } label: {
+                                    Label(controller.mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
+                                }
+                                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                                .xiaoyaPointerHover()
+
+                                Text(formatMediaTime(controller.mediaPlayer.currentTime) + " / " + formatMediaTime(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(active.durationSeconds)))
+                                    .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                Spacer()
+                            }
+                            .padding(16)
+                            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
                         }
+
                         if let mediaErr = controller.mediaPlayer.errorMessage {
                             HStack(spacing: 8) {
                                 Image(systemName: "exclamationmark.triangle.fill")
@@ -693,19 +880,22 @@ struct NativeLearningResourcesOverlay: View {
                                     .foregroundStyle(XiaoyaPalette.statusCoral)
                             }
                         }
-                        HStack(spacing: 12) {
-                            Button {
-                                controller.loadAndToggleMedia(path: rawURL)
-                            } label: {
-                                Label(controller.mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
-                            }
-                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                            .xiaoyaPointerHover()
 
-                            Text(formatMediaTime(controller.mediaPlayer.currentTime) + " / " + formatMediaTime(controller.mediaPlayer.duration > 0 ? controller.mediaPlayer.duration : Double(active.durationSeconds)))
-                                .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .medium))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        HStack(spacing: 10) {
+                            Text(XiaoyaTextSanitizer.clean(active.title))
+                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                                .lineLimit(1)
                             Spacer()
+                            if active.itemKind == "video" {
+                                Button {
+                                    controller.loadAndToggleMedia(path: rawURL)
+                                } label: {
+                                    Label(controller.mediaPlayer.isPlaying ? "暂停" : "播放", systemImage: controller.mediaPlayer.isPlaying ? "pause.fill" : "play.fill")
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                                .xiaoyaPointerHover()
+                            }
                         }
                         .onAppear { controller.preloadMedia(path: rawURL) }
                     } else {
@@ -716,13 +906,12 @@ struct NativeLearningResourcesOverlay: View {
                                 .font(XiaoyaType.system(XiaoyaType.body))
                                 .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
+                        .padding(20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("选集列表（共 \(mediaItems.count) 项）")
@@ -765,13 +954,15 @@ struct NativeLearningResourcesOverlay: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 460)
+                    .frame(maxHeight: .infinity)
                 }
                 .padding(14)
-                .frame(width: 290, alignment: .topLeading)
+                .frame(width: 296)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
                 .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

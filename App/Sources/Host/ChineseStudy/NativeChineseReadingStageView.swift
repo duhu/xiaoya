@@ -18,7 +18,9 @@ struct XiaoyaNativeVideoPlayerView: NSViewRepresentable {
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .inline
-        view.showsFullScreenToggleButton = true
+        // AppKit AVPlayerView's built-in fullscreen button cannot take over from inside
+        // SwiftUI overlays; our overlay provides a dedicated 100% full-window theater mode.
+        view.showsFullScreenToggleButton = false
         view.allowsPictureInPicturePlayback = false
         view.videoGravity = .resizeAspect
         view.player = player
