@@ -70,7 +70,16 @@ struct ChinesePhotoScanStageView: View {
     }
 
     private func wrongCount(onPage index: Int) -> Int {
-        state.gradedWords.filter { item in
+        if state.mode == .gradeRecitation {
+            return state.gradedRecitationItems.filter { item in
+                guard item.isWrong && item.errorType != "missing" else { return false }
+                if pagesData.count > 1 {
+                    return item.pageIndex == index
+                }
+                return true
+            }.count
+        }
+        return state.gradedWords.filter { item in
             guard item.isWrong && item.errorType != "missing" else { return false }
             if pagesData.count > 1 {
                 return item.pageIndex == index
@@ -80,7 +89,10 @@ struct ChinesePhotoScanStageView: View {
     }
 
     private var missingWordCount: Int {
-        state.gradedWords.filter { $0.isWrong && $0.errorType == "missing" }.count
+        if state.mode == .gradeRecitation {
+            return state.gradedRecitationItems.filter { $0.isWrong && $0.errorType == "missing" }.count
+        }
+        return state.gradedWords.filter { $0.isWrong && $0.errorType == "missing" }.count
     }
 
     private var deductionPins: [ChinesePhotoCalloutPin] {
@@ -131,6 +143,13 @@ struct ChinesePhotoScanStageView: View {
                     pins.append(.init(id: "word-\(item.text)", label: String(XiaoyaTextSanitizer.clean(item.text).prefix(10)), kind: .wrongWord, rect: rect))
                 }
             }
+        case .gradeRecitation:
+            for item in state.gradedRecitationItems where item.isWrong && (item.pageIndex ?? 0) == safePageIndex {
+                if let rect = ChinesePhotoCalloutPin.normalizedRect(from: item.bbox) {
+                    let pinLabel = item.label.isEmpty ? item.id : item.label
+                    pins.append(.init(id: "rec-\(item.id)", label: String(XiaoyaTextSanitizer.clean(pinLabel).prefix(10)), kind: .wrongWord, rect: rect))
+                }
+            }
         case .extractWords:
             break
         }
@@ -153,6 +172,12 @@ struct ChinesePhotoScanStageView: View {
                 ("卷面扫描", "viewfinder", state.progress >= 0.25 || state.isComplete),
                 ("逐题核对", "text.badge.checkmark", !state.gradedWords.isEmpty || state.isComplete),
                 ("错因定位", "exclamationmark.bubble", state.isComplete),
+            ]
+        case .gradeRecitation:
+            return [
+                ("卷面扫描", "viewfinder", state.progress >= 0.25 || state.isComplete),
+                ("诗文逐字核对", "text.badge.checkmark", state.gradedRecitationItems.contains(where: { $0.section == "body" }) || state.isComplete),
+                ("注释严格核对", "exclamationmark.bubble", state.isComplete),
             ]
         case .extractWords:
             return [
@@ -544,13 +569,18 @@ struct ChinesePhotoScanStageView: View {
             reloadCurrentPageImage()
         }
         .onChange(of: highlightedPinId) { _, newPin in
-            guard state.mode == .gradeDictation,
-                  pagesData.count > 1,
-                  let newPin,
-                  newPin.hasPrefix("word-") else { return }
-            let targetText = String(newPin.dropFirst("word-".count))
-            if let hit = state.gradedWords.first(where: { $0.text == targetText }),
-               let targetPage = hit.pageIndex,
+            guard pagesData.count > 1, let newPin else { return }
+            let targetPage: Int?
+            if state.mode == .gradeDictation, newPin.hasPrefix("word-") {
+                let targetText = String(newPin.dropFirst("word-".count))
+                targetPage = state.gradedWords.first(where: { $0.text == targetText })?.pageIndex
+            } else if state.mode == .gradeRecitation, newPin.hasPrefix("rec-") {
+                let targetId = String(newPin.dropFirst("rec-".count))
+                targetPage = state.gradedRecitationItems.first(where: { $0.id == targetId })?.pageIndex
+            } else {
+                targetPage = nil
+            }
+            if let targetPage,
                pagesData.indices.contains(targetPage),
                targetPage != currentPageIndex {
                 withAnimation(.easeInOut(duration: 0.16)) {

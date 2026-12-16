@@ -596,6 +596,7 @@ public struct ChineseRecitationAnnotation: Codable, Equatable, Sendable, Identif
 public struct ChineseRecitationItem: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let title: String
+    public let titlePinyin: String
     public let author: String
     public let category: ChineseRecitationCategory
     public let gradeTerm: String
@@ -614,6 +615,7 @@ public struct ChineseRecitationItem: Codable, Equatable, Sendable, Identifiable 
     public init(
         id: String,
         title: String,
+        titlePinyin: String = "",
         author: String = "",
         category: ChineseRecitationCategory = .poem,
         gradeTerm: String = "",
@@ -631,6 +633,7 @@ public struct ChineseRecitationItem: Codable, Equatable, Sendable, Identifiable 
     ) {
         self.id = id
         self.title = title
+        self.titlePinyin = titlePinyin
         self.author = author
         self.category = category
         self.gradeTerm = gradeTerm
@@ -645,6 +648,83 @@ public struct ChineseRecitationItem: Codable, Equatable, Sendable, Identifiable 
         self.nextReviewDay = nextReviewDay
         self.lastReviewedDay = lastReviewedDay
         self.reviewCount = reviewCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, titlePinyin, author, category, gradeTerm, unitTag, lessonTag
+        case bodyLines, clozeLines, annotations, translation, status, srsStage
+        case nextReviewDay, lastReviewedDay, reviewCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        titlePinyin = try c.decodeIfPresent(String.self, forKey: .titlePinyin) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        category = try c.decodeIfPresent(ChineseRecitationCategory.self, forKey: .category) ?? .poem
+        gradeTerm = try c.decodeIfPresent(String.self, forKey: .gradeTerm) ?? ""
+        unitTag = try c.decodeIfPresent(String.self, forKey: .unitTag) ?? ""
+        lessonTag = try c.decodeIfPresent(String.self, forKey: .lessonTag) ?? ""
+        bodyLines = try c.decodeIfPresent([String].self, forKey: .bodyLines) ?? []
+        clozeLines = try c.decodeIfPresent([String].self, forKey: .clozeLines) ?? []
+        annotations = try c.decodeIfPresent([ChineseRecitationAnnotation].self, forKey: .annotations) ?? []
+        translation = try c.decodeIfPresent(String.self, forKey: .translation) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "active"
+        srsStage = try c.decodeIfPresent(Int.self, forKey: .srsStage) ?? 0
+        nextReviewDay = try c.decodeIfPresent(String.self, forKey: .nextReviewDay)
+        lastReviewedDay = try c.decodeIfPresent(String.self, forKey: .lastReviewedDay)
+        reviewCount = try c.decodeIfPresent(Int.self, forKey: .reviewCount) ?? 0
+    }
+
+    public var hasTextbookAnnotations: Bool {
+        annotations.contains(where: \.isTextbook)
+    }
+
+    /// Core title with trailing editorial parenthetical notes (e.g. `（第2自然段）`) stripped,
+    /// matching `resolvedTitlePinyin` syllable count for title dictation slots.
+    public var dictationTitleBase: String {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = cleaned
+            .components(separatedBy: CharacterSet(charactersIn: "（("))
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? cleaned
+        return base.isEmpty ? cleaned : base
+    }
+
+    public var resolvedTitlePinyin: String {
+        let trimmed = titlePinyin.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return Self.fallbackTitlePinyin(for: title)
+    }
+
+    public static func fallbackTitlePinyin(for rawTitle: String) -> String {
+        let cleaned = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return "" }
+        let overrides: [String: String] = [
+            "鹿柴": "lù zhài",
+            "山行": "shān xíng",
+            "望洞庭": "wàng dòng tíng",
+            "夜书所见": "yè shū suǒ jiàn",
+            "舟夜书所见": "zhōu yè shū suǒ jiàn",
+            "所见": "suǒ jiàn",
+            "早发白帝城": "zǎo fā bái dì chéng",
+            "望天门山": "wàng tiān mén shān",
+            "饮湖上初晴后雨": "yǐn hú shàng chū qíng hòu yǔ",
+            "采莲曲": "cǎi lián qǔ",
+            "司马光": "sī mǎ guāng",
+        ]
+        if let hit = overrides[cleaned] { return hit }
+        let base = cleaned
+            .components(separatedBy: CharacterSet(charactersIn: "（("))
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? cleaned
+        if let hit = overrides[base] { return hit }
+        let mutable = NSMutableString(string: base.isEmpty ? cleaned : base)
+        CFStringTransform(mutable, nil, kCFStringTransformMandarinLatin, false)
+        return (mutable as String)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 }
 
@@ -667,12 +747,29 @@ public struct ChineseRecitationSessionRequest: Codable, Equatable, Sendable {
     public let day: String
     public let mode: String
     public let missedIndices: [Int]
+    public let missedTitle: Bool
+    public let missedAuthor: Bool
+    public let missedAnnotationIndices: [Int]
+    public let annotationTotal: Int
 
-    public init(itemId: String, day: String, mode: String, missedIndices: [Int]) {
+    public init(
+        itemId: String,
+        day: String,
+        mode: String,
+        missedIndices: [Int],
+        missedTitle: Bool = false,
+        missedAuthor: Bool = false,
+        missedAnnotationIndices: [Int] = [],
+        annotationTotal: Int = 0
+    ) {
         self.itemId = itemId
         self.day = day
         self.mode = mode
         self.missedIndices = missedIndices
+        self.missedTitle = missedTitle
+        self.missedAuthor = missedAuthor
+        self.missedAnnotationIndices = missedAnnotationIndices
+        self.annotationTotal = annotationTotal
     }
 }
 
@@ -683,8 +780,177 @@ public struct ChineseRecitationSessionResponse: Codable, Equatable, Sendable {
     public let totalLines: Int
     public let correctLines: Int
     public let missedIndices: [Int]
+    public let missedTitle: Bool
+    public let missedAuthor: Bool
+    public let missedAnnotationIndices: [Int]
+    public let annotationTotal: Int
+    public let totalItems: Int
+    public let correctItems: Int
     public let item: ChineseRecitationItem
     public let reward: ChineseStudyGrowthRewardReceipt?
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, day, mode, totalLines, correctLines, missedIndices
+        case missedTitle, missedAuthor, missedAnnotationIndices, annotationTotal
+        case totalItems, correctItems, item, reward
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        day = try c.decode(String.self, forKey: .day)
+        mode = try c.decode(String.self, forKey: .mode)
+        totalLines = try c.decode(Int.self, forKey: .totalLines)
+        correctLines = try c.decode(Int.self, forKey: .correctLines)
+        missedIndices = try c.decodeIfPresent([Int].self, forKey: .missedIndices) ?? []
+        missedTitle = try c.decodeIfPresent(Bool.self, forKey: .missedTitle) ?? false
+        missedAuthor = try c.decodeIfPresent(Bool.self, forKey: .missedAuthor) ?? false
+        missedAnnotationIndices = try c.decodeIfPresent([Int].self, forKey: .missedAnnotationIndices) ?? []
+        annotationTotal = try c.decodeIfPresent(Int.self, forKey: .annotationTotal) ?? 0
+        totalItems = try c.decodeIfPresent(Int.self, forKey: .totalItems) ?? totalLines
+        correctItems = try c.decodeIfPresent(Int.self, forKey: .correctItems) ?? correctLines
+        item = try c.decode(ChineseRecitationItem.self, forKey: .item)
+        reward = try c.decodeIfPresent(ChineseStudyGrowthRewardReceipt.self, forKey: .reward)
+    }
+}
+
+public struct ChineseRecitationAIGradeAnnotationTarget: Codable, Equatable, Sendable {
+    public let index: Int
+    public let term: String
+    public let meaning: String
+
+    public init(index: Int, term: String, meaning: String) {
+        self.index = index
+        self.term = term
+        self.meaning = meaning
+    }
+}
+
+public struct ChineseRecitationAIGradeItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let section: String
+    public let index: Int
+    public let label: String
+    public let term: String
+    public let expected: String
+    public let recognizedText: String
+    public let isWrong: Bool
+    public let errorType: String
+    public let reason: String
+    public let pageIndex: Int?
+    public let bbox: [Double]?
+
+    public init(
+        id: String,
+        section: String,
+        index: Int = 0,
+        label: String = "",
+        term: String = "",
+        expected: String = "",
+        recognizedText: String = "",
+        isWrong: Bool = false,
+        errorType: String = "correct",
+        reason: String = "",
+        pageIndex: Int? = nil,
+        bbox: [Double]? = nil
+    ) {
+        self.id = id
+        self.section = section
+        self.index = index
+        self.label = label
+        self.term = term
+        self.expected = expected
+        self.recognizedText = recognizedText
+        self.isWrong = isWrong
+        self.errorType = errorType
+        self.reason = reason
+        self.pageIndex = pageIndex
+        self.bbox = bbox
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, section, index, label, term, expected, recognizedText, isWrong, errorType, reason, pageIndex, bbox
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        section = try c.decodeIfPresent(String.self, forKey: .section) ?? "body"
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        term = try c.decodeIfPresent(String.self, forKey: .term) ?? ""
+        expected = try c.decodeIfPresent(String.self, forKey: .expected) ?? ""
+        recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
+        isWrong = try c.decodeIfPresent(Bool.self, forKey: .isWrong) ?? false
+        errorType = try c.decodeIfPresent(String.self, forKey: .errorType) ?? (isWrong ? "wrong_char" : "correct")
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex)
+        bbox = try c.decodeIfPresent([Double].self, forKey: .bbox)
+    }
+}
+
+public struct ChineseRecitationAIGradeResponse: Codable, Equatable, Sendable {
+    public let items: [ChineseRecitationAIGradeItem]
+    public let totalCount: Int
+    public let wrongCount: Int
+    public let correctCount: Int
+    public let pageCount: Int
+    public let overallComment: String
+
+    private enum CodingKeys: String, CodingKey {
+        case items, totalCount, wrongCount, correctCount, pageCount, overallComment
+    }
+
+    public init(
+        items: [ChineseRecitationAIGradeItem],
+        totalCount: Int,
+        wrongCount: Int,
+        correctCount: Int,
+        pageCount: Int = 1,
+        overallComment: String = ""
+    ) {
+        self.items = items
+        self.totalCount = totalCount
+        self.wrongCount = wrongCount
+        self.correctCount = correctCount
+        self.pageCount = pageCount
+        self.overallComment = overallComment
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([ChineseRecitationAIGradeItem].self, forKey: .items) ?? []
+        totalCount = try c.decodeIfPresent(Int.self, forKey: .totalCount) ?? items.count
+        wrongCount = try c.decodeIfPresent(Int.self, forKey: .wrongCount) ?? items.filter(\.isWrong).count
+        correctCount = try c.decodeIfPresent(Int.self, forKey: .correctCount) ?? max(0, totalCount - wrongCount)
+        pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount) ?? 1
+        overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
+    }
+}
+
+private struct RecitationPhotoGradeRequest: Encodable {
+    let imageBase64: String
+    let imagesBase64: [String]?
+    let title: String
+    let author: String
+    let bodyLines: [String]
+    let annotations: [ChineseRecitationAIGradeAnnotationTarget]
+
+    init(
+        imagesData: [Data],
+        title: String,
+        author: String,
+        bodyLines: [String],
+        annotations: [ChineseRecitationAIGradeAnnotationTarget]
+    ) {
+        let encoded = imagesData.map { $0.base64EncodedString() }
+        self.imageBase64 = encoded.first ?? ""
+        self.imagesBase64 = encoded.count > 1 ? encoded : nil
+        self.title = title
+        self.author = author
+        self.bodyLines = bodyLines
+        self.annotations = annotations
+    }
 }
 
 // MARK: - Real-Time SSE Streaming Events for Chinese Photo Grading
@@ -695,6 +961,7 @@ public enum ChineseStudyAIStreamEvent: Equatable, Sendable {
     case firstImpression(ChineseStudyFirstImpression)
     case pageStats(ChineseStudyPageStats)
     case wordItem(ChineseStudyDictationAIGradeItem)
+    case recitationItem(ChineseRecitationAIGradeItem)
     case handwritingDimension(dimension: String, score: Int, tag: String, checks: [Bool]?, comment: String)
     case deduction(ChineseStudyDeductionAnnotation)
     case bestChar(ChineseStudyBestChar)
@@ -810,6 +1077,39 @@ extension PlatformPairingClient {
         req.httpBody = try JSONEncoder().encode(DictationPhotoRequest(
             imagesData: imagesData,
             targetWords: targetWords, exercises: exercises
+        ))
+        return try await performChineseAIStream(request: req, binding: binding, onEvent: onEvent)
+    }
+
+    public func streamAIGradeChineseRecitation(
+        imagesData: [Data],
+        title: String,
+        author: String,
+        bodyLines: [String],
+        annotations: [ChineseRecitationAIGradeAnnotationTarget],
+        onEvent: @escaping @Sendable (ChineseStudyAIStreamEvent) async -> Void
+    ) async throws -> ChineseRecitationAIGradeResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        guard !imagesData.isEmpty else {
+            throw PlatformPairingError.rejected(code: "INVALID_STUDY_IMAGE", message: "请至少提供 1 页默写纸照片。")
+        }
+        var req = binding.request(path: "chinese-study/recitations/ai-grade")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            comps.queryItems = [URLQueryItem(name: "stream", value: "1")]
+            req.url = comps.url
+        }
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.timeoutInterval = imagesData.count > 1 ? 150 : 110
+        req.httpBody = try JSONEncoder().encode(RecitationPhotoGradeRequest(
+            imagesData: imagesData,
+            title: title,
+            author: author,
+            bodyLines: bodyLines,
+            annotations: annotations
         ))
         return try await performChineseAIStream(request: req, binding: binding, onEvent: onEvent)
     }
@@ -972,6 +1272,10 @@ extension PlatformPairingClient {
                 case "word":
                     if let item = try? decoder.decode(ChineseStudyDictationAIGradeItem.self, from: payloadData) {
                         await onEvent(.wordItem(item))
+                    }
+                case "recitationItem":
+                    if let item = try? decoder.decode(ChineseRecitationAIGradeItem.self, from: payloadData) {
+                        await onEvent(.recitationItem(item))
                     }
                 case "dimension":
                     if let dim = try? decoder.decode(ChineseAIDimensionDTO.self, from: payloadData) {

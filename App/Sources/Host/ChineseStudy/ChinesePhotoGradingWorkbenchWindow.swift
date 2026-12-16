@@ -49,6 +49,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
         controller.aiGradingVisual?.mode ?? controller.activeCaptureMode ?? initialMode
     }
 
+    private var isMultiPageGradingMode: Bool {
+        activeMode == .gradeDictation || activeMode == .gradeRecitation
+    }
+
     private var isShowingGrading: Bool {
         controller.aiGradingVisual != nil
     }
@@ -121,7 +125,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     private var workbenchTopBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: activeMode == .scoreHandwriting ? "pencil.and.outline" : (activeMode == .gradeDictation ? "text.badge.checkmark" : "text.magnifyingglass"))
+                Image(systemName: activeMode == .scoreHandwriting ? "pencil.and.outline" : (isMultiPageGradingMode ? "text.badge.checkmark" : "text.magnifyingglass"))
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(brandGreen)
                     .frame(width: 26, height: 26)
@@ -166,7 +170,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         XiaoyaStatusBadge(text: "已对齐 \(visual.anchorCountUsed) 条锚点", symbol: "slider.horizontal.3", tint: brandGreen)
                     }
 
-                    if visual.mode == .gradeDictation && max(queuedDictationPages.count, visual.pageImages.count) < maxDictationPages {
+                    if (visual.mode == .gradeDictation || visual.mode == .gradeRecitation) && max(queuedDictationPages.count, visual.pageImages.count) < maxDictationPages {
                         Button {
                             appendNextDictationPage()
                         } label: {
@@ -204,7 +208,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         restartCapture()
                     }
                 )
-            } else if activeMode == .gradeDictation,
+            } else if isMultiPageGradingMode,
                       let pIdx = previewingQueuedPageIndex,
                       queuedDictationPages.indices.contains(pIdx) {
                 queuedDictationPagePreviewPane(pageIndex: pIdx, photo: queuedDictationPages[pIdx])
@@ -613,7 +617,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             }
                         } label: {
                             Label(
-                                activeMode == .gradeDictation
+                                isMultiPageGradingMode
                                     ? (queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页")
                                     : "定格并打分",
                                 systemImage: "camera.fill"
@@ -631,7 +635,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             captureFromCamera()
                         } label: {
                             Label(
-                                activeMode == .gradeDictation
+                                isMultiPageGradingMode
                                     ? (queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页")
                                     : "摄像头拍照",
                                 systemImage: "camera.fill"
@@ -1000,7 +1004,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     return false
                 }
                 if mods.isEmpty, (keyCode == 36 || keyCode == 76),
-                   activeMode == .gradeDictation, !queuedDictationPages.isEmpty {
+                   isMultiPageGradingMode, !queuedDictationPages.isEmpty {
                     startQueuedDictationGrading()
                     return true
                 }
@@ -1199,7 +1203,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private var readyPlaceholderPane: some View {
         Group {
-            if activeMode == .gradeDictation {
+            if isMultiPageGradingMode {
                 dictationMultiPageQueuePane
             } else {
                 standardReadyPlaceholderPane
@@ -1235,7 +1239,11 @@ struct ChinesePhotoGradingWorkbenchView: View {
             if queuedDictationPages.isEmpty {
                 VStack(spacing: 12) {
                     featureHintRow(icon: "doc.on.doc.fill", title: "支持连续多页合并批改（最多 4 页）", detail: "拍完第 1 页不会马上提交，镜头和手机扫码保持开启，翻到第 2 页继续拍即可")
-                    featureHintRow(icon: "text.badge.checkmark", title: "跨页逐题核对，不漏判后页答案", detail: "AI 会综合全部页面核对词语、注音和多音字，点击错题自动跳到对应页面定位")
+                    if activeMode == .gradeRecitation {
+                        featureHintRow(icon: "text.badge.checkmark", title: "标题、作者、正文与注释全量严格核对", detail: "正文逐字查错别字和漏字，注释须意思准确且无错别字；点击错项自动跳到对应页面定位")
+                    } else {
+                        featureHintRow(icon: "text.badge.checkmark", title: "跨页逐题核对，不漏判后页答案", detail: "AI 会综合全部页面核对词语、注音和多音字，点击错题自动跳到对应页面定位")
+                    }
                 }
                 Spacer()
             } else {
@@ -1464,6 +1472,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 } else if activeMode == .gradeDictation {
                     featureHintRow(icon: "text.badge.checkmark", title: "逐题批改听写、注音和多音字", detail: "请拍清整页。未找到的答案按漏写计，可手动改判")
                     featureHintRow(icon: "mappin.and.ellipse", title: "左侧纸面按需高亮定位", detail: "点击错题在左侧原图定位，支持双击放大与拖拽平移核对")
+                } else if activeMode == .gradeRecitation {
+                    featureHintRow(icon: "text.badge.checkmark", title: "标题、作者、正文与注释全量核对", detail: "正文逐字查错别字和漏字，注释严格检查释义准确性与错别字")
+                    featureHintRow(icon: "mappin.and.ellipse", title: "支持多页拍摄与原图红框定位", detail: "写满两页也能补拍下一页，点击错项在左侧原图高亮核对")
                 } else {
                     featureHintRow(icon: "text.magnifyingglass", title: "课本生字词一键识取", detail: "支持自由框选识别区域，自动过滤题号与页码")
                 }
@@ -1588,10 +1599,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
     private func pickLocalImageFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.jpeg, .png, .heic, .image]
-        panel.allowsMultipleSelection = (activeMode == .gradeDictation)
+        panel.allowsMultipleSelection = isMultiPageGradingMode
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
-        let urls = activeMode == .gradeDictation ? panel.urls : (panel.url.map { [$0] } ?? [])
+        let urls = isMultiPageGradingMode ? panel.urls : (panel.url.map { [$0] } ?? [])
         guard !urls.isEmpty else { return }
         for url in urls {
             guard let data = try? Data(contentsOf: url),
@@ -1609,7 +1620,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
            let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
             handleIncomingImage(cg, source: "剪贴板图片")
         } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            let targets = activeMode == .gradeDictation ? urls : Array(urls.prefix(1))
+            let targets = isMultiPageGradingMode ? urls : Array(urls.prefix(1))
             var added = false
             for url in targets {
                 if let data = try? Data(contentsOf: url),
@@ -1627,7 +1638,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        let targets = activeMode == .gradeDictation ? Array(providers.prefix(maxDictationPages)) : Array(providers.prefix(1))
+        let targets = isMultiPageGradingMode ? Array(providers.prefix(maxDictationPages)) : Array(providers.prefix(1))
         let usable = targets.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                 || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
@@ -1711,7 +1722,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private func handleIncomingImage(_ cg: CGImage, source: String) {
         captureErrorHint = nil
-        if activeMode == .gradeDictation {
+        if isMultiPageGradingMode {
             guard queuedDictationPages.count < maxDictationPages else {
                 captureErrorHint = "单次默写批改最多支持 \(maxDictationPages) 页，请先删除不需要的页面或直接开始批改。"
                 return
@@ -1781,10 +1792,15 @@ struct ChinesePhotoGradingWorkbenchView: View {
         castSetupTask = nil
         cameraEngine.stop()
         castSession.stop()
-        controller.handleCapturedDictationPages(queuedDictationPages)
+        if activeMode == .gradeRecitation {
+            controller.handleCapturedRecitationPages(queuedDictationPages)
+        } else {
+            controller.handleCapturedDictationPages(queuedDictationPages)
+        }
     }
 
     private func appendNextDictationPage() {
+        let targetMode: ChineseStudyCaptureMode = (activeMode == .gradeRecitation) ? .gradeRecitation : .gradeDictation
         if queuedDictationPages.isEmpty, let existingPages = controller.aiGradingVisual?.pageImages {
             for (idx, data) in existingPages.prefix(maxDictationPages).enumerated() {
                 if let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
@@ -1798,7 +1814,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
             }
         }
         controller.cancelActiveAITask()
-        controller.activeCaptureMode = .gradeDictation
+        controller.activeCaptureMode = targetMode
         previewingQueuedPageIndex = nil
         captureErrorHint = nil
         highlightedPinId = nil
@@ -1915,6 +1931,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         switch activeMode {
         case .extractWords: return "课本识词"
         case .gradeDictation: return "默写打分"
+        case .gradeRecitation: return "诗词默写批改"
         case .scoreHandwriting: return "写字打分"
         }
     }
@@ -1923,6 +1940,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         switch activeMode {
         case .extractWords: return "确认并加入词库"
         case .gradeDictation: return "去核对批改结果"
+        case .gradeRecitation: return "去核对诗词答案"
         case .scoreHandwriting: return "确认分数去自检"
         }
     }
@@ -1931,6 +1949,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         switch activeMode {
         case .extractWords: return "手动输入词语"
         case .gradeDictation: return "切换手动批改"
+        case .gradeRecitation: return "切换手动对答案"
         case .scoreHandwriting: return "切换手动自评"
         }
     }

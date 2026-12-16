@@ -168,6 +168,15 @@ struct ChinesePhotoGradingRightCanvas: View {
                             onSelectPin: { id in highlightedPinId = id }
                         )
 
+                    case .gradeRecitation:
+                        RecitationGenerativeBoardWidget(
+                            state: state,
+                            brandGreen: brandGreen,
+                            ink: ink,
+                            muted: muted,
+                            onSelectPin: { id in highlightedPinId = id }
+                        )
+
                     case .extractWords:
                         ExtractedWordsGenerativeWidget(
                             state: state,
@@ -1535,6 +1544,166 @@ private struct DictationGenerativeBoardWidget: View {
         case "pinyin": return "注音有误"
         case "group": return "组词有误"
         case "unmatched": return "待核对"
+        default: return isWrong ? "有误" : "正确"
+        }
+    }
+}
+
+private struct RecitationGenerativeBoardWidget: View {
+    let state: ChineseAIGradingVisualState
+    let brandGreen: Color
+    let ink: Color
+    let muted: Color
+    let onSelectPin: (String) -> Void
+
+    private var total: Int { state.gradedRecitationItems.count }
+    private var wrongCount: Int { state.gradedRecitationItems.filter(\.isWrong).count }
+    private var correctCount: Int { max(0, total - wrongCount) }
+    private var ratio: Double { total > 0 ? Double(correctCount) / Double(total) : 0 }
+
+    private var sectionGroups: [(key: String, title: String, items: [ChineseRecitationAIGradeItem])] {
+        let defs: [(String, String)] = [
+            ("title", "标题与作者"),
+            ("body", "正文逐句"),
+            ("annotation", "字词注释（严格核对）"),
+        ]
+        return defs.compactMap { key, title in
+            let subset: [ChineseRecitationAIGradeItem]
+            if key == "title" {
+                subset = state.gradedRecitationItems.filter { $0.section == "title" || $0.section == "author" }
+            } else {
+                subset = state.gradedRecitationItems.filter { $0.section == key }
+            }
+            return subset.isEmpty ? nil : (key, title, subset)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 18) {
+                ZStack {
+                    Circle().stroke(ink.opacity(0.08), lineWidth: 10)
+                    Circle()
+                        .trim(from: 0, to: total > 0 ? ratio : 0.1)
+                        .stroke(brandGreen, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: ratio)
+                    VStack(spacing: 0) {
+                        Text(total > 0 ? "\(Int((ratio * 100).rounded()))%" : "…")
+                            .font(.system(size: 24, weight: .heavy, design: .rounded))
+                            .foregroundStyle(ink)
+                        Text("正确率")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(muted)
+                    }
+                }
+                .frame(width: 96, height: 96)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        metricChip("正确 \(correctCount) 项", tint: brandGreen)
+                        metricChip("待订正 \(wrongCount) 项", tint: wrongCount > 0 ? Color.red.opacity(0.85) : muted)
+                    }
+                    Text(state.overallComment.isEmpty ? (state.isScanning ? "正在逐项核对标题、作者、正文与注释…" : "点击错项可在左侧原图高亮定位，确认后进入核对页") : XiaoyaTextSanitizer.clean(state.overallComment))
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(ink.opacity(0.9))
+                        .lineSpacing(4)
+                }
+                Spacer()
+            }
+            .padding(16)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(brandGreen.opacity(0.18), lineWidth: 1))
+
+            ForEach(sectionGroups, id: \.key) { group in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(group.title)
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ink)
+
+                    VStack(spacing: 8) {
+                        ForEach(group.items) { item in
+                            let accent: Color = item.isWrong ? Color.red.opacity(0.85) : brandGreen
+                            let foreground = item.isWrong ? accent : XiaoyaAccentContrast(brandGreen).onPaper
+                            Button {
+                                onSelectPin("rec-\(item.id)")
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: item.isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                            .font(.system(size: 15))
+                                            .foregroundStyle(foreground)
+                                        Text(XiaoyaTextSanitizer.clean(item.label.isEmpty ? item.id : item.label))
+                                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                                            .foregroundStyle(ink)
+                                        Spacer()
+                                        if state.pageImages.count > 1, let pageIdx = item.pageIndex {
+                                            Text("第\(pageIdx + 1)页")
+                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(muted)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(ink.opacity(0.06), in: Capsule())
+                                        }
+                                        Text(recitationErrorBadge(item.errorType, isWrong: item.isWrong))
+                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(foreground)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2.5)
+                                            .background(accent.opacity(0.11), in: Capsule())
+                                    }
+
+                                    Text("标准：\(XiaoyaTextSanitizer.clean(item.expected))")
+                                        .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(ink.opacity(0.88))
+                                        .multilineTextAlignment(.leading)
+
+                                    if !item.recognizedText.isEmpty {
+                                        Text("手写：\(XiaoyaTextSanitizer.clean(item.recognizedText))")
+                                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(item.isWrong ? Color.red.opacity(0.86) : muted)
+                                            .multilineTextAlignment(.leading)
+                                    }
+
+                                    if !item.reason.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(item.reason))
+                                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                            .foregroundStyle(Color.red.opacity(0.82))
+                                            .lineSpacing(3)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(accent.opacity(item.isWrong ? 0.34 : 0.15), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func metricChip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.11), in: Capsule())
+    }
+
+    private func recitationErrorBadge(_ type: String, isWrong: Bool) -> String {
+        switch type {
+        case "missing": return "漏写"
+        case "wrong_char": return "错别字"
+        case "stroke_error": return "笔画误"
+        case "homophone": return "同音字"
+        case "wrong_meaning": return "释义有误"
+        case "typo_in_meaning": return "注释错别字"
         default: return isWrong ? "有误" : "正确"
         }
     }

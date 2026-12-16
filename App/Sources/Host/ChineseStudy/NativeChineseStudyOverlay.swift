@@ -45,6 +45,7 @@ struct NativeChineseStudyOverlay: View {
             || controller.showWordEntrySheet
             || controller.showTodayDictationReport
             || controller.screen == .dictation
+            || controller.isImmersiveRecitationWriting
     }
 
     private enum WordBankFilter: String, CaseIterable {
@@ -231,6 +232,7 @@ struct NativeChineseStudyOverlay: View {
                         switch mode {
                         case .extractWords: return "课本识词"
                         case .gradeDictation: return "默写打分"
+                        case .gradeRecitation: return "诗词默写批改"
                         case .scoreHandwriting: return "写字打分"
                         }
                     }()
@@ -332,6 +334,7 @@ struct NativeChineseStudyOverlay: View {
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.dictationPhase)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationPhase)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationMode)
+        .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.recitationWriteStep)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.handwritingStep)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.showWordEntrySheet)
         .animation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion), value: controller.showTodayDictationReport)
@@ -380,8 +383,9 @@ struct NativeChineseStudyOverlay: View {
                       eventWindow == nil || eventWindow === keyWindow else {
                     return false
                 }
-                guard controller.screen == .dictation else { return false }
-                guard controller.inspectingStrokeWord == nil,
+                guard controller.activeCaptureMode == nil,
+                      controller.aiGradingVisual == nil,
+                      controller.inspectingStrokeWord == nil,
                       !controller.showWordEntrySheet,
                       !controller.showTodayDictationReport,
                       !controller.showWorksheetPrintSheet else { return false }
@@ -391,6 +395,47 @@ struct NativeChineseStudyOverlay: View {
 
                 let isSpace = keyCode == 49
                 let isReturn = keyCode == 36 || keyCode == 76
+                let isLeftArrow = keyCode == 123
+                let isRightArrow = keyCode == 124
+                let isEscape = keyCode == 53
+
+                if controller.screen == .recitation {
+                    if controller.isImmersiveRecitationWriting {
+                        if isSpace || isRightArrow {
+                            if !isRepeat {
+                                controller.advanceRecitationWriteStep()
+                            }
+                            return true
+                        }
+                        if isLeftArrow {
+                            if !isRepeat {
+                                controller.retreatRecitationWriteStep()
+                            }
+                            return true
+                        }
+                        if key == "r" {
+                            if !isRepeat {
+                                controller.repeatCurrentRecitationPrompt()
+                            }
+                            return true
+                        }
+                        if key == "v" {
+                            if !isRepeat {
+                                controller.peekRecitationForThreeSeconds()
+                            }
+                            return true
+                        }
+                        if isEscape {
+                            if !isRepeat {
+                                controller.exitRecitationWrite()
+                            }
+                            return true
+                        }
+                    }
+                    return false
+                }
+
+                guard controller.screen == .dictation else { return false }
 
                 if controller.dictationPhase == .ready {
                     if (isSpace || isReturn) && !controller.availableDictationSections.isEmpty {
@@ -454,6 +499,10 @@ struct NativeChineseStudyOverlay: View {
         } else if controller.showTodayDictationReport {
             subpageReturnBar(backLabel: "回到今日功课", title: "今日默写情况") {
                 controller.showTodayDictationReport = false
+            }
+        } else if controller.isImmersiveRecitationWriting {
+            subpageReturnBar(backLabel: "退出默写", title: "诗词默写") {
+                controller.exitRecitationWrite()
             }
         } else if controller.screen == .dictation {
             subpageReturnBar(
@@ -1482,9 +1531,9 @@ struct NativeChineseStudyOverlay: View {
                 if !featured.isEmpty {
                     Button {
                         controller.openRecitationWorkspace(selectingId: featured.first?.id)
-                        controller.setRecitationMode(.clozeWrite)
+                        controller.startRecitationWrite()
                     } label: {
-                        Label("挖空默", systemImage: "square.and.pencil")
+                        Label("直接默写", systemImage: "pencil.and.outline")
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
@@ -3418,762 +3467,11 @@ struct NativeChineseStudyOverlay: View {
     // MARK: - Screen 3.5: Mandatory Recitation & Poetry Writing Studio (诗文背默)
 
     private var recitationWorkspaceView: some View {
-        let filteredItems = controller.recitationItems.filter { item in
-            guard let cat = recitationCategoryFilter else { return true }
-            return item.category == cat
-        }
-        let dueSet = Set(controller.dueRecitationIds)
-
-        return HStack(alignment: .top, spacing: 16) {
-            // Left: Slim Poetry Shelf (240pt)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Text("必背诗文")
-                        .font(.system(size: 14.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(ink)
-                    Spacer()
-                    Text("\(controller.recitationItems.count) 篇")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(muted)
-                }
-
-                // Compact Category Filter Chips
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        recitationFilterChip(title: "全部", isSelected: recitationCategoryFilter == nil) {
-                            recitationCategoryFilter = nil
-                        }
-                        ForEach(ChineseRecitationCategory.allCases, id: \.self) { cat in
-                            recitationFilterChip(title: cat.displayName, isSelected: recitationCategoryFilter == cat) {
-                                recitationCategoryFilter = cat
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                if filteredItems.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "text.book.closed")
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(muted.opacity(0.45))
-                        Text(controller.recitationItems.isEmpty ? "暂无诗文" : "该分类下暂无篇目")
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(muted)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 8) {
-                            ForEach(filteredItems) { item in
-                                let isSelected = controller.selectedRecitation?.id == item.id
-                                let isDoneToday = controller.completedRecitationTodayIds.contains(item.id)
-                                let isDue = dueSet.contains(item.id) && !isDoneToday
-                                let isMastered = item.status == "mastered"
-
-                                Button {
-                                    controller.selectRecitation(id: item.id)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        HStack(alignment: .center, spacing: 6) {
-                                            Text(item.title)
-                                                .font(.custom("STKaiti", size: 16).weight(.bold))
-                                                .foregroundStyle(isSelected ? buttonContrast.onPaper : ink)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 4)
-                                            if isDoneToday {
-                                                Text("今日已背")
-                                                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(buttonContrast.onPaper)
-                                                    .padding(.horizontal, 7)
-                                                    .padding(.vertical, 2.5)
-                                                    .background(brandGreen.opacity(0.12), in: Capsule())
-                                            } else if isDue {
-                                                Text("今日必背")
-                                                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(warmAmber)
-                                                    .padding(.horizontal, 7)
-                                                    .padding(.vertical, 2.5)
-                                                    .background(warmAmber.opacity(0.13), in: Capsule())
-                                            } else if isMastered {
-                                                Text("已滚瓜烂熟")
-                                                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(buttonContrast.onPaper)
-                                                    .padding(.horizontal, 7)
-                                                    .padding(.vertical, 2.5)
-                                                    .background(skyBlue.opacity(0.11), in: Capsule())
-                                            }
-                                        }
-
-                                        HStack(spacing: 6) {
-                                            Text(item.category.displayName)
-                                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                                .foregroundStyle(muted)
-                                            if !item.author.isEmpty {
-                                                Text("· \(item.author)")
-                                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                                                    .foregroundStyle(muted.opacity(0.85))
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        isSelected ? warmPaper : Color.white.opacity(0.9),
-                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .stroke(isSelected ? brandGreen.opacity(0.65) : ink.opacity(0.08), lineWidth: isSelected ? 1.6 : 1)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-            }
-            .padding(14)
-            .frame(width: 242)
-            .frame(maxHeight: .infinity)
-            .background(Color.white.opacity(0.84), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
-
-            // Right: Morning-Paper Recitation & Writing Stage
-            if let item = controller.selectedRecitation {
-                VStack(spacing: 14) {
-                    // Header: Title + Author + 3-Mode Pill Switcher
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text(item.title)
-                                    .font(.custom("STKaiti", size: 24).weight(.bold))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(1)
-                                if !item.author.isEmpty {
-                                    Text(item.author)
-                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(muted)
-                                }
-                            }
-                            let metaParts = [item.gradeTerm, item.unitTag, item.lessonTag].filter { !$0.isEmpty }
-                            if !metaParts.isEmpty {
-                                Text(metaParts.joined(separator: " · "))
-                                    .font(.system(size: 14, weight: .medium, design: .rounded))
-                                    .foregroundStyle(muted.opacity(0.9))
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer(minLength: 8)
-
-                        HStack(spacing: 4) {
-                            ForEach(ChineseRecitationPracticeMode.allCases, id: \.self) { mode in
-                                let isSelected = controller.recitationMode == mode
-                                Button {
-                                    controller.setRecitationMode(mode)
-                                } label: {
-                                    Label(mode.title, systemImage: mode.icon)
-                                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isSelected ? buttonContrast.onFill : ink.opacity(0.76))
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            isSelected ? brandGreen : Color.clear,
-                                            in: Capsule()
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-                            }
-                        }
-                        .padding(3.5)
-                        .background(paperBg, in: Capsule())
-                        .overlay(Capsule().stroke(ink.opacity(0.10), lineWidth: 1))
-                    }
-                    .padding(.bottom, 2)
-
-                    Divider().opacity(0.45)
-
-                    // Stage Body by Phase
-                    switch controller.recitationPhase {
-                    case .study:
-                        recitationStudyBody(for: item)
-                    case .check:
-                        recitationCheckBody(for: item)
-                    case .done:
-                        recitationDoneBody(for: item)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(brandGreen.opacity(0.16), lineWidth: 1.2))
-                .shadow(color: ink.opacity(0.06), radius: 14, y: 5)
-            } else {
-                // Paired empty state
-                VStack(spacing: 14) {
-                    ChineseIconMedallion(systemName: "text.book.closed.fill", colors: [brandGreen, skyBlue], size: 64)
-                    Text("诗文库还是空的")
-                        .font(.system(size: 19, weight: .heavy, design: .rounded))
-                        .foregroundStyle(ink)
-                    Text("请爸爸妈妈在家庭后台「小芽语文 → 诗文库」中一键导入三上必背诗文（16 篇），刷新就能马上听读和默写啦！")
-                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(muted)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
-            }
-        }
-    }
-
-    private func recitationFilterChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(isSelected ? buttonContrast.onPaper : muted)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-        }
-        .buttonStyle(XiaoyaChipButtonStyle(accent: brandGreen, isSelected: isSelected, shape: Capsule()))
-    }
-
-    @ViewBuilder
-    private func recitationStudyBody(for item: ChineseRecitationItem) -> some View {
-        let isPoem = item.category == .poem
-        let lineFontSize: CGFloat = isPoem ? 27 : 20
-
-        switch controller.recitationMode {
-        case .listen:
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 16) {
-                    // Tap-any-line poetic manuscript card
-                    VStack(spacing: isPoem ? 12 : 10) {
-                        ForEach(Array(item.bodyLines.enumerated()), id: \.offset) { idx, line in
-                            let isSpeakingLine = controller.speakingRecitationLineIndex == idx
-                            Button {
-                                controller.speakRecitationLine(index: idx)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    if isPoem { Spacer(minLength: 0) }
-                                    Text(line)
-                                        .font(.custom("STKaiti", size: lineFontSize).weight(.bold))
-                                        .foregroundStyle(isSpeakingLine ? buttonContrast.onPaper : ink)
-                                        .multilineTextAlignment(isPoem ? .center : .leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Image(systemName: isSpeakingLine ? "speaker.wave.3.fill" : "speaker.wave.2")
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(isSpeakingLine ? buttonContrast.onPaper : muted.opacity(0.42))
-                                    if isPoem { Spacer(minLength: 0) }
-                                }
-                                .frame(maxWidth: .infinity, alignment: isPoem ? .center : .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, isPoem ? 8 : 10)
-                                .background(
-                                    isSpeakingLine ? brandGreen.opacity(0.10) : warmPaper.opacity(0.75),
-                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .stroke(isSpeakingLine ? brandGreen.opacity(0.55) : ink.opacity(0.06), lineWidth: isSpeakingLine ? 1.4 : 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-                            .help("点这一句单独听朗读")
-                        }
-                    }
-                    .padding(16)
-                    .background(warmPaper.opacity(0.42), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(warmAmber.opacity(0.16), lineWidth: 1))
-
-                    // Warm-Paper Annotations & Plain-Chinese Translation Card
-                    if !item.annotations.isEmpty || !item.translation.isEmpty {
-                        let textbookRed = Color(red: 0.76, green: 0.19, blue: 0.15)
-                        let hasTextbookNotes = item.annotations.contains(where: \.isTextbook)
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                Label("字词注释与白话译文", systemImage: "lightbulb.fill")
-                                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(warmAmber)
-
-                                if hasTextbookNotes {
-                                    Text("红标为课本原注")
-                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(textbookRed)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2.5)
-                                        .background(textbookRed.opacity(0.09), in: Capsule())
-                                }
-                            }
-
-                            if !item.annotations.isEmpty {
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], alignment: .leading, spacing: 8) {
-                                    ForEach(item.annotations) { ann in
-                                        HStack(alignment: .top, spacing: 6) {
-                                            if ann.isTextbook {
-                                                Text("课本")
-                                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                                    .foregroundStyle(textbookRed)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 1.5)
-                                                    .background(textbookRed.opacity(0.11), in: Capsule())
-                                                    .fixedSize()
-                                            }
-                                            Text("「\(ann.term)」")
-                                                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                                .foregroundStyle(ann.isTextbook ? textbookRed : ink)
-                                                .fixedSize()
-                                            Text(ann.meaning)
-                                                .font(.system(size: 15, weight: .medium, design: .rounded))
-                                                .foregroundStyle(ann.isTextbook ? ink.opacity(0.88) : muted)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 7)
-                                        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .stroke(
-                                                    ann.isTextbook ? textbookRed.opacity(0.32) : warmAmber.opacity(0.18),
-                                                    lineWidth: ann.isTextbook ? 1.2 : 1.0
-                                                )
-                                        )
-                                    }
-                                }
-                            }
-
-                            if !item.translation.isEmpty {
-                                Text(item.translation)
-                                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                                    .foregroundStyle(ink.opacity(0.88))
-                                    .lineSpacing(4)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(15)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(warmPaper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(warmAmber.opacity(0.22), lineWidth: 1))
-                    }
-                }
-            }
-
-            // Listen Footer
-            HStack(spacing: 10) {
-                Button {
-                    controller.speakRecitationFull()
-                } label: {
-                    Label(
-                        controller.isRecitationSpeaking ? "停止朗读" : "朗读全篇",
-                        systemImage: controller.isRecitationSpeaking ? "stop.fill" : "speaker.wave.2"
-                    )
-                }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: controller.isRecitationSpeaking, compact: true))
-
-                Button {
-                    controller.setRecitationMode(.clozeWrite)
-                } label: {
-                    Label("去挖空默写", systemImage: "square.and.pencil")
-                }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-
-                Spacer()
-
-                Button {
-                    Task { await controller.submitRecitationSession() }
-                } label: {
-                    Label(controller.isSubmittingRecitation ? "记录中…" : "听读打卡完成", systemImage: "checkmark.circle.fill")
-                }
-                .disabled(controller.isSubmittingRecitation)
-                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-            }
-
-        case .clozeWrite:
-            let displayLines = controller.isRecitationPeeking
-                ? item.bodyLines
-                : (item.clozeLines.isEmpty ? item.bodyLines : item.clozeLines)
-
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: controller.isRecitationPeeking ? "eye.fill" : "pencil.and.outline")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : buttonContrast.onPaper)
-                    Text(controller.isRecitationPeeking ? "正在偷看原文（3 秒后自动遮回）" : "请拿好默写纸和铅笔，看着挖空把横线处补全默写出来")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : muted)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background((controller.isRecitationPeeking ? warmAmber : brandGreen).opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: isPoem ? 14 : 11) {
-                        ForEach(Array(displayLines.enumerated()), id: \.offset) { idx, line in
-                            HStack(spacing: 10) {
-                                Text("\(idx + 1)")
-                                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(muted)
-                                    .frame(width: 24, height: 24)
-                                    .background(paperBg, in: Circle())
-                                if isPoem { Spacer(minLength: 0) }
-                                Text(controller.isRecitationPeeking ? AttributedString(line) : styledClozeLine(line))
-                                    .font(.custom("STKaiti", size: lineFontSize).weight(.bold))
-                                    .foregroundStyle(ink)
-                                    .multilineTextAlignment(isPoem ? .center : .leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if isPoem { Spacer(minLength: 0) }
-                            }
-                            .frame(maxWidth: .infinity, alignment: isPoem ? .center : .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(warmPaper.opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(warmAmber.opacity(0.22), lineWidth: 1))
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                HStack(spacing: 10) {
-                    Button {
-                        controller.peekRecitationForThreeSeconds()
-                    } label: {
-                        Label(controller.isRecitationPeeking ? "遮回挖空" : "偷看原文 3 秒", systemImage: controller.isRecitationPeeking ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-
-                    Button {
-                        controller.speakRecitationFull()
-                    } label: {
-                        Label(controller.isRecitationSpeaking ? "停止朗读" : "听朗读提示", systemImage: controller.isRecitationSpeaking ? "stop.fill" : "speaker.wave.2")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-
-                    Spacer()
-
-                    Button {
-                        controller.startRecitationSelfCheck()
-                    } label: {
-                        Label("写完啦，去核对原文", systemImage: "checkmark.seal.fill")
-                    }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-                }
-            }
-
-        case .fullWrite:
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: controller.isRecitationPeeking ? "eye.fill" : "doc.text.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : buttonContrast.onPaper)
-                    Text(controller.isRecitationPeeking ? "正在偷看原文（3 秒后自动遮回）" : "请在默写纸上独立整篇默写《\(item.title)》，一共 \(item.bodyLines.count) 句")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(controller.isRecitationPeeking ? warmAmber : muted)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background((controller.isRecitationPeeking ? warmAmber : skyBlue).opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 11) {
-                        ForEach(Array(item.bodyLines.enumerated()), id: \.offset) { idx, line in
-                            let charCount = line.filter { !("，。！？；、：“”《》（） ".contains($0)) }.count
-                            HStack(spacing: 12) {
-                                Text("第 \(idx + 1) 句")
-                                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(skyBlue)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(skyBlue.opacity(0.10), in: Capsule())
-
-                                if controller.isRecitationPeeking {
-                                    Text(line)
-                                        .font(.custom("STKaiti", size: lineFontSize - 2).weight(.bold))
-                                        .foregroundStyle(ink)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                } else {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("共 \(charCount) 个字 · 请在纸上写出本句")
-                                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(muted.opacity(0.85))
-                                        Rectangle()
-                                            .fill(ink.opacity(0.14))
-                                            .frame(height: 1.2)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .background(warmPaper.opacity(0.8), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(controller.isRecitationPeeking ? warmAmber.opacity(0.45) : ink.opacity(0.09), lineWidth: 1)
-                            )
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                HStack(spacing: 10) {
-                    Button {
-                        controller.peekRecitationForThreeSeconds()
-                    } label: {
-                        Label(controller.isRecitationPeeking ? "遮回原文" : "偷看原文 3 秒", systemImage: controller.isRecitationPeeking ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-
-                    Button {
-                        controller.speakRecitationFull()
-                    } label: {
-                        Label(controller.isRecitationSpeaking ? "停止朗读" : "朗读全篇", systemImage: controller.isRecitationSpeaking ? "stop.fill" : "speaker.wave.2")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-
-                    Spacer()
-
-                    Button {
-                        controller.startRecitationSelfCheck()
-                    } label: {
-                        Label("默写完了，去核对原文", systemImage: "checkmark.seal.fill")
-                    }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
-                }
-            }
-        }
-    }
-
-    private func recitationCheckBody(for item: ChineseRecitationItem) -> some View {
-        let total = item.bodyLines.count
-        let checked = total - controller.unmarkedRecitationLineCount
-        let allChecked = controller.allRecitationLinesMarked
-
-        return VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("对照原文逐句核对")
-                        .font(.system(size: 15.5, weight: .heavy, design: .rounded))
-                        .foregroundStyle(ink)
-                    Text("每一句都要诚实检查错别字、漏字和标点，再点「对了」或「错了」")
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .foregroundStyle(muted)
-                }
-                Spacer()
-                statusPill(
-                    allChecked ? "已全部核对 \(total)/\(total)" : "已核对 \(checked) / \(total) 句",
-                    icon: allChecked ? "checkmark.seal.fill" : "checklist",
-                    tint: allChecked ? brandGreen : warmAmber
-                )
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(paperBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 10) {
-                    ForEach(Array(item.bodyLines.enumerated()), id: \.offset) { idx, line in
-                        let mark = controller.recitationLineMarks[idx]
-                        let isRight = mark == true
-                        let isWrong = mark == false
-
-                        HStack(alignment: .center, spacing: 12) {
-                            Text("\(idx + 1)")
-                                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                .foregroundStyle(isWrong ? coralRed : (isRight ? brandGreen : muted))
-                                .frame(width: 26, height: 26)
-                                .background(
-                                    (isWrong ? coralRed : (isRight ? brandGreen : ink)).opacity(0.10),
-                                    in: Circle()
-                                )
-
-                            Text(line)
-                                .font(.custom("STKaiti", size: item.category == .poem ? 22 : 18).weight(.bold))
-                                .foregroundStyle(ink)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Spacer(minLength: 8)
-
-                            Button {
-                                controller.speakRecitationLine(index: idx)
-                            } label: {
-                                Image(systemName: "speaker.wave.2.fill")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(muted)
-                                    .frame(width: 28, height: 28)
-                                    .background(paperBg, in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-                            .help("听这句读音")
-
-                            HStack(spacing: 6) {
-                                Button {
-                                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                        controller.setRecitationLineMark(index: idx, isCorrect: true)
-                                    }
-                                } label: {
-                                    Label("对了", systemImage: "checkmark")
-                                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isRight ? buttonContrast.onFill : buttonContrast.onPaper)
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(isRight ? brandGreen : brandGreen.opacity(0.11), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-
-                                Button {
-                                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                                        controller.setRecitationLineMark(index: idx, isCorrect: false)
-                                    }
-                                } label: {
-                                    Label("错了", systemImage: "xmark")
-                                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isWrong ? .white : coralRed)
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(isWrong ? coralRed : coralRed.opacity(0.11), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(
-                            isWrong ? coralRed.opacity(0.05) : (isRight ? brandGreen.opacity(0.05) : Color.white),
-                            in: RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .stroke(
-                                    isWrong ? coralRed.opacity(0.6) : (isRight ? brandGreen.opacity(0.55) : ink.opacity(0.10)),
-                                    lineWidth: (isWrong || isRight) ? 1.5 : 1
-                                )
-                        )
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    controller.recitationPhase = .study
-                } label: {
-                    Label("返回重写", systemImage: "chevron.left")
-                }
-                .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
-
-                Spacer()
-
-                if !allChecked {
-                    Text("还有 \(controller.unmarkedRecitationLineCount) 句待核对")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(warmAmber)
-                }
-
-                Button {
-                    Task { await controller.submitRecitationSession() }
-                } label: {
-                    Label(controller.isSubmittingRecitation ? "提交中…" : "交卷领小芽能量", systemImage: "sparkles")
-                }
-                .disabled(!allChecked || controller.isSubmittingRecitation)
-                .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
-            }
-        }
-    }
-
-    private func recitationDoneBody(for item: ChineseRecitationItem) -> some View {
-        let summary = controller.lastRecitationSummary
-        let total = summary?.totalLines ?? item.bodyLines.count
-        let correct = summary?.correctLines ?? total
-        let missed = summary?.missedIndices ?? []
-
-        return VStack(spacing: 16) {
-            Spacer(minLength: 4)
-            ChineseIconMedallion(
-                systemName: missed.isEmpty ? "rosette" : "leaf.fill",
-                colors: missed.isEmpty ? [brandGreen, Color(red: 0.25, green: 0.72, blue: 0.56)] : [warmAmber, brandGreen],
-                size: 66
-            )
-
-            Text(missed.isEmpty ? "《\(item.title)》全部过关！" : "《\(item.title)》背默打卡完成！")
-                .font(.system(size: 21, weight: .heavy, design: .rounded))
-                .foregroundStyle(ink)
-
-            HStack(spacing: 10) {
-                statusPill("正确 \(correct) / \(total) 句", icon: "checkmark.seal.fill", tint: missed.isEmpty ? brandGreen : warmAmber)
-                if let msg = summary?.rewardMessage, !msg.isEmpty {
-                    statusPill(Self.cleanDisplayText(msg), icon: "sparkles", tint: brandGreen)
-                }
-            }
-
-            if !missed.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("这 \(missed.count) 句明天会安排再复习，趁热再看一眼：")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(coralRed)
-                    ForEach(missed, id: \.self) { idx in
-                        if item.bodyLines.indices.contains(idx) {
-                            Text("· \(item.bodyLines[idx])")
-                                .font(.custom("STKaiti", size: 18).weight(.bold))
-                                .foregroundStyle(ink)
-                        }
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: 540, alignment: .leading)
-                .background(coralRed.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(coralRed.opacity(0.24), lineWidth: 1))
-            }
-
-            HStack(spacing: 12) {
-                Button {
-                    controller.recitationPhase = .study
-                } label: {
-                    Label("再看一遍原文", systemImage: "book.fill")
-                }
-                .buttonStyle(ChineseSoftPillButtonStyle(tint: ink))
-
-                Button {
-                    controller.moveToNextDueRecitation()
-                } label: {
-                    Label("继续练下一篇", systemImage: "arrow.right.circle.fill")
-                }
-                .buttonStyle(ChinesePrimaryPillButtonStyle(tint: brandGreen))
-            }
-            .padding(.top, 4)
-            Spacer(minLength: 4)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func styledClozeLine(_ line: String) -> AttributedString {
-        let parts = line.components(separatedBy: "____")
-        var result = AttributedString()
-        for (idx, part) in parts.enumerated() {
-            if !part.isEmpty {
-                var seg = AttributedString(part)
-                seg.foregroundColor = ink
-                result.append(seg)
-            }
-            if idx < parts.count - 1 {
-                var blank = AttributedString("  ＿＿＿＿  ")
-                blank.foregroundColor = warmAmber
-                result.append(blank)
-            }
-        }
-        return result
+        NativeChineseRecitationStageView(
+            controller: controller,
+            categoryFilter: $recitationCategoryFilter,
+            brandGreen: brandGreen
+        )
     }
 
     // MARK: - Screen 4: Clean Kid Word Bank
@@ -4814,6 +4112,7 @@ struct NativeChineseStudyOverlay: View {
         switch mode {
         case .extractWords: return "拍一页课本，圈出词语"
         case .gradeDictation: return "拍下默写纸，AI 逐题批改"
+        case .gradeRecitation: return "拍下诗词默写纸，AI 严格批改"
         case .scoreHandwriting: return "拍下作业本，AI 帮打 25 分"
         }
     }
@@ -4822,6 +4121,7 @@ struct NativeChineseStudyOverlay: View {
         switch mode {
         case .extractWords: return "拍好后拖框圈出词语表，小芽自动帮你放进词库"
         case .gradeDictation: return "请拍清整页，没找到的答案按漏写计"
+        case .gradeRecitation: return "请拍清整页，核对标题、作者、正文及注释错别字"
         case .scoreHandwriting: return "照片同步给爸爸妈妈，AI 当场给出五维打分与练字建议"
         }
     }

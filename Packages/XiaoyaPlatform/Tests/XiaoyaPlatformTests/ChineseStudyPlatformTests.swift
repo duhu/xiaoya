@@ -253,4 +253,39 @@ struct ChineseStudyPlatformTests {
         #expect(pending.count == 1)
         #expect(pending[0].kind == .addWords)
     }
+
+    @Test("Recitation item resolves classical poetry pinyin and decodes strict AI grading payload")
+    func recitationPinyinFallbackAndAIGradeDecoding() throws {
+        let legacyJSON = """
+        {
+          "id": "rc_1",
+          "title": "鹿柴",
+          "author": "[唐] 王维",
+          "category": "poem",
+          "bodyLines": ["空山不见人，"],
+          "annotations": [
+            {"term": "但", "meaning": "只，只是。", "isTextbook": true},
+            {"term": "闻", "meaning": "听到。"}
+          ]
+        }
+        """.data(using: .utf8)!
+        let poem = try JSONDecoder().decode(ChineseRecitationItem.self, from: legacyJSON)
+        #expect(poem.resolvedTitlePinyin == "lù zhài")
+        #expect(poem.hasTextbookAnnotations == true)
+
+        let gradeJSON = """
+        {
+          "items": [
+            {"id": "title", "section": "title", "label": "标题", "expected": "鹿柴", "recognizedText": "鹿柴", "isWrong": false},
+            {"id": "ann_0", "section": "annotation", "index": 0, "term": "但", "expected": "只，只是。", "recognizedText": "纸是", "isWrong": true, "errorType": "typo_in_meaning", "reason": "意思对，但“只”写成了“纸”"}
+          ],
+          "overallComment": "再检查一下注释错别字"
+        }
+        """.data(using: .utf8)!
+        let graded = try JSONDecoder().decode(ChineseRecitationAIGradeResponse.self, from: gradeJSON)
+        #expect(graded.totalCount == 2)
+        #expect(graded.wrongCount == 1)
+        #expect(graded.correctCount == 1)
+        #expect(graded.items[1].errorType == "typo_in_meaning")
+    }
 }

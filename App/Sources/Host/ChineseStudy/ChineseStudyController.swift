@@ -19,24 +19,46 @@ enum ChineseStudyScreen: Equatable {
 
 enum ChineseRecitationPracticeMode: String, CaseIterable, Equatable {
     case listen = "listen"
-    case clozeWrite = "cloze_write"
     case fullWrite = "full_write"
 
     var title: String {
         switch self {
-        case .listen: return "听读看译注"
-        case .clozeWrite: return "挖空默写"
-        case .fullWrite: return "整篇默写"
+        case .listen: return "全文"
+        case .fullWrite: return "默写"
         }
     }
 
     var icon: String {
         switch self {
-        case .listen: return "speaker.wave.2.fill"
-        case .clozeWrite: return "square.and.pencil"
-        case .fullWrite: return "doc.text.fill"
+        case .listen: return "book.fill"
+        case .fullWrite: return "pencil.and.outline"
         }
     }
+}
+
+enum ChineseRecitationAnnotationScope: String, CaseIterable, Equatable {
+    case textbookOnly = "textbook_only"
+    case all = "all"
+
+    var title: String {
+        switch self {
+        case .textbookOnly: return "仅课本原注"
+        case .all: return "全部注释"
+        }
+    }
+}
+
+enum ChineseRecitationWriteStep: Equatable {
+    case title
+    case authorAndBody
+    case annotation(Int)
+    case readyToGrade
+}
+
+struct ChineseRecitationAnnotationEntry: Identifiable, Equatable {
+    let originalIndex: Int
+    let annotation: ChineseRecitationAnnotation
+    var id: Int { originalIndex }
 }
 
 enum ChineseRecitationPhase: Equatable {
@@ -48,15 +70,23 @@ enum ChineseRecitationPhase: Equatable {
 struct ChineseRecitationResultSummary: Equatable {
     let title: String
     let mode: ChineseRecitationPracticeMode
-    let totalLines: Int
-    let correctLines: Int
+    let totalItems: Int
+    let correctItems: Int
+    let missedTitle: Bool
+    let missedAuthor: Bool
     let missedIndices: [Int]
+    let missedAnnotationIndices: [Int]
     let rewardMessage: String
+
+    var hasAnyMiss: Bool {
+        missedTitle || missedAuthor || !missedIndices.isEmpty || !missedAnnotationIndices.isEmpty
+    }
 }
 
 enum ChineseStudyCaptureMode: String, Identifiable, Equatable {
     case extractWords
     case gradeDictation
+    case gradeRecitation
     case scoreHandwriting
 
     var id: String { rawValue }
@@ -209,6 +239,7 @@ struct ChineseAIGradingVisualState: Equatable {
     var previousGoalCheck: ChineseStudyPreviousGoalCheck?
     var selectedTomorrowGoalId: String?
     var gradedWords: [ChineseStudyDictationAIGradeItem]
+    var gradedRecitationItems: [ChineseRecitationAIGradeItem]
     var extractedCandidates: [ChineseStudyExtractedWordCandidate]
     var anchorCountUsed: Int
 
@@ -222,6 +253,8 @@ struct ChineseAIGradingVisualState: Equatable {
         case .extractWords: initialLabel = "正在准备扫描课本页面…"
         case .gradeDictation:
             initialLabel = pagesData.count > 1 ? "正在准备跨 \(pagesData.count) 页扫描默写纸…" : "正在准备扫描默写纸…"
+        case .gradeRecitation:
+            initialLabel = pagesData.count > 1 ? "正在准备跨 \(pagesData.count) 页扫描诗词默写纸…" : "正在准备扫描诗词默写纸…"
         case .scoreHandwriting: initialLabel = "正在准备扫描作业本字迹…"
         }
         return ChineseAIGradingVisualState(
@@ -250,6 +283,7 @@ struct ChineseAIGradingVisualState: Equatable {
             previousGoalCheck: nil,
             selectedTomorrowGoalId: nil,
             gradedWords: [],
+            gradedRecitationItems: [],
             extractedCandidates: [],
             anchorCountUsed: 0
         )
@@ -352,10 +386,16 @@ final class ChineseStudyController: ObservableObject {
     @Published var selectedRecitationId: String? = nil
     @Published var recitationMode: ChineseRecitationPracticeMode = .listen
     @Published var recitationPhase: ChineseRecitationPhase = .study
+    @Published var recitationWriteStep: ChineseRecitationWriteStep = .title
+    @Published var recitationAnnotationScope: ChineseRecitationAnnotationScope = .textbookOnly
     @Published var isRecitationPeeking: Bool = false
     @Published var isRecitationSpeaking: Bool = false
     @Published var speakingRecitationLineIndex: Int? = nil
+    @Published var recitationTitleMark: Bool? = nil
+    @Published var recitationAuthorMark: Bool? = nil
     @Published var recitationLineMarks: [Int: Bool] = [:]
+    @Published var recitationAnnotationMarks: [Int: Bool] = [:]
+    @Published var aiRecitationGrade: ChineseRecitationAIGradeResponse? = nil
     @Published var isSubmittingRecitation: Bool = false
     @Published var lastRecitationSummary: ChineseRecitationResultSummary? = nil
 
@@ -1611,6 +1651,15 @@ final class ChineseStudyController: ObservableObject {
             } else if !succeeded {
                 showBanner("已切换手动批改，可直接逐题改判")
             }
+        case .gradeRecitation:
+            recitationPhase = .check
+            recitationMode = .fullWrite
+            screen = .recitation
+            if succeeded, let graded = aiRecitationGrade {
+                showBanner("诗词 AI 批改完成：对 \(graded.correctCount)/\(graded.totalCount) 项，核对无误就可以交卷啦")
+            } else if !succeeded {
+                showBanner("已切换手动对答案，可逐项勾选对了或错了")
+            }
         case .scoreHandwriting:
             handwritingStep = 1
             screen = .handwriting
@@ -1645,6 +1694,12 @@ final class ChineseStudyController: ObservableObject {
                 state.gradedWords[idx] = item
             } else {
                 state.gradedWords.append(item)
+            }
+        case let .recitationItem(item):
+            if let idx = state.gradedRecitationItems.firstIndex(where: { $0.id == item.id }) {
+                state.gradedRecitationItems[idx] = item
+            } else {
+                state.gradedRecitationItems.append(item)
             }
         case let .handwritingDimension(dimension, score, tag, checks, comment):
             if let idx = state.dimensions.firstIndex(where: { $0.key == dimension }) {
@@ -1755,9 +1810,87 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
+    func handleCapturedRecitationPages(_ photos: [XiaoyaDeskCapturedPhoto]) {
+        let pages = Array(photos.prefix(4))
+        guard !pages.isEmpty, let item = selectedRecitation else { return }
+        let pagesData = pages.map(\.jpegData)
+        let activeAnns = activeRecitationAnnotations(for: item)
+        let annTargets = activeAnns.map {
+            ChineseRecitationAIGradeAnnotationTarget(
+                index: $0.originalIndex,
+                term: $0.annotation.term,
+                meaning: $0.annotation.meaning
+            )
+        }
+        activeCaptureMode = nil
+        activeAITask?.cancel()
+        let taskId = UUID()
+        activeAITaskId = taskId
+        let expectedScope = scope
+        let expectedRecitationId = item.id
+        isRunningAI = true
+        aiGradingVisual = .initial(mode: .gradeRecitation, pagesData: pagesData)
+        aiStatusText = pagesData.count > 1
+            ? "小芽正在跨 \(pagesData.count) 页逐项批改《\(item.title)》…"
+            : "小芽正在逐项批改《\(item.title)》…"
+        activeAITask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeAITaskId == taskId {
+                    self.isRunningAI = false
+                    self.activeAITask = nil
+                    self.activeAITaskId = nil
+                }
+            }
+            do {
+                let graded = try await self.pairing.streamAIGradeChineseRecitation(
+                    imagesData: pagesData,
+                    title: item.title,
+                    author: item.author,
+                    bodyLines: item.bodyLines,
+                    annotations: annTargets,
+                    onEvent: { [weak self] event in
+                        await MainActor.run {
+                            self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
+                        }
+                    }
+                )
+                guard !Task.isCancelled,
+                      self.activeAITaskId == taskId,
+                      self.scope == expectedScope,
+                      self.selectedRecitation?.id == expectedRecitationId else { return }
+                self.applyRecitationAIGrade(graded, for: item)
+                if var state = self.aiGradingVisual {
+                    state.isScanning = false
+                    state.isComplete = true
+                    state.progress = 1.0
+                    state.gradedRecitationItems = graded.items
+                    state.overallComment = graded.overallComment
+                    state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 项"
+                    self.aiGradingVisual = state
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+                if var state = self.aiGradingVisual {
+                    state.isScanning = false
+                    state.isComplete = false
+                    state.errorMessage = "诗词 AI 批改暂不可用：\(error.localizedDescription)"
+                    state.stageLabel = "AI 批改未能完成"
+                    self.aiGradingVisual = state
+                }
+            }
+        }
+    }
+
     func handleCapturedPhoto(_ photo: XiaoyaDeskCapturedPhoto, mode: ChineseStudyCaptureMode) {
         if mode == .gradeDictation {
             handleCapturedDictationPages([photo])
+            return
+        }
+        if mode == .gradeRecitation {
+            handleCapturedRecitationPages([photo])
             return
         }
         activeCaptureMode = nil
@@ -1818,55 +1951,8 @@ final class ChineseStudyController: ObservableObject {
                 }
             }
 
-        case .gradeDictation:
-            aiStatusText = "小芽正在逐题批改你的默写纸…"
-            let exercises = dictationExercises
-            let targets = dictationQueue.map(\.text)
-            activeAITask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer {
-                    if self.activeAITaskId == taskId {
-                        self.isRunningAI = false
-                        self.activeAITask = nil
-                        self.activeAITaskId = nil
-                    }
-                }
-                do {
-                    let graded = try await self.pairing.streamAIGradeChineseDictation(
-                        imageData: photo.jpegData,
-                        targetWords: targets,
-                        exercises: exercises,
-                        onEvent: { [weak self] event in
-                            await MainActor.run {
-                                self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
-                            }
-                        }
-                    )
-                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
-                    self.gradeMarks = try graded.validatedMarks(targetWords: targets, exercises: exercises)
-                    self.aiDictationGrade = graded
-                    if var state = self.aiGradingVisual {
-                        state.isScanning = false
-                        state.isComplete = true
-                        state.progress = 1.0
-                        state.gradedWords = graded.items
-                        state.overallComment = graded.overallComment
-                        state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 题"
-                        self.aiGradingVisual = state
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
-                    if var state = self.aiGradingVisual {
-                        state.isScanning = false
-                        state.isComplete = false
-                        state.errorMessage = "AI 批改暂不可用：\(error.localizedDescription)"
-                        state.stageLabel = "AI 批改未能完成"
-                        self.aiGradingVisual = state
-                    }
-                }
-            }
+        case .gradeDictation, .gradeRecitation:
+            break
 
         case .scoreHandwriting:
             aiStatusText = "小芽正在按 25 分五维量表批改作业本…"
@@ -3385,16 +3471,50 @@ final class ChineseStudyController: ObservableObject {
         dueRecitationIds.filter { !completedRecitationTodayIds.contains($0) }.count
     }
 
-    var unmarkedRecitationLineCount: Int {
-        guard let item = selectedRecitation else { return 0 }
-        let total = item.bodyLines.count
-        let marked = (0..<total).filter { recitationLineMarks[$0] != nil }.count
-        return max(0, total - marked)
+    var isImmersiveRecitationWriting: Bool {
+        screen == .recitation && recitationMode == .fullWrite && recitationPhase == .study
     }
 
-    var allRecitationLinesMarked: Bool {
-        guard let item = selectedRecitation, !item.bodyLines.isEmpty else { return false }
-        return unmarkedRecitationLineCount == 0
+    func activeRecitationAnnotations(for item: ChineseRecitationItem) -> [ChineseRecitationAnnotationEntry] {
+        let all = item.annotations.enumerated().map {
+            ChineseRecitationAnnotationEntry(originalIndex: $0.offset, annotation: $0.element)
+        }
+        if recitationAnnotationScope == .textbookOnly && item.hasTextbookAnnotations {
+            return all.filter(\.annotation.isTextbook)
+        }
+        return all
+    }
+
+    var currentRecitationAnnotations: [ChineseRecitationAnnotationEntry] {
+        guard let item = selectedRecitation else { return [] }
+        return activeRecitationAnnotations(for: item)
+    }
+
+    var totalRecitationCheckItemCount: Int {
+        guard let item = selectedRecitation else { return 0 }
+        let hasAuthor = !item.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return 1 + (hasAuthor ? 1 : 0) + item.bodyLines.count + activeRecitationAnnotations(for: item).count
+    }
+
+    var unmarkedRecitationItemCount: Int {
+        guard let item = selectedRecitation else { return 0 }
+        let hasAuthor = !item.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var marked = 0
+        if recitationTitleMark != nil { marked += 1 }
+        if hasAuthor && recitationAuthorMark != nil { marked += 1 }
+        marked += (0..<item.bodyLines.count).filter { recitationLineMarks[$0] != nil }.count
+        let activeAnns = activeRecitationAnnotations(for: item)
+        marked += activeAnns.filter { recitationAnnotationMarks[$0.originalIndex] != nil }.count
+        return max(0, totalRecitationCheckItemCount - marked)
+    }
+
+    var allRecitationItemsMarked: Bool {
+        guard selectedRecitation != nil, totalRecitationCheckItemCount > 0 else { return false }
+        return unmarkedRecitationItemCount == 0
+    }
+
+    func aiRecitationGradeItem(id: String) -> ChineseRecitationAIGradeItem? {
+        aiRecitationGrade?.items.first(where: { $0.id == id })
     }
 
     private func applyRecitationSnapshot(_ remote: ChineseRecitationDeviceSnapshot) {
@@ -3408,6 +3528,15 @@ final class ChineseStudyController: ObservableObject {
         selectedRecitationId = firstUnfinishedDue ?? remote.dueItemIds.first ?? remote.items.first?.id
     }
 
+    private func resetRecitationDraftState() {
+        recitationTitleMark = nil
+        recitationAuthorMark = nil
+        recitationLineMarks = [:]
+        recitationAnnotationMarks = [:]
+        aiRecitationGrade = nil
+        isRecitationPeeking = false
+    }
+
     func openRecitationWorkspace(selectingId: String? = nil) {
         stopDictationPlayback()
         stopVoiceNoteCapture()
@@ -3418,8 +3547,10 @@ final class ChineseStudyController: ObservableObject {
             let firstUnfinishedDue = dueRecitationIds.first(where: { !completedRecitationTodayIds.contains($0) })
             selectedRecitationId = firstUnfinishedDue ?? dueRecitationIds.first ?? recitationItems.first?.id
         }
+        recitationMode = .listen
         recitationPhase = .study
-        recitationLineMarks = [:]
+        recitationWriteStep = .title
+        resetRecitationDraftState()
         lastRecitationSummary = nil
         screen = .recitation
     }
@@ -3427,24 +3558,189 @@ final class ChineseStudyController: ObservableObject {
     func selectRecitation(id: String) {
         stopRecitationPlayback()
         selectedRecitationId = id
+        recitationMode = .listen
         recitationPhase = .study
-        recitationLineMarks = [:]
-        isRecitationPeeking = false
+        recitationWriteStep = .title
+        resetRecitationDraftState()
         lastRecitationSummary = nil
     }
 
     func setRecitationMode(_ mode: ChineseRecitationPracticeMode) {
+        if mode == .fullWrite {
+            startRecitationWrite()
+            return
+        }
         stopRecitationPlayback()
-        recitationMode = mode
+        recitationMode = .listen
         recitationPhase = .study
-        recitationLineMarks = [:]
-        isRecitationPeeking = false
+        recitationWriteStep = .title
+        resetRecitationDraftState()
         lastRecitationSummary = nil
+    }
+
+    func setRecitationAnnotationScope(_ scope: ChineseRecitationAnnotationScope) {
+        guard recitationAnnotationScope != scope else { return }
+        recitationAnnotationScope = scope
+        if case .annotation(let idx) = recitationWriteStep {
+            let count = currentRecitationAnnotations.count
+            if count == 0 {
+                recitationWriteStep = .readyToGrade
+            } else if idx >= count {
+                recitationWriteStep = .annotation(count - 1)
+            }
+        }
+    }
+
+    func startRecitationWrite() {
+        guard selectedRecitation != nil else { return }
+        stopDictationPlayback()
+        stopVoiceNoteCapture()
+        stopRecitationPlayback()
+        recitationMode = .fullWrite
+        recitationPhase = .study
+        recitationWriteStep = .title
+        resetRecitationDraftState()
+        lastRecitationSummary = nil
+        speakCurrentRecitationWriteStep()
+    }
+
+    func exitRecitationWrite() {
+        stopRecitationPlayback()
+        recitationMode = .listen
+        recitationPhase = .study
+        recitationWriteStep = .title
+        isRecitationPeeking = false
+    }
+
+    func advanceRecitationWriteStep() {
+        guard let item = selectedRecitation else { return }
+        isRecitationPeeking = false
+        let anns = activeRecitationAnnotations(for: item)
+        switch recitationWriteStep {
+        case .title:
+            recitationWriteStep = .authorAndBody
+            speakCurrentRecitationWriteStep()
+        case .authorAndBody:
+            if !anns.isEmpty {
+                recitationWriteStep = .annotation(0)
+                speakCurrentRecitationWriteStep()
+            } else {
+                recitationWriteStep = .readyToGrade
+                stopRecitationPlayback()
+            }
+        case .annotation(let idx):
+            if idx + 1 < anns.count {
+                recitationWriteStep = .annotation(idx + 1)
+                speakCurrentRecitationWriteStep()
+            } else {
+                recitationWriteStep = .readyToGrade
+                stopRecitationPlayback()
+            }
+        case .readyToGrade:
+            openRecitationPhotoGrading()
+        }
+    }
+
+    func retreatRecitationWriteStep() {
+        guard let item = selectedRecitation else { return }
+        isRecitationPeeking = false
+        let anns = activeRecitationAnnotations(for: item)
+        switch recitationWriteStep {
+        case .title:
+            repeatCurrentRecitationPrompt()
+        case .authorAndBody:
+            recitationWriteStep = .title
+            speakCurrentRecitationWriteStep()
+        case .annotation(let idx):
+            if idx > 0 {
+                recitationWriteStep = .annotation(idx - 1)
+                speakCurrentRecitationWriteStep()
+            } else {
+                recitationWriteStep = .authorAndBody
+                stopRecitationPlayback()
+            }
+        case .readyToGrade:
+            if !anns.isEmpty {
+                recitationWriteStep = .annotation(anns.count - 1)
+                speakCurrentRecitationWriteStep()
+            } else {
+                recitationWriteStep = .authorAndBody
+                stopRecitationPlayback()
+            }
+        }
+    }
+
+    func jumpToRecitationAnnotation(activeIndex: Int) {
+        let anns = currentRecitationAnnotations
+        guard anns.indices.contains(activeIndex) else { return }
+        isRecitationPeeking = false
+        recitationWriteStep = .annotation(activeIndex)
+        speakCurrentRecitationWriteStep()
+    }
+
+    func repeatCurrentRecitationPrompt() {
+        speakCurrentRecitationWriteStep()
+    }
+
+    func openRecitationPhotoGrading() {
+        guard selectedRecitation != nil else { return }
+        stopRecitationPlayback()
+        activeCaptureMode = .gradeRecitation
+    }
+
+    private func spokenRecitationText(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "鹿柴", with: "鹿寨")
+            .replacingOccurrences(of: "［", with: " ")
+            .replacingOccurrences(of: "］", with: " ")
+            .replacingOccurrences(of: "[", with: " ")
+            .replacingOccurrences(of: "]", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func speakRecitationPromptText(_ text: String) {
+        let clean = spokenRecitationText(text)
+        guard !clean.isEmpty else { return }
+        stopRecitationPlayback()
+        speechGeneration += 1
+        let gen = speechGeneration
+        isRecitationSpeaking = true
+        speakingRecitationLineIndex = nil
+        recitationSpeakTask = Task { @MainActor [weak self] in
+            guard let self, self.speechGeneration == gen else { return }
+            defer {
+                if self.speechGeneration == gen {
+                    self.isRecitationSpeaking = false
+                    self.speakingRecitationLineIndex = nil
+                }
+            }
+            let audio = await self.resolveDictationAudio(for: clean, generation: gen)
+            guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            await self.playSingleDictationPass(word: clean, audioData: audio, generation: gen)
+        }
+    }
+
+    func speakCurrentRecitationWriteStep() {
+        guard let item = selectedRecitation else { return }
+        let anns = activeRecitationAnnotations(for: item)
+        switch recitationWriteStep {
+        case .title:
+            speakRecitationPromptText("请默写标题，\(item.title)")
+        case .authorAndBody:
+            let hasAuthor = !item.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            speakRecitationPromptText(hasAuthor ? "请默写作者和正文" : "请默写正文")
+        case .annotation(let idx):
+            guard anns.indices.contains(idx) else { return }
+            let term = anns[idx].annotation.term
+            speakRecitationPromptText("第\(idx + 1)个注释，\(term)")
+        case .readyToGrade:
+            speakRecitationPromptText("默写完成，可以拍照批改对答案啦")
+        }
     }
 
     func speakRecitationLine(index: Int) {
         guard let item = selectedRecitation, item.bodyLines.indices.contains(index) else { return }
-        let line = item.bodyLines[index].trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = spokenRecitationText(item.bodyLines[index])
         guard !line.isEmpty else { return }
         stopRecitationPlayback()
         speechGeneration += 1
@@ -3485,7 +3781,7 @@ final class ChineseStudyController: ObservableObject {
                     self.speakingRecitationLineIndex = nil
                 }
             }
-            let header = item.author.isEmpty ? item.title : "\(item.title)，\(item.author)"
+            let header = self.spokenRecitationText(item.author.isEmpty ? item.title : "\(item.title)，\(item.author)")
             let headerAudio = await self.resolveDictationAudio(for: header, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
             await self.playSingleDictationPass(word: header, audioData: headerAudio, generation: gen)
@@ -3494,7 +3790,7 @@ final class ChineseStudyController: ObservableObject {
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             for (idx, rawLine) in item.bodyLines.enumerated() {
-                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                let line = self.spokenRecitationText(rawLine)
                 guard !line.isEmpty else { continue }
                 self.speakingRecitationLineIndex = idx
                 let audio = await self.resolveDictationAudio(for: line, generation: gen)
@@ -3535,35 +3831,112 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    func startRecitationSelfCheck() {
+    func startRecitationSelfCheck(preserveExistingMarks: Bool = false) {
         stopRecitationPlayback()
-        recitationLineMarks = [:]
+        if !preserveExistingMarks {
+            resetRecitationDraftState()
+        }
+        recitationMode = .fullWrite
         recitationPhase = .check
+    }
+
+    func applyRecitationAIGrade(_ graded: ChineseRecitationAIGradeResponse, for item: ChineseRecitationItem) {
+        aiRecitationGrade = graded
+        recitationTitleMark = nil
+        recitationAuthorMark = nil
+        recitationLineMarks = [:]
+        recitationAnnotationMarks = [:]
+        for entry in graded.items {
+            let isCorrect = !entry.isWrong
+            switch entry.section {
+            case "title":
+                recitationTitleMark = isCorrect
+            case "author":
+                recitationAuthorMark = isCorrect
+            case "body":
+                if item.bodyLines.indices.contains(entry.index) {
+                    recitationLineMarks[entry.index] = isCorrect
+                }
+            case "annotation":
+                if item.annotations.indices.contains(entry.index) {
+                    recitationAnnotationMarks[entry.index] = isCorrect
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    func setRecitationTitleMark(_ isCorrect: Bool) {
+        recitationTitleMark = isCorrect
+    }
+
+    func setRecitationAuthorMark(_ isCorrect: Bool) {
+        recitationAuthorMark = isCorrect
     }
 
     func setRecitationLineMark(index: Int, isCorrect: Bool) {
         recitationLineMarks[index] = isCorrect
     }
 
+    func setRecitationAnnotationMark(originalIndex: Int, isCorrect: Bool) {
+        recitationAnnotationMarks[originalIndex] = isCorrect
+    }
+
+    func markAllUncheckedRecitationCorrect() {
+        guard let item = selectedRecitation else { return }
+        if recitationTitleMark == nil { recitationTitleMark = true }
+        if !item.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && recitationAuthorMark == nil {
+            recitationAuthorMark = true
+        }
+        for idx in item.bodyLines.indices where recitationLineMarks[idx] == nil {
+            recitationLineMarks[idx] = true
+        }
+        for entry in activeRecitationAnnotations(for: item) where recitationAnnotationMarks[entry.originalIndex] == nil {
+            recitationAnnotationMarks[entry.originalIndex] = true
+        }
+    }
+
     func submitRecitationSession() async {
         guard let item = selectedRecitation, !isSubmittingRecitation else { return }
-        if recitationMode != .listen && !allRecitationLinesMarked {
-            showBanner("还有 \(unmarkedRecitationLineCount) 句未核对，请逐句点「对了」或「错了」")
+        if recitationMode != .listen && !allRecitationItemsMarked {
+            showBanner("还有 \(unmarkedRecitationItemCount) 项未核对，请逐项点「对了」或「错了」")
             return
         }
         stopRecitationPlayback()
         isSubmittingRecitation = true
         defer { isSubmittingRecitation = false }
 
-        let totalLines = max(1, item.bodyLines.count)
+        let hasAuthor = !item.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let activeAnns = activeRecitationAnnotations(for: item)
+        let missedTitle: Bool
+        let missedAuthor: Bool
         let missedIndices: [Int]
+        let missedAnnotationIndices: [Int]
+        let totalItems: Int
+        let annotationTotal: Int
+
         if recitationMode == .listen {
+            missedTitle = false
+            missedAuthor = false
             missedIndices = []
+            missedAnnotationIndices = []
+            annotationTotal = 0
+            totalItems = max(1, item.bodyLines.count)
         } else {
+            missedTitle = (recitationTitleMark == false)
+            missedAuthor = hasAuthor && (recitationAuthorMark == false)
             missedIndices = (0..<item.bodyLines.count).filter { recitationLineMarks[$0] == false }
+            missedAnnotationIndices = activeAnns
+                .map(\.originalIndex)
+                .filter { recitationAnnotationMarks[$0] == false }
+                .sorted()
+            annotationTotal = activeAnns.count
+            totalItems = max(1, 1 + (hasAuthor ? 1 : 0) + item.bodyLines.count + annotationTotal)
         }
-        let correctLines = max(0, totalLines - missedIndices.count)
-        let allCorrect = missedIndices.isEmpty
+        let missedTotal = (missedTitle ? 1 : 0) + (missedAuthor ? 1 : 0) + missedIndices.count + missedAnnotationIndices.count
+        let correctItems = max(0, totalItems - missedTotal)
+        let allCorrect = (missedTotal == 0)
         let today = snapshot.day
 
         if scope != nil && !item.id.hasPrefix("seed-rc-") {
@@ -3572,7 +3945,11 @@ final class ChineseStudyController: ObservableObject {
                     itemId: item.id,
                     day: today.rawValue,
                     mode: recitationMode.rawValue,
-                    missedIndices: missedIndices
+                    missedIndices: missedIndices,
+                    missedTitle: missedTitle,
+                    missedAuthor: missedAuthor,
+                    missedAnnotationIndices: missedAnnotationIndices,
+                    annotationTotal: annotationTotal
                 )
                 let res = try await pairing.submitChineseRecitationSession(req)
                 if let idx = recitationItems.firstIndex(where: { $0.id == res.item.id }) {
@@ -3582,13 +3959,19 @@ final class ChineseStudyController: ObservableObject {
                 if allCorrect || recitationMode == .listen {
                     dueRecitationIds.removeAll { $0 == item.id }
                 }
-                let msg = res.reward?.message ?? "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +3"
+                let fallbackMsg = recitationMode == .listen
+                    ? "完成《\(item.title)》全文听读，小芽能量 +2"
+                    : "完成《\(item.title)》默写（对 \(correctItems)/\(totalItems) 项），小芽能量 +\(allCorrect ? 3 : 2)"
+                let msg = res.reward?.message ?? fallbackMsg
                 lastRecitationSummary = ChineseRecitationResultSummary(
                     title: item.title,
                     mode: recitationMode,
-                    totalLines: res.totalLines,
-                    correctLines: res.correctLines,
+                    totalItems: totalItems,
+                    correctItems: correctItems,
+                    missedTitle: missedTitle,
+                    missedAuthor: missedAuthor,
                     missedIndices: res.missedIndices,
+                    missedAnnotationIndices: missedAnnotationIndices,
                     rewardMessage: msg
                 )
                 recitationPhase = .done
@@ -3632,6 +4015,9 @@ final class ChineseStudyController: ObservableObject {
             dueRecitationIds.removeAll { $0 == item.id }
         }
         let energy = (allCorrect && recitationMode != .listen) ? 3 : 2
+        let noteText = recitationMode == .listen
+            ? "完成《\(item.title)》全文听读"
+            : "完成《\(item.title)》默写（对 \(correctItems)/\(totalItems) 项）"
         if scope == nil {
             _ = XiaoyaOSKernel.shared.growth.applyExternalGrowthEvent(
                 sourceAppId: "chinese-dictation",
@@ -3639,17 +4025,20 @@ final class ChineseStudyController: ObservableObject {
                 minutes: 5,
                 energy: energy,
                 stars: allCorrect ? 1 : 0,
-                note: "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句）",
+                note: noteText,
                 eventId: "chinese-recitation-\(today.rawValue)-\(item.id)"
             )
         }
-        let msg = "完成《\(item.title)》背默（\(correctLines)/\(totalLines) 句），小芽能量 +\(energy)"
+        let msg = "\(noteText)，小芽能量 +\(energy)"
         lastRecitationSummary = ChineseRecitationResultSummary(
             title: item.title,
             mode: recitationMode,
-            totalLines: totalLines,
-            correctLines: correctLines,
+            totalItems: totalItems,
+            correctItems: correctItems,
+            missedTitle: missedTitle,
+            missedAuthor: missedAuthor,
             missedIndices: missedIndices,
+            missedAnnotationIndices: missedAnnotationIndices,
             rewardMessage: msg
         )
         recitationPhase = .done
@@ -3666,6 +4055,7 @@ final class ChineseStudyController: ObservableObject {
             selectRecitation(id: nextAny.id)
             return
         }
+        recitationMode = .listen
         recitationPhase = .study
     }
 
@@ -3692,10 +4082,10 @@ final class ChineseStudyController: ObservableObject {
                     "霜叶____。"
                 ],
                 annotations: [
-                    ChineseRecitationAnnotation(term: "寒山", meaning: "深秋时节的山。"),
+                    ChineseRecitationAnnotation(term: "寒山", meaning: "深秋时节的山。", isTextbook: true),
                     ChineseRecitationAnnotation(term: "石径", meaning: "石头小路。"),
-                    ChineseRecitationAnnotation(term: "生处", meaning: "白云产生、缭绕的地方。"),
-                    ChineseRecitationAnnotation(term: "坐", meaning: "因为。")
+                    ChineseRecitationAnnotation(term: "生处", meaning: "白云产生、缭绕的地方。", isTextbook: true),
+                    ChineseRecitationAnnotation(term: "坐", meaning: "因为。", isTextbook: true)
                 ],
                 translation: "沿着弯弯曲曲的石头小路登上深秋的寒山，在白云缭绕的地方有人家居住。停下马车是因为喜爱深秋枫林的晚景，经霜打过的枫叶比二月的春花还要红艳。",
                 status: "active",
