@@ -7,6 +7,7 @@ enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
     case yard
     case plaza
     case slope
+    case meadow
 
     var id: String { rawValue }
     var title: String {
@@ -14,8 +15,29 @@ enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
         case .yard: return "大饼小院"
         case .plaza: return "盆栽广场"
         case .slope: return "阳光果坡"
+        case .meadow: return "晴空花原"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .yard: return "house"
+        case .plaza: return "leaf"
+        case .slope: return "sun.max"
+        case .meadow: return "camera.macro"
+        }
+    }
+}
+
+struct ForestYardZoneSpec: Identifiable, Sendable {
+    let zone: ForestYardZone
+    let minX: Double
+    let maxX: Double
+    let cameraCenterX: Double
+    let roamStatusText: String
+
+    var id: String { zone.id }
+    var width: Double { maxX - minX }
 }
 
 enum ForestSkyAtmosphere: String, CaseIterable, Identifiable, Sendable {
@@ -55,15 +77,26 @@ enum ForestSkyAtmosphere: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum ForestYardGeometry {
-    static let worldW: Double = 2200
+    /// Declarative, extensible horizontal zone layout.
+    /// Existing Zones 1-3 preserve exact [0..2200] world coordinates so saved slots 0..8
+    /// and ground seed coordinates remain 100% backward compatible.
+    static let zones: [ForestYardZoneSpec] = [
+        ForestYardZoneSpec(zone: .yard, minX: 0, maxX: 820, cameraCenterX: 470, roamStatusText: "在大饼小院溜达"),
+        ForestYardZoneSpec(zone: .plaza, minX: 820, maxX: 1425, cameraCenterX: 1120, roamStatusText: "绕着盆栽广场散步"),
+        ForestYardZoneSpec(zone: .slope, minX: 1425, maxX: 2200, cameraCenterX: 1760, roamStatusText: "跑去阳光果坡探险"),
+        ForestYardZoneSpec(zone: .meadow, minX: 2200, maxX: 3120, cameraCenterX: 2670, roamStatusText: "在晴空花原追风赏花"),
+    ]
+
+    static var worldW: Double { zones.last?.maxX ?? 3120 }
     static let worldH: Double = 960
     static let groundMinY: Double = 445
     static let groundMaxY: Double = 885
     static let groundMinX: Double = 110
-    static let groundMaxX: Double = 2090
+    static var groundMaxX: Double { worldW - 110 }
+    static var dropMaxX: Double { worldW - 140 }
 
-    /// Staggered 9-slot orchard layout verified against worst-case Lv.6 peach canopy bounds
-    /// so front-row mature trees never occlude back-row Lv.1 sprouts or labels.
+    /// Staggered 15-slot orchard layout:
+    /// slots 0..8 preserve exact legacy coordinates; slots 9..14 expand gracefully into Zone 4 (晴空花原).
     static let treeSlots: [(x: Double, y: Double, potted: Bool, scale: Double)] = [
         (1120, 655, true, 0.64),   // 0: 盆栽广场中心（花盆主树）
         (1555, 480, false, 0.64),  // 1: 阳光果坡左上
@@ -74,13 +107,27 @@ enum ForestYardGeometry {
         (745, 490, false, 0.64),   // 6: 大饼院与广场之间后排草地
         (175, 515, false, 0.64),   // 7: 大饼屋左侧草地
         (875, 835, false, 0.64),   // 8: 广场左下前排草地
+        (2460, 505, false, 0.64),  // 9: 晴空花原溪畔后排
+        (2760, 495, false, 0.64),  // 10: 晴空花原远坡中位
+        (3010, 535, false, 0.64),  // 11: 晴空花原右缘守望位
+        (2585, 675, false, 0.66),  // 12: 晴空花原中景主位
+        (2890, 685, false, 0.66),  // 13: 晴空花原右侧主位
+        (2715, 830, false, 0.64),  // 14: 晴空花原前排野花位
     ]
 
+    static func zone(forWorldX x: Double) -> ForestYardZone {
+        for spec in zones where x < spec.maxX {
+            return spec.zone
+        }
+        return zones.last?.zone ?? .meadow
+    }
+
+    static func spec(for zone: ForestYardZone) -> ForestYardZoneSpec {
+        zones.first(where: { $0.zone == zone }) ?? zones[0]
+    }
+
     static func zone(forSlot slot: Int) -> ForestYardZone {
-        let pos = treeSlotPosition(slot)
-        if pos.x < 820 { return .yard }
-        if pos.x < 1425 { return .plaza }
-        return .slope
+        zone(forWorldX: treeSlotPosition(slot).x)
     }
 
     static let fruitBranchOffsets: [(Double, Double)] = [
@@ -225,17 +272,8 @@ final class LittleForestYardSim: ObservableObject {
 
     func jumpToZone(_ zone: ForestYardZone) {
         followPet = false
-        switch zone {
-        case .yard:
-            camTargetX = 470
-            camTargetY = 635
-        case .plaza:
-            camTargetX = 1120
-            camTargetY = 635
-        case .slope:
-            camTargetX = 1740
-            camTargetY = 635
-        }
+        camTargetX = ForestYardGeometry.spec(for: zone).cameraCenterX
+        camTargetY = 635
     }
 
     func focusOnTree(slot: Int) {
@@ -280,7 +318,7 @@ final class LittleForestYardSim: ObservableObject {
         ball.x = dogX + dogFlipX * 30
         ball.y = dogY
         ball.z = 55
-        let tx = min(1980, max(180, dogX + (Bool.random() ? 1 : -1) * Double.random(in: 220...420)))
+        let tx = min(ForestYardGeometry.groundMaxX - 60, max(180, dogX + (Bool.random() ? 1 : -1) * Double.random(in: 220...440)))
         let ty = Double.random(in: 510...810)
         ball.vx = (tx - ball.x) * 1.05
         ball.vy = (ty - ball.y) * 1.05
@@ -569,13 +607,11 @@ final class LittleForestYardSim: ObservableObject {
                         dogState = .walk
                         statusText = "去软垫小窝打个盹"
                     } else {
-                        let tx = Double.random(in: 220...1960)
+                        let tx = Double.random(in: 220...(ForestYardGeometry.groundMaxX - 100))
                         let ty = Double.random(in: 500...830)
                         dogTarget = (tx, ty, nil)
                         dogState = .walk
-                        if tx < 760 { statusText = "在大饼小院溜达" }
-                        else if tx < 1420 { statusText = "绕着盆栽广场散步" }
-                        else { statusText = "跑去阳光果坡探险" }
+                        statusText = ForestYardGeometry.spec(for: ForestYardGeometry.zone(forWorldX: tx)).roamStatusText
                     }
                 }
             }
@@ -626,8 +662,8 @@ final class LittleForestYardSim: ObservableObject {
             bird.progress = 0
             bird.flying = true
             if bird.z > 10 {
-                bird.targetX = Double.random(in: 1280...1900)
-                bird.targetY = Double.random(in: 660...800)
+                bird.targetX = Double.random(in: 1280...2840)
+                bird.targetY = Double.random(in: 560...810)
                 bird.targetZ = 0
             } else {
                 bird.targetX = 1755

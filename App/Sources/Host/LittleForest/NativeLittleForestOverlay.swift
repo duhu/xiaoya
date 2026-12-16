@@ -16,6 +16,7 @@ struct NativeLittleForestOverlay: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var yardSim = LittleForestYardSim()
+    @StateObject private var ambienceAudio = ForestAmbienceAudioEngine()
     @State private var showBasketStrip: Bool = true
     @State private var showScarfDrawer: Bool = false
     @State private var showWardrobeSheet: Bool = false
@@ -35,14 +36,7 @@ struct NativeLittleForestOverlay: View {
 
     private var zoneSegments: [XiaoyaSegmentItem] {
         ForestYardZone.allCases.map { zone in
-            let symbol: String = {
-                switch zone {
-                case .yard: return "house"
-                case .plaza: return "leaf"
-                case .slope: return "sun.max"
-                }
-            }()
-            return XiaoyaSegmentItem(id: zone.id, title: zone.title, symbol: symbol)
+            XiaoyaSegmentItem(id: zone.id, title: zone.title, symbol: zone.symbol)
         }
     }
 
@@ -166,6 +160,14 @@ struct NativeLittleForestOverlay: View {
             if store.snapshot.equippedOutfit != dabingPet.profile.outfitId {
                 dabingPet.applyLittleForestInteraction(outfitId: store.snapshot.equippedOutfit)
             }
+            ambienceAudio.setNightMode(ForestTimeOfDay.resolve(yardSim.skyAtmosphere) == .night)
+        }
+        .onChange(of: yardSim.skyAtmosphere) { _, newValue in
+            ambienceAudio.setNightMode(ForestTimeOfDay.resolve(newValue) == .night)
+        }
+        .onDisappear {
+            ambienceAudio.stop()
+            ForestPainterlyAssetCache.shared.releaseCourtyardTiles()
         }
     }
 
@@ -225,7 +227,7 @@ struct NativeLittleForestOverlay: View {
 
                             Button {
                                 if let seed = store.firstFallenSeed {
-                                    activeZone = seed.groundX < 820 ? .yard : (seed.groundX < 1425 ? .plaza : .slope)
+                                    activeZone = ForestYardGeometry.zone(forWorldX: seed.groundX)
                                     yardSim.focusOnWorldPoint(x: seed.groundX, y: seed.groundY)
                                     pendingSeedFeed = seed
                                 }
@@ -292,6 +294,16 @@ struct NativeLittleForestOverlay: View {
                         // Top-right: Translucent glass camera controls + unified single-row status strip
                         VStack(alignment: .trailing, spacing: 6) {
                             HStack(spacing: 6) {
+                                Button {
+                                    ambienceAudio.toggle()
+                                } label: {
+                                    Image(systemName: ambienceAudio.isEnabled ? "speaker.wave.2" : "speaker.slash")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .frame(width: 18)
+                                }
+                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: ambienceAudio.isEnabled, compact: true))
+                                .help(ambienceAudio.isEnabled ? "关闭自然微风与鸟鸣声" : "开启自然微风与鸟鸣声（默认静音）")
+
                                 Button {
                                     yardSim.skyAtmosphere = yardSim.skyAtmosphere.next
                                 } label: {

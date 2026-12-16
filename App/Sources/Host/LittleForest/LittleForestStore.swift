@@ -7,7 +7,7 @@ import XiaoyaPlatform
 
 @MainActor
 final class LittleForestStore: ObservableObject {
-    static let maxTrees = 9
+    static let maxTrees = 15
     static let maxRipePerTree = 6
     static let sproutEnergyCost = 20
     static let energyPerStar = 3
@@ -569,7 +569,7 @@ final class LittleForestStore: ObservableObject {
         let fid = snapshot.nextFruitId
         snapshot.nextFruitId += 1
         let side: Double = (fid % 2 == 0) ? 1 : -1
-        let gx = min(2040, max(160, pos.x + side * (pos.potted ? 108 : 74)))
+        let gx = min(ForestYardGeometry.dropMaxX, max(160, pos.x + side * (pos.potted ? 108 : 74)))
         let gy = min(850, max(480, pos.y + (pos.potted ? 56 : 36)))
         snapshot.fruits.append(
             ForestFruitInstance(
@@ -604,7 +604,7 @@ final class LittleForestStore: ObservableObject {
 
     func dropFruitToSprout(id: Int) -> Bool {
         guard snapshot.trees.count < Self.maxTrees else {
-            showToast("小森林已经种满 9 棵树啦，把熟果摘进果篮吧！")
+            showToast("小森林已经种满 \(Self.maxTrees) 棵树啦，把熟果摘进果篮吧！")
             return false
         }
         guard let idx = snapshot.fruits.firstIndex(where: { $0.id == id && $0.state == .ripe }) else { return false }
@@ -614,7 +614,7 @@ final class LittleForestStore: ObservableObject {
         let baseOffset = pos.potted ? 104.0 : 72.0
         let offset = baseOffset + Double((id * 19) % 34)
         let spId = snapshot.fruits[idx].speciesId
-        let gx = min(2040, max(160, pos.x + side * offset))
+        let gx = min(ForestYardGeometry.dropMaxX, max(160, pos.x + side * offset))
         let gy = min(850, max(480, pos.y + (pos.potted ? 56.0 : 36.0) + Double((id * 11) % 22)))
         snapshot.fruits[idx].state = .fallen
         snapshot.fruits[idx].sproutEnergy = 0
@@ -890,7 +890,7 @@ final class LittleForestStore: ObservableObject {
             return nil
         }
         guard snapshot.trees.count < Self.maxTrees else {
-            showToast("小森林已经种满 9 棵树啦！")
+            showToast("小森林已经种满 \(Self.maxTrees) 棵树啦！")
             return nil
         }
         let nextCount = (snapshot.seedInventory[speciesId] ?? 1) - 1
