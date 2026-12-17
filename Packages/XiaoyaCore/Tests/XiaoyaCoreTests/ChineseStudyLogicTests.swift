@@ -828,6 +828,79 @@ struct ChineseStudyLogicTests {
         #expect(homeworkManual.displaySource == .lesson)
     }
 
+    @Test("DictationWordSourceSummary resolves answer-safe source labels for dictation and word bank")
+    func dictationWordSourceSummaryResolution() {
+        let lesson11 = DictationLesson(
+            id: "les-11",
+            lessonNo: 11,
+            title: "第11课 蟋蟀的住宅",
+            scheduledDay: today
+        )
+
+        let errorWord = DictationWord(
+            id: "w-err",
+            text: "住宅",
+            lessonId: "les-11",
+            sources: [.lessonImport, .dictationError],
+            wrongCount: 2
+        )
+        let errorSummary = DictationWordSourceSummary.resolve(
+            poolWord: errorWord,
+            lesson: lesson11,
+            isReview: true,
+            isPest: true
+        )
+        #expect(errorSummary.category == .error)
+        #expect(errorSummary.badgeLabel == "错词 · 错2")
+        #expect(errorSummary.prefixedDetailLabel == "来源：默写错词（错 2 次） · 第11课")
+        #expect(!errorSummary.prefixedDetailLabel.contains("蟋蟀"))
+        #expect(!errorSummary.prefixedDetailLabel.contains("住宅"))
+        #expect(errorSummary.isPest)
+
+        let lookupWord = DictationWord(
+            id: "w-lkp",
+            text: "蝴蝶",
+            coreChar: "蝶",
+            lessonId: "les-11",
+            sources: [.hanziLookup],
+            wrongCount: 0
+        )
+        let lookupSummary = DictationWordSourceSummary.resolve(poolWord: lookupWord, lesson: lesson11)
+        #expect(lookupSummary.category == .lookup)
+        #expect(lookupSummary.badgeLabel == "查词")
+        #expect(lookupSummary.prefixedDetailLabel == "来源：问生字查词 · 第11课")
+        #expect(!lookupSummary.prefixedDetailLabel.contains("蝶"))
+
+        let lookupStandalone = DictationWord(
+            id: "w-lkp2",
+            text: "骄傲",
+            coreChar: "傲",
+            sources: [.hanziLookup],
+            wrongCount: 0
+        )
+        #expect(DictationWordSourceSummary.resolve(poolWord: lookupStandalone, lesson: nil).prefixedDetailLabel == "来源：问生字查词")
+
+        let manualWord = DictationWord(
+            id: "w-man",
+            text: "眼疾手快",
+            sources: [.homeworkPinyin],
+            wrongCount: 0
+        )
+        #expect(DictationWordSourceSummary.resolve(poolWord: manualWord, lesson: nil).prefixedDetailLabel == "来源：自主录入")
+
+        let lessonNewPrompt = DictationWordSourceSummary.resolve(poolWord: nil, lesson: lesson11, isReview: false)
+        #expect(lessonNewPrompt.category == .lesson)
+        #expect(lessonNewPrompt.prefixedDetailLabel == "来源：课内 · 第11课")
+        #expect(!lessonNewPrompt.prefixedDetailLabel.contains("住宅"))
+
+        let lessonReviewPrompt = DictationWordSourceSummary.resolve(
+            poolWord: DictationWord(id: "w-les", text: "早晨", lessonId: "les-11", sources: [.lessonImport], wrongCount: 0),
+            lesson: lesson11,
+            isReview: true
+        )
+        #expect(lessonReviewPrompt.prefixedDetailLabel == "来源：课内 · 第11课 · 复习")
+    }
+
     @Test("dailyFocusedRecitationIds caps visible 今日必背 to daily quota and shrinks as child completes items")
     func dailyFocusedRecitationCap() {
         let allDue = ["p1", "p2", "p3", "p4", "p5"]

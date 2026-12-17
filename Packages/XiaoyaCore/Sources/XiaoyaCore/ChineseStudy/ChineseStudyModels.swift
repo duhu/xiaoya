@@ -302,6 +302,100 @@ public enum DictationWordDisplaySource: String, Codable, Equatable, Hashable, Ca
     case lesson = "课内"
 }
 
+/// Unified, answer-safe presentation summary of where a dictation word came from.
+/// Never includes target characters or lesson article titles so it stays safe to show while masked.
+public struct DictationWordSourceSummary: Equatable, Sendable {
+    public let category: DictationWordDisplaySource
+    public let badgeLabel: String
+    public let detailLabel: String
+    public let lessonNo: Int?
+    public let wrongCount: Int
+    public let isReview: Bool
+    public let isPest: Bool
+
+    public init(
+        category: DictationWordDisplaySource,
+        badgeLabel: String,
+        detailLabel: String,
+        lessonNo: Int?,
+        wrongCount: Int,
+        isReview: Bool,
+        isPest: Bool
+    ) {
+        self.category = category
+        self.badgeLabel = badgeLabel
+        self.detailLabel = detailLabel
+        self.lessonNo = lessonNo
+        self.wrongCount = wrongCount
+        self.isReview = isReview
+        self.isPest = isPest
+    }
+
+    public var prefixedDetailLabel: String {
+        "来源：\(detailLabel)"
+    }
+
+    public static func resolve(
+        poolWord: DictationWord?,
+        lesson: DictationLesson?,
+        isReview: Bool = false,
+        isPest: Bool = false
+    ) -> Self {
+        let category = poolWord?.displaySource ?? .lesson
+        let wrongCount = poolWord?.wrongCount ?? 0
+        let sources = poolWord?.sources ?? (lesson != nil ? [.lessonImport] : [])
+        let lessonNo = (lesson?.lessonNo).flatMap { $0 > 0 ? $0 : nil }
+        let hasLessonRef = lesson != nil || poolWord?.lessonId != nil || sources.contains(.lessonImport)
+
+        let badgeLabel: String = {
+            switch category {
+            case .error:
+                return wrongCount > 0 ? "错词 · 错\(wrongCount)" : "错词"
+            case .lookup:
+                return "查词"
+            case .lesson:
+                return category.rawValue
+            }
+        }()
+
+        let detailLabel: String = {
+            switch category {
+            case .error:
+                let countPart = wrongCount > 0 ? "（错 \(wrongCount) 次）" : ""
+                let lessonPart = lessonNo.map { " · 第\($0)课" } ?? ""
+                return "默写错词\(countPart)\(lessonPart)"
+            case .lookup:
+                if let lessonNo {
+                    return "问生字查词 · 第\(lessonNo)课"
+                }
+                return hasLessonRef ? "问生字查词（课内词）" : "问生字查词"
+            case .lesson:
+                let reviewSuffix = isReview ? " · 复习" : ""
+                if let lessonNo {
+                    return "课内 · 第\(lessonNo)课\(reviewSuffix)"
+                }
+                if sources.contains(.readingBook) && !sources.contains(.lessonImport) {
+                    return "伴读生词\(reviewSuffix)"
+                }
+                if sources.contains(.homeworkPinyin) && !sources.contains(.lessonImport) && poolWord?.lessonId == nil {
+                    return "自主录入\(reviewSuffix)"
+                }
+                return "课内词库\(reviewSuffix)"
+            }
+        }()
+
+        return Self(
+            category: category,
+            badgeLabel: badgeLabel,
+            detailLabel: detailLabel,
+            lessonNo: lessonNo,
+            wrongCount: wrongCount,
+            isReview: isReview,
+            isPest: isPest
+        )
+    }
+}
+
 public enum DictationEventSource: String, Codable, Equatable, Sendable {
     case dictationError = "dictation_error"
     case homeworkPinyin = "homework_pinyin"

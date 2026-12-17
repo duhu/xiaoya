@@ -1727,11 +1727,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 captureErrorHint = "单次默写批改最多支持 \(maxDictationPages) 页，请先删除不需要的页面或直接开始批改。"
                 return
             }
-            // Dictation & recitation OCR need crisp strokes & tone marks without excessive vision tokens;
-            // 1536px long edge cuts VLM vision tokens ~44% and upload size ~50% vs 2048px while keeping
-            // handwriting sharp (25-pt calligraphy scoring still uses 2048px / 0.88 in deliverStagedImage).
-            let prepared = downscaleIfNeeded(cg, maxLongEdge: 1536)
-            guard let jpegData = encodeJPEG(prepared, quality: 0.80) else {
+            // Dictation & recitation OCR need crisp strokes, radicals (e.g. 氵), tone marks, and
+            // pencil corrections—especially on 9:16 portrait notebook pages where 1536px long edge
+            // shrinks width to 864px (~38px per character cell). Keep 2048px / 0.88 aligned with
+            // deliverStagedImage so fine character details stay sharp without noticeable latency.
+            let prepared = downscaleIfNeeded(cg, maxLongEdge: 2048)
+            guard let jpegData = encodeJPEG(prepared, quality: 0.88) else {
                 captureErrorHint = "照片编码失败，请重试。"
                 return
             }

@@ -912,9 +912,17 @@ struct NativeChineseStudyOverlay: View {
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.82)
                                             Spacer(minLength: 2)
-                                            Text(item.wrongCount > 0 ? "错\(item.wrongCount)" : "复习")
+                                            Text(
+                                                item.wrongCount > 0
+                                                    ? "错\(item.wrongCount)"
+                                                    : (item.displaySource == .lookup ? "查词" : "复习")
+                                            )
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(item.isError ? coralRed : muted)
+                                            .foregroundStyle(
+                                                item.isError
+                                                    ? coralRed
+                                                    : (item.displaySource == .lookup ? warmAmber : muted)
+                                            )
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                         }
@@ -1684,6 +1692,7 @@ struct NativeChineseStudyOverlay: View {
             (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? [])).map { ($0.text, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let pestKeys = Set(growth.snapshot.activePests.map(\.refKey))
 
         return VStack(spacing: 14) {
             // Header
@@ -1791,6 +1800,15 @@ struct NativeChineseStudyOverlay: View {
                                             .minimumScaleFactor(0.72)
                                     }
                                     .padding(.vertical, 3)
+
+                                    if entry.exercise == nil {
+                                        let summary = controller.wordSourceSummary(
+                                            for: pool,
+                                            lessonId: pool?.lessonId,
+                                            isPest: pestKeys.contains(entry.text)
+                                        )
+                                        wordSourcePill(summary, detailed: true)
+                                    }
 
                                     if pool?.status == .mastered {
                                         Text("已掌握")
@@ -2202,6 +2220,42 @@ struct NativeChineseStudyOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func wordSourceColors(for category: DictationWordDisplaySource) -> (foreground: Color, background: Color, symbol: String) {
+        switch category {
+        case .error:
+            return (coralRed, coralRed.opacity(0.10), "arrow.counterclockwise")
+        case .lookup:
+            return (warmAmber, warmAmber.opacity(0.11), "magnifyingglass")
+        case .lesson:
+            return (buttonContrast.onPaper, brandGreen.opacity(0.10), "book.closed.fill")
+        }
+    }
+
+    @ViewBuilder
+    private func wordSourcePill(
+        _ summary: DictationWordSourceSummary,
+        detailed: Bool,
+        showIcon: Bool = true
+    ) -> some View {
+        let style = wordSourceColors(for: summary.category)
+        let labelText = detailed ? summary.prefixedDetailLabel : summary.category.rawValue
+        HStack(spacing: 4) {
+            if showIcon {
+                Image(systemName: style.symbol)
+                    .font(.system(size: 13, weight: .bold))
+            }
+            Text(labelText)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(style.foreground)
+        .padding(.horizontal, detailed ? 10 : 6.5)
+        .padding(.vertical, detailed ? 4.5 : 2.5)
+        .background(style.background, in: Capsule())
+        .help(summary.prefixedDetailLabel)
+    }
+
     private func dictationWordsSpeakCard(isManual: Bool, nextButtonTitle: String) -> some View {
         let item = controller.currentDictationItem
         let resolvedPinyin: String = {
@@ -2210,27 +2264,47 @@ struct NativeChineseStudyOverlay: View {
         }()
 
         return VStack(spacing: 18) {
-            HStack(spacing: 6) {
-                Image(
-                    systemName: controller.isDictationSpeaking
-                        ? "speaker.wave.2.fill"
-                        : (controller.pauseCountdownSeconds > 0 ? "timer" : "ear.fill")
-                )
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(controller.pauseCountdownSeconds > 0 ? warmAmber : brandGreen)
-                Text(
-                    controller.isDictationSpeaking
-                        ? "正在朗读（第 \(max(1, controller.dictationReadPass)) / 2 遍）"
-                        : (controller.pauseCountdownSeconds > 0
-                            ? "\(controller.pauseCountdownSeconds) 秒后下一个"
-                            : (isManual ? "听读音写汉字，写完点下一个" : "点下方开始连播"))
-                )
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(ink.opacity(0.80))
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(
+                        systemName: controller.isDictationSpeaking
+                            ? "speaker.wave.2.fill"
+                            : (controller.pauseCountdownSeconds > 0 ? "timer" : "ear.fill")
+                    )
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(controller.pauseCountdownSeconds > 0 ? warmAmber : brandGreen)
+                    Text(
+                        controller.isDictationSpeaking
+                            ? "正在朗读（第 \(max(1, controller.dictationReadPass)) / 2 遍）"
+                            : (controller.pauseCountdownSeconds > 0
+                                ? "\(controller.pauseCountdownSeconds) 秒后下一个"
+                                : (isManual ? "听读音写汉字，写完点下一个" : "点下方开始连播"))
+                    )
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink.opacity(0.80))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 5)
+                .background((controller.isDictationSpeaking ? brandGreen.opacity(0.11) : paperBg), in: Capsule())
+
+                Spacer(minLength: 6)
+
+                if let source = item?.sourceSummary {
+                    if source.isPest {
+                        Label("错字虫", systemImage: "ant.fill")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(coralRed)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(coralRed.opacity(0.11), in: Capsule())
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    wordSourcePill(source, detailed: true)
+                }
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 5)
-            .background((controller.isDictationSpeaking ? brandGreen.opacity(0.11) : paperBg), in: Capsule())
 
             Text(resolvedPinyin)
                 .font(.system(size: 40, weight: .heavy, design: .rounded))
@@ -2761,6 +2835,7 @@ struct NativeChineseStudyOverlay: View {
                                     Text(XiaoyaTextSanitizer.clean(item.text))
                                         .font(.custom("STKaiti", size: 26).weight(.bold))
                                         .foregroundStyle(ink)
+                                    wordSourcePill(item.sourceSummary, detailed: true)
                                     photoFeedback(aiItemsByText[item.text], mark: mark)
                                     gradeButtons(item.text)
                                 }
@@ -2903,13 +2978,27 @@ struct NativeChineseStudyOverlay: View {
                 growthRewardBanner(reward).frame(maxWidth: 560)
             }
             if !errors.isEmpty {
+                let wordById = Dictionary(controller.snapshot.words.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let wordByText = Dictionary(controller.snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+                let pestKeys = Set(growth.snapshot.activePests.map(\.refKey))
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(errors.enumerated()), id: \.offset) { _, item in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(XiaoyaTextSanitizer.clean(item.text))
-                                        .font(.custom("STKaiti", size: XiaoyaType.hanzi).weight(.bold))
+                                    HStack(spacing: 8) {
+                                        Text(XiaoyaTextSanitizer.clean(item.text))
+                                            .font(.custom("STKaiti", size: XiaoyaType.hanzi).weight(.bold))
+                                        if item.exercise == nil {
+                                            let pool = item.wordId.flatMap { wordById[$0] } ?? wordByText[item.text]
+                                            let summary = controller.wordSourceSummary(
+                                                for: pool,
+                                                lessonId: pool?.lessonId,
+                                                isPest: pestKeys.contains(item.text)
+                                            )
+                                            wordSourcePill(summary, detailed: true)
+                                        }
+                                    }
                                     if let answer = item.exercise?.answer {
                                         Text(XiaoyaTextSanitizer.clean(answer))
                                             .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
@@ -3582,33 +3671,8 @@ struct NativeChineseStudyOverlay: View {
                                 return w.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: w.text) : w.pinyin
                             }()
                             let schedule = controller.reviewScheduleDisplay(for: w, todayPlannedKeys: plannedKeys)
-                            let wordSource = w.displaySource
-                            let sourceTextColor: Color = {
-                                switch wordSource {
-                                case .error: return coralRed
-                                case .lookup: return warmAmber
-                                case .lesson: return buttonContrast.onPaper
-                                }
-                            }()
-                            let sourceBgColor: Color = {
-                                switch wordSource {
-                                case .error: return coralRed.opacity(0.10)
-                                case .lookup: return warmAmber.opacity(0.11)
-                                case .lesson: return brandGreen.opacity(0.10)
-                                }
-                            }()
-                            let sourceHelpText: String = {
-                                switch wordSource {
-                                case .error:
-                                    return w.wrongCount > 0 ? "来源：默写错词（错 \(w.wrongCount) 次）" : "来源：默写错词"
-                                case .lookup:
-                                    return (w.sources.contains(.lessonImport) || w.lessonId != nil)
-                                        ? "来源：问生字查词（课内词）"
-                                        : "来源：问生字查词"
-                                case .lesson:
-                                    return "来源：课内词库"
-                                }
-                            }()
+                            let sourceSummary = controller.wordSourceSummary(for: w, isPest: isPest)
+                            let sourceHelpText = sourceSummary.prefixedDetailLabel
                             let scheduleColor: Color = {
                                 switch schedule.tone {
                                 case .urgent: return coralRed
@@ -3660,15 +3724,8 @@ struct NativeChineseStudyOverlay: View {
                                     }
 
                                     if isPest || w.status == .mastered || !isErr {
-                                        Text(wordSource.rawValue)
-                                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                                            .foregroundStyle(sourceTextColor)
-                                            .padding(.horizontal, 6.5)
-                                            .padding(.vertical, 2.5)
-                                            .background(sourceBgColor, in: Capsule())
-                                            .lineLimit(1)
+                                        wordSourcePill(sourceSummary, detailed: false, showIcon: false)
                                             .fixedSize(horizontal: true, vertical: false)
-                                            .help(sourceHelpText)
                                     }
 
                                     Spacer(minLength: 2)

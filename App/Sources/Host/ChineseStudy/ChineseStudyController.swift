@@ -128,6 +128,7 @@ struct ChineseStudyDictationItem: Identifiable, Equatable {
     let contextWord: String
     let poolWordId: String?
     let lessonId: String?
+    let sourceSummary: DictationWordSourceSummary
 }
 
 enum ChineseStudyStagedWordSource: String, Equatable {
@@ -699,6 +700,7 @@ final class ChineseStudyController: ObservableObject {
         let overdueDays: Int
         let wrongCount: Int
         let isPest: Bool
+        let displaySource: DictationWordDisplaySource
     }
 
     enum ReviewScheduleTone: Equatable {
@@ -746,7 +748,8 @@ final class ChineseStudyController: ObservableObject {
                 isOverdue: overdueDays > 0,
                 overdueDays: overdueDays,
                 wrongCount: wrongCount,
-                isPest: pestKeys.contains(key)
+                isPest: pestKeys.contains(key),
+                displaySource: poolWord?.displaySource ?? .lesson
             )
         }
 
@@ -1012,23 +1015,50 @@ final class ChineseStudyController: ObservableObject {
         selectedDictationLessonIds = []
     }
 
+    func wordSourceSummary(
+        for poolWord: DictationWord?,
+        lessonId: String? = nil,
+        isReview: Bool = false,
+        isPest: Bool = false
+    ) -> DictationWordSourceSummary {
+        let effectiveLessonId = lessonId ?? poolWord?.lessonId
+        let lesson = effectiveLessonId.flatMap { lid in snapshot.lessons.first(where: { $0.id == lid }) }
+        return DictationWordSourceSummary.resolve(
+            poolWord: poolWord,
+            lesson: lesson,
+            isReview: isReview,
+            isPest: isPest
+        )
+    }
+
     private func wordItems(_ prompts: [TodayDictationPrompt]) -> [ChineseStudyDictationItem] {
+        let wordById = Dictionary(snapshot.words.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pestKeys = Set(XiaoyaOSKernel.shared.growth.snapshot.activePests.map(\.refKey))
         return prompts.map { prompt in
-            let pool = wordByText[prompt.text]
+            let pool = prompt.poolWordId.flatMap { wordById[$0] } ?? wordByText[prompt.text]
+            let effectiveLessonId = prompt.lessonId ?? pool?.lessonId
+            let lesson = effectiveLessonId.flatMap { lessonById[$0] }
             let py = (pool?.pinyin.isEmpty == false) ? pool!.pinyin : Self.lookupPinyin(for: prompt.text)
             let ctx: String = {
                 if let c = pool?.contextWord, !c.isEmpty { return c }
-                if let lid = prompt.lessonId, let l = lessonById[lid] { return l.title }
+                if let lesson { return lesson.title }
                 return Self.lookupContextWord(for: prompt.text)
             }()
+            let summary = DictationWordSourceSummary.resolve(
+                poolWord: pool,
+                lesson: lesson,
+                isReview: prompt.isReview,
+                isPest: pestKeys.contains(prompt.text)
+            )
             return ChineseStudyDictationItem(
                 text: prompt.text,
                 pinyin: py,
                 contextWord: ctx,
                 poolWordId: prompt.poolWordId ?? pool?.id,
-                lessonId: prompt.lessonId ?? pool?.lessonId
+                lessonId: effectiveLessonId,
+                sourceSummary: summary
             )
         }
     }
