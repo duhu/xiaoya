@@ -807,4 +807,46 @@ struct ChineseStudyLogicTests {
         #expect(!workout.words.contains { $0.text == "巩固词" })
         #expect(workout.words.count == 23)
     }
+
+    @Test("DictationWord.displaySource classifies words into 错词 / 查词 / 课内")
+    func displaySourceClassification() {
+        let errorBySource = DictationWord(id: "e1", text: "暴风雨", sources: [.lessonImport, .dictationError], wrongCount: 0)
+        let errorByWrongCount = DictationWord(id: "e2", text: "蝴蝶", sources: [.hanziLookup], wrongCount: 1)
+        let lookupOnly = DictationWord(id: "l1", text: "坏", sources: [.hanziLookup], wrongCount: 0)
+        let lookupMergedLesson = DictationWord(id: "l2", text: "暖和", lessonId: "les-1", sources: [.lessonImport, .hanziLookup], wrongCount: 0)
+        let lessonOnly = DictationWord(id: "c1", text: "早晨", lessonId: "les-1", sources: [.lessonImport], wrongCount: 0)
+        let homeworkManual = DictationWord(id: "c2", text: "眼疾手快", sources: [.homeworkPinyin], wrongCount: 0)
+
+        #expect(errorBySource.displaySource == .error)
+        #expect(errorBySource.displaySource.rawValue == "错词")
+        #expect(errorByWrongCount.displaySource == .error)
+        #expect(lookupOnly.displaySource == .lookup)
+        #expect(lookupOnly.displaySource.rawValue == "查词")
+        #expect(lookupMergedLesson.displaySource == .lookup)
+        #expect(lessonOnly.displaySource == .lesson)
+        #expect(lessonOnly.displaySource.rawValue == "课内")
+        #expect(homeworkManual.displaySource == .lesson)
+    }
+
+    @Test("dailyFocusedRecitationIds caps visible 今日必背 to daily quota and shrinks as child completes items")
+    func dailyFocusedRecitationCap() {
+        let allDue = ["p1", "p2", "p3", "p4", "p5"]
+
+        // Start of day: cap to first 2 earliest-due poems
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: allDue, completedTodayIds: []) == ["p1", "p2"])
+
+        // After finishing 1 poem: only 1 remaining slot today (does not pull in p3)
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: allDue, completedTodayIds: ["p1"]) == ["p2"])
+
+        // After finishing 2 poems: today's quota is complete (0 remaining)
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: allDue, completedTodayIds: ["p1", "p2"]).isEmpty)
+
+        // Practicing a voluntary non-due poem still counts toward today's calm daily rhythm
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: allDue, completedTodayIds: ["other"]) == ["p1"])
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: allDue, completedTodayIds: ["other1", "other2"]).isEmpty)
+
+        // When fewer than 2 items are due, returns only what's due
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: ["p1"], completedTodayIds: []) == ["p1"])
+        #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: ["p1"], completedTodayIds: ["p1"]).isEmpty)
+    }
 }

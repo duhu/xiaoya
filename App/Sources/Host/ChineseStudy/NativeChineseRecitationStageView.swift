@@ -7,7 +7,7 @@ import XiaoyaPlatform
 /// - Immersive writing mode: collapses shelf to prevent spoilers, guides the child at their own Spacebar pace through:
 ///   (1) Title (pinyin + voice readout, characters hidden) ->
 ///   (2) Author + Body (hidden with clear line/char count cues) ->
-///   (3) Keyword-only clozed annotations (auto voice readout per keyword, Spacebar advances) ->
+///   (3) Keyword-only clozed annotations (all displayed at once silently for visual reference, Spacebar finishes) ->
 ///   (4) Ready to grade (reuses OS desk photo workbench for strict AI grading, or manual side-by-side self-check).
 @MainActor
 struct NativeChineseRecitationStageView: View {
@@ -56,7 +56,7 @@ struct NativeChineseRecitationStageView: View {
             guard let cat = categoryFilter else { return true }
             return item.category == cat
         }
-        let dueSet = Set(controller.dueRecitationIds)
+        let dueSet = Set(controller.todayFocusedRecitationIds)
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -251,12 +251,7 @@ struct NativeChineseRecitationStageView: View {
         let bodyState = stepVisualState(stepIndex: 1)
         let annState = stepVisualState(stepIndex: 2)
 
-        let annBadgeSuffix: String = {
-            if case .annotation(let idx) = controller.recitationWriteStep, hasAnns {
-                return " \(idx + 1)/\(activeAnns.count)"
-            }
-            return " (\(activeAnns.count))"
-        }()
+        let annBadgeSuffix = " (\(activeAnns.count))"
 
         return HStack(spacing: 12) {
             HStack(spacing: 8) {
@@ -291,7 +286,7 @@ struct NativeChineseRecitationStageView: View {
             switch controller.recitationWriteStep {
             case .title: return 0
             case .authorAndBody: return 1
-            case .annotation: return 2
+            case .annotations: return 2
             case .readyToGrade: return 3
             }
         }()
@@ -533,8 +528,8 @@ struct NativeChineseRecitationStageView: View {
                 writeTitleStage(for: item)
             case .authorAndBody:
                 writeAuthorAndBodyStage(for: item)
-            case .annotation(let idx):
-                writeAnnotationStage(for: item, activeAnnotations: activeAnns, activeIndex: idx)
+            case .annotations:
+                writeAnnotationStage(for: item, activeAnnotations: activeAnns)
             case .readyToGrade:
                 writeReadyToGradeStage(for: item, activeAnnotations: activeAnns)
             }
@@ -719,157 +714,86 @@ struct NativeChineseRecitationStageView: View {
 
     private func writeAnnotationStage(
         for item: ChineseRecitationItem,
-        activeAnnotations: [ChineseRecitationAnnotationEntry],
-        activeIndex: Int
+        activeAnnotations: [ChineseRecitationAnnotationEntry]
     ) -> some View {
-        let safeIndex = min(max(0, activeIndex), max(0, activeAnnotations.count - 1))
-        let current = activeAnnotations.indices.contains(safeIndex) ? activeAnnotations[safeIndex] : nil
+        let showTextbookTag = item.hasTextbookAnnotations && controller.recitationAnnotationScope == .all
 
-        return VStack(spacing: 14) {
-            if let current {
-                // Focused current keyword card
-                VStack(spacing: 14) {
-                    HStack(spacing: 8) {
-                        Text("第 \(safeIndex + 1) / \(activeAnnotations.count) 个注释")
-                            .font(.system(size: 14.5, weight: .heavy, design: .rounded))
-                            .foregroundStyle(buttonContrast.onPaper)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 4)
-                            .background(brandGreen.opacity(0.12), in: Capsule())
-
-                        if current.annotation.isTextbook {
-                            Text("课本原注")
-                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(textbookRed)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(textbookRed.opacity(0.10), in: Capsule())
-                        }
-
-                        Spacer()
-
-                        Button {
-                            controller.repeatCurrentRecitationPrompt()
-                        } label: {
-                            Label(controller.isRecitationSpeaking ? "播报中…" : "播报关键词（R）", systemImage: controller.isRecitationSpeaking ? "waveform" : "speaker.wave.2.fill")
-                        }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: controller.isRecitationSpeaking, compact: true))
-                    }
-
-                    HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text("「\(current.annotation.term)」")
-                            .font(.custom("STKaiti", size: 32).weight(.bold))
-                            .foregroundStyle(ink)
-                            .fixedSize()
-
-                        Text("：")
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
-                            .foregroundStyle(muted)
-
-                        if controller.isRecitationPeeking {
-                            Text(current.annotation.meaning)
-                                .font(.system(size: 19, weight: .bold, design: .rounded))
-                                .foregroundStyle(warmAmber)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("请在纸上写出这个词的意思（写完按空格）")
-                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(muted)
-                                Rectangle()
-                                    .fill(brandGreen.opacity(0.45))
-                                    .frame(height: 2)
-                            }
-                        }
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 6)
-                }
-                .padding(20)
-                .background(warmPaper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(controller.isRecitationPeeking ? warmAmber.opacity(0.55) : brandGreen.opacity(0.42), lineWidth: 1.6)
+        return VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: controller.isRecitationPeeking ? "eye.fill" : "list.bullet.rectangle.portrait")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(controller.isRecitationPeeking ? warmAmber : buttonContrast.onPaper)
+                Text(
+                    controller.isRecitationPeeking
+                        ? "正在偷看全部注释释义（3 秒后自动遮回）"
+                        : "请看下方全部 \(activeAnnotations.count) 个词，在纸上写出注释，写完按「空格」"
                 )
+                .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                .foregroundStyle(controller.isRecitationPeeking ? warmAmber : muted)
+                Spacer()
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(
+                (controller.isRecitationPeeking ? warmAmber : brandGreen).opacity(0.09),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
 
-            // Full keyword-only clozed grid (terms visible, meanings blanked)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("本篇待默注释一览（点任意词可重听或跳转）")
-                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(muted)
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
+                    ForEach(Array(activeAnnotations.enumerated()), id: \.element.id) { idx, entry in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .center, spacing: 10) {
+                                Text("\(idx + 1)")
+                                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(buttonContrast.onPaper)
+                                    .frame(width: 26, height: 26)
+                                    .background(brandGreen.opacity(0.12), in: Circle())
 
-                ScrollViewReader { scrollProxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
-                            ForEach(Array(activeAnnotations.enumerated()), id: \.element.id) { idx, entry in
-                                let isCurrent = idx == safeIndex
-                                let isDone = idx < safeIndex
+                                Text("「\(entry.annotation.term)」")
+                                    .font(.custom("STKaiti", size: 25).weight(.bold))
+                                    .foregroundStyle(ink)
+                                    .fixedSize(horizontal: false, vertical: true)
 
-                                Button {
-                                    controller.jumpToRecitationAnnotation(activeIndex: idx)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        if isDone {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .font(.system(size: 16, weight: .bold))
-                                                .foregroundStyle(buttonContrast.onPaper)
-                                        } else {
-                                            Text("\(idx + 1)")
-                                                .font(.system(size: 14, weight: .heavy, design: .rounded))
-                                                .foregroundStyle(isCurrent ? buttonContrast.onFill : muted)
-                                                .frame(width: 24, height: 24)
-                                                .background(isCurrent ? brandGreen : paperBg, in: Circle())
-                                        }
+                                Spacer(minLength: 4)
 
-                                        Text(entry.annotation.term)
-                                            .font(.custom("STKaiti", size: 21).weight(.bold))
-                                            .foregroundStyle(ink)
-                                            .fixedSize()
-
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(isDone ? "已写" : "＿＿＿＿＿＿")
-                                                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
-                                                .foregroundStyle(isDone ? buttonContrast.onPaper : muted.opacity(0.65))
-                                                .lineLimit(1)
-                                        }
-
-                                        Spacer(minLength: 0)
-
-                                        Image(systemName: "speaker.wave.2")
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                            .foregroundStyle(isCurrent ? buttonContrast.onPaper : muted.opacity(0.45))
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        isCurrent ? brandGreen.opacity(0.08) : Color.white,
-                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .stroke(
-                                                isCurrent ? brandGreen.opacity(0.65) : (isDone ? brandGreen.opacity(0.24) : ink.opacity(0.09)),
-                                                lineWidth: isCurrent ? 1.6 : 1
-                                            )
-                                    )
+                                if showTextbookTag && entry.annotation.isTextbook {
+                                    Text("课本")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                        .foregroundStyle(textbookRed)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(textbookRed.opacity(0.10), in: Capsule())
+                                        .fixedSize()
                                 }
-                                .buttonStyle(.plain)
-                                .xiaoyaPointerHover()
-                                .id(entry.id)
+                            }
+
+                            if controller.isRecitationPeeking {
+                                Text(entry.annotation.meaning)
+                                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                                    .foregroundStyle(warmAmber)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Rectangle()
+                                    .fill(ink.opacity(0.14))
+                                    .frame(height: 1.5)
+                                    .padding(.top, 6)
                             }
                         }
-                        .padding(.vertical, 2)
-                    }
-                    .onChange(of: safeIndex) { _, newIdx in
-                        if activeAnnotations.indices.contains(newIdx) {
-                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
-                                scrollProxy.scrollTo(activeAnnotations[newIdx].id, anchor: .center)
-                            }
-                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(warmPaper.opacity(0.82), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(
+                                    controller.isRecitationPeeking ? warmAmber.opacity(0.45) : brandGreen.opacity(0.20),
+                                    lineWidth: 1.1
+                                )
+                        )
                     }
                 }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -949,8 +873,8 @@ struct NativeChineseRecitationStageView: View {
                 return hasAuthor ? "写好标题，去写作者和正文（空格）" : "写好标题，去写正文（空格）"
             case .authorAndBody:
                 return activeAnnotations.isEmpty ? "写完了，去拍照批改（空格）" : "写好正文，去默写注释（空格）"
-            case .annotation(let idx):
-                return idx + 1 < activeAnnotations.count ? "写好了，下一个注释（空格）" : "默写完毕，去拍照批改（空格）"
+            case .annotations:
+                return "写好全部注释，去拍照批改（空格）"
             case .readyToGrade:
                 return "拍照 AI 批改（空格）"
             }
@@ -966,12 +890,14 @@ struct NativeChineseRecitationStageView: View {
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
             }
 
-            Button {
-                controller.repeatCurrentRecitationPrompt()
-            } label: {
-                Label(controller.isRecitationSpeaking ? "播报中…" : "重听（R）", systemImage: "speaker.wave.2")
+            if controller.recitationWriteStep != .annotations {
+                Button {
+                    controller.repeatCurrentRecitationPrompt()
+                } label: {
+                    Label(controller.isRecitationSpeaking ? "播报中…" : "重听（R）", systemImage: "speaker.wave.2")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: controller.isRecitationSpeaking, compact: true))
             }
-            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: controller.isRecitationSpeaking, compact: true))
 
             Button {
                 controller.peekRecitationForThreeSeconds()

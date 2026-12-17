@@ -51,7 +51,7 @@ enum ChineseRecitationAnnotationScope: String, CaseIterable, Equatable {
 enum ChineseRecitationWriteStep: Equatable {
     case title
     case authorAndBody
-    case annotation(Int)
+    case annotations
     case readyToGrade
 }
 
@@ -814,7 +814,23 @@ final class ChineseStudyController: ObservableObject {
             && Set(word.sources).isSubset(of: [.lessonImport])
     }
 
-    func reviewScheduleDisplay(for word: DictationWord) -> WordReviewScheduleDisplay {
+    /// Text keys of all words/exercises actually included in today's dictation plan.
+    var todayPlannedWordKeys: Set<String> {
+        let workout = activeDictationWorkout
+        var keys = Set(workout.words.map(\.text))
+        for py in workout.pinyin {
+            keys.insert(DictationExercise.pinyin(item: py).text)
+        }
+        for poly in workout.polyphones {
+            keys.insert(DictationExercise.polyphone(item: poly.item, mode: poly.mode).text)
+        }
+        return keys
+    }
+
+    func reviewScheduleDisplay(
+        for word: DictationWord,
+        todayPlannedKeys: Set<String>? = nil
+    ) -> WordReviewScheduleDisplay {
         let today = snapshot.day
         let stageRound = word.srsStage + 1
         switch word.status {
@@ -834,12 +850,31 @@ final class ChineseStudyController: ObservableObject {
             )
         case .active:
             let untouchedNewLesson = isUntouchedLessonVocabulary(word)
+            let inTodayPlan = (todayPlannedKeys ?? todayPlannedWordKeys).contains(word.text)
+            let isErrorWord = word.wrongCount > 0 || word.sources.contains(.dictationError)
+
             guard let nextDay = word.nextReviewDay else {
+                if untouchedNewLesson {
+                    return WordReviewScheduleDisplay(
+                        text: "今日首默",
+                        detail: "\(today.rawValue) · 第 \(stageRound) 轮",
+                        tone: .soon,
+                        symbol: "book.closed"
+                    )
+                }
+                if inTodayPlan {
+                    return WordReviewScheduleDisplay(
+                        text: isErrorWord ? "今日重默" : "今日待默",
+                        detail: "今日计划 · 第 \(stageRound) 轮",
+                        tone: isErrorWord ? .urgent : .soon,
+                        symbol: "clock.arrow.circlepath"
+                    )
+                }
                 return WordReviewScheduleDisplay(
-                    text: untouchedNewLesson ? "今日首默" : "今日重默",
-                    detail: "\(today.rawValue) · 第 \(stageRound) 轮",
-                    tone: untouchedNewLesson ? .soon : .urgent,
-                    symbol: untouchedNewLesson ? "book.closed" : "clock.arrow.circlepath"
+                    text: "排队待默",
+                    detail: "按记忆曲线分批安排 · 第 \(stageRound) 轮",
+                    tone: .scheduled,
+                    symbol: "clock"
                 )
             }
             let overdue = today.daysSince(nextDay)
@@ -847,7 +882,7 @@ final class ChineseStudyController: ObservableObject {
                 if overdue > 0 {
                     return WordReviewScheduleDisplay(
                         text: "待首默",
-                        detail: "原定 \(nextDay.rawValue) 新课 · 可通过「选课默写」学习",
+                        detail: "新课词语 · 可通过「选课默写」学习",
                         tone: .muted,
                         symbol: "book.closed"
                     )
@@ -875,27 +910,27 @@ final class ChineseStudyController: ObservableObject {
                     symbol: "calendar"
                 )
             }
-            if overdue > 0 {
+            if overdue >= 0 {
+                if inTodayPlan {
+                    return WordReviewScheduleDisplay(
+                        text: isErrorWord ? "今日重默" : "今日待默",
+                        detail: "今日计划 · 第 \(stageRound) 轮",
+                        tone: isErrorWord ? .urgent : .soon,
+                        symbol: "clock.arrow.circlepath"
+                    )
+                }
                 return WordReviewScheduleDisplay(
-                    text: "已逾期 \(overdue) 天 · 今日重默",
-                    detail: "原定 \(nextDay.rawValue) 重默 · 第 \(stageRound) 轮",
-                    tone: .urgent,
-                    symbol: "exclamationmark.circle.fill"
-                )
-            }
-            if overdue == 0 {
-                return WordReviewScheduleDisplay(
-                    text: "今日重默",
-                    detail: "\(nextDay.rawValue)（今天）· 第 \(stageRound) 轮",
-                    tone: .urgent,
-                    symbol: "clock.arrow.circlepath"
+                    text: "排队待默",
+                    detail: "按记忆曲线分批安排 · 第 \(stageRound) 轮",
+                    tone: .scheduled,
+                    symbol: "clock"
                 )
             }
             if overdue == -1 {
                 return WordReviewScheduleDisplay(
                     text: "明天重默",
                     detail: "\(nextDay.rawValue)（明天）· 第 \(stageRound) 轮",
-                    tone: .soon,
+                    tone: .scheduled,
                     symbol: "calendar.badge.clock"
                 )
             }
@@ -909,14 +944,24 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    func sortedWordBankWords(_ words: [DictationWord]) -> [DictationWord] {
+    func sortedWordBankWords(
+        _ words: [DictationWord],
+        todayPlannedKeys: Set<String>? = nil
+    ) -> [DictationWord] {
         let today = snapshot.day
+        let planned = todayPlannedKeys ?? todayPlannedWordKeys
         let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return words.sorted { lhs, rhs in
             let lActive = lhs.status == .active
             let rActive = rhs.status == .active
             if lActive != rActive { return lActive }
             if lActive {
+                let lPlanned = planned.contains(lhs.text)
+                let rPlanned = planned.contains(rhs.text)
+                if lPlanned != rPlanned { return lPlanned }
+                let lErr = lhs.wrongCount > 0 || lhs.sources.contains(.dictationError)
+                let rErr = rhs.wrongCount > 0 || rhs.sources.contains(.dictationError)
+                if lErr != rErr { return lErr }
                 let lUntouched = EbbinghausScheduler.isUntouchedBoundLessonWord(lhs, lessonById: lessonById)
                 let rUntouched = EbbinghausScheduler.isUntouchedBoundLessonWord(rhs, lessonById: lessonById)
                 let lDay = lhs.nextReviewDay ?? today
@@ -928,9 +973,6 @@ final class ChineseStudyController: ObservableObject {
                 let rBucket = rDay < today ? today : rDay
                 if lBucket != rBucket { return lBucket < rBucket }
                 if lUntouched != rUntouched { return !lUntouched }
-                let lErr = lhs.wrongCount > 0 || lhs.sources.contains(.dictationError)
-                let rErr = rhs.wrongCount > 0 || rhs.sources.contains(.dictationError)
-                if lErr != rErr { return lErr }
                 if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
                 if lDay != rDay { return lDay < rDay }
             }
@@ -1062,7 +1104,7 @@ final class ChineseStudyController: ObservableObject {
             return HomeNextStep(title: "第 1 步：语音录生词", icon: "mic.fill")
         }
         if !isRecitationHomeDone {
-            if let firstDueId = dueRecitationIds.first(where: { !completedRecitationTodayIds.contains($0) }),
+            if let firstDueId = todayFocusedRecitationIds.first,
                let item = recitationItems.first(where: { $0.id == firstDueId }) {
                 return HomeNextStep(title: "第 2 步：背《\(item.title)》", icon: "text.book.closed.fill")
             }
@@ -3467,8 +3509,19 @@ final class ChineseStudyController: ObservableObject {
         return recitationItems.first
     }
 
+    static let dailyRecitationGoalLimit = 2
+
+    /// Today's calm, capped list of mandatory recitations (at most 2/day, counting items already done today).
+    var todayFocusedRecitationIds: [String] {
+        EbbinghausScheduler.dailyFocusedRecitationIds(
+            allDueIds: dueRecitationIds,
+            completedTodayIds: completedRecitationTodayIds,
+            dailyLimit: Self.dailyRecitationGoalLimit
+        )
+    }
+
     var recitationPendingDueCount: Int {
-        dueRecitationIds.filter { !completedRecitationTodayIds.contains($0) }.count
+        todayFocusedRecitationIds.count
     }
 
     var isImmersiveRecitationWriting: Bool {
@@ -3524,7 +3577,8 @@ final class ChineseStudyController: ObservableObject {
         if let current = selectedRecitationId, remote.items.contains(where: { $0.id == current }) {
             return
         }
-        let firstUnfinishedDue = remote.dueItemIds.first(where: { !completedRecitationTodayIds.contains($0) })
+        let firstUnfinishedDue = todayFocusedRecitationIds.first
+            ?? remote.dueItemIds.first(where: { !completedRecitationTodayIds.contains($0) })
         selectedRecitationId = firstUnfinishedDue ?? remote.dueItemIds.first ?? remote.items.first?.id
     }
 
@@ -3544,7 +3598,8 @@ final class ChineseStudyController: ObservableObject {
         if let selectingId, recitationItems.contains(where: { $0.id == selectingId }) {
             selectedRecitationId = selectingId
         } else if selectedRecitationId == nil || !recitationItems.contains(where: { $0.id == selectedRecitationId }) {
-            let firstUnfinishedDue = dueRecitationIds.first(where: { !completedRecitationTodayIds.contains($0) })
+            let firstUnfinishedDue = todayFocusedRecitationIds.first
+                ?? dueRecitationIds.first(where: { !completedRecitationTodayIds.contains($0) })
             selectedRecitationId = firstUnfinishedDue ?? dueRecitationIds.first ?? recitationItems.first?.id
         }
         recitationMode = .listen
@@ -3581,13 +3636,8 @@ final class ChineseStudyController: ObservableObject {
     func setRecitationAnnotationScope(_ scope: ChineseRecitationAnnotationScope) {
         guard recitationAnnotationScope != scope else { return }
         recitationAnnotationScope = scope
-        if case .annotation(let idx) = recitationWriteStep {
-            let count = currentRecitationAnnotations.count
-            if count == 0 {
-                recitationWriteStep = .readyToGrade
-            } else if idx >= count {
-                recitationWriteStep = .annotation(count - 1)
-            }
+        if recitationWriteStep == .annotations && currentRecitationAnnotations.isEmpty {
+            recitationWriteStep = .readyToGrade
         }
     }
 
@@ -3622,20 +3672,15 @@ final class ChineseStudyController: ObservableObject {
             speakCurrentRecitationWriteStep()
         case .authorAndBody:
             if !anns.isEmpty {
-                recitationWriteStep = .annotation(0)
-                speakCurrentRecitationWriteStep()
+                recitationWriteStep = .annotations
+                stopRecitationPlayback()
             } else {
                 recitationWriteStep = .readyToGrade
                 stopRecitationPlayback()
             }
-        case .annotation(let idx):
-            if idx + 1 < anns.count {
-                recitationWriteStep = .annotation(idx + 1)
-                speakCurrentRecitationWriteStep()
-            } else {
-                recitationWriteStep = .readyToGrade
-                stopRecitationPlayback()
-            }
+        case .annotations:
+            recitationWriteStep = .readyToGrade
+            stopRecitationPlayback()
         case .readyToGrade:
             openRecitationPhotoGrading()
         }
@@ -3651,31 +3696,18 @@ final class ChineseStudyController: ObservableObject {
         case .authorAndBody:
             recitationWriteStep = .title
             speakCurrentRecitationWriteStep()
-        case .annotation(let idx):
-            if idx > 0 {
-                recitationWriteStep = .annotation(idx - 1)
-                speakCurrentRecitationWriteStep()
-            } else {
-                recitationWriteStep = .authorAndBody
-                stopRecitationPlayback()
-            }
+        case .annotations:
+            recitationWriteStep = .authorAndBody
+            stopRecitationPlayback()
         case .readyToGrade:
             if !anns.isEmpty {
-                recitationWriteStep = .annotation(anns.count - 1)
-                speakCurrentRecitationWriteStep()
+                recitationWriteStep = .annotations
+                stopRecitationPlayback()
             } else {
                 recitationWriteStep = .authorAndBody
                 stopRecitationPlayback()
             }
         }
-    }
-
-    func jumpToRecitationAnnotation(activeIndex: Int) {
-        let anns = currentRecitationAnnotations
-        guard anns.indices.contains(activeIndex) else { return }
-        isRecitationPeeking = false
-        recitationWriteStep = .annotation(activeIndex)
-        speakCurrentRecitationWriteStep()
     }
 
     func repeatCurrentRecitationPrompt() {
@@ -3722,17 +3754,14 @@ final class ChineseStudyController: ObservableObject {
 
     func speakCurrentRecitationWriteStep() {
         guard let item = selectedRecitation else { return }
-        let anns = activeRecitationAnnotations(for: item)
         switch recitationWriteStep {
         case .title:
             speakRecitationPromptText("请默写标题，\(item.title)")
         case .authorAndBody:
             let hasAuthor = !item.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             speakRecitationPromptText(hasAuthor ? "请默写作者和正文" : "请默写正文")
-        case .annotation(let idx):
-            guard anns.indices.contains(idx) else { return }
-            let term = anns[idx].annotation.term
-            speakRecitationPromptText("第\(idx + 1)个注释，\(term)")
+        case .annotations:
+            stopRecitationPlayback()
         case .readyToGrade:
             speakRecitationPromptText("默写完成，可以拍照批改对答案啦")
         }
@@ -4047,6 +4076,10 @@ final class ChineseStudyController: ObservableObject {
 
     func moveToNextDueRecitation() {
         let currentId = selectedRecitationId
+        if let nextFocused = todayFocusedRecitationIds.first(where: { $0 != currentId }) {
+            selectRecitation(id: nextFocused)
+            return
+        }
         if let nextDue = dueRecitationIds.first(where: { $0 != currentId && !completedRecitationTodayIds.contains($0) }) {
             selectRecitation(id: nextDue)
             return

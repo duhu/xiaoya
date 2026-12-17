@@ -284,6 +284,22 @@ public struct DictationWord: Codable, Equatable, Identifiable, Sendable {
     public var maxSourceWeight: Int {
         sources.map(\.priorityWeight).max() ?? 1
     }
+
+    public var displaySource: DictationWordDisplaySource {
+        if wrongCount > 0 || sources.contains(.dictationError) {
+            return .error
+        }
+        if sources.contains(.hanziLookup) {
+            return .lookup
+        }
+        return .lesson
+    }
+}
+
+public enum DictationWordDisplaySource: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case error = "错词"
+    case lookup = "查词"
+    case lesson = "课内"
 }
 
 public enum DictationEventSource: String, Codable, Equatable, Sendable {

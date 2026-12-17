@@ -286,6 +286,20 @@ public enum EbbinghausScheduler {
         return workout
     }
 
+    /// Caps today's visible mandatory recitation targets to a calm, achievable daily quota
+    /// (default: 2 items/day, counting items already practiced today) so accumulated curve-due
+    /// poems never overwhelm the child with a long list of "今日必背" badges.
+    public static func dailyFocusedRecitationIds(
+        allDueIds: [String],
+        completedTodayIds: Set<String>,
+        dailyLimit: Int = 2
+    ) -> [String] {
+        let safeLimit = max(1, dailyLimit)
+        let remainingSlots = max(0, safeLimit - completedTodayIds.count)
+        guard remainingSlots > 0 else { return [] }
+        return Array(allDueIds.filter { !completedTodayIds.contains($0) }.prefix(remainingSlots))
+    }
+
     /// Counts how many genuine due review items were deferred by `dailyReviewLimit` (or `dailyTargetMax` for non-errors)
     /// when building `workout`, so UI can transparently explain deferred batches.
     public static func deferredDueReviewCount(

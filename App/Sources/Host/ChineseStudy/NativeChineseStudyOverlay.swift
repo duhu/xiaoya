@@ -904,7 +904,7 @@ struct NativeChineseStudyOverlay: View {
                                     ForEach(reviewItems) { item in
                                         HStack(spacing: 6) {
                                             Circle()
-                                                .fill(item.isError || item.isOverdue ? coralRed : warmAmber)
+                                                .fill(item.isError ? coralRed : warmAmber)
                                                 .frame(width: 5.5, height: 5.5)
                                             Text(XiaoyaTextSanitizer.clean(item.label))
                                                 .font(.custom("STKaiti", size: 19.5).weight(.bold))
@@ -912,13 +912,9 @@ struct NativeChineseStudyOverlay: View {
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.82)
                                             Spacer(minLength: 2)
-                                            Text(
-                                                item.wrongCount > 0
-                                                    ? "错\(item.wrongCount)"
-                                                    : (item.isOverdue ? "逾期" : "复习")
-                                            )
+                                            Text(item.wrongCount > 0 ? "错\(item.wrongCount)" : "复习")
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(item.isError || item.isOverdue ? coralRed : muted)
+                                            .foregroundStyle(item.isError ? coralRed : muted)
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                         }
@@ -927,7 +923,7 @@ struct NativeChineseStudyOverlay: View {
 
                                 let deferredCount = controller.activeDeferredDueReviewCount
                                 if deferredCount > 0 {
-                                    Text("另有 \(deferredCount) 题顺延至下一批（防单次过量）")
+                                    Text("其余待复习词语将按记忆曲线分批安排")
                                         .font(.system(size: 13))
                                         .foregroundStyle(muted)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -1421,7 +1417,7 @@ struct NativeChineseStudyOverlay: View {
 
     private var homeRecitationHeroCard: some View {
         let items = controller.recitationItems
-        let dueSet = Set(controller.dueRecitationIds)
+        let dueSet = Set(controller.todayFocusedRecitationIds)
         let pendingDue = controller.recitationPendingDueCount
         let doneToday = controller.isRecitationHomeDone
         let isRec = recommendedHomeCardStep == 2
@@ -3483,6 +3479,7 @@ struct NativeChineseStudyOverlay: View {
         let isErrorWord: (DictationWord) -> Bool = { w in
             w.status == .active && (w.wrongCount > 0 || w.sources.contains(.dictationError))
         }
+        let plannedKeys = controller.todayPlannedWordKeys
         let filtered: [DictationWord] = controller.sortedWordBankWords(
             visibleWords.filter { w in
                 switch wordBankFilter {
@@ -3493,7 +3490,8 @@ struct NativeChineseStudyOverlay: View {
                 case .mastered: return w.status == .mastered
                 case .pests: return pestKeys.contains(w.text)
                 }
-            }
+            },
+            todayPlannedKeys: plannedKeys
         )
 
         return VStack(alignment: .leading, spacing: 14) {
@@ -3583,7 +3581,34 @@ struct NativeChineseStudyOverlay: View {
                                 if let answer = w.exercise?.answer { return answer }
                                 return w.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: w.text) : w.pinyin
                             }()
-                            let schedule = controller.reviewScheduleDisplay(for: w)
+                            let schedule = controller.reviewScheduleDisplay(for: w, todayPlannedKeys: plannedKeys)
+                            let wordSource = w.displaySource
+                            let sourceTextColor: Color = {
+                                switch wordSource {
+                                case .error: return coralRed
+                                case .lookup: return warmAmber
+                                case .lesson: return buttonContrast.onPaper
+                                }
+                            }()
+                            let sourceBgColor: Color = {
+                                switch wordSource {
+                                case .error: return coralRed.opacity(0.10)
+                                case .lookup: return warmAmber.opacity(0.11)
+                                case .lesson: return brandGreen.opacity(0.10)
+                                }
+                            }()
+                            let sourceHelpText: String = {
+                                switch wordSource {
+                                case .error:
+                                    return w.wrongCount > 0 ? "来源：默写错词（错 \(w.wrongCount) 次）" : "来源：默写错词"
+                                case .lookup:
+                                    return (w.sources.contains(.lessonImport) || w.lessonId != nil)
+                                        ? "来源：问生字查词（课内词）"
+                                        : "来源：问生字查词"
+                                case .lesson:
+                                    return "来源：课内词库"
+                                }
+                            }()
                             let scheduleColor: Color = {
                                 switch schedule.tone {
                                 case .urgent: return coralRed
@@ -3594,45 +3619,59 @@ struct NativeChineseStudyOverlay: View {
                                 }
                             }()
                             VStack(spacing: 6) {
-                                HStack(alignment: .center, spacing: 5) {
+                                HStack(alignment: .center, spacing: 4) {
                                     if isPest {
                                         Label("错字虫", systemImage: "ant.fill")
-                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
                                             .foregroundStyle(coralRed)
-                                            .padding(.horizontal, 7)
+                                            .padding(.horizontal, 6.5)
                                             .padding(.vertical, 2.5)
                                             .background(coralRed.opacity(0.11), in: Capsule())
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     } else if w.status == .mastered {
                                         Label("已掌握", systemImage: "star.fill")
-                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
                                             .foregroundStyle(brandGreen)
-                                            .padding(.horizontal, 7)
+                                            .padding(.horizontal, 6.5)
                                             .padding(.vertical, 2.5)
                                             .background(brandGreen.opacity(0.11), in: Capsule())
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     } else if isErr {
                                         Text(w.wrongCount > 0 ? "错词 · 错\(w.wrongCount)" : "错词")
-                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
                                             .foregroundStyle(coralRed)
                                             .padding(.horizontal, 7)
                                             .padding(.vertical, 2.5)
                                             .background(coralRed.opacity(0.10), in: Capsule())
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .help(sourceHelpText)
                                     } else {
                                         Text(w.srsStage > 0 ? "巩固中" : "新学")
-                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
                                             .foregroundStyle(muted)
-                                            .padding(.horizontal, 7)
+                                            .padding(.horizontal, 6.5)
                                             .padding(.vertical, 2.5)
                                             .background(paperBg, in: Capsule())
-                                    }
-
-                                    if isPest && w.status == .active && w.wrongCount > 0 {
-                                        Text("错\(w.wrongCount)")
-                                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                                            .foregroundStyle(coralRed)
                                             .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     }
 
-                                    Spacer()
+                                    if isPest || w.status == .mastered || !isErr {
+                                        Text(wordSource.rawValue)
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                                            .foregroundStyle(sourceTextColor)
+                                            .padding(.horizontal, 6.5)
+                                            .padding(.vertical, 2.5)
+                                            .background(sourceBgColor, in: Capsule())
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .help(sourceHelpText)
+                                    }
+
+                                    Spacer(minLength: 2)
 
                                     if !isExercise {
                                         Button {
