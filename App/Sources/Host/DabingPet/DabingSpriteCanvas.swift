@@ -73,6 +73,7 @@ struct DabingSpriteCanvas: View {
     let particles: [DabingParticle]
     var voiceVisualState: DabingVoiceVisualState = .none
     var voiceLevel: Double = 0
+    var christmasSeason: Bool = false
 
     /// Shared world-space renderer so Little Forest renders the exact same knitted plush Dabing
     /// (same V-knit stitches, flared boots, folded ears, tasseled scarf, and head accessories).
@@ -229,6 +230,21 @@ struct DabingSpriteCanvas: View {
                     pCtx.draw(Text("z").font(.system(size: p.size, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.36, green: 0.49, blue: 0.58)), at: CGPoint(x: p.x, y: p.y))
                 case .drop:
                     pCtx.draw(Text("💧").font(.system(size: p.size)), at: CGPoint(x: p.x, y: p.y))
+                case .snow:
+                    let r = CGFloat(p.size * 0.48)
+                    var sfCtx = pCtx
+                    sfCtx.translateBy(x: p.x, y: p.y)
+                    sfCtx.rotate(by: .radians(p.life * 2.4))
+                    var sp = Path()
+                    for k in 0..<3 {
+                        let ang = Double(k) * .pi / 3.0
+                        let dx = CGFloat(cos(ang)) * r
+                        let dy = CGFloat(sin(ang)) * r
+                        sp.move(to: CGPoint(x: -dx, y: -dy))
+                        sp.addLine(to: CGPoint(x: dx, y: dy))
+                    }
+                    sfCtx.stroke(sp, with: .color(Color(red: 0.72, green: 0.87, blue: 0.99)), style: StrokeStyle(lineWidth: max(1.2, r * 0.28), lineCap: .round))
+                    sfCtx.fill(Path(ellipseIn: CGRect(x: -r * 0.28, y: -r * 0.28, width: r * 0.56, height: r * 0.56)), with: .color(.white))
                 }
             }
         }
@@ -1493,6 +1509,12 @@ struct DabingSpriteCanvas: View {
                activeAccessory != .glasses {
                 return
             }
+        } else if christmasSeason {
+            // Complimentary festive mini knitted Santa cap during Christmas week (keeps full santa_suit cape + bell special)
+            drawFestiveMiniSantaCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
+            if activeAccessory != .glasses {
+                return
+            }
         }
         switch activeAccessory {
         case .none:
@@ -1591,6 +1613,52 @@ struct DabingSpriteCanvas: View {
         }
     }
 
+    private func drawFestiveMiniSantaCap(in ctx: inout GraphicsContext, cx: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        var hCtx = ctx
+        hCtx.translateBy(x: cx, y: topY + 2.5 * s)
+        let capRed = Color(red: 0.86, green: 0.19, blue: 0.23)
+        let capDark = Color(red: 0.64, green: 0.11, blue: 0.15)
+        let sway = sin(timeSec * 2.8) * 1.1 * s
+
+        var dome = Path()
+        dome.move(to: CGPoint(x: -14.0 * s, y: 1.2 * s))
+        dome.addQuadCurve(to: CGPoint(x: 14.0 * s, y: 1.2 * s), control: CGPoint(x: (isSide ? -2.0 : 2.0) * s, y: -21.0 * s))
+        dome.addQuadCurve(to: CGPoint(x: -14.0 * s, y: 1.2 * s), control: CGPoint(x: 0, y: 4.0 * s))
+        dome.closeSubpath()
+        hCtx.fill(
+            dome,
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 0.95, green: 0.29, blue: 0.30), capRed, capDark]),
+                startPoint: CGPoint(x: -12 * s, y: -14 * s),
+                endPoint: CGPoint(x: 12 * s, y: 4 * s)
+            )
+        )
+        hCtx.stroke(dome, with: .color(capDark.opacity(0.85)), lineWidth: 1.0 * s)
+
+        // Subtle knitted rib accent
+        var rib = Path()
+        rib.move(to: CGPoint(x: -7 * s, y: -1 * s))
+        rib.addQuadCurve(to: CGPoint(x: 0, y: -11 * s), control: CGPoint(x: -4 * s, y: -7 * s))
+        hCtx.stroke(rib, with: .color(Color.white.opacity(0.24)), style: StrokeStyle(lineWidth: 1.1 * s, lineCap: .round))
+
+        // Fluffy white brim
+        let brim = Path(roundedRect: CGRect(x: -15.5 * s, y: -1.8 * s, width: 31.0 * s, height: 6.4 * s), cornerRadius: 3.2 * s)
+        hCtx.fill(brim, with: .color(whiteMain))
+        hCtx.stroke(brim, with: .color(greyStroke.opacity(0.65)), lineWidth: 0.95 * s)
+
+        // Tiny holly-leaf + golden berry dot on the brim corner
+        let bx = (isSide ? -9.5 : 9.5) * s
+        hCtx.fill(Path(ellipseIn: CGRect(x: bx - 2.2 * s, y: -0.6 * s, width: 4.4 * s, height: 4.4 * s)), with: .color(Color(red: 0.20, green: 0.56, blue: 0.34)))
+        hCtx.fill(Path(ellipseIn: CGRect(x: bx - 1.2 * s, y: 0.2 * s, width: 2.4 * s, height: 2.4 * s)), with: .color(Color(red: 0.98, green: 0.82, blue: 0.26)))
+
+        // Bouncy white pom-pom at peak
+        let pomX = (isSide ? -4.5 : 4.5) * s + sway * 0.55
+        let pomY = -15.5 * s + abs(sway) * 0.25
+        let pom = Path(ellipseIn: CGRect(x: pomX - 4.0 * s, y: pomY - 4.0 * s, width: 8.0 * s, height: 8.0 * s))
+        hCtx.fill(pom, with: .color(whiteMain))
+        hCtx.stroke(pom, with: .color(greyStroke.opacity(0.6)), lineWidth: 0.95 * s)
+    }
+
     private func drawSeasonalOutfitOverlay(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
         switch outfitId {
         case "santa_suit":
@@ -1638,6 +1706,19 @@ struct DabingSpriteCanvas: View {
             let bell = Path(ellipseIn: CGRect(x: -2.6 * s, y: collarY + 2.4 * s, width: 5.2 * s, height: 5.2 * s))
             hCtx.fill(bell, with: .color(Color(red: 0.98, green: 0.80, blue: 0.20)))
             hCtx.stroke(bell, with: .color(Color(red: 0.68, green: 0.45, blue: 0.06)), lineWidth: 0.9 * s)
+            if christmasSeason {
+                let twinkle = 0.45 + 0.55 * sin(timeSec * 3.4)
+                let gR = 7.5 * s
+                hCtx.fill(
+                    Path(ellipseIn: CGRect(x: -gR, y: collarY + 5.0 * s - gR, width: gR * 2, height: gR * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.42).opacity(0.42 * twinkle), .clear]),
+                        center: CGPoint(x: 0, y: collarY + 5.0 * s),
+                        startRadius: 1,
+                        endRadius: gR
+                    )
+                )
+            }
 
         case "winter_cape":
             // Cozy sky-blue knit winter beret + snowflake emblem + sparkling ice cape trim

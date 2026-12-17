@@ -143,16 +143,62 @@ final class NativeDabingPetController: ObservableObject {
         "贴贴！再摸一下好不好？",
         "大饼感觉充满了能量！",
     ]
+    private static let christmasPetLines = [
+        "叮叮当！圣诞周摸摸头，沾一点冬日好运气～",
+        "圣诞节快到啦，认真学习的孩子圣诞袜会鼓鼓的！",
+        "今天小森林的树梢亮晶晶的，一起去攒颗小星星吧！",
+        "戴上暖暖小红帽陪你学习，尾巴摇成小风扇啦！",
+    ]
+    private static let christmasPeakPetLines = [
+        "叮叮当，圣诞快乐呀！大饼一直陪着你长大～",
+        "圣诞节最开心的事，就是和你一起在小森林看雪！",
+        "祝你圣诞快乐！快去礼物商城看看心愿礼物吧～",
+    ]
     private static let rubLines = [
         "呼噜呼噜～挠头顶太舒服啦…",
         "眯起眼睛享受中，别停呀～",
         "软乎乎的毛线被你揉蓬松啦！",
+    ]
+    private static let christmasRubLines = [
+        "呼噜呼噜～头顶的小绒球被你揉得一晃一晃的～",
+        "暖暖的毛线帽配上你的摸摸头，冬天一点也不冷啦！",
     ]
     private static let wakeLines = [
         "唔…睡得好香呀，伸个懒腰！",
         "早呀！大饼醒过来陪你啦～",
         "揉揉眼睛，今天也要开心学习哦！",
     ]
+    private static let christmasWakeLines = [
+        "叮叮当！大饼戴着小红帽醒过来陪你过圣诞周啦～",
+        "外面的小森林在下轻雪呢，今天也一起元气满满吧！",
+    ]
+
+    private func pickPetLine() -> String {
+        if XiaoyaSeasonalTheme.shared.isChristmasPeak {
+            let pool = Self.christmasPeakPetLines + Self.christmasPetLines
+            return pool.randomElement() ?? "圣诞快乐呀！"
+        }
+        if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+            let pool = Self.christmasPetLines + Self.petLines.prefix(1)
+            return pool.randomElement() ?? "叮叮当！圣诞快乐呀～"
+        }
+        return Self.petLines.randomElement() ?? "摸头最舒服啦～"
+    }
+
+    private func pickRubLine() -> String {
+        if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+            let pool = Self.christmasRubLines + Self.rubLines.prefix(1)
+            return pool.randomElement() ?? "呼噜呼噜～太舒服啦"
+        }
+        return Self.rubLines.randomElement() ?? "呼噜呼噜～太舒服啦"
+    }
+
+    private func pickWakeLine() -> String {
+        if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+            return Self.christmasWakeLines.randomElement() ?? "叮叮当！大饼醒过来陪你啦～"
+        }
+        return Self.wakeLines.randomElement() ?? "唔…伸个大懒腰，大饼醒过来啦！"
+    }
     private static let focusLines = [
         "嘘～大饼乖乖陪着你，专心长大",
         "认真的时候最酷啦，大饼帮你守着角落",
@@ -802,7 +848,10 @@ final class NativeDabingPetController: ObservableObject {
                             modeUntil = Date().addingTimeInterval(1.1)
                             performHaptic(.alignment)
                             spawnParticles(.heart, count: 3, x: Double(Self.baseCanvasWidth) * 0.5, y: 58)
-                            say(Self.rubLines.randomElement() ?? "呼噜呼噜～太舒服啦", duration: 2.4, interactive: true)
+                            if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+                                spawnParticles(.snow, count: 3, x: Double(Self.baseCanvasWidth) * 0.5, y: 46)
+                            }
+                            say(pickRubLine(), duration: 2.4, interactive: true)
                         } else {
                             modeUntil = Date().addingTimeInterval(0.9)
                         }
@@ -831,11 +880,17 @@ final class NativeDabingPetController: ObservableObject {
             actionElapsed = 0
             modeUntil = Date().addingTimeInterval(1.65)
             spawnParticles(.star, count: 3)
-            say(Self.wakeLines.randomElement() ?? "唔…伸个大懒腰，大饼醒过来啦！", interactive: true)
+            if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+                spawnParticles(.snow, count: 3)
+            }
+            say(pickWakeLine(), interactive: true)
         } else if mode == .play {
             throwYarnBall(stageSize: stageSize)
         } else {
-            triggerHappy(Self.petLines.randomElement() ?? "摸头最舒服啦～", xpGain: 2, moodGain: 6)
+            if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+                spawnParticles(.snow, count: 3)
+            }
+            triggerHappy(pickPetLine(), xpGain: 2, moodGain: 6)
         }
     }
 
@@ -1026,7 +1081,10 @@ final class NativeDabingPetController: ObservableObject {
             actionElapsed = 0
             modeUntil = Date().addingTimeInterval(1.65)
             spawnParticles(.star, count: 3)
-            say(Self.wakeLines.randomElement() ?? "唔…伸个大懒腰，大饼醒啦！", interactive: true)
+            if XiaoyaSeasonalTheme.shared.isChristmasSeason {
+                spawnParticles(.snow, count: 3)
+            }
+            say(pickWakeLine(), interactive: true)
         } else {
             mode = .sleep
             actionElapsed = 0

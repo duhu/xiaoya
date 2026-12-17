@@ -8,6 +8,7 @@ struct LittleForestYardCanvasView: View {
     @ObservedObject var dabingPet: NativeDabingPetController
     @ObservedObject var sim: LittleForestYardSim
     @ObservedObject private var assetCache = ForestPainterlyAssetCache.shared
+    @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
     let onTapRipeFruit: (ForestFruitInstance) -> Void
     let onTapFallenSeed: (ForestFruitInstance) -> Void
     let onTapTree: (ForestTreeInstance) -> Void
@@ -140,7 +141,26 @@ struct LittleForestYardCanvasView: View {
             }
         }
 
-        // 4. Tap Food Dish or Cushion
+        // 4. Tap Food Dish, Cushion, or Seasonal Snowman
+        if seasonalTheme.isChristmasSeason {
+            let sm = ForestYardGeometry.snowmanSpot
+            let smSc = ForestYardGeometry.depthScale(y: Double(sm.y))
+            if hypot(Double(wp.x) - Double(sm.x), Double(wp.y) - (Double(sm.y) - 42 * smSc)) <= 54 * smSc {
+                sim.triggerSnowmanWobble()
+                dabingPet.performHaptic(.alignment)
+                if let chime = NSSound(named: NSSound.Name("Glass")) {
+                    chime.volume = 0.28
+                    chime.play()
+                }
+                let lines = [
+                    "小雪人抖了抖身上的雪花，祝你圣诞快乐！",
+                    "叮叮当！小雪人悄悄给你送来一点冬日好运～",
+                    "小雪人围着暖红围巾，陪你和大饼一起长大！"
+                ]
+                store.showToast(lines.randomElement() ?? lines[0])
+                return
+            }
+        }
         if hypot(Double(wp.x) - 255, Double(wp.y) - 745) <= 46 {
             sim.sendToDish()
             return
@@ -164,6 +184,7 @@ struct LittleForestYardCanvasView: View {
         let tod = ForestTimeOfDay.resolve(sim.skyAtmosphere)
         let palette = ForestPainterlyPalette.forTimeOfDay(tod)
         let assets = assetCache.sceneAssets(for: tod)
+        let isChristmas = seasonalTheme.isChristmasSeason
 
         // 1. Painterly Sky, Double Radial Sun Glow / Night Sky, Volumetric Cumulus Clouds & 3-Layer Parallax Mountains
         drawSkyAndHills(in: rawCtx, size: size, timeSec: timeSec, tod: tod, palette: palette, assets: assets)
@@ -205,7 +226,7 @@ struct LittleForestYardCanvasView: View {
         let bridgeX = ForestPainterlyAssetCache.streamCenterX(worldY: 668)
         var queue: [DrawEntry] = [
             DrawEntry(footY: 468) { drawWindmill(in: $0, x: 485, y: 468, timeSec: timeSec, tod: tod, palette: palette) },
-            DrawEntry(footY: 525) { drawDoghouse(in: $0, x: 345, y: 525, timeSec: timeSec, tod: tod, palette: palette) },
+            DrawEntry(footY: 525) { drawDoghouse(in: $0, x: 345, y: 525, timeSec: timeSec, tod: tod, palette: palette, isChristmas: isChristmas) },
             DrawEntry(footY: 588) { drawSignpost(in: $0, x: 1455, y: 588, title: "阳光果坡", tod: tod, palette: palette) },
             DrawEntry(footY: 616) { drawSignpost(in: $0, x: bridgeX - 118, y: 616, title: "晴空花原", tod: tod, palette: palette) },
             DrawEntry(footY: 745) { drawFoodDish(in: $0, x: 255, y: 745, palette: palette) },
@@ -231,6 +252,13 @@ struct LittleForestYardCanvasView: View {
 
         for seed in store.snapshot.fruits where seed.state == .fallen {
             queue.append(DrawEntry(footY: seed.groundY) { drawFallenSeed(in: $0, seed: seed, timeSec: timeSec, palette: palette) })
+        }
+
+        if isChristmas {
+            let sm = ForestYardGeometry.snowmanSpot
+            queue.append(DrawEntry(footY: Double(sm.y)) {
+                drawWinterSnowman(in: $0, x: Double(sm.x), y: Double(sm.y), timeSec: timeSec, tod: tod, palette: palette)
+            })
         }
 
         if sim.ball.active {
@@ -267,7 +295,13 @@ struct LittleForestYardCanvasView: View {
             case .dust, .crumb:
                 let r = p.size * sc
                 pCtx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: py - r, width: r * 2, height: r * 2)), with: .color(p.color))
+            case .snow:
+                drawVectorSnowflake(in: pCtx, x: p.x, y: py, radius: p.size * sc * 0.72, rotation: p.life * 2.2, color: p.color)
             }
+        }
+
+        if isChristmas {
+            drawChristmasSnowfall(in: rawCtx, size: size, timeSec: timeSec, tod: tod)
         }
 
         // 2. HUD-Safe Bottom-Edge Foreground Grass Framing Strip (taller in left/right corners, subtle in middle)
@@ -630,8 +664,8 @@ struct LittleForestYardCanvasView: View {
 
         // 5. Cozy segmented picket fence ONLY behind Zone 1 (大饼小院) & Zone 2 (盆栽广场),
         //    leaving Zone 3 (阳光果坡) and Zone 4 (晴空花原) wide open to the painterly hills & woods!
-        drawCozyFenceSection(in: ctx, startX: -120, endX: 780, tod: tod, palette: palette)
-        drawCozyFenceSection(in: ctx, startX: 845, endX: 1385, tod: tod, palette: palette)
+        drawCozyFenceSection(in: ctx, startX: -120, endX: 780, timeSec: timeSec, tod: tod, palette: palette, isChristmas: seasonalTheme.isChristmasSeason)
+        drawCozyFenceSection(in: ctx, startX: 845, endX: 1385, timeSec: timeSec, tod: tod, palette: palette, isChristmas: seasonalTheme.isChristmasSeason)
 
         // 6. Center Zone: 盆栽广场 limestone-cream cobblestone oval + soft centerpiece halo
         if visMaxX > 900 && visMinX < 1340 {
@@ -698,8 +732,10 @@ struct LittleForestYardCanvasView: View {
         in ctx: GraphicsContext,
         startX: Double,
         endX: Double,
+        timeSec: Double,
         tod: ForestTimeOfDay,
-        palette: ForestPainterlyPalette
+        palette: ForestPainterlyPalette,
+        isChristmas: Bool
     ) {
         let width = endX - startX
         ctx.fill(Path(CGRect(x: startX, y: 394, width: width, height: 6.5)), with: .color(palette.fenceRail.swiftUIColor))
@@ -715,7 +751,62 @@ struct LittleForestYardCanvasView: View {
             post.closeSubpath()
             ctx.fill(post, with: .color(palette.fencePostFill.swiftUIColor))
             ctx.stroke(post, with: .color(palette.fencePostStroke.withAlpha(0.62).swiftUIColor), lineWidth: 1.0)
+            if isChristmas {
+                // Soft painterly snow cap resting on picket tip
+                var cap = Path()
+                cap.move(to: CGPoint(x: fx - 7.0, y: 386.5))
+                cap.addLine(to: CGPoint(x: fx, y: 377.0))
+                cap.addLine(to: CGPoint(x: fx + 7.0, y: 386.5))
+                cap.addQuadCurve(to: CGPoint(x: fx - 7.0, y: 386.5), control: CGPoint(x: fx, y: 389.5))
+                cap.closeSubpath()
+                ctx.fill(cap, with: .color(Color(red: 0.96, green: 0.985, blue: 1.0).opacity(tod == .night ? 0.62 : 0.86)))
+            }
             fx += 34
+        }
+        if isChristmas {
+            // Draping evergreen garland + warm glowing fairy-light string across the wooden fence
+            let isLit = (tod == .night || tod == .sunset)
+            let span: Double = 68.0
+            let bulbs: [Color] = [
+                Color(red: 1.00, green: 0.86, blue: 0.42),
+                Color(red: 0.94, green: 0.36, blue: 0.34),
+                Color(red: 1.00, green: 0.72, blue: 0.32),
+                Color(red: 0.98, green: 0.93, blue: 0.68),
+            ]
+            var sx = startX + 10
+            var bulbIndex = 0
+            while sx + span <= endX - 6 {
+                let ex = sx + span
+                let midX = (sx + ex) * 0.5
+                var wire = Path()
+                wire.move(to: CGPoint(x: sx, y: 392))
+                wire.addQuadCurve(to: CGPoint(x: ex, y: 392), control: CGPoint(x: midX, y: 409))
+                ctx.stroke(wire, with: .color(Color(red: 0.17, green: 0.44, blue: 0.28).opacity(tod == .night ? 0.82 : 0.78)), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+
+                for step in 1...3 {
+                    let t = Double(step) / 4.0
+                    let inv = 1.0 - t
+                    let bx = inv * inv * sx + 2 * inv * t * midX + t * t * ex
+                    let by = inv * inv * 392.0 + 2 * inv * t * 409.0 + t * t * 392.0 + 2.0
+                    let col = bulbs[bulbIndex % bulbs.count]
+                    let pulse = 0.5 + 0.5 * sin(timeSec * 2.4 + Double(bulbIndex) * 0.95)
+                    let glowR: CGFloat = isLit ? (10.5 + CGFloat(pulse) * 4.0) : (6.0 + CGFloat(pulse) * 2.0)
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: bx - Double(glowR), y: by - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                        with: .radialGradient(
+                            Gradient(colors: [col.opacity(isLit ? (0.48 + pulse * 0.24) : (0.24 + pulse * 0.14)), .clear]),
+                            center: CGPoint(x: bx, y: by),
+                            startRadius: 1,
+                            endRadius: glowR
+                        )
+                    )
+                    ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.6, y: by - 2.6, width: 5.2, height: 5.2)), with: .color(col))
+                    ctx.fill(Path(ellipseIn: CGRect(x: bx - 1.0, y: by - 1.2, width: 1.8, height: 1.8)), with: .color(.white.opacity(0.85)))
+                    bulbIndex += 1
+                }
+                sx += span
+            }
+            return
         }
         let vineStem = tod == .night ? Color(red: 0.28, green: 0.64, blue: 0.50).opacity(0.76) : Color(red: 0.28, green: 0.62, blue: 0.34).opacity(0.76)
         let vineLeaf = tod == .night ? Color(red: 0.36, green: 0.72, blue: 0.56).opacity(0.84) : Color(red: 0.38, green: 0.74, blue: 0.40).opacity(0.86)
@@ -1165,7 +1256,7 @@ struct LittleForestYardCanvasView: View {
         }
     }
 
-    private func drawDoghouse(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
+    private func drawDoghouse(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette, isChristmas: Bool = false) {
         let sc = ForestYardGeometry.depthScale(y: y)
         var ctx = rawCtx
         ctx.translateBy(x: x, y: y)
@@ -1180,7 +1271,7 @@ struct LittleForestYardCanvasView: View {
         let chimney = Path(roundedRect: CGRect(x: 34, y: -148, width: 20, height: 34), cornerRadius: 3)
         ctx.fill(chimney, with: .color(Color(red: 0.882, green: 0.588, blue: 0.459)))
         ctx.stroke(chimney, with: .color(Color(red: 0.663, green: 0.412, blue: 0.314).opacity(0.60)), lineWidth: 1.2)
-        if tod.isLanternLit {
+        if tod.isLanternLit || isChristmas {
             for k in 0..<3 {
                 let p = (timeSec * 0.26 + Double(k) * 0.33).truncatingRemainder(dividingBy: 1.0)
                 let px = 44.0 + sin(p * 4.0 + Double(k)) * 8.0 + p * 10.0
@@ -1233,6 +1324,204 @@ struct LittleForestYardCanvasView: View {
         ctx.fill(plate, with: .color(Color(red: 1.0, green: 0.992, blue: 0.969)))
         ctx.stroke(plate, with: .color(Color(red: 0.722, green: 0.549, blue: 0.365).opacity(0.62)), lineWidth: 1.2)
         ctx.draw(Text("大饼家").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(red: 0.365, green: 0.247, blue: 0.161)), at: CGPoint(x: 0, y: -98))
+
+        if isChristmas {
+            // Soft winter snow drift resting along the pitched blue roof + chimney rim
+            let snowCol = Color(red: 0.965, green: 0.985, blue: 1.0).opacity(tod == .night ? 0.72 : 0.92)
+            var roofSnow = Path()
+            roofSnow.move(to: CGPoint(x: -97, y: -88))
+            roofSnow.addLine(to: CGPoint(x: -6, y: -161))
+            roofSnow.addLine(to: CGPoint(x: 93, y: -88))
+            roofSnow.addQuadCurve(to: CGPoint(x: 68, y: -94), control: CGPoint(x: 82, y: -82))
+            roofSnow.addQuadCurve(to: CGPoint(x: -6, y: -147), control: CGPoint(x: 32, y: -120))
+            roofSnow.addQuadCurve(to: CGPoint(x: -74, y: -94), control: CGPoint(x: -40, y: -120))
+            roofSnow.addQuadCurve(to: CGPoint(x: -97, y: -88), control: CGPoint(x: -88, y: -82))
+            roofSnow.closeSubpath()
+            ctx.fill(roofSnow, with: .color(snowCol))
+            ctx.fill(Path(roundedRect: CGRect(x: 32, y: -151, width: 24, height: 6.5), cornerRadius: 3.2), with: .color(snowCol))
+
+            // Festive miniature evergreen holly wreath with red bow next to nameplate
+            let wx: CGFloat = -50
+            let wy: CGFloat = -66
+            let wreathRing = Path(ellipseIn: CGRect(x: wx - 11, y: wy - 11, width: 22, height: 22))
+            ctx.stroke(wreathRing, with: .color(Color(red: 0.16, green: 0.49, blue: 0.28)), style: StrokeStyle(lineWidth: 5.5))
+            ctx.stroke(wreathRing, with: .color(Color(red: 0.25, green: 0.62, blue: 0.36).opacity(0.75)), style: StrokeStyle(lineWidth: 2.2, dash: [3, 3]))
+            for (bx, by) in [(-8.0, -5.0), (8.0, -4.0), (0.0, 10.5)] {
+                ctx.fill(Path(ellipseIn: CGRect(x: wx + bx - 2.0, y: wy + by - 2.0, width: 4.0, height: 4.0)), with: .color(Color(red: 0.88, green: 0.20, blue: 0.24)))
+            }
+            var bowL = Path()
+            bowL.move(to: CGPoint(x: wx, y: wy - 10))
+            bowL.addCurve(to: CGPoint(x: wx, y: wy - 9), control1: CGPoint(x: wx - 9, y: wy - 16), control2: CGPoint(x: wx - 9, y: wy - 5))
+            var bowR = Path()
+            bowR.move(to: CGPoint(x: wx, y: wy - 10))
+            bowR.addCurve(to: CGPoint(x: wx, y: wy - 9), control1: CGPoint(x: wx + 9, y: wy - 16), control2: CGPoint(x: wx + 9, y: wy - 5))
+            ctx.fill(bowL, with: .color(Color(red: 0.86, green: 0.19, blue: 0.22)))
+            ctx.fill(bowR, with: .color(Color(red: 0.86, green: 0.19, blue: 0.22)))
+            ctx.fill(Path(ellipseIn: CGRect(x: wx - 2.2, y: wy - 12.2, width: 4.4, height: 4.4)), with: .color(Color(red: 0.98, green: 0.83, blue: 0.30)))
+        }
+    }
+
+    private func drawWinterSnowman(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        let wobblePhase = sim.snowmanWobbleTimer > 0 ? sin(sim.snowmanWobbleTimer * 22.0) * min(1.0, sim.snowmanWobbleTimer) * 0.13 : sin(timeSec * 1.1) * 0.014
+        let bounceScale = sim.snowmanWobbleTimer > 0 ? (1.0 + abs(sin(sim.snowmanWobbleTimer * 14.0)) * 0.06 * min(1.0, sim.snowmanWobbleTimer)) : 1.0
+
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        // Soft snow-mound ground shadow
+        ctx.fill(Path(ellipseIn: CGRect(x: -36, y: -8, width: 74, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
+
+        ctx.rotate(by: .radians(wobblePhase))
+        ctx.scaleBy(x: 1.0 / bounceScale, y: bounceScale)
+
+        let snowLight = tod == .night ? Color(red: 0.84, green: 0.90, blue: 0.98) : Color(red: 0.985, green: 0.992, blue: 1.0)
+        let snowShade = tod == .night ? Color(red: 0.62, green: 0.72, blue: 0.86) : Color(red: 0.82, green: 0.89, blue: 0.96)
+        let outline = Color(red: 0.56, green: 0.68, blue: 0.80).opacity(0.55)
+
+        // Twig arms
+        let twigCol = Color(red: 0.46, green: 0.32, blue: 0.21)
+        var armL = Path()
+        armL.move(to: CGPoint(x: -24, y: -44))
+        armL.addLine(to: CGPoint(x: -44, y: -56))
+        armL.move(to: CGPoint(x: -38, y: -52))
+        armL.addLine(to: CGPoint(x: -42, y: -62))
+        var armR = Path()
+        armR.move(to: CGPoint(x: 24, y: -44))
+        armR.addLine(to: CGPoint(x: 45, y: -58))
+        armR.move(to: CGPoint(x: 38, y: -53))
+        armR.addLine(to: CGPoint(x: 45, y: -65))
+        ctx.stroke(armL, with: .color(twigCol), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+        ctx.stroke(armR, with: .color(twigCol), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+
+        // Lower body snowball
+        let bodyRect = CGRect(x: -31, y: -54, width: 62, height: 56)
+        ctx.fill(Path(ellipseIn: bodyRect), with: .linearGradient(Gradient(colors: [snowLight, snowShade]), startPoint: CGPoint(x: -22, y: -50), endPoint: CGPoint(x: 26, y: 2)))
+        ctx.stroke(Path(ellipseIn: bodyRect), with: .color(outline), lineWidth: 1.3)
+
+        // Charcoal coat buttons
+        let coal = Color(red: 0.24, green: 0.23, blue: 0.27)
+        for by in [-36.0, -24.0] {
+            ctx.fill(Path(ellipseIn: CGRect(x: -2.8, y: by - 2.8, width: 5.6, height: 5.6)), with: .color(coal))
+        }
+
+        // Head snowball
+        let headRect = CGRect(x: -22, y: -88, width: 44, height: 42)
+        ctx.fill(Path(ellipseIn: headRect), with: .linearGradient(Gradient(colors: [snowLight, snowShade]), startPoint: CGPoint(x: -16, y: -84), endPoint: CGPoint(x: 18, y: -46)))
+        ctx.stroke(Path(ellipseIn: headRect), with: .color(outline), lineWidth: 1.3)
+
+        // Cozy red knit scarf + fluttering tail
+        let scarfRed = Color(red: 0.85, green: 0.20, blue: 0.24)
+        let scarfBand = Path(roundedRect: CGRect(x: -21, y: -54, width: 42, height: 9.5), cornerRadius: 4.5)
+        ctx.fill(scarfBand, with: .color(scarfRed))
+        var scarfTail = Path()
+        scarfTail.move(to: CGPoint(x: 9, y: -48))
+        scarfTail.addQuadCurve(to: CGPoint(x: 18, y: -28), control: CGPoint(x: 20, y: -40))
+        ctx.stroke(scarfTail, with: .color(scarfRed), style: StrokeStyle(lineWidth: 7.5, lineCap: .round))
+        var stripe = Path()
+        stripe.move(to: CGPoint(x: -15, y: -49.2))
+        stripe.addLine(to: CGPoint(x: 15, y: -49.2))
+        ctx.stroke(stripe, with: .color(Color(red: 0.99, green: 0.94, blue: 0.82).opacity(0.8)), style: StrokeStyle(lineWidth: 1.8, dash: [4, 4]))
+
+        // Eyes, rosy winter cheeks, carrot nose & smile
+        for sx in [-7.5, 7.5] {
+            ctx.fill(Path(ellipseIn: CGRect(x: sx - 2.3, y: -73 - 2.3, width: 4.6, height: 4.6)), with: .color(coal))
+            ctx.fill(Path(ellipseIn: CGRect(x: sx * 1.65 - 4.0, y: -67 - 2.5, width: 8.0, height: 5.0)), with: .color(Color(red: 0.96, green: 0.58, blue: 0.58).opacity(0.45)))
+        }
+        var carrot = Path()
+        carrot.move(to: CGPoint(x: 0, y: -69.5))
+        carrot.addLine(to: CGPoint(x: 13.5, y: -65.5))
+        carrot.addLine(to: CGPoint(x: 0, y: -63.5))
+        carrot.closeSubpath()
+        ctx.fill(carrot, with: .color(Color(red: 0.94, green: 0.48, blue: 0.16)))
+        var smile = Path()
+        smile.move(to: CGPoint(x: -6, y: -60))
+        smile.addQuadCurve(to: CGPoint(x: 6, y: -60), control: CGPoint(x: 0, y: -55.5))
+        ctx.stroke(smile, with: .color(coal), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+        // Pine-green winter knit beanie + cream pom-pom
+        var beanie = Path()
+        beanie.move(to: CGPoint(x: -19, y: -82))
+        beanie.addQuadCurve(to: CGPoint(x: 19, y: -82), control: CGPoint(x: 0, y: -112))
+        beanie.closeSubpath()
+        ctx.fill(beanie, with: .color(Color(red: 0.16, green: 0.48, blue: 0.30)))
+        ctx.fill(Path(roundedRect: CGRect(x: -21, y: -86, width: 42, height: 7.5), cornerRadius: 3.6), with: .color(Color(red: 0.98, green: 0.96, blue: 0.92)))
+        ctx.fill(Path(ellipseIn: CGRect(x: -5.5, y: -103, width: 11, height: 11)), with: .color(Color(red: 0.99, green: 0.97, blue: 0.93)))
+    }
+
+    private func drawVectorSnowflake(
+        in ctx: GraphicsContext,
+        x: Double,
+        y: Double,
+        radius: Double,
+        rotation: Double,
+        color: Color
+    ) {
+        var fCtx = ctx
+        fCtx.translateBy(x: x, y: y)
+        fCtx.rotate(by: .radians(rotation))
+        var p = Path()
+        for k in 0..<3 {
+            let ang = Double(k) * .pi / 3.0
+            let dx = cos(ang) * radius
+            let dy = sin(ang) * radius
+            p.move(to: CGPoint(x: -dx, y: -dy))
+            p.addLine(to: CGPoint(x: dx, y: dy))
+        }
+        fCtx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: max(1.1, radius * 0.22), lineCap: .round))
+        fCtx.fill(Path(ellipseIn: CGRect(x: -radius * 0.24, y: -radius * 0.24, width: radius * 0.48, height: radius * 0.48)), with: .color(.white.opacity(0.9)))
+    }
+
+    private func drawChristmasSnowfall(
+        in ctx: GraphicsContext,
+        size: CGSize,
+        timeSec: Double,
+        tod: ForestTimeOfDay
+    ) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        guard w > 40, h > 40 else { return }
+        let baseAlpha = (tod == .night) ? 0.62 : 0.72
+        let snowColor = Color(red: 0.97, green: 0.99, blue: 1.0)
+
+        // Distant soft flakes (24) + foreground drifting flakes (14)
+        for i in 0..<38 {
+            let fi = Double(i)
+            let isNear = i >= 24
+            let speed = isNear ? (0.042 + Double(i % 4) * 0.009) : (0.024 + Double(i % 5) * 0.005)
+            let seedX = ((fi * 0.61803398875 + 0.13).truncatingRemainder(dividingBy: 1.0))
+            let phaseY = (timeSec * speed + (fi * 0.371).truncatingRemainder(dividingBy: 1.0)).truncatingRemainder(dividingBy: 1.0)
+            let sway = sin(timeSec * (isNear ? 0.85 : 0.55) + fi * 1.7) * (isNear ? 22.0 : 12.0)
+            let px = (seedX * w + sway).truncatingRemainder(dividingBy: w)
+            let safeX = px < 0 ? px + w : px
+            let py = phaseY * (h + 24.0) - 12.0
+            let fade = min(1.0, phaseY * 6.0) * min(1.0, (1.0 - phaseY) * 5.0)
+            let r = isNear ? (2.6 + Double(i % 3) * 0.8) : (1.5 + Double(i % 2) * 0.6)
+
+            if isNear && i % 3 == 0 {
+                drawVectorSnowflake(
+                    in: ctx,
+                    x: safeX,
+                    y: py,
+                    radius: r * 1.35,
+                    rotation: timeSec * 0.4 + fi,
+                    color: snowColor.opacity(baseAlpha * 0.78 * fade)
+                )
+            } else {
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: safeX - r, y: py - r, width: r * 2, height: r * 2)),
+                    with: .color(snowColor.opacity((isNear ? baseAlpha * 0.85 : baseAlpha * 0.52) * fade))
+                )
+            }
+        }
     }
 
     private func drawCushion(in rawCtx: GraphicsContext, x: Double, y: Double, palette: ForestPainterlyPalette) {
@@ -1391,7 +1680,8 @@ struct LittleForestYardCanvasView: View {
             showLabel: true,
             thirsty: store.snapshot.isThirsty,
             activePestCount: store.snapshot.activePests.count,
-            timeOfDay: tod
+            timeOfDay: tod,
+            christmasSeason: seasonalTheme.isChristmasSeason
         )
     }
 
@@ -1477,7 +1767,8 @@ struct LittleForestYardCanvasView: View {
             lookOffset: .zero,
             actionElapsed: sim.dogState == .eat ? max(0, 2.6 - sim.eatTimer) : 0,
             snackFlight: nil,
-            particles: []
+            particles: [],
+            christmasSeason: seasonalTheme.isChristmasSeason
         )
 
         var ctx = rawCtx

@@ -1954,6 +1954,7 @@ struct NativeGlassMyTreeWidget: View {
     @ObservedObject var growth: GrowthLedgerService
     @ObservedObject var dabing: DabingCompanionService
     @ObservedObject private var environment = XiaoyaOSKernel.shared.environment
+    @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
     let accent: Color
     let surface: String
     let showBadge: Bool
@@ -2010,6 +2011,7 @@ struct NativeGlassMyTreeWidget: View {
                             treeCtx.translateBy(x: -layout.x, y: -layout.y)
                         }
                         let wind = environment.wind(at: t, normX: 0.5)
+                        let isChristmas = seasonalTheme.isChristmasSeason
                         ForestTreeRenderer.drawTree(
                             in: treeCtx,
                             x: layout.x,
@@ -2020,8 +2022,12 @@ struct NativeGlassMyTreeWidget: View {
                             ripeFruits: ripeFruits,
                             timeSec: t,
                             wind: wind,
-                            showLabel: false
+                            showLabel: false,
+                            christmasSeason: isChristmas
                         )
+                        if isChristmas && !dabing.focusActive {
+                            drawDesktopTreeSnowMotes(in: ctx, size: size, timeSec: t)
+                        }
                         DesktopLivingFX.drawPulseBurst(
                             in: ctx,
                             center: CGPoint(x: layout.x, y: layout.y - size.height * 0.38),
@@ -2310,10 +2316,51 @@ struct NativeGlassMyTreeWidget: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("节日氛围（12.18–27 自动）")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        treeOptionChip("自动", selected: seasonalTheme.mode == .auto) {
+                            seasonalTheme.mode = .auto
+                        }
+                        treeOptionChip("圣诞预览", selected: seasonalTheme.mode == .christmas) {
+                            seasonalTheme.mode = .christmas
+                        }
+                        treeOptionChip("关闭", selected: seasonalTheme.mode == .off) {
+                            seasonalTheme.mode = .off
+                        }
+                    }
+                }
             }
         }
         .padding(14)
         .frame(width: 286)
+    }
+
+    private func drawDesktopTreeSnowMotes(in ctx: GraphicsContext, size: CGSize, timeSec: Double) {
+        let count = 6
+        for i in 0..<count {
+            let fi = Double(i)
+            let speed = 0.055 + Double(i % 3) * 0.016
+            let phase = (timeSec * speed + fi * 0.173).truncatingRemainder(dividingBy: 1.0)
+            let baseX = size.width * (0.14 + 0.72 * ((fi * 0.37 + 0.11).truncatingRemainder(dividingBy: 1.0)))
+            let drift = sin(timeSec * 0.9 + fi * 2.1) * 9.0
+            let px = baseX + drift
+            let py = size.height * (0.06 + phase * 0.78)
+            let fade = sin(phase * .pi)
+            let r: CGFloat = i % 2 == 0 ? 2.6 : 1.9
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: px - Double(r), y: py - Double(r), width: Double(r * 2), height: Double(r * 2))),
+                with: .color(Color(red: 0.96, green: 0.985, blue: 1.0).opacity(0.68 * fade))
+            )
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: px - Double(r), y: py - Double(r), width: Double(r * 2), height: Double(r * 2))),
+                with: .color(Color(red: 0.72, green: 0.84, blue: 0.95).opacity(0.32 * fade)),
+                lineWidth: 0.6
+            )
+        }
     }
 
     private func treeMenuActionTile(

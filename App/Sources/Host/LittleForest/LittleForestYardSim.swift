@@ -138,6 +138,7 @@ enum ForestYardGeometry {
     static let dishSpot = CGPoint(x: 315, y: 748)
     static let cushionSpot = CGPoint(x: 525, y: 615)
     static let doghouseDoor = CGPoint(x: 345, y: 572)
+    static let snowmanSpot = CGPoint(x: 790, y: 655)
 
     static func treeSlotPosition(_ slot: Int) -> (x: Double, y: Double, potted: Bool, scale: Double) {
         treeSlots[abs(slot) % treeSlots.count]
@@ -157,7 +158,7 @@ enum ForestYardGeometry {
 }
 
 struct YardParticle: Identifiable {
-    enum Kind { case heart, star, dust, crumb, petal }
+    enum Kind { case heart, star, dust, crumb, petal, snow }
     let id = UUID()
     let kind: Kind
     var x: Double
@@ -254,6 +255,7 @@ final class LittleForestYardSim: ObservableObject {
     var walkCycle: Double = 0
     var happyTimer: Double = 0
     var eatTimer: Double = 0
+    var snowmanWobbleTimer: Double = 0
 
     var camTargetX: Double? = nil
     var camTargetY: Double? = nil
@@ -439,6 +441,13 @@ final class LittleForestYardSim: ObservableObject {
         statusText = "戴上了「\(scarf.name)」围巾"
     }
 
+    func triggerSnowmanWobble() {
+        snowmanWobbleTimer = 1.45
+        let spot = ForestYardGeometry.snowmanSpot
+        spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 54, kind: .snow, count: 10, color: Color(red: 0.96, green: 0.985, blue: 1.0))
+        spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 68, kind: .star, count: 4, color: Color(red: 1.0, green: 0.86, blue: 0.36))
+    }
+
     func reactSnack(_ sp: ForestTreeSpecies) {
         happyTimer = 2.4
         followPet = true
@@ -473,10 +482,10 @@ final class LittleForestYardSim: ObservableObject {
                     z: z + Double.random(in: 0...14),
                     vx: cos(ang) * Double.random(in: 20...52),
                     vy: sin(ang) * 14,
-                    vz: (kind == .heart || kind == .star) ? Double.random(in: 42...70) : Double.random(in: 24...56),
-                    maxLife: (kind == .heart || kind == .star) ? Double.random(in: 1.0...1.5) : Double.random(in: 0.45...0.72),
+                    vz: (kind == .heart || kind == .star || kind == .snow) ? Double.random(in: 42...70) : Double.random(in: 24...56),
+                    maxLife: (kind == .heart || kind == .star || kind == .snow) ? Double.random(in: 1.0...1.55) : Double.random(in: 0.45...0.72),
                     color: color,
-                    size: (kind == .heart || kind == .star) ? Double.random(in: 8...12) : Double.random(in: 3.5...6)
+                    size: (kind == .heart || kind == .star) ? Double.random(in: 8...12) : (kind == .snow ? Double.random(in: 6.5...9.5) : Double.random(in: 3.5...6))
                 )
             )
         }
@@ -487,6 +496,7 @@ final class LittleForestYardSim: ObservableObject {
         lastTick = now
 
         if happyTimer > 0 { happyTimer = max(0, happyTimer - dt) }
+        if snowmanWobbleTimer > 0 { snowmanWobbleTimer = max(0, snowmanWobbleTimer - dt) }
         if dustTimer > 0 { dustTimer -= dt }
         let windSpeed = 0.62 + max(0, ForestYardGeometry.meadowWind(timeSec: now.timeIntervalSinceReferenceDate, normX: 0.22)) * 1.15
         windmillAngle += dt * windSpeed

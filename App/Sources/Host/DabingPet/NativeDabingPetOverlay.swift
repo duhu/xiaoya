@@ -42,6 +42,7 @@ private struct DabingEntityHitShape: Shape {
 struct NativeDabingPetOverlay: View {
     @ObservedObject var controller: NativeDabingPetController
     @ObservedObject var voice: DabingVoiceController = XiaoyaOSKernel.shared.dabingVoice
+    @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
     let isEditingDesktop: Bool
     var isHiddenForLittleForest: Bool = false
     var isSteppedAsideForApp: Bool = false
@@ -279,7 +280,8 @@ struct NativeDabingPetOverlay: View {
                     snackFlight: controller.snackFlight,
                     particles: controller.particles,
                     voiceVisualState: controller.voiceVisualState,
-                    voiceLevel: controller.voiceLevel
+                    voiceLevel: controller.voiceLevel,
+                    christmasSeason: seasonalTheme.isChristmasSeason
                 )
                 .frame(width: cw, height: ch)
                 .contentShape(DabingEntityHitShape(mode: controller.mode, anglePreference: controller.profile.settings.anglePreference))

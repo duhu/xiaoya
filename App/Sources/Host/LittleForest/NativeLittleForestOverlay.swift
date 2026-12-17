@@ -18,6 +18,7 @@ struct NativeLittleForestOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var yardSim = LittleForestYardSim()
     @StateObject private var ambienceAudio = ForestAmbienceAudioEngine()
+    @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
     @State private var showBasketStrip: Bool = true
     @State private var showScarfDrawer: Bool = false
     @State private var showWardrobeSheet: Bool = false
@@ -326,6 +327,14 @@ struct NativeLittleForestOverlay: View {
                                 }
                                 .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: yardSim.skyAtmosphere != .auto, compact: true))
                                 .help("切换小果园天色（自动随时间 / 晨光 / 晴空 / 落霞 / 星夜）")
+
+                                Button {
+                                    seasonalTheme.cycleMode()
+                                } label: {
+                                    Label(seasonalTheme.badgeLabel, systemImage: seasonalTheme.isChristmasSeason ? "snowflake" : seasonalTheme.mode.symbol)
+                                }
+                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: seasonalTheme.isChristmasSeason, compact: true))
+                                .help(seasonalTheme.tooltipText)
 
                                 Button {
                                     yardSim.toggleFollow()

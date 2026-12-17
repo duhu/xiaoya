@@ -428,7 +428,8 @@ enum ForestTreeRenderer {
         showLabel: Bool = true,
         thirsty: Bool = false,
         activePestCount: Int = 0,
-        timeOfDay: ForestTimeOfDay = .day
+        timeOfDay: ForestTimeOfDay = .day,
+        christmasSeason: Bool = false
     ) {
         let sp = tree.species
         let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
@@ -455,7 +456,7 @@ enum ForestTreeRenderer {
                 Image(decorative: shadowImage, scale: 1.0),
                 in: CGRect(x: -sw * 0.46 + 10, y: 24 - sh * 0.5, width: sw, height: sh)
             )
-            drawSmilingPot(ctx, timeOfDay: timeOfDay)
+            drawSmilingPot(ctx, timeOfDay: timeOfDay, christmasSeason: christmasSeason)
         } else {
             let sw = CGFloat(156 + growthNorm * 224)
             let sh = CGFloat(44 + growthNorm * 54)
@@ -528,6 +529,18 @@ enum ForestTreeRenderer {
                     drawFruitGlyph(in: tCtx, x: CGFloat(position.x), y: CGFloat(position.y), r: CGFloat(bud.size * opening),
                                    shape: .round, color: hexColor(0x88CC5E), highlight: hexColor(0xE2F7A6))
                 }
+            }
+
+            if christmasSeason && eval.energy >= 24 {
+                drawChristmasFruitTreeDecorations(
+                    in: tCtx,
+                    blueprint: blueprint,
+                    live: eval.live,
+                    energy: eval.energy,
+                    stage: tree.stage,
+                    timeSec: timeSec,
+                    timeOfDay: timeOfDay
+                )
             }
         }
 
@@ -970,7 +983,122 @@ enum ForestTreeRenderer {
         ctx.draw(Text("错字虫 ×\(count)").font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(Color(red: 0.76, green: 0.26, blue: 0.23)), at: CGPoint(x: baseX, y: baseY - 19 + wiggle * 0.3))
     }
 
-    private static func drawSmilingPot(_ ctx: GraphicsContext, timeOfDay: ForestTimeOfDay) {
+    private static func drawChristmasFruitTreeDecorations(
+        in ctx: GraphicsContext,
+        blueprint: Blueprint,
+        live: [LiveBranch?],
+        energy: Float,
+        stage: Int,
+        timeSec: Double,
+        timeOfDay: ForestTimeOfDay
+    ) {
+        let isWarmGlow = (timeOfDay == .night || timeOfDay == .sunset)
+
+        // 1. Soft painterly snow frosting highlights resting lightly on upper crown clusters
+        let upperClusters = blueprint.clusters.filter { $0.layer == 2 }
+        if !upperClusters.isEmpty {
+            let strideStep = max(1, upperClusters.count / 5)
+            for idx in Swift.stride(from: 0, to: upperClusters.count, by: strideStep).prefix(5) {
+                let cluster = upperClusters[idx]
+                guard let branch = live[cluster.branch] else { continue }
+                let opening = smooth(cluster.birth, cluster.birth + 24, energy)
+                guard opening > 0.25 else { continue }
+                let pt = branch.curve.at(cluster.t).point + cluster.offset
+                let rx = CGFloat(cluster.size * opening) * 0.42
+                let ry = CGFloat(cluster.size * opening) * 0.16
+                var frost = Path()
+                frost.move(to: CGPoint(x: CGFloat(pt.x) - rx * 0.85, y: CGFloat(pt.y) - ry * 1.4))
+                frost.addQuadCurve(
+                    to: CGPoint(x: CGFloat(pt.x) + rx * 0.85, y: CGFloat(pt.y) - ry * 1.2),
+                    control: CGPoint(x: CGFloat(pt.x), y: CGFloat(pt.y) - ry * 2.6)
+                )
+                ctx.stroke(
+                    frost,
+                    with: .color(Color(red: 0.97, green: 0.985, blue: 1.0).opacity(isWarmGlow ? 0.42 : 0.64)),
+                    style: StrokeStyle(lineWidth: max(2.2, ry * 0.55), lineCap: .round)
+                )
+            }
+        }
+
+        // 2. Warm fairy-light bulbs nestled along outer branches
+        let bulbPalette: [Color] = [
+            Color(red: 1.00, green: 0.88, blue: 0.44), // warm gold
+            Color(red: 0.94, green: 0.36, blue: 0.34), // festive ruby
+            Color(red: 1.00, green: 0.72, blue: 0.34), // cozy amber
+            Color(red: 1.00, green: 0.94, blue: 0.66), // champagne glow
+        ]
+        let candidateBranches = live.compactMap { $0 }.filter { $0.depth >= 1 }
+        let bulbsTarget = min(7, max(3, candidateBranches.count))
+        if bulbsTarget > 0 {
+            let step = max(1, candidateBranches.count / bulbsTarget)
+            var drawn = 0
+            for idx in Swift.stride(from: 0, to: candidateBranches.count, by: step) {
+                guard drawn < bulbsTarget else { break }
+                let br = candidateBranches[idx]
+                let tVal: Float = drawn % 2 == 0 ? 0.68 : 0.84
+                let pt = br.curve.at(tVal).point
+                let col = bulbPalette[drawn % bulbPalette.count]
+                let twinkle = 0.5 + 0.5 * sin(timeSec * 2.5 + Double(drawn) * 1.35)
+                let bx = CGFloat(pt.x)
+                let by = CGFloat(pt.y) + 3.0
+
+                // Soft breathing aura
+                let haloR: CGFloat = isWarmGlow ? (12.5 + CGFloat(twinkle) * 5.0) : (8.5 + CGFloat(twinkle) * 3.0)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bx - haloR, y: by - haloR, width: haloR * 2, height: haloR * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [col.opacity(isWarmGlow ? (0.48 + twinkle * 0.24) : (0.28 + twinkle * 0.16)), .clear]),
+                        center: CGPoint(x: bx, y: by),
+                        startRadius: 1,
+                        endRadius: haloR
+                    )
+                )
+                // Tiny warm cap & glowing glass bulb
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bx - 3.6, y: by - 3.6, width: 7.2, height: 7.2)),
+                    with: .color(col.opacity(0.88 + twinkle * 0.12))
+                )
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bx - 1.5, y: by - 1.8, width: 2.6, height: 2.6)),
+                    with: .color(Color.white.opacity(0.82))
+                )
+                drawn += 1
+            }
+        }
+
+        // 3. Delicate golden star ornament perched softly near crown apex (Lv.4+)
+        if stage >= 4, let topBranch = live.compactMap({ $0 }).min(by: { $0.curve.end.y < $1.curve.end.y }) {
+            let tip = topBranch.curve.end
+            let sx = CGFloat(tip.x)
+            let sy = CGFloat(tip.y) - 18
+            let pulse = 0.5 + 0.5 * sin(timeSec * 2.8)
+            let glowR: CGFloat = isWarmGlow ? 20 : 14
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: sx - glowR, y: sy - glowR, width: glowR * 2, height: glowR * 2)),
+                with: .radialGradient(
+                    Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.44).opacity(isWarmGlow ? (0.52 + pulse * 0.22) : (0.30 + pulse * 0.14)), .clear]),
+                    center: CGPoint(x: sx, y: sy),
+                    startRadius: 2,
+                    endRadius: glowR
+                )
+            )
+            var star = Path()
+            let outerR: CGFloat = 9.5
+            let innerR: CGFloat = 4.2
+            for i in 0..<10 {
+                let ang = -Double.pi / 2 + Double(i) * Double.pi / 5
+                let rad = (i % 2 == 0) ? outerR : innerR
+                let px = sx + CGFloat(cos(ang)) * rad
+                let py = sy + CGFloat(sin(ang)) * rad
+                if i == 0 { star.move(to: CGPoint(x: px, y: py)) } else { star.addLine(to: CGPoint(x: px, y: py)) }
+            }
+            star.closeSubpath()
+            ctx.fill(star, with: .color(Color(red: 0.99, green: 0.85, blue: 0.30)))
+            ctx.stroke(star, with: .color(Color(red: 0.78, green: 0.54, blue: 0.12).opacity(0.75)), lineWidth: 1.0)
+        }
+    }
+
+    private static func drawSmilingPot(_ ctx: GraphicsContext, timeOfDay: ForestTimeOfDay, christmasSeason: Bool = false) {
         var potCtx = ctx
         potCtx.translateBy(x: 0, y: -68)
 
@@ -1034,6 +1162,61 @@ enum ForestTreeRenderer {
         potCtx.stroke(smile, with: .color(face), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
         oval(potCtx, at: CGPoint(x: 0, y: -10), rx: 78, ry: 13, color: hexColor(0x7E593E))
         oval(potCtx, at: CGPoint(x: 0, y: -8), rx: 64, ry: 8, color: hexColor(0x684730))
+
+        if christmasSeason {
+            // Cozy warm-crimson Christmas ribbon along the ceramic rim (keeps smiling face clear)
+            let ribbonRed = timeOfDay == .night
+                ? Color(red: 0.74, green: 0.18, blue: 0.22)
+                : Color(red: 0.85, green: 0.21, blue: 0.24)
+            let ribbonDark = Color(red: 0.58, green: 0.11, blue: 0.14)
+            let band = Path(roundedRect: CGRect(x: -95, y: -4.5, width: 190, height: 10.5), cornerRadius: 5.2)
+            potCtx.fill(band, with: .linearGradient(
+                Gradient(colors: [Color(red: 0.92, green: 0.28, blue: 0.30), ribbonRed, ribbonDark]),
+                startPoint: CGPoint(x: -95, y: -4.5),
+                endPoint: CGPoint(x: 95, y: 6)
+            ))
+            // Fine golden trim stitch on ribbon
+            var trim = Path()
+            trim.move(to: CGPoint(x: -90, y: 0.8))
+            trim.addLine(to: CGPoint(x: 90, y: 0.8))
+            potCtx.stroke(trim, with: .color(Color(red: 0.99, green: 0.86, blue: 0.44).opacity(0.55)), style: StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+
+            // Hand-painted 2-loop festive bow at right-front rim
+            let bx: CGFloat = 52
+            let by: CGFloat = 1.5
+            var tailL = Path()
+            tailL.move(to: CGPoint(x: bx - 2, y: by + 3))
+            tailL.addQuadCurve(to: CGPoint(x: bx - 15, y: by + 24), control: CGPoint(x: bx - 10, y: by + 13))
+            var tailR = Path()
+            tailR.move(to: CGPoint(x: bx + 2, y: by + 3))
+            tailR.addQuadCurve(to: CGPoint(x: bx + 13, y: by + 23), control: CGPoint(x: bx + 10, y: by + 13))
+            potCtx.stroke(tailL, with: .color(ribbonRed), style: StrokeStyle(lineWidth: 6.0, lineCap: .round))
+            potCtx.stroke(tailR, with: .color(ribbonRed), style: StrokeStyle(lineWidth: 6.0, lineCap: .round))
+
+            var loopL = Path()
+            loopL.move(to: CGPoint(x: bx, y: by))
+            loopL.addCurve(to: CGPoint(x: bx, y: by + 2), control1: CGPoint(x: bx - 22, y: by - 14), control2: CGPoint(x: bx - 21, y: by + 14))
+            var loopR = Path()
+            loopR.move(to: CGPoint(x: bx, y: by))
+            loopR.addCurve(to: CGPoint(x: bx, y: by + 2), control1: CGPoint(x: bx + 22, y: by - 14), control2: CGPoint(x: bx + 21, y: by + 14))
+            potCtx.fill(loopL, with: .color(ribbonRed))
+            potCtx.fill(loopR, with: .color(ribbonRed))
+            potCtx.stroke(loopL, with: .color(ribbonDark.opacity(0.55)), lineWidth: 1.1)
+            potCtx.stroke(loopR, with: .color(ribbonDark.opacity(0.55)), lineWidth: 1.1)
+
+            // Center knot + tiny golden jingle bell
+            let knot = Path(ellipseIn: CGRect(x: bx - 5.2, y: by - 4.2, width: 10.4, height: 9.2))
+            potCtx.fill(knot, with: .color(ribbonDark))
+            let bell = Path(ellipseIn: CGRect(x: bx - 3.0, y: by + 4.2, width: 6.0, height: 6.0))
+            potCtx.fill(bell, with: .color(Color(red: 0.99, green: 0.84, blue: 0.30)))
+            potCtx.stroke(bell, with: .color(Color(red: 0.72, green: 0.50, blue: 0.10).opacity(0.75)), lineWidth: 0.9)
+
+            // Soft snow frost kisses along pot rim shoulders
+            for (sx, sw) in [(-80.0, 26.0), (14.0, 22.0)] {
+                let frost = Path(roundedRect: CGRect(x: sx, y: -15.5, width: sw, height: 5.5), cornerRadius: 2.8)
+                potCtx.fill(frost, with: .color(Color(red: 0.98, green: 0.99, blue: 1.0).opacity(timeOfDay == .night ? 0.55 : 0.82)))
+            }
+        }
     }
 
     private static func drawFlower(

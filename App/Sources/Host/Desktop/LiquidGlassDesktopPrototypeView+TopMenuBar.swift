@@ -117,27 +117,6 @@ extension LiquidGlassDesktopPrototypeView {
                 }
                 .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: true, baseTint: effectiveAccent.opacity(0.32)))
             } else {
-                // 0. 礼物商城直达胶囊（小朋友一眼看到去哪换礼物）
-                Button {
-                    openGiftShop()
-                } label: {
-                    HStack(spacing: 5) {
-                        Label("礼物商城", systemImage: "gift.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                        if littleForestStore.redeemableGiftCount > 0 {
-                            Circle()
-                                .fill(Color(red: 0.92, green: 0.48, blue: 0.12))
-                                .frame(width: 6.5, height: 6.5)
-                        }
-                    }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                }
-                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showGiftShop))
-                .help(littleForestStore.redeemableGiftCount > 0
-                    ? "礼物商城（有 \(littleForestStore.redeemableGiftCount) 份礼物现在就能换！）"
-                    : "礼物商城（心愿礼物 · 大饼装扮）")
-
                 // 1. 学习工具菜单
                 Button {
                     toggleTopMenu(.learningTools)
@@ -177,8 +156,8 @@ extension LiquidGlassDesktopPrototypeView {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
                 }
-                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showLittleForest || showFootprints || activeTopMenu == .growthSpace))
-                .help("成长空间（小森林 · 成长看板 · 陪伴大饼）")
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showLittleForest || showFootprints || showGiftShop || activeTopMenu == .growthSpace))
+                .help("成长空间（礼物商城 · 小森林 · 成长看板 · 陪伴大饼）")
 
                 // 3. macOS 风格控制中心（系统状态 · 编辑桌面 · 添加组件 · 主题壁纸 · 家长入口）
                 Button {

@@ -371,7 +371,7 @@ enum DabingPetMode: String, Equatable, Sendable {
 }
 
 struct DabingParticle: Identifiable {
-    enum Kind { case heart, star, zzz, drop, dust, crumb }
+    enum Kind { case heart, star, zzz, drop, dust, crumb, snow }
     let id = UUID()
     let kind: Kind
     var x: Double
