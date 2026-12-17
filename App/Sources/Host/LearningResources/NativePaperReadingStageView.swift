@@ -1491,6 +1491,8 @@ struct LearningFullScreenPDFModal: View {
         .task(id: currentTaskKey) {
             await loadActiveContent()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .onExitCommand {
             onClose()
         }
@@ -2380,6 +2382,8 @@ struct LearningImmersiveVideoOverlay: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .onExitCommand {
             onClose()
         }
@@ -2545,7 +2549,7 @@ struct NativePaperReadingStageView: View {
             let isVideo = videoInfo?.available == true
             VStack(alignment: .leading, spacing: 8) {
                 if isVideo {
-                    ZStack(alignment: .topTrailing) {
+                    ZStack(alignment: .topLeading) {
                         // Strict single-AVPlayerView ownership: unmount inline AVPlayerView while fullscreen theater owns the player.
                         if controller.fullscreenVideo != nil {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)

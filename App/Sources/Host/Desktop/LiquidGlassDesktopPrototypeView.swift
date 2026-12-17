@@ -293,10 +293,26 @@ struct LiquidGlassDesktopPrototypeView: View {
         showHomeworkComposer = true
     }
 
+    /// `true` only when the desktop surface behind overlays is completely covered
+    /// (immersive focus, forced rest alarm, a fullscreen app window, or a fullscreen media viewer).
+    /// Floating (non-fullscreen) app windows leave desktop widgets such as the clock visible,
+    /// so desktop timelines must keep ticking while a window is floating.
+    private var isDesktopStageOccluded: Bool {
+        if isImmersiveFocusVisible || focusService.isRestAlarmActive {
+            return true
+        }
+        if showLearningResources && (learningResources.fullscreenVideo != nil || learningResources.imageGallery != nil) {
+            return true
+        }
+        if let activeId = windowManager.coordination.activePrimaryAppId,
+           windowManager.session(for: activeId)?.isFullscreen == true {
+            return true
+        }
+        return false
+    }
+
     private var isDesktopStageActive: Bool {
-        !isImmersiveFocusVisible
-            && !windowManager.coordination.hasForegroundPrimaryWindow
-            && !focusService.isRestAlarmActive
+        !isDesktopStageOccluded
     }
 
     private var isDarkGlassMode: Bool {

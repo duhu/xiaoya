@@ -20,8 +20,9 @@ private struct XiaoyaWidgetIsDarkGlassKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// `false` when the desktop widget stage is covered by a foreground app window,
-    /// immersive focus mode, or full-screen rest alarm. Widgets pause continuous animations/timers when `false`.
+    /// `false` when the desktop widget stage is fully occluded by a full-screen app window,
+    /// full-screen media viewer, immersive focus mode, or full-screen rest alarm.
+    /// Remains `true` while floating (non-fullscreen) windows are open so visible desktop clocks/timers keep ticking.
     var xiaoyaDesktopStageActive: Bool {
         get { self[XiaoyaDesktopStageActiveKey.self] }
         set { self[XiaoyaDesktopStageActiveKey.self] = newValue }

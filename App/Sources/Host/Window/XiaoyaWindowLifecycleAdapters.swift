@@ -71,6 +71,7 @@ extension LearningResourcesController: XiaoyaWindowLifecycleDelegate {
     func windowDidEnterBackground(reason: XiaoyaBackgroundReason) {
         // Pause active video/audio playback while preserving shelf, folder, PDF, and reading state for instant Dock restore.
         stopAndReleaseMedia()
+        fullscreenVideo = nil
     }
 
     func windowReleaseResources(_ resources: XiaoyaResourceClaims) {
