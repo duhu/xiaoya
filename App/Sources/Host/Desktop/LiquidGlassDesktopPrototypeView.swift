@@ -61,6 +61,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     enum TopBarMenuKind: Equatable { case learningTools, growthSpace, controlCenter, addWidget }
 
     @State var growthDashboardTab: GrowthDashboardTab = .overview
+    @State var giftShopTab: GiftShopTab = .wishes
     @State var hanziOpenedInImmersive = false
 
     // Single Source of Truth: ALL desktop windows driven by XiaoyaWindowManager
@@ -75,6 +76,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
     var showFootprints: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.footprints
+    }
+    var showGiftShop: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.giftShop
     }
     var showCastReceiver: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.castReceiver
@@ -250,6 +254,14 @@ struct LiquidGlassDesktopPrototypeView: View {
         if let tab { growthDashboardTab = tab }
         withAnimation(XiaoyaMotion.panel) {
             windowManager.launch(appId: XiaoyaBuiltInAppID.footprints)
+        }
+    }
+
+    func openGiftShop(tab: GiftShopTab? = nil) {
+        closeTopMenus()
+        if let tab { giftShopTab = tab }
+        withAnimation(XiaoyaMotion.panel) {
+            windowManager.launch(appId: XiaoyaBuiltInAppID.giftShop)
         }
     }
 
@@ -557,6 +569,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                     store: littleForestStore,
                     windowManager: windowManager,
                     accent: effectiveAccent,
+                    onOpenGiftShop: {
+                        openGiftShop()
+                    },
                     onOpenLittleForest: {
                         openLittleForest()
                     },
@@ -574,12 +589,39 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(67)
             }
 
+            if showGiftShop {
+                NativeGiftShopOverlay(
+                    selectedTab: $giftShopTab,
+                    store: littleForestStore,
+                    dabingPet: dabingPet,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onOpenCardAlbum: {
+                        openFootprints(tab: .cards)
+                    },
+                    onOpenLittleForest: {
+                        openLittleForest()
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.giftShop)
+                        }
+                    }
+                )
+                .onDisappear { giftShopTab = .wishes }
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
             if showLittleForest {
                 NativeLittleForestOverlay(
                     store: littleForestStore,
                     dabingPet: dabingPet,
                     windowManager: windowManager,
                     accent: effectiveAccent,
+                    onOpenGiftShop: {
+                        openGiftShop()
+                    },
                     onOpenFootprints: {
                         openFootprints()
                     },
@@ -652,6 +694,21 @@ struct LiquidGlassDesktopPrototypeView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 .zIndex(69.5)
+            }
+
+            if let giftCelebration = littleForestStore.activeGiftCelebration {
+                GiftCelebrationOverlayView(
+                    event: giftCelebration,
+                    dabing: dabingPet,
+                    accent: effectiveAccent,
+                    onDismiss: {
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            littleForestStore.activeGiftCelebration = nil
+                        }
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(71.5)
             }
 
             if let celebration = homeworkPraise.activeCelebration {

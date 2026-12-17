@@ -293,6 +293,34 @@ struct ForestGiftRedemption: Identifiable, Codable, Equatable, Sendable {
     let resolvedAt: Int?
 }
 
+struct GiftCelebrationEvent: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case wishGift(costType: String)
+        case outfit(outfitId: String)
+        case scarf(scarfId: String)
+    }
+
+    let id: String
+    let title: String
+    let costLabel: String
+    let subtitle: String
+    let kind: Kind
+
+    init(
+        id: String = UUID().uuidString.lowercased(),
+        title: String,
+        costLabel: String,
+        subtitle: String,
+        kind: Kind
+    ) {
+        self.id = id
+        self.title = title
+        self.costLabel = costLabel
+        self.subtitle = subtitle
+        self.kind = kind
+    }
+}
+
 struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var trees: [ForestTreeInstance]
     var fruits: [ForestFruitInstance]

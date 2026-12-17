@@ -1858,51 +1858,73 @@ final class XiaoyaOSKernel: ObservableObject {
         }
     }
 
-    /// Only legacy currencies support local reservations. The server locks cards at the confirmed price.
-    func redeemWishGift(_ gift: ForestGiftItem) async {
+    /// Instant redemption: verifies balance and fulfills immediately (with fullscreen celebration).
+    @discardableResult
+    func redeemWishGift(_ gift: ForestGiftItem) async -> Bool {
         let usingCards = gift.costType == "cards"
-        guard !growth.cardPurchaseInFlight, usingCards == growth.snapshot.cardsOnly else { return }
-        growth.cardPurchaseInFlight = usingCards
-        defer { if usingCards { growth.cardPurchaseInFlight = false } }
+        guard !growth.cardPurchaseInFlight, (!growth.snapshot.cardsOnly || usingCards) else { return false }
+        growth.cardPurchaseInFlight = true
+        defer { growth.cardPurchaseInFlight = false }
+        let cleanTitle = XiaoyaTextSanitizer.clean(gift.title)
+        let costText = XiaoyaCollectionSymbols.cleanCostText(costType: gift.costType, amount: gift.costAmount)
+        let celebrationSubtitle = gift.costType == "energy"
+            ? "达成成长能量里程碑！快找爸妈领取礼物吧"
+            : "太棒啦！快找爸妈领取你的心愿礼物吧"
         let idemKey = "gred-\(UUID().uuidString.lowercased())"
         if let sync = platformSync, let scope = growth.growthScope, !gift.id.hasSuffix("_local") {
             await flushPendingGrowthEvents()
-            guard growth.growthScope == scope else { return }
+            guard growth.growthScope == scope else { return false }
             if usingCards && !growth.pendingEvents(for: scope).isEmpty {
                 growth.showToast("还有进度正在同步，请稍后再试。")
-                return
+                return false
             }
             do {
                 if let resp = try await sync.redeemGrowthGift(
                     giftId: gift.id, idempotencyKey: idemKey, scope: scope,
                     cardCost: usingCards ? gift.costAmount : nil
                 ) {
-                    guard growth.growthScope == scope else { return }
+                    guard growth.growthScope == scope else { return false }
                     growthRefreshGeneration += 1
                     growth.cardSyncUnavailable = false
                     _ = growth.hydrateFromPlatform(resp.snapshot, scope: scope)
-                    growth.showToast("已申请「\(XiaoyaTextSanitizer.clean(gift.title))」，等爸妈确认。")
-                    return
+                    dabing.applyLittleForestInteraction(bondDelta: 2, moodDelta: 14)
+                    growth.activeGiftCelebration = GiftCelebrationEvent(
+                        title: cleanTitle,
+                        costLabel: gift.costType == "energy" ? "达成 \(costText)" : "已使用 \(costText)",
+                        subtitle: celebrationSubtitle,
+                        kind: .wishGift(costType: gift.costType)
+                    )
+                    return true
                 }
             } catch let error as PlatformPairingError {
                 // Server explicitly rejected (400/404/409): show real backend reason and refresh authoritative snapshot!
                 growth.showToast(error.localizedDescription)
                 await hydrateGrowthFromPlatform()
-                return
+                return false
             } catch {
-                guard growth.growthScope == scope else { return }
+                guard growth.growthScope == scope else { return false }
                 if usingCards {
                     await hydrateGrowthFromPlatform()
-                    growth.showToast("还没收到回复，先看看「申请记录」。")
-                    return
+                    growth.showToast("网络开小差了，请刷新看看有没有兑换成功。")
+                    return false
                 }
             }
         }
         if usingCards {
-            growth.showToast("连接家庭后台后才能用卡片兑换。")
-            return
+            growth.showToast("连接家庭后台后才能用守护兽卡兑换。")
+            return false
         }
-        _ = growth.requestGiftRedemption(gift, eventId: idemKey)
+        let ok = growth.requestGiftRedemption(gift, eventId: idemKey)
+        if ok {
+            dabing.applyLittleForestInteraction(bondDelta: 2, moodDelta: 14)
+            growth.activeGiftCelebration = GiftCelebrationEvent(
+                title: cleanTitle,
+                costLabel: gift.costType == "energy" ? "达成 \(costText)" : "已使用 \(costText)",
+                subtitle: celebrationSubtitle,
+                kind: .wishGift(costType: gift.costType)
+            )
+        }
+        return ok
     }
 }
 

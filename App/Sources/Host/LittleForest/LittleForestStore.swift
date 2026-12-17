@@ -24,6 +24,7 @@ final class LittleForestStore: ObservableObject {
 
     @Published var cardPurchaseInFlight = false
     @Published var cardSyncUnavailable = false
+    @Published var activeGiftCelebration: GiftCelebrationEvent? = nil
     var growthScope: PlatformGrowthScope? {
         didSet {
             guard oldValue != growthScope || startupCardSnapshot != nil else { return }
@@ -755,9 +756,17 @@ final class LittleForestStore: ObservableObject {
         }
     }
 
+    var visibleGifts: [ForestGiftItem] {
+        snapshot.gifts.filter { $0.isActive && (!snapshot.cardsOnly || $0.costType == "cards") }
+    }
+
+    var redeemableGiftCount: Int {
+        visibleGifts.filter { canRedeemGift($0) }.count
+    }
+
     func canRedeemGift(_ gift: ForestGiftItem) -> Bool {
         guard gift.isActive, !gift.isSoldOut, gift.costAmount > 0,
-              (gift.costType == "cards") == snapshot.cardsOnly else { return false }
+              (!snapshot.cardsOnly || gift.costType == "cards") else { return false }
         return currentBalance(forCostType: gift.costType) >= gift.costAmount
     }
 
@@ -769,7 +778,7 @@ final class LittleForestStore: ObservableObject {
             return false
         }
         guard !gift.isSoldOut else {
-            showToast("这份心愿礼物已经申请或兑现满次数啦！")
+            showToast("这份心愿礼物已经换满次数啦！")
             return false
         }
         let current = currentBalance(forCostType: gift.costType)
@@ -778,7 +787,7 @@ final class LittleForestStore: ObservableObject {
             return false
         }
 
-        // Optimistically lock/deduct matching backend atomic semantics
+        // Optimistically deduct matching backend atomic semantics
         switch gift.costType {
         case "tickets":
             snapshot.outfitTickets = max(0, snapshot.outfitTickets - gift.costAmount)
@@ -806,9 +815,10 @@ final class LittleForestStore: ObservableObject {
         }
 
         if let idx = snapshot.gifts.firstIndex(where: { $0.id == gift.id }) {
-            snapshot.gifts[idx].pendingCount += 1
+            snapshot.gifts[idx].fulfilledCount += 1
             snapshot.gifts[idx].redeemedCount += 1
         }
+        let nowTs = Int(Date().timeIntervalSince1970)
         let localRedemption = ForestGiftRedemption(
             id: "gred_local_\(UUID().uuidString.prefix(10).lowercased())",
             giftId: gift.id,
@@ -816,16 +826,16 @@ final class LittleForestStore: ObservableObject {
             giftEmoji: gift.emoji,
             costType: gift.costType,
             costAmount: gift.costAmount,
-            status: "pending",
+            status: "fulfilled",
             parentNote: "",
-            requestedAt: Int(Date().timeIntervalSince1970),
-            resolvedAt: nil
+            requestedAt: nowTs,
+            resolvedAt: nowTs
         )
         snapshot.giftRedemptions.insert(localRedemption, at: 0)
         guard enqueueEvent(kind: "request_gift", sourceAppId: "os.forest", payload: ["giftId": gift.id], eventId: eventId) else {
             return false
         }
-        showToast("已申请「\(XiaoyaTextSanitizer.clean(gift.title))」，等爸妈确认。")
+        showToast("兑换成功！「\(XiaoyaTextSanitizer.clean(gift.title))」到手啦！")
         return true
     }
 

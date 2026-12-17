@@ -117,6 +117,27 @@ extension LiquidGlassDesktopPrototypeView {
                 }
                 .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: true, baseTint: effectiveAccent.opacity(0.32)))
             } else {
+                // 0. 礼物商城直达胶囊（小朋友一眼看到去哪换礼物）
+                Button {
+                    openGiftShop()
+                } label: {
+                    HStack(spacing: 5) {
+                        Label("礼物商城", systemImage: "gift.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                        if littleForestStore.redeemableGiftCount > 0 {
+                            Circle()
+                                .fill(Color(red: 0.92, green: 0.48, blue: 0.12))
+                                .frame(width: 6.5, height: 6.5)
+                        }
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(XiaoyaTopBarPillButtonStyle(accent: effectiveAccent, isActive: showGiftShop))
+                .help(littleForestStore.redeemableGiftCount > 0
+                    ? "礼物商城（有 \(littleForestStore.redeemableGiftCount) 份礼物现在就能换！）"
+                    : "礼物商城（心愿礼物 · 大饼装扮）")
+
                 // 1. 学习工具菜单
                 Button {
                     toggleTopMenu(.learningTools)
@@ -495,6 +516,19 @@ extension LiquidGlassDesktopPrototypeView {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
+
+            let redeemableGifts = littleForestStore.redeemableGiftCount
+            menuActionRow(
+                title: "礼物商城",
+                subtitle: redeemableGifts > 0
+                    ? "\(redeemableGifts) 份心愿现在就能换"
+                    : "挑心愿礼物 · 换大饼装扮",
+                symbol: "gift.fill",
+                tint: effectiveAccent,
+                trailingBadge: redeemableGifts > 0 ? "可换" : nil
+            ) {
+                openGiftShop()
+            }
 
             menuActionRow(
                 title: "小米的小森林",

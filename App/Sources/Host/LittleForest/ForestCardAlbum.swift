@@ -127,7 +127,7 @@ struct ForestCardAlbum: View {
                             metric("已锁定", album.wallet.locked)
                             metric("已用掉", album.wallet.spent)
                         }
-                        Text(album.cardsOnly ? "换完礼物，点亮的卡还在，进度也保留。" : "现在先攒卡。爸妈开启兑换后，就能用卡换礼物。")
+                        Text("换完礼物，点亮的卡还在，进度也保留。")
                             .font(XiaoyaType.rounded(XiaoyaType.body))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
@@ -155,7 +155,7 @@ struct ForestCardAlbum: View {
             .help("同步卡册")
             .accessibilityLabel("同步卡册")
             Button(action: showGifts) {
-                Label(album.cardsOnly ? "去换礼物" : "看心愿", systemImage: "gift")
+                Label("去礼物商城", systemImage: "gift")
             }
             .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
         }

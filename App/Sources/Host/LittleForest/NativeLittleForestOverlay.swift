@@ -10,6 +10,7 @@ struct NativeLittleForestOverlay: View {
     @ObservedObject var dabingPet: NativeDabingPetController
     @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
+    var onOpenGiftShop: (() -> Void)? = nil
     var onOpenFootprints: (() -> Void)? = nil
     var onOpenChineseStudy: (() -> Void)? = nil
     let onClose: () -> Void
@@ -95,6 +96,20 @@ struct NativeLittleForestOverlay: View {
                     }
                 }
                 .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
+
+                if let onOpenGiftShop {
+                    Button(action: onOpenGiftShop) {
+                        HStack(spacing: 5) {
+                            Label("礼物商城", systemImage: "gift")
+                            if store.redeemableGiftCount > 0 {
+                                Circle()
+                                    .fill(XiaoyaPalette.statusAmber)
+                                    .frame(width: 6, height: 6)
+                            }
+                        }
+                    }
+                    .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
+                }
 
                 if let onOpenFootprints {
                     Button(action: onOpenFootprints) {

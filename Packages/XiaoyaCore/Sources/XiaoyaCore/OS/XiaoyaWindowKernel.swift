@@ -146,6 +146,7 @@ public enum XiaoyaBuiltInAppID {
     public static let learningResources = "native.learning-resources"
     public static let littleForest = "native.little-forest"
     public static let footprints = "native.footprints"
+    public static let giftShop = "native.gift-shop"
     public static let praiseArchive = "native.praise-archive"
     public static let castReceiver = "native.cast-receiver"
     public static let hanziHelper = "native.hanzi-helper"
@@ -225,7 +226,7 @@ public enum XiaoyaBuiltInAppCatalog {
         XiaoyaAppDescriptor(
             id: XiaoyaBuiltInAppID.footprints,
             title: "成长看板",
-            subtitle: "成长记录 · 集卡 · 激励",
+            subtitle: "我的成长 · 卡册 · 足迹勋章",
             symbol: "chart.bar.doc.horizontal",
             runtimeKind: .nativeInStage,
             role: .primaryStage,
@@ -237,6 +238,27 @@ public enum XiaoyaBuiltInAppCatalog {
                 defaultHeight: 740,
                 minWidth: 840,
                 minHeight: 560,
+                allowsResize: true,
+                allowsFullscreen: true,
+                allowsMinimize: false,
+                usesSidebarByDefault: true
+            )
+        ),
+        XiaoyaAppDescriptor(
+            id: XiaoyaBuiltInAppID.giftShop,
+            title: "礼物商城",
+            subtitle: "心愿礼物 · 大饼装扮 · 我的兑换",
+            symbol: "gift",
+            runtimeKind: .nativeInStage,
+            role: .primaryStage,
+            entrySurface: .topBarGrowthSpace,
+            backgroundPolicy: .terminateImmediately,
+            resourceClaims: [.audioPlayback],
+            geometry: XiaoyaWindowGeometrySpec(
+                defaultWidth: 1180,
+                defaultHeight: 760,
+                minWidth: 860,
+                minHeight: 580,
                 allowsResize: true,
                 allowsFullscreen: true,
                 allowsMinimize: false,
