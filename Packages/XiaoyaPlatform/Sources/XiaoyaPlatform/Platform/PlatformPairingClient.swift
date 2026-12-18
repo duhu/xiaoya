@@ -760,6 +760,25 @@ public actor PlatformPairingClient {
         ], scope: scope, as: HomeworkTaskEnvelope.self).task
     }
 
+    public func updateHomework(
+        id: String,
+        revision: Int,
+        title: String,
+        subject: String,
+        estimatedMinutes: Int,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkTask {
+        let safeMinutes = PlatformHomeworkTask.clampedEstimatedMinutes(estimatedMinutes)
+        return try await postHomework([
+            "action": .string("update"),
+            "id": .string(id),
+            "revision": .number(Double(revision)),
+            "title": .string(title),
+            "subject": .string(subject),
+            "estimatedMinutes": .number(Double(safeMinutes)),
+        ], scope: scope, as: HomeworkTaskEnvelope.self).task
+    }
+
     private struct HomeworkTaskEnvelope: Decodable {
         let task: PlatformHomeworkTask
 

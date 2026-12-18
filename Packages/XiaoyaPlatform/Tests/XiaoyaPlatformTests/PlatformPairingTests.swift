@@ -913,6 +913,8 @@ struct PlatformPairingTests {
                 }
             case .string("defer"):
                 responseJSON = #"{"id":"hw-defer","subject":"英语","title":"听写","assignedDate":"2026-12-13","estimatedMinutes":15,"status":"pending","revision":4,"deferredFromDate":"2026-12-12","deferCount":1}"#
+            case .string("update"):
+                responseJSON = #"{"id":"hw-edit","subject":"语文","title":"抄写词语两遍","assignedDate":"2026-12-12","estimatedMinutes":35,"status":"pending","revision":5}"#
             default:
                 Issue.record("Unexpected homework action: \(String(describing: payload["action"]))")
                 responseJSON = "{}"
@@ -977,8 +979,22 @@ struct PlatformPairingTests {
         #expect(deferred.deferredFromDate == "2026-12-12")
         #expect(deferred.deferCount == 1)
 
+        // 7. updateHomework sends action="update" + revision + clamped minutes
+        let updated = try await client.updateHomework(
+            id: "hw-edit",
+            revision: 4,
+            title: "抄写词语两遍",
+            subject: "语文",
+            estimatedMinutes: 35,
+            scope: scope
+        )
+        #expect(updated.title == "抄写词语两遍")
+        #expect(updated.subject == "语文")
+        #expect(updated.estimatedMinutes == 35)
+        #expect(updated.revision == 5)
+
         let bodies = await log.all()
-        #expect(bodies.count == 8)
+        #expect(bodies.count == 9)
 
         #expect(bodies[0]["action"] == .string("add"))
         #expect(bodies[0]["planKind"] == nil)
@@ -1015,6 +1031,13 @@ struct PlatformPairingTests {
         #expect(bodies[7]["action"] == .string("defer"))
         #expect(bodies[7]["id"] == .string("hw-defer"))
         #expect(bodies[7]["revision"] == .number(3))
+
+        #expect(bodies[8]["action"] == .string("update"))
+        #expect(bodies[8]["id"] == .string("hw-edit"))
+        #expect(bodies[8]["revision"] == .number(4))
+        #expect(bodies[8]["title"] == .string("抄写词语两遍"))
+        #expect(bodies[8]["subject"] == .string("语文"))
+        #expect(bodies[8]["estimatedMinutes"] == .number(35))
     }
 
     @Test("ChineseRecitationAnnotation decodes optional isTextbook flag with backward-compatible false default")

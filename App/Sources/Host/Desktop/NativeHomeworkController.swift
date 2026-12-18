@@ -605,6 +605,64 @@ final class NativeHomeworkController: ObservableObject {
         }
     }
 
+    func update(
+        id: String,
+        title: String,
+        subject: String,
+        estimatedMinutes: Int
+    ) async throws {
+        guard let scope else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        if let pendingFocus = inFlightFocusRecordTasks[id] {
+            await pendingFocus.value
+        }
+        guard self.scope == scope else { throw CancellationError() }
+        guard let task = items.first(where: { $0.id == id && $0.status == .pending }) else {
+            await refresh()
+            throw PlatformPairingError.rejected(code: "HOMEWORK_NOT_FOUND", message: "这项作业已不在待办中，已为你刷新。")
+        }
+        guard !completing.contains(id), !deferredCompletions.contains(id), !deferring.contains(id) else {
+            throw PlatformPairingError.rejected(code: "HOMEWORK_BUSY", message: "这项作业正在处理中，请稍后再试。")
+        }
+        let cleanTitle = String(title.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(120))
+        guard !cleanTitle.isEmpty else {
+            throw PlatformPairingError.rejected(code: "INVALID_HOMEWORK", message: "请填写作业内容。")
+        }
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSubject = PlatformHomeworkTask.subjects.contains(trimmedSubject)
+            ? trimmedSubject
+            : HomeworkSubjectGroup.group(for: trimmedSubject).rawValue
+        let safeMinutes = PlatformHomeworkTask.clampedEstimatedMinutes(estimatedMinutes)
+        if cleanTitle == task.title,
+           normalizedSubject == task.subject,
+           safeMinutes == task.estimatedMinutes {
+            return
+        }
+        do {
+            let updated = try await pairing.updateHomework(
+                id: task.id,
+                revision: task.revision,
+                title: cleanTitle,
+                subject: normalizedSubject,
+                estimatedMinutes: safeMinutes,
+                scope: scope
+            )
+            guard self.scope == scope else { throw CancellationError() }
+            mutationVersion += 1
+            if let index = items.firstIndex(where: { $0.id == id }) {
+                items[index] = updated
+            }
+            evaluateDeadlineTensionIfNeeded()
+            await refresh()
+        } catch {
+            if self.scope == scope {
+                await refresh()
+            }
+            throw error
+        }
+    }
+
     func recordFocusMinutes(taskId: String, sessionId: String, minutes: Int) async {
         guard let scope, minutes > 0 else { return }
         let previousTask = inFlightFocusRecordTasks[taskId]

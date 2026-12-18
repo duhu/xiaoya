@@ -397,6 +397,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                     },
                     onAddHomework: {
                         homeworkMotionPreview.addSample()
+                    },
+                    onEdit: { sample, newTitle, newSubject, newMinutes in
+                        homeworkMotionPreview.update(
+                            id: sample.id,
+                            title: newTitle,
+                            subject: newSubject,
+                            estimatedMinutes: newMinutes
+                        )
                     }
                 )
                 .zIndex(46)
@@ -439,6 +447,14 @@ struct LiquidGlassDesktopPrototypeView: View {
                         homework.deferToTomorrow(id: task.id) { err in
                             viewModel.showNotice(err, isError: true)
                         }
+                    },
+                    onEdit: { task, newTitle, newSubject, newMinutes in
+                        try await homework.update(
+                            id: task.id,
+                            title: newTitle,
+                            subject: newSubject,
+                            estimatedMinutes: newMinutes
+                        )
                     }
                 )
                 .zIndex(46)

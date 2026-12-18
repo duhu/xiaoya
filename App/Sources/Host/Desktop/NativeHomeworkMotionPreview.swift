@@ -149,6 +149,26 @@ struct HomeworkMotionPreviewState {
         pendingUndo = nil
     }
 
+    mutating func update(id: String, title: String, subject: String, estimatedMinutes: Int) {
+        guard let idx = samples.firstIndex(where: { $0.id == id }) else { return }
+        let existing = samples[idx]
+        let cleanTitle = String(title.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(120))
+        guard !cleanTitle.isEmpty else { return }
+        samples[idx] = Sample(
+            id: existing.id,
+            subject: subject,
+            body: cleanTitle,
+            estimatedMinutes: estimatedMinutes,
+            actualMinutes: existing.actualMinutes,
+            planKind: existing.planKind,
+            weekSlot: existing.weekSlot,
+            weekTotalSlots: existing.weekTotalSlots,
+            deferCount: existing.deferCount,
+            canDefer: existing.canDefer,
+            actionKind: existing.actionKind
+        )
+    }
+
     mutating func dismissUndo(id: String) {
         if pendingUndo?.id == id {
             pendingUndo = nil
@@ -340,8 +360,10 @@ struct NativeHomeworkMotionPreview: View {
     let onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)?
     let onAddHomework: (() -> Void)?
     let onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)?
+    let onEdit: ((HomeworkMotionPreviewState.Sample, String, String, Int) async throws -> Void)?
 
     @State private var hoveredID: String?
+    @State private var editingSample: HomeworkMotionPreviewState.Sample?
     @State private var poppingIDs: Set<String> = []
     @State private var completedPendingRemovalIDs: Set<String> = []
     @State private var squashingIDs: Set<String> = []
@@ -371,7 +393,8 @@ struct NativeHomeworkMotionPreview: View {
         onUndo: (() -> Void)? = nil,
         onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
         onAddHomework: (() -> Void)? = nil,
-        onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil
+        onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
+        onEdit: ((HomeworkMotionPreviewState.Sample, String, String, Int) async throws -> Void)? = nil
     ) {
         self.samples = samples
         self.latestInsertedID = latestInsertedID
@@ -384,6 +407,7 @@ struct NativeHomeworkMotionPreview: View {
         self.onStartFocus = onStartFocus
         self.onAddHomework = onAddHomework
         self.onDefer = onDefer
+        self.onEdit = onEdit
         self._liveSampleCount = State(initialValue: samples.count)
     }
 
@@ -464,6 +488,7 @@ struct NativeHomeworkMotionPreview: View {
                                                             isPopping: poppingIDs.contains(sample.id),
                                                             isSquashing: squashingIDs.contains(sample.id),
                                                             canStartFocus: onStartFocus != nil,
+                                                            canEdit: sample.actionKind == .focus && onEdit != nil,
                                                             canDefer: sample.canDefer && onDefer != nil,
                                                             onComplete: {
                                                                 triggerBlockComplete(
@@ -476,6 +501,9 @@ struct NativeHomeworkMotionPreview: View {
                                                             },
                                                             onStartFocus: {
                                                                 onStartFocus?(sample)
+                                                            },
+                                                            onEdit: {
+                                                                editingSample = sample
                                                             },
                                                             onDefer: {
                                                                 onDefer?(sample)
@@ -594,6 +622,14 @@ struct NativeHomeworkMotionPreview: View {
             trayImpactTask?.cancel()
             crownBounceTask?.cancel()
             completedPendingRemovalIDs.removeAll()
+        }
+        .sheet(item: $editingSample) { sample in
+            NativeHomeworkEditorSheet(
+                sample: sample,
+                accent: accent
+            ) { newTitle, newSubject, newMinutes in
+                try await onEdit?(sample, newTitle, newSubject, newMinutes)
+            }
         }
     }
 
@@ -1007,9 +1043,11 @@ private struct HomeworkWoodenBlockRow: View {
     let isPopping: Bool
     let isSquashing: Bool
     let canStartFocus: Bool
+    let canEdit: Bool
     let canDefer: Bool
     let onComplete: () -> Void
     let onStartFocus: () -> Void
+    let onEdit: () -> Void
     let onDefer: () -> Void
 
     @State private var isCheckHovered = false
@@ -1344,6 +1382,13 @@ private struct HomeworkWoodenBlockRow: View {
                     onStartFocus()
                 } label: {
                     Label(sample.isChineseReading ? "开始今日阅读" : (sample.isChineseDictation ? "开始今日默写" : "开始 \(sample.estimatedMinutes) 分钟专注"), systemImage: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : "play.fill"))
+                }
+            }
+            if canEdit {
+                Button {
+                    onEdit()
+                } label: {
+                    Label("修改内容与时间", systemImage: "pencil")
                 }
             }
             if canDefer {
