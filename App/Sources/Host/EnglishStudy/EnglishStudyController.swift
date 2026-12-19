@@ -53,6 +53,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     private var audioPlayer: AVAudioPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var splitTask: Task<Void, Never>?
+    private var speakTask: Task<Void, Never>?
     private var lastAdvanceTime: Date = .distantPast
     private var dictationStartedAt: Date = Date()
     private var imageLoadingURLs: Set<String> = []
@@ -236,6 +237,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func stopSpeech() {
         splitTask?.cancel()
         splitTask = nil
+        speakTask?.cancel()
+        speakTask = nil
         audioPlayer?.stop()
         audioPlayer = nil
         if speechSynthesizer.isSpeaking {
@@ -250,22 +253,57 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         isSpeaking = true
-        let targetSpeed = rate ?? settings.ttsRate
-        Task { @MainActor [weak self] in
+        let targetSpeed = min(1.3, max(0.7, rate ?? settings.ttsRate))
+        let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
+        let cacheRole = String(format: "english_us_%.2f", targetSpeed)
+        speakTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let tts = try await self.pairing.synthesizeEnglishSpeech(text: cleaned, speed: targetSpeed)
+                let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: cacheRole, modelRevision: modelRev)
+                let audioData: Data
+                let playbackSpeed: Float
+                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: cleaned, voiceId: cacheScope) {
+                    audioData = cached
+                    let resolvedSpeed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(forRole: cacheRole, modelRevision: modelRev)
+                    playbackSpeed = abs(resolvedSpeed - 1.0) > 0.01 ? resolvedSpeed : Float(targetSpeed)
+                } else {
+                    let tts = try await self.pairing.synthesizeEnglishSpeech(text: cleaned, speed: targetSpeed)
+                    guard !Task.isCancelled else { return }
+                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
+                        tts.voiceId,
+                        playbackSpeed: tts.playbackSpeed,
+                        forRole: cacheRole,
+                        modelRevision: modelRev
+                    )
+                    XiaoyaVoicePlayer.shared.storeCachedAudio(
+                        tts.audioData,
+                        text: cleaned,
+                        voiceId: resolvedScope,
+                        mimeType: tts.mimeType
+                    )
+                    audioData = tts.audioData
+                    playbackSpeed = tts.playbackSpeed
+                }
                 guard !Task.isCancelled else { return }
-                let player = try AVAudioPlayer(data: tts.audioData)
+                let clampedRate = min(1.3, max(0.7, playbackSpeed))
+                let player = try AVAudioPlayer(data: audioData)
+                if abs(clampedRate - 1.0) > 0.01 {
+                    player.enableRate = true
+                    player.rate = clampedRate
+                }
                 player.prepareToPlay()
                 player.play()
                 self.audioPlayer = player
-                let waitSec = max(0.45, player.duration + 0.15)
+                let waitSec = max(0.45, (player.duration / Double(clampedRate)) + 0.15)
                 try? await Task.sleep(for: .seconds(waitSec))
                 if self.audioPlayer === player {
                     self.isSpeaking = false
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled else { return }
+                NSLog("[EnglishStudy] Cloud TTS failed, falling back to en-US system voice: %@", error.localizedDescription)
                 self.speakOffline(cleaned, rate: Float(min(0.55, max(0.32, targetSpeed * 0.52))))
             }
         }
@@ -290,9 +328,60 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
+    private static let roboticEnglishVoiceNames: Set<String> = [
+        "eddy", "flo", "grandma", "grandpa", "reed", "rocko", "sandy", "shelley",
+        "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos",
+        "good news", "jester", "junior", "kathy", "organ", "superstar",
+        "trinoids", "whisper", "wobble", "zarvox", "ralph", "fred", "bruce",
+    ]
+
+    private static let preferredEnglishNames: [String] = [
+        "samantha", "ava", "zoe", "allison", "nicky", "alex",
+    ]
+
+    private static func isRoboticSystemVoice(_ voice: AVSpeechSynthesisVoice) -> Bool {
+        let idLower = voice.identifier.lowercased()
+        if idLower.contains("eloquence") || idLower.contains("speech.synthesis.voice") {
+            return true
+        }
+        let nameLower = voice.name.lowercased()
+        if roboticEnglishVoiceNames.contains(nameLower) {
+            return true
+        }
+        let nameHead = nameLower.split(separator: " ").first.map(String.init) ?? ""
+        return roboticEnglishVoiceNames.contains(nameHead)
+    }
+
+    private static func preferredEnglishUSVoice() -> AVSpeechSynthesisVoice? {
+        let allUS = AVSpeechSynthesisVoice.speechVoices().filter {
+            let lang = $0.language.lowercased()
+            return lang == "en-us" || lang == "en_us"
+        }
+        let natural = allUS.filter { !isRoboticSystemVoice($0) }
+        let candidates = natural.isEmpty ? allUS : natural
+        if let siriPremium = candidates.first(where: { $0.identifier.lowercased().contains("siri") && $0.quality == .premium }) {
+            return siriPremium
+        }
+        if let premium = candidates.first(where: { $0.quality == .premium }) {
+            return premium
+        }
+        if let siri = candidates.first(where: { $0.identifier.lowercased().contains("siri") }) {
+            return siri
+        }
+        if let enhanced = candidates.first(where: { $0.quality == .enhanced }) {
+            return enhanced
+        }
+        for preferred in preferredEnglishNames {
+            if let hit = candidates.first(where: { $0.name.lowercased().contains(preferred) }) {
+                return hit
+            }
+        }
+        return candidates.first ?? AVSpeechSynthesisVoice(language: "en-US")
+    }
+
     private func speakOffline(_ text: String, rate: Float) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.voice = Self.preferredEnglishUSVoice()
         utterance.rate = rate
         speechSynthesizer.speak(utterance)
         Task { @MainActor [weak self] in

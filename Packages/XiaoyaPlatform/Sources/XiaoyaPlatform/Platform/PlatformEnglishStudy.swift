@@ -222,6 +222,14 @@ public struct EnglishTTSResponse: Sendable {
     public let audioData: Data
     public let mimeType: String
     public let playbackSpeed: Float
+    public let voiceId: String?
+
+    public init(audioData: Data, mimeType: String, playbackSpeed: Float, voiceId: String? = nil) {
+        self.audioData = audioData
+        self.mimeType = mimeType
+        self.playbackSpeed = playbackSpeed
+        self.voiceId = voiceId
+    }
 }
 
 // MARK: - PlatformPairingClient Endpoints
@@ -394,7 +402,9 @@ extension PlatformPairingClient {
     public func synthesizeEnglishSpeech(text: String, speed: Double = 0.9) async throws -> EnglishTTSResponse {
         struct Body: Encodable {
             let text: String
-            let role: String
+            let voiceProfile: String
+            let style: String
+            let format: String
             let speed: Double
         }
         guard let binding = try deviceBinding() else {
@@ -404,7 +414,9 @@ extension PlatformPairingClient {
         request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Body(text: text, role: "english_us", speed: speed))
+        request.httpBody = try JSONEncoder().encode(
+            Body(text: text, voiceProfile: "english_us", style: "clear", format: "wav", speed: speed)
+        )
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         guard response.statusCode == 200, !data.isEmpty else {
@@ -412,6 +424,12 @@ extension PlatformPairingClient {
         }
         let mime = response.mimeType ?? response.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
         let speedHeader = response.value(forHTTPHeaderField: "X-Xiaoya-TTS-Speed").flatMap(Float.init) ?? Float(speed)
-        return EnglishTTSResponse(audioData: data, mimeType: mime, playbackSpeed: min(1.3, max(0.7, speedHeader)))
+        let voiceId = response.value(forHTTPHeaderField: "X-Xiaoya-Voice-Id")
+        return EnglishTTSResponse(
+            audioData: data,
+            mimeType: mime,
+            playbackSpeed: min(1.3, max(0.7, speedHeader)),
+            voiceId: voiceId
+        )
     }
 }

@@ -105,4 +105,66 @@ struct PlatformEnglishStudyTests {
         #expect(res.session.kind == "quick_zh")
         #expect(res.questions?.first?.options.count == 3)
     }
+
+    @Test("synthesizeEnglishSpeech sends voiceProfile english_us, style, format, speed and parses voiceId")
+    func synthesizeEnglishSpeechPayloadAndHeaders() async throws {
+        final class InMemoryPairingStore: PlatformPairingPersistence, @unchecked Sendable {
+            private let lock = NSLock()
+            private var data: Data?
+            func load() -> Data? { lock.withLock { data } }
+            func save(_ data: Data) { lock.withLock { self.data = data } }
+        }
+
+        actor RequestCapture {
+            var last: URLRequest?
+            func record(_ req: URLRequest) { last = req }
+            func get() -> URLRequest? { last }
+        }
+
+        let capture = RequestCapture()
+        let fakeWav = Data("RIFF\u{00}\u{00}\u{00}\u{00}WAVE".utf8)
+        let client = PlatformPairingClient(persistence: InMemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            if url.path.hasSuffix("/api/v1/device/login") {
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+                let body = #"{"deviceId":"dev_eng","deviceName":"英语桌面","pairedAt":"2026-12-19T00:00:00Z"}"#
+                return (Data(body.utf8), response)
+            }
+            await capture.record(request)
+            let response = try #require(HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": "audio/wav",
+                    "X-Xiaoya-TTS-Speed": "0.85",
+                    "X-Xiaoya-Voice-Id": "english_us:qwen3-tts-flash:Cherry:abcd1234",
+                ]
+            ))
+            return (fakeWav, response)
+        }
+
+        _ = try await client.login(
+            address: "http://127.0.0.1:8087",
+            username: "parent",
+            password: "test-password",
+            deviceName: "英语桌面",
+            launcherVersion: "1.0"
+        )
+
+        let tts = try await client.synthesizeEnglishSpeech(text: "elephant", speed: 0.85)
+        let req = try #require(await capture.get())
+        #expect(req.httpMethod == "POST")
+        #expect(req.url?.path == "/api/v1/device/models/speech/tts")
+        let body = try #require(req.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["text"] as? String == "elephant")
+        #expect(json["voiceProfile"] as? String == "english_us")
+        #expect(json["style"] as? String == "clear")
+        #expect(json["format"] as? String == "wav")
+        #expect(json["speed"] as? Double == 0.85)
+        #expect(tts.audioData == fakeWav)
+        #expect(tts.playbackSpeed == 0.85)
+        #expect(tts.voiceId == "english_us:qwen3-tts-flash:Cherry:abcd1234")
+    }
 }
