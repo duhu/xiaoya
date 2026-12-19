@@ -100,6 +100,7 @@ extension HostWindowController {
                         XiaoyaOSKernel.shared.handleGrowthScopeChanged(scope)
                         self?.homeworkController.setScope(scope)
                         self?.chineseStudyController.setScope(scope)
+                        self?.englishStudyController.setScope(scope)
                         self?.learningResourcesController.setScope(scope)
                     }
                 }

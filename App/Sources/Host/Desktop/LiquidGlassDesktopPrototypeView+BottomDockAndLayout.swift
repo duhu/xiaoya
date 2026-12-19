@@ -141,6 +141,45 @@ extension LiquidGlassDesktopPrototypeView {
                 }
             }
 
+            let enDotColor: Color = isEnglishStudyMinimized
+                ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                : (showEnglishStudy ? effectiveAccent : .clear)
+            dockTile(
+                id: "native-english-study-core",
+                title: isEnglishStudyMinimized ? "小芽英语（已收起，点此恢复）" : "小芽英语",
+                dotColor: enDotColor,
+                isRunning: showEnglishStudy || isEnglishStudyMinimized
+            ) {
+                openEnglishStudy()
+            } icon: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.22, green: 0.56, blue: 0.85),
+                                    Color(red: 0.14, green: 0.40, blue: 0.70)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+                        )
+                    Image(systemName: "character.book.closed.fill")
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 34, height: 34)
+            }
+            .contextMenu {
+                Button("打开小芽英语") { openEnglishStudy() }
+                Button("背词卡片") { openEnglishStudy(initialScreen: .cards) }
+                Button("今日默写") { openEnglishStudy(initialScreen: .dictation) }
+            }
+
             ForEach(visibleDockApps) { app in
                 let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
                 let unifiedWebId = XiaoyaBuiltInAppID.webApp(id: app.id)

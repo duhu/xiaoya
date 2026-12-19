@@ -42,6 +42,7 @@ final class HostWindowController: NSWindowController {
     let windowManager = XiaoyaWindowManager()
     lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
     lazy var chineseStudyController = ChineseStudyController(pairing: platformPairingClient, homework: homeworkController)
+    lazy var englishStudyController = EnglishStudyController(pairing: platformPairingClient)
     lazy var learningResourcesController: LearningResourcesController = {
         let controller = LearningResourcesController(pairing: platformPairingClient, homework: homeworkController)
         controller.requestParentPinAuth = { [weak self] completion in
@@ -371,6 +372,7 @@ final class HostWindowController: NSWindowController {
         logiPopMouseReadyCancellable = nil
         stopDabingVoiceHotkey()
         chineseStudyController.cleanupOnClose()
+        englishStudyController.cleanupOnClose()
         learningResourcesController.cleanupOnClose()
         XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()
     }

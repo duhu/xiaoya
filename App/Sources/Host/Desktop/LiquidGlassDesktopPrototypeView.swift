@@ -29,6 +29,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
     @ObservedObject var chineseStudy: ChineseStudyController
+    @ObservedObject var englishStudy: EnglishStudyController
     @ObservedObject var learningResources: LearningResourcesController
     @ObservedObject var examCropController: ExamCropWindowController
     let revealExamExportsInFinder: Bool
@@ -68,6 +69,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     var showChineseStudy: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.chineseStudy
     }
+    var showEnglishStudy: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.englishStudy
+    }
     var showLearningResources: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.learningResources
     }
@@ -101,6 +105,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     }
     var isChineseStudyMinimized: Bool {
         windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.chineseStudy)
+    }
+    var isEnglishStudyMinimized: Bool {
+        windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.englishStudy)
     }
     var isLearningResourcesMinimized: Bool {
         windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.learningResources)
@@ -226,6 +233,19 @@ struct LiquidGlassDesktopPrototypeView: View {
         hoveredDockAppId = nil
         withAnimation(.easeOut(duration: 0.24)) {
             windowManager.launch(appId: XiaoyaBuiltInAppID.chineseStudy)
+        }
+    }
+
+    func openEnglishStudy(initialScreen: EnglishStudyScreen? = nil) {
+        closeTopMenus()
+        dockQuickMenuCloseTask?.cancel()
+        hoveredDockQuickMenuId = nil
+        hoveredDockAppId = nil
+        if let initialScreen, !isEnglishStudyMinimized {
+            englishStudy.screen = initialScreen
+        }
+        withAnimation(.easeOut(duration: 0.24)) {
+            windowManager.launch(appId: XiaoyaBuiltInAppID.englishStudy)
         }
     }
 
@@ -506,6 +526,21 @@ struct LiquidGlassDesktopPrototypeView: View {
                     onClose: {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             windowManager.close(appId: XiaoyaBuiltInAppID.chineseStudy)
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
+            if showEnglishStudy {
+                NativeEnglishStudyOverlay(
+                    controller: englishStudy,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.englishStudy)
                         }
                     }
                 )

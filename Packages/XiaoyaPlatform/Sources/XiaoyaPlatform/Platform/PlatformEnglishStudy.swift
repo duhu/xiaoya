@@ -1,0 +1,417 @@
+import Foundation
+import XiaoyaCore
+
+// MARK: - Wire DTOs for 小芽英语 (/api/v1/device/english/*)
+
+public struct EnglishPosEntry: Codable, Equatable, Sendable {
+    public let pos: String
+    public let zh: String
+
+    public init(pos: String = "", zh: String) {
+        self.pos = pos
+        self.zh = zh
+    }
+}
+
+public struct EnglishPhonicsTip: Codable, Equatable, Sendable, Hashable {
+    public let part: String
+    public let ipa: String
+    public let tip: String
+
+    public init(part: String = "", ipa: String = "", tip: String) {
+        self.part = part
+        self.ipa = ipa
+        self.tip = tip
+    }
+}
+
+public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let word: String
+    public let normalizedWord: String
+    public let sourceType: String
+    public let sourceLabel: String
+    public let tagBook: String
+    public let tagUnit: String
+    public let tagLesson: String
+    public let phoneticUs: String
+    public let posList: [EnglishPosEntry]
+    public let zhSummary: String
+    public let syllables: String
+    public let pronunciationChunks: [String]
+    public let phonics: [EnglishPhonicsTip]
+    public let structureHint: String
+    public let mnemonicHint: String
+    public let imageAssetPath: String
+    public let imageUrl: String
+    public let exampleEn: String
+    public let exampleZh: String
+    public let enrichmentStatus: String
+    public let status: String
+    public let dictationCount: Int
+    public let correctCount: Int
+    public let wrongCount: Int
+    public let correctStreak: Int
+    public let familiarSkimmed: Bool
+    public let srsStage: Int
+    public let nextReviewDay: String
+
+    public var primaryPos: String {
+        posList.first?.pos ?? ""
+    }
+
+    public var statusLabel: String {
+        switch status {
+        case "mastered": return "已会"
+        case "wrong": return "错误"
+        case "learning": return "待巩固"
+        default: return "新学"
+        }
+    }
+
+    public var displayChunks: [String] {
+        let cleaned = pronunciationChunks.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        if !cleaned.isEmpty { return cleaned }
+        let split = syllables.split(separator: "·").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return split.isEmpty ? [word] : split
+    }
+
+    public var tagSummary: String {
+        [tagBook, tagUnit, tagLesson].filter { !$0.isEmpty }.joined(separator: " / ")
+    }
+}
+
+public struct EnglishDictationPlan: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let planKind: String
+    public let weekdays: [Int]
+    public let dailyCount: Int
+    public let promptMode: String
+    public let scheduledDay: String
+    public let status: String
+}
+
+public struct EnglishReviewPlan: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let scheduledDay: String
+    public let mode: String
+    public let promptMode: String
+    public let status: String
+}
+
+public struct EnglishSettings: Codable, Equatable, Sendable {
+    public let ebbinghausIntervals: [Int]
+    public let dailyReviewLimit: Int
+    public let wrongResetPolicy: String
+    public let masteryRule: String
+    public let defaultPromptMode: String
+    public let ttsRate: Double
+    public let ttsRepeats: Int
+    public let lookupAutoAdd: Bool
+    public let homeworkSyncEnabled: Bool
+
+    public static let defaultValue = EnglishSettings(
+        ebbinghausIntervals: [1, 2, 4, 7, 15, 30],
+        dailyReviewLimit: 20,
+        wrongResetPolicy: "reset_to_zero",
+        masteryRule: "streak_3",
+        defaultPromptMode: "zh",
+        ttsRate: 0.9,
+        ttsRepeats: 2,
+        lookupAutoAdd: true,
+        homeworkSyncEnabled: true
+    )
+}
+
+public struct EnglishTodayCounts: Codable, Equatable, Sendable {
+    public let new: Int
+    public let learning: Int
+    public let wrong: Int
+    public let mastered: Int
+    public let total: Int
+    public let due: Int
+
+    public static let empty = EnglishTodayCounts(new: 0, learning: 0, wrong: 0, mastered: 0, total: 0, due: 0)
+}
+
+public struct EnglishSession: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let sessionDay: String
+    public let kind: String
+    public let planId: String?
+    public let promptMode: String
+    public let wordIds: [String]
+    public let totalCount: Int
+    public let correctCount: Int
+    public let wrongCount: Int
+    public let durationSec: Int
+    public let status: String
+}
+
+public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
+    public let day: String
+    public let counts: EnglishTodayCounts
+    public let dueWords: [EnglishWordItem]
+    public let todayPlans: [EnglishDictationPlan]
+    public let todayReviewPlans: [EnglishReviewPlan]
+    public let upcomingReviewPlans: [EnglishReviewPlan]
+    public let sessions: [EnglishSession]
+    public let settings: EnglishSettings
+}
+
+public struct EnglishLookupResponse: Codable, Equatable, Sendable {
+    public let word: EnglishWordItem
+    public let isNew: Bool
+    public let saved: Bool
+}
+
+public struct EnglishWordsResponse: Codable, Equatable, Sendable {
+    public let words: [EnglishWordItem]
+}
+
+public struct EnglishWordSingleResponse: Codable, Equatable, Sendable {
+    public let word: EnglishWordItem
+}
+
+public struct EnglishQuizOption: Codable, Equatable, Identifiable, Sendable {
+    public let wordId: String
+    public let word: String
+    public let pos: String
+    public let zh: String
+
+    public var id: String { wordId }
+}
+
+public struct EnglishQuizQuestion: Codable, Equatable, Identifiable, Sendable {
+    public let wordId: String
+    public let word: String
+    public let phoneticUs: String
+    public let zhSummary: String
+    public let options: [EnglishQuizOption]
+
+    public var id: String { wordId }
+}
+
+public struct EnglishSessionCreateResponse: Codable, Equatable, Sendable {
+    public let session: EnglishSession
+    public let words: [EnglishWordItem]
+    public let questions: [EnglishQuizQuestion]?
+}
+
+public struct EnglishSessionSubmitItem: Codable, Equatable, Sendable {
+    public let wordId: String
+    public let result: String
+    public let selectedOption: String?
+
+    public init(wordId: String, result: String, selectedOption: String? = nil) {
+        self.wordId = wordId
+        self.result = result
+        self.selectedOption = selectedOption
+    }
+}
+
+public struct EnglishSessionSubmitResponse: Codable, Equatable, Sendable {
+    public let session: EnglishSession
+    public let newlyMastered: Int?
+    public let alreadyCompleted: Bool
+}
+
+public struct EnglishTTSResponse: Sendable {
+    public let audioData: Data
+    public let mimeType: String
+    public let playbackSpeed: Float
+}
+
+// MARK: - PlatformPairingClient Endpoints
+
+extension PlatformPairingClient {
+    public func fetchEnglishToday(day: String? = nil) async throws -> EnglishTodaySnapshot {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/today")
+        if let day, !day.isEmpty,
+           var components = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            components.queryItems = [URLQueryItem(name: "date", value: day)]
+            request.url = components.url
+        }
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishTodaySnapshot.self, from: data)
+    }
+
+    public func fetchEnglishWords(
+        book: String = "",
+        unit: String = "",
+        lesson: String = "",
+        status: String = "",
+        query: String = ""
+    ) async throws -> [EnglishWordItem] {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/words")
+        if var components = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            var items: [URLQueryItem] = []
+            if !book.isEmpty { items.append(URLQueryItem(name: "book", value: book)) }
+            if !unit.isEmpty { items.append(URLQueryItem(name: "unit", value: unit)) }
+            if !lesson.isEmpty { items.append(URLQueryItem(name: "lesson", value: lesson)) }
+            if !status.isEmpty { items.append(URLQueryItem(name: "status", value: status)) }
+            if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+            if !items.isEmpty { components.queryItems = items }
+            request.url = components.url
+        }
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordsResponse.self, from: data).words
+    }
+
+    public func lookupEnglishWord(_ word: String) async throws -> EnglishLookupResponse {
+        struct Body: Encodable { let word: String }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/lookup")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(word: word))
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishLookupResponse.self, from: data)
+    }
+
+    public func setEnglishWordSkimmed(wordId: String, skimmed: Bool) async throws -> EnglishWordItem {
+        struct Body: Encodable { let skimmed: Bool }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/words/\(wordId)/skim")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(skimmed: skimmed))
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordSingleResponse.self, from: data).word
+    }
+
+    public func createEnglishSession(
+        kind: String,
+        planId: String? = nil,
+        reviewPlanId: String? = nil,
+        promptMode: String = "zh",
+        wordIds: [String]? = nil
+    ) async throws -> EnglishSessionCreateResponse {
+        struct Body: Encodable {
+            let kind: String
+            let planId: String?
+            let reviewPlanId: String?
+            let promptMode: String
+            let wordIds: [String]?
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/sessions")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            Body(kind: kind, planId: planId, reviewPlanId: reviewPlanId, promptMode: promptMode, wordIds: wordIds)
+        )
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 201 && response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishSessionCreateResponse.self, from: data)
+    }
+
+    public func submitEnglishSession(
+        sessionId: String,
+        items: [EnglishSessionSubmitItem],
+        durationSec: Int = 0
+    ) async throws -> EnglishSessionSubmitResponse {
+        struct Body: Encodable {
+            let items: [EnglishSessionSubmitItem]
+            let durationSec: Int
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/sessions/\(sessionId)/submit")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(items: items, durationSec: durationSec))
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishSessionSubmitResponse.self, from: data)
+    }
+
+    public func fetchEnglishAssetData(assetUrlPath: String) async throws -> Data {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        let prefix = "/api/v1/device/"
+        let rel = assetUrlPath.hasPrefix(prefix) ? String(assetUrlPath.dropFirst(prefix.count)) : assetUrlPath
+        let request = binding.request(path: rel)
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard response.statusCode == 200, !data.isEmpty else {
+            throw PlatformPairingError.invalidResponse
+        }
+        return data
+    }
+
+    public func synthesizeEnglishSpeech(text: String, speed: Double = 0.9) async throws -> EnglishTTSResponse {
+        struct Body: Encodable {
+            let text: String
+            let role: String
+            let speed: Double
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "models/speech/tts")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(text: text, role: "english_us", speed: speed))
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard response.statusCode == 200, !data.isEmpty else {
+            throw Self.decodeError(data)
+        }
+        let mime = response.mimeType ?? response.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
+        let speedHeader = response.value(forHTTPHeaderField: "X-Xiaoya-TTS-Speed").flatMap(Float.init) ?? Float(speed)
+        return EnglishTTSResponse(audioData: data, mimeType: mime, playbackSpeed: min(1.3, max(0.7, speedHeader)))
+    }
+}

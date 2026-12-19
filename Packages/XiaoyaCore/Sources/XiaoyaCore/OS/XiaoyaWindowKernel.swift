@@ -143,6 +143,7 @@ public struct XiaoyaAppDescriptor: Identifiable, Equatable, Codable, Sendable {
 
 public enum XiaoyaBuiltInAppID {
     public static let chineseStudy = "native.chinese-study"
+    public static let englishStudy = "native.english-study"
     public static let learningResources = "native.learning-resources"
     public static let littleForest = "native.little-forest"
     public static let footprints = "native.footprints"
@@ -170,6 +171,28 @@ public enum XiaoyaBuiltInAppCatalog {
             entrySurface: .dockPinned,
             backgroundPolicy: .suspendWithTTL(seconds: 300),
             resourceClaims: [.camera, .microphone, .audioPlayback],
+            geometry: XiaoyaWindowGeometrySpec(
+                defaultWidth: 1320,
+                defaultHeight: 840,
+                minWidth: 920,
+                minHeight: 600,
+                allowsResize: true,
+                allowsFullscreen: true,
+                allowsMinimize: true,
+                usesSidebarByDefault: true
+            )
+        ),
+        XiaoyaAppDescriptor(
+            id: XiaoyaBuiltInAppID.englishStudy,
+            title: "小芽英语",
+            subtitle: "拼读 · 默写 · 复习",
+            symbol: "character.book.closed",
+            emblemText: "英",
+            runtimeKind: .nativeInStage,
+            role: .primaryStage,
+            entrySurface: .dockPinned,
+            backgroundPolicy: .suspendWithTTL(seconds: 300),
+            resourceClaims: [.audioPlayback],
             geometry: XiaoyaWindowGeometrySpec(
                 defaultWidth: 1320,
                 defaultHeight: 840,
