@@ -101,7 +101,8 @@ else
   AIRPLAY_INSTALL_NOTE=""
 fi
 
-echo "==> [1/5] 校验独立 Web 示例应用合规门禁"
+echo "==> [1/5] 校验仓库红线门禁与独立 Web 示例应用合规"
+node "$ROOT/Ops/lint-repo.mjs"
 if [ "$SKIP_WEB_BUILD" -eq 0 ]; then
   npm --prefix "$ROOT/Web" run build
 fi

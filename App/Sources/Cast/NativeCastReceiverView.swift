@@ -207,9 +207,9 @@ struct NativeCastReceiverView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Text(manager.lanURLString)
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 13))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -239,7 +239,7 @@ struct NativeCastReceiverView: View {
                         manager.startActiveEngine()
                     } label: {
                         Label("刷新二维码", systemImage: "arrow.clockwise")
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .padding(.horizontal, 13)
                             .padding(.vertical, 7)
                     }
@@ -265,7 +265,7 @@ struct NativeCastReceiverView: View {
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(XiaoyaPalette.ink)
                     Text(manager.airPlayAvailability.summary)
-                        .font(.system(size: 12))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
@@ -283,7 +283,7 @@ struct NativeCastReceiverView: View {
                         Text("后台常驻接收（开机自启广播）")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                         Text("开启后关闭本窗口也会持续广播「\(manager.airPlayReceiverName)」，手机随时可连")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -305,7 +305,7 @@ struct NativeCastReceiverView: View {
                             manager.disconnectAirPlayStream()
                         } label: {
                             Label("断开当前 AirPlay 投屏", systemImage: "xmark.circle.fill")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
                         }
@@ -316,7 +316,7 @@ struct NativeCastReceiverView: View {
                                 .fill(Color.green)
                                 .frame(width: 7, height: 7)
                             Text(manager.airPlayAlwaysOn ? "后台常驻广播中「\(manager.airPlayReceiverName)」" : "临时广播中「\(manager.airPlayReceiverName)」")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 12)
@@ -328,7 +328,7 @@ struct NativeCastReceiverView: View {
                                 manager.stopTemporaryAirPlayBroadcast()
                             } label: {
                                 Label("停止临时广播", systemImage: "stop.circle")
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
                             }
@@ -346,7 +346,7 @@ struct NativeCastReceiverView: View {
                                 manager.airPlayAlwaysOn ? "重新启动 AirPlay 广播" : "临时启动 AirPlay 广播",
                                 systemImage: "dot.radiowaves.left.and.right"
                             )
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                         }
@@ -373,7 +373,7 @@ struct NativeCastReceiverView: View {
                     Text("Android 60fps 整屏镜像与鼠标反控（Scrcpy）")
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                     Text(manager.scrcpyAvailability.summary)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -390,7 +390,7 @@ struct NativeCastReceiverView: View {
                     manager.startActiveEngine()
                 } label: {
                     Label("启动 Android 整屏镜像", systemImage: "play.fill")
-                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                 }
@@ -414,7 +414,7 @@ struct NativeCastReceiverView: View {
                 .font(.system(size: 13.5, weight: .bold, design: .rounded))
             HStack(spacing: 8) {
                 Text(command)
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -424,7 +424,7 @@ struct NativeCastReceiverView: View {
                     manager.copyTextToClipboard(command, notice: "已复制安装命令")
                 } label: {
                     Label("复制命令", systemImage: "doc.on.doc")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                 }
@@ -434,14 +434,14 @@ struct NativeCastReceiverView: View {
                     manager.refreshAvailability()
                 } label: {
                     Label("重新检测", systemImage: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(XiaoyaInteractiveTileButtonStyle(accent: accent, isActive: false, cornerRadius: 10))
             }
             Text(tip)
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }
         .padding(14)
@@ -451,7 +451,7 @@ struct NativeCastReceiverView: View {
     private func stepRow(num: String, text: String) -> some View {
         HStack(alignment: .top, spacing: 9) {
             Text(num)
-                .font(.system(size: 11, weight: .black, design: .rounded))
+                .font(.system(size: 13, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
                 .background(accent, in: Circle())
@@ -493,15 +493,15 @@ struct NativeCastReceiverView: View {
                                 .fill(Color.green)
                                 .frame(width: 6.5, height: 6.5)
                             Text(stream.deviceName)
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
                             if let res = stream.resolutionText {
                                 Text("· \(res)")
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 13, weight: .medium, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.82))
                             }
                             if let fps = stream.fps {
                                 Text("· \(fps)fps")
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 13, weight: .medium, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.82))
                             }
                         }
@@ -585,7 +585,7 @@ struct NativeCastReceiverView: View {
                             ? "arrow.down.right.and.arrow.up.left"
                             : "arrow.up.left.and.arrow.down.right"
                     )
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                 }
@@ -595,7 +595,7 @@ struct NativeCastReceiverView: View {
                     manager.rotateClockwise()
                 } label: {
                     Label("旋转 90°", systemImage: "rotate.right")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                 }
@@ -605,7 +605,7 @@ struct NativeCastReceiverView: View {
                     manager.toggleAspectMode()
                 } label: {
                     Label(manager.aspectMode.title, systemImage: manager.aspectMode.symbol)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                 }
@@ -614,7 +614,7 @@ struct NativeCastReceiverView: View {
                 if onSendToExamCrop != nil {
                     Button(action: onExamCropTap) {
                         Label("送到小芽作业台", systemImage: "sparkles.rectangle.stack")
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
                     }
@@ -625,7 +625,7 @@ struct NativeCastReceiverView: View {
                     manager.copyCurrentFrameToClipboard()
                 } label: {
                     Label("截屏复制", systemImage: "camera.viewfinder")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                 }
@@ -635,7 +635,7 @@ struct NativeCastReceiverView: View {
                     manager.disconnectCurrentStream()
                 } label: {
                     Label("断开", systemImage: "xmark.circle.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.red)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)

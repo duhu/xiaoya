@@ -99,6 +99,14 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
+        ),
+        .testTarget(
+            name: "XiaoyaUITests",
+            dependencies: ["XiaoyaUI"],
+            path: "Packages/XiaoyaUI/Tests/XiaoyaUITests",
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
         )
     ]
 )

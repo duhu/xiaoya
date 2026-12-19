@@ -203,7 +203,7 @@ enum DesktopLivingFX {
         let progress = min(1.0, age / 1.15)
         let alpha = max(0, 1.0 - progress)
         let count = kind == .stageUp ? 10 : (kind == .tapped ? 5 : 7)
-        let glyph: String = (kind == .dabingVisit) ? "♥" : (kind == .tapped ? "🍃" : "✦")
+        let glyph: String = (kind == .dabingVisit) ? "♥" : (kind == .tapped ? "❖" : "✦")
         let color: Color = {
             switch kind {
             case .dabingVisit: return Color(red: 0.91, green: 0.45, blue: 0.56)

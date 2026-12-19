@@ -229,7 +229,18 @@ struct DabingSpriteCanvas: View {
                 case .zzz:
                     pCtx.draw(Text("z").font(.system(size: p.size, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.36, green: 0.49, blue: 0.58)), at: CGPoint(x: p.x, y: p.y))
                 case .drop:
-                    pCtx.draw(Text("💧").font(.system(size: p.size)), at: CGPoint(x: p.x, y: p.y))
+                    let r = CGFloat(p.size * 0.42)
+                    var drop = Path()
+                    drop.move(to: CGPoint(x: p.x, y: p.y - r * 1.35))
+                    drop.addQuadCurve(
+                        to: CGPoint(x: p.x, y: p.y + r),
+                        control: CGPoint(x: p.x + r * 1.15, y: p.y + r * 0.35)
+                    )
+                    drop.addQuadCurve(
+                        to: CGPoint(x: p.x, y: p.y - r * 1.35),
+                        control: CGPoint(x: p.x - r * 1.15, y: p.y + r * 0.35)
+                    )
+                    pCtx.fill(drop, with: .color(Color(red: 0.28, green: 0.64, blue: 0.90)))
                 case .snow:
                     let r = CGFloat(p.size * 0.48)
                     var sfCtx = pCtx

@@ -10,7 +10,7 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
-    "check": "tsc --noEmit --strict --target ES2022 --module preserve --moduleResolution bundler packages/bridge-sdk/src/index.ts && node --test tests/*.test.mjs",
+    "check": "node ../Ops/lint-repo.mjs && tsc --noEmit --strict --target ES2022 --module preserve --moduleResolution bundler packages/bridge-sdk/src/index.ts && node --test tests/*.test.mjs",
     "build": "node scripts/build.mjs",
     "build:app-kit": "node scripts/build-app-dev-kit.mjs"
   },

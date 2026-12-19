@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+
+const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), "..");
+const violations = [];
+
+function addViolation(rule, file, line, message) {
+  const loc = line ? `${file}:${line}` : file;
+  violations.push(`[${rule}] ${loc} — ${message}`);
+}
+
+function walkSwift(dir) {
+  const out = [];
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name === "build") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkSwift(full));
+    else if (entry.isFile() && entry.name.endsWith(".swift")) out.push(full);
+  }
+  return out;
+}
+
+function stripLineComment(line) {
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString && ch === "/" && line[i + 1] === "/") {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+// Color emoji blocks (excludes monochrome geometric dingbats like ♥ U+2665, ✦ U+2726, ❖ U+2756)
+const COLOR_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{23E9}-\u{23F3}\u{2600}-\u{2664}\u{2666}-\u{26FF}\u{2702}-\u{2725}\u{2727}-\u{2755}\u{2757}-\u{27BF}\u{FE0F}]/u;
+const FONT_SIZE_RE = /\.font\(\.(?:system|custom)\([^)]*size:\s*([0-9]+(?:\.[0-9]+)?)/g;
+
+const EMOJI_DATA_ALLOWLIST = new Set([
+  "App/Sources/Host/LittleForest/LittleForestModels.swift", // legacy wire schema field (never rendered directly; UI uses XiaoyaFruitGlyph/XiaoyaOutfitGlyph)
+  "App/Sources/Host/DabingPet/NativeDabingPetController.swift", // snack lookup map keyed by legacy wire emoji
+]);
+
+const AVCAPTURE_ALLOWLIST = new Set([
+  "App/Sources/Host/FocusCompanion.swift",
+  "App/Sources/Host/FocusCompanionPreviewCard.swift",
+]);
+
+const swiftFiles = [
+  ...walkSwift(join(repoRoot, "App", "Sources")),
+  ...walkSwift(join(repoRoot, "Packages", "XiaoyaUI", "Sources")),
+];
+
+for (const file of swiftFiles) {
+  const rel = relative(repoRoot, file).replaceAll("\\", "/");
+  const text = readFileSync(file, "utf8");
+  const lines = text.split(/\r?\n/);
+  const hasMainActor = /@MainActor\b/.test(text);
+
+  let inNonisolatedFunc = false;
+  let nonisolatedBraceDepth = 0;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const raw = lines[idx];
+    const lineNo = idx + 1;
+    const code = stripLineComment(raw);
+
+    // Track nonisolated function scopes for E5
+    if (/\bnonisolated\b/.test(code) && /\bfunc\b/.test(code)) {
+      inNonisolatedFunc = true;
+      nonisolatedBraceDepth = 0;
+    }
+    if (inNonisolatedFunc) {
+      for (const ch of code) {
+        if (ch === "{") nonisolatedBraceDepth++;
+        else if (ch === "}") {
+          nonisolatedBraceDepth--;
+          if (nonisolatedBraceDepth <= 0) {
+            inNonisolatedFunc = false;
+            nonisolatedBraceDepth = 0;
+          }
+        }
+      }
+    }
+
+    // E1: Zero native color Emoji in Swift UI source
+    if (
+      !EMOJI_DATA_ALLOWLIST.has(rel) &&
+      !rel.endsWith("XiaoyaDesignSystem.swift") &&
+      COLOR_EMOJI_RE.test(code)
+    ) {
+      addViolation("E1-no-emoji", rel, lineNo, `Native color emoji forbidden in UI source: ${code.trim().slice(0, 90)}`);
+    }
+
+    // E2: Child eye-care font floor >= 13pt
+    if (!raw.includes("lint:allow-print-font")) {
+      FONT_SIZE_RE.lastIndex = 0;
+      let match;
+      while ((match = FONT_SIZE_RE.exec(code)) !== null) {
+        const sz = Number(match[1]);
+        if (sz < 13) {
+          addViolation("E2-font-floor", rel, lineNo, `Font size ${sz}pt is below 13pt eye-care floor`);
+        }
+      }
+    }
+
+    // E3: Unified desk capture (no duplicate AVCaptureSession in App/Sources)
+    if (rel.startsWith("App/Sources/") && !AVCAPTURE_ALLOWLIST.has(rel) && /\bAVCaptureSession\b/.test(code)) {
+      addViolation("E3-single-desk-capture", rel, lineNo, "Reuse XiaoyaDeskCapture instead of creating a new AVCaptureSession");
+    }
+
+    // E4: Unified AI/ASR/TTS transport (no direct LLM/SSE endpoints in App/Sources)
+    if (
+      rel.startsWith("App/Sources/") &&
+      (code.includes("/v1/chat/completions") || code.includes("text/event-stream") || code.includes("/api/v1/device/models/"))
+    ) {
+      addViolation("E4-single-ai-transport", rel, lineNo, "Route AI/ASR/TTS calls through Packages/XiaoyaAI or PlatformDesktopSync");
+    }
+
+    // E5: Swift 6 concurrency safety for CoreAudio tap & closure-based TCC callbacks in @MainActor files
+    if (hasMainActor && !inNonisolatedFunc) {
+      if (/\binstallTap\s*\(\s*onBus:/.test(code)) {
+        addViolation("E5-nonisolated-audio-tap", rel, lineNo, "AVAudioInputNode.installTap must be called from a nonisolated function");
+      }
+      if (
+        !/\bawait\s+(?:AVCaptureDevice\.requestAccess|SFSpeechRecognizer\.requestAuthorization)\b/.test(code) &&
+        /\b(?:AVCaptureDevice\.requestAccess|SFSpeechRecognizer\.requestAuthorization)\b[^{]*\{/.test(code)
+      ) {
+        addViolation("E5-nonisolated-tcc-callback", rel, lineNo, "Closure-based TCC authorization must be called from a nonisolated function (or use async await overload)");
+      }
+    }
+
+    // E9: New XiaoyaUI components must use XiaoyaType semantic tokens instead of raw numeric font sizes
+    if (
+      rel.startsWith("Packages/XiaoyaUI/Sources/") &&
+      !rel.endsWith("XiaoyaDesignSystem.swift") &&
+      !rel.endsWith("XiaoyaMotionSystem.swift")
+    ) {
+      FONT_SIZE_RE.lastIndex = 0;
+      if (FONT_SIZE_RE.test(code)) {
+        addViolation("E9-xiaoyaui-use-xiaoyatype", rel, lineNo, "Use XiaoyaType.* semantic typography helpers instead of raw numeric .font(.system/.custom(size:)) in XiaoyaUI components");
+      }
+    }
+  }
+
+  // E9b: XiaoyaUI components using .buttonStyle(.plain) must also wire xiaoyaPointerHover
+  if (
+    rel.startsWith("Packages/XiaoyaUI/Sources/") &&
+    !rel.endsWith("XiaoyaDesignSystem.swift") &&
+    !rel.endsWith("XiaoyaMotionSystem.swift") &&
+    text.includes(".buttonStyle(.plain)") &&
+    !text.includes("xiaoyaPointerHover")
+  ) {
+    addViolation("E9-plain-button-hover", rel, 0, "Views using .buttonStyle(.plain) in XiaoyaUI must also apply .xiaoyaPointerHover()");
+  }
+}
+
+// E6: No deprecated BundledWeb directory and no forbidden tracked secrets/build artifacts
+if (existsSync(join(repoRoot, "App", "Resources", "BundledWeb"))) {
+  addViolation("E6-no-bundled-web", "App/Resources/BundledWeb", 0, "Deprecated App/Resources/BundledWeb directory must not exist");
+}
+
+const trackedFiles = execFileSync("git", ["-C", repoRoot, "-c", "core.quotePath=false", "ls-files"], { encoding: "utf8" })
+  .split(/\r?\n/)
+  .filter(Boolean);
+
+const FORBIDDEN_TRACKED = [
+  { re: /\.pem$/i, label: "private key (.pem)" },
+  { re: /(?:^|\/)deploy-targets\.json$/, label: "local deploy-targets.json" },
+  { re: /(?:^|\/)parent-auth\.json$/, label: "local parent-auth.json" },
+  { re: /\.xcodeproj(?:\/|$)/, label: "generated .xcodeproj" },
+  { re: /^\.local\//, label: ".local/ runtime data" },
+  { re: /^build\//, label: "build/ output" },
+  { re: /\.sqlite3(?:-wal|-shm)?$/i, label: "runtime SQLite3 DB" },
+];
+
+for (const rel of trackedFiles) {
+  for (const rule of FORBIDDEN_TRACKED) {
+    if (rule.re.test(rel)) {
+      addViolation("E6-forbidden-tracked", rel, 0, `Forbidden tracked artifact (${rule.label})`);
+    }
+  }
+}
+
+// E7: project.yml <-> App/Resources/Info.plist version sync
+const projectYmlPath = join(repoRoot, "project.yml");
+const infoPlistPath = join(repoRoot, "App", "Resources", "Info.plist");
+if (existsSync(projectYmlPath) && existsSync(infoPlistPath)) {
+  const yml = readFileSync(projectYmlPath, "utf8");
+  const plist = readFileSync(infoPlistPath, "utf8");
+
+  const ymlShort = yml.match(/CFBundleShortVersionString:\s*"([^"]+)"/)?.[1];
+  const ymlBuild = yml.match(/CFBundleVersion:\s*"([^"]+)"/)?.[1];
+  const plistShort = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+  const plistBuild = plist.match(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+
+  if (ymlShort && plistShort && ymlShort !== plistShort) {
+    addViolation("E7-plist-sync", "App/Resources/Info.plist", 0, `CFBundleShortVersionString (${plistShort}) != project.yml (${ymlShort}); run xcodegen generate`);
+  }
+  if (ymlBuild && plistBuild && ymlBuild !== plistBuild) {
+    addViolation("E7-plist-sync", "App/Resources/Info.plist", 0, `CFBundleVersion (${plistBuild}) != project.yml (${ymlBuild}); run xcodegen generate`);
+  }
+}
+
+// E8: XiaoyaDesignSystem token floor invariants (static double-check)
+const dsPath = join(repoRoot, "Packages", "XiaoyaUI", "Sources", "XiaoyaUI", "XiaoyaDesignSystem.swift");
+if (existsSync(dsPath)) {
+  const ds = readFileSync(dsPath, "utf8");
+  const floorMatch = ds.match(/public static let floor:\s*CGFloat\s*=\s*([0-9]+(?:\.[0-9]+)?)/);
+  if (!floorMatch || Number(floorMatch[1]) < 13) {
+    addViolation("E8-design-tokens", "Packages/XiaoyaUI/Sources/XiaoyaUI/XiaoyaDesignSystem.swift", 0, "XiaoyaType.floor must be >= 13");
+  }
+  const tertiaryMatch = ds.match(/public static let tertiaryInk\s*=\s*[^\n]*\.opacity\(\s*([0-9]+(?:\.[0-9]+)?)\s*\)/);
+  if (!tertiaryMatch || Number(tertiaryMatch[1]) < 0.55) {
+    addViolation("E8-design-tokens", "Packages/XiaoyaUI/Sources/XiaoyaUI/XiaoyaDesignSystem.swift", 0, "XiaoyaPalette.tertiaryInk opacity must be >= 0.55");
+  }
+}
+
+if (violations.length > 0) {
+  console.error(`Xiaoya repo lint FAILED (${violations.length} violation${violations.length === 1 ? "" : "s"}):`);
+  for (const v of violations) console.error(`  - ${v}`);
+  process.exit(1);
+}
+
+console.log(`Xiaoya repo lint OK (${swiftFiles.length} Swift UI files, ${trackedFiles.length} tracked files checked).`);

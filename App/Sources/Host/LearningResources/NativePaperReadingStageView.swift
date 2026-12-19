@@ -2849,7 +2849,7 @@ struct NativePaperReadingStageView: View {
                                     .foregroundStyle(XiaoyaPalette.ink)
                                 Spacer()
                                 Image(systemName: showBookmarkEditor || !ctx.bookmarkPageText.isEmpty ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                             }
                         }

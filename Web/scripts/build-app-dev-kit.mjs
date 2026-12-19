@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { build } from "vite";
@@ -55,15 +56,19 @@ try {
   const contractsDestination = join(destination, "contracts");
   await mkdir(toolsDestination);
   await mkdir(contractsDestination);
-  await Promise.all([
+  const copies = [
     cp(join(kitSource, "README.md"), join(destination, "README.md")),
     cp(join(kitSource, "starter"), join(destination, "starter"), { recursive: true }),
     cp(join(opsRoot, "validate-app.mjs"), join(toolsDestination, "validate-app.mjs")),
     cp(join(opsRoot, "package-app.mjs"), join(toolsDestination, "package-app.mjs")),
     cp(join(repoRoot, "Contracts", "manifest.v1.schema.json"), join(contractsDestination, "manifest.v1.schema.json")),
     cp(join(repoRoot, "Contracts", "bridge.v2.ts"), join(contractsDestination, "bridge.v2.ts")),
-    cp(join(repoRoot, "docs", "小芽应用承载规范.md"), join(destination, "小芽应用承载规范.md")),
-  ]);
+  ];
+  const hostingGuide = join(repoRoot, "docs", "小芽应用承载规范.md");
+  if (existsSync(hostingGuide)) {
+    copies.push(cp(hostingGuide, join(destination, "小芽应用承载规范.md")));
+  }
+  await Promise.all(copies);
   await cp(join(sdkDestination, "bridge-sdk.js"), join(destination, "starter", "bridge-sdk.js"));
   console.log(destination);
 } catch (error) {
