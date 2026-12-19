@@ -132,7 +132,7 @@ struct EnglishWordCardView: View {
                     Button {
                         controller.speakSyllables(for: word)
                     } label: {
-                        Label(controller.isSpeaking && controller.activeSyllableIndex != nil ? "拆读中" : "拆分发音", systemImage: "textformat.abc")
+                        Label(controller.isSpeaking && controller.activeSyllableIndex != nil ? "慢读中" : "音节慢读", systemImage: "textformat.abc")
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: controller.activeSyllableIndex != nil))
 

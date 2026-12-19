@@ -118,7 +118,7 @@ public struct EnglishSettings: Codable, Equatable, Sendable {
         wrongResetPolicy: "reset_to_zero",
         masteryRule: "streak_3",
         defaultPromptMode: "zh",
-        ttsRate: 0.9,
+        ttsRate: 1.0,
         ttsRepeats: 2,
         lookupAutoAdd: true,
         homeworkSyncEnabled: true
@@ -399,7 +399,7 @@ extension PlatformPairingClient {
         return data
     }
 
-    public func synthesizeEnglishSpeech(text: String, speed: Double = 0.9) async throws -> EnglishTTSResponse {
+    public func synthesizeEnglishSpeech(text: String, speed: Double = 1.0) async throws -> EnglishTTSResponse {
         struct Body: Encodable {
             let text: String
             let voiceProfile: String

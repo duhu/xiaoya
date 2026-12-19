@@ -50,7 +50,7 @@ struct EnglishDictationSummary: Equatable {
 final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLifecycleDelegate {
     private let pairing: PlatformPairingClient
     private var scope: PlatformGrowthScope?
-    private var audioPlayer: AVAudioPlayer?
+    private var pitchPlayer: PitchPreservedEnglishPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var splitTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
@@ -232,20 +232,45 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         screen = .cards
     }
 
-    // MARK: - Speech (Qwen3-TTS english_us + AVSpeechSynthesizer en-US fallback)
+    // MARK: - Speech (Studio US Dict Audio / Qwen3-TTS + Pitch-Preserved Single-Track Engine)
 
     func stopSpeech() {
         splitTask?.cancel()
         splitTask = nil
         speakTask?.cancel()
         speakTask = nil
-        audioPlayer?.stop()
-        audioPlayer = nil
+        pitchPlayer?.stop()
+        pitchPlayer = nil
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
         activeSyllableIndex = nil
         isSpeaking = false
+    }
+
+    private func resolveEnglishAudio(for cleaned: String, speed: Double) async throws -> (data: Data, mimeType: String, playbackSpeed: Float) {
+        let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
+        let cacheRole = "english_us"
+        let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: cacheRole, modelRevision: modelRev)
+        if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: cleaned, voiceId: cacheScope) {
+            let inferredMime = cached.prefix(4) == Data("RIFF".utf8) ? "audio/wav" : "audio/mpeg"
+            return (cached, inferredMime, Float(min(1.3, max(0.7, speed))))
+        }
+        let tts = try await pairing.synthesizeEnglishSpeech(text: cleaned, speed: speed)
+        guard !Task.isCancelled else { throw CancellationError() }
+        let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
+            tts.voiceId,
+            playbackSpeed: tts.playbackSpeed,
+            forRole: cacheRole,
+            modelRevision: modelRev
+        )
+        XiaoyaVoicePlayer.shared.storeCachedAudio(
+            tts.audioData,
+            text: cleaned,
+            voiceId: resolvedScope,
+            mimeType: tts.mimeType
+        )
+        return (tts.audioData, tts.mimeType, tts.playbackSpeed)
     }
 
     func speakWord(_ text: String, rate: Double? = nil) {
@@ -254,76 +279,111 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         guard !cleaned.isEmpty else { return }
         isSpeaking = true
         let targetSpeed = min(1.3, max(0.7, rate ?? settings.ttsRate))
-        let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
-        let cacheRole = String(format: "english_us_%.2f", targetSpeed)
         speakTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: cacheRole, modelRevision: modelRev)
-                let audioData: Data
-                let playbackSpeed: Float
-                if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: cleaned, voiceId: cacheScope) {
-                    audioData = cached
-                    let resolvedSpeed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(forRole: cacheRole, modelRevision: modelRev)
-                    playbackSpeed = abs(resolvedSpeed - 1.0) > 0.01 ? resolvedSpeed : Float(targetSpeed)
-                } else {
-                    let tts = try await self.pairing.synthesizeEnglishSpeech(text: cleaned, speed: targetSpeed)
-                    guard !Task.isCancelled else { return }
-                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
-                        tts.voiceId,
-                        playbackSpeed: tts.playbackSpeed,
-                        forRole: cacheRole,
-                        modelRevision: modelRev
-                    )
-                    XiaoyaVoicePlayer.shared.storeCachedAudio(
-                        tts.audioData,
-                        text: cleaned,
-                        voiceId: resolvedScope,
-                        mimeType: tts.mimeType
-                    )
-                    audioData = tts.audioData
-                    playbackSpeed = tts.playbackSpeed
-                }
+                let resolved = try await self.resolveEnglishAudio(for: cleaned, speed: targetSpeed)
                 guard !Task.isCancelled else { return }
-                let clampedRate = min(1.3, max(0.7, playbackSpeed))
-                let player = try AVAudioPlayer(data: audioData)
-                if abs(clampedRate - 1.0) > 0.01 {
-                    player.enableRate = true
-                    player.rate = clampedRate
-                }
-                player.prepareToPlay()
-                player.play()
-                self.audioPlayer = player
-                let waitSec = max(0.45, (player.duration / Double(clampedRate)) + 0.15)
-                try? await Task.sleep(for: .seconds(waitSec))
-                if self.audioPlayer === player {
+                let decoded = try PitchPreservedEnglishPlayer.decodeAudio(data: resolved.data, mimeType: resolved.mimeType)
+                guard !Task.isCancelled else { return }
+                let player = PitchPreservedEnglishPlayer()
+                self.pitchPlayer = player
+                let clampedRate = Float(min(1.3, max(0.7, targetSpeed)))
+                try await player.play(decoded.buffer, rate: clampedRate)
+                if self.pitchPlayer === player {
+                    self.pitchPlayer = nil
                     self.isSpeaking = false
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                NSLog("[EnglishStudy] Cloud TTS failed, falling back to en-US system voice: %@", error.localizedDescription)
-                self.speakOffline(cleaned, rate: Float(min(0.55, max(0.32, targetSpeed * 0.52))))
+                NSLog("[EnglishStudy] English audio playback failed, falling back to en-US system voice: %@", error.localizedDescription)
+                self.speakOffline(cleaned, rate: Float(min(0.55, max(0.32, targetSpeed * 0.50))))
             }
         }
     }
 
     func speakSyllables(for word: EnglishWordItem) {
         stopSpeech()
-        let chunks = word.displayChunks
+        let cleaned = word.word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let chunks = word.displayChunks.isEmpty ? [cleaned] : word.displayChunks
+        let normalRate = Float(min(1.3, max(0.7, settings.ttsRate)))
+        let slowRate: Float = 0.62
         isSpeaking = true
+
         splitTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            for (idx, chunk) in chunks.enumerated() {
-                if Task.isCancelled { break }
-                self.activeSyllableIndex = idx
-                self.speakOffline(chunk, rate: 0.36)
-                try? await Task.sleep(for: .milliseconds(620))
-            }
-            if !Task.isCancelled {
+            do {
+                let resolved = try await self.resolveEnglishAudio(for: cleaned, speed: Double(normalRate))
+                guard !Task.isCancelled else { return }
+                let decoded = try PitchPreservedEnglishPlayer.decodeAudio(data: resolved.data, mimeType: resolved.mimeType)
+                guard !Task.isCancelled else { return }
+
+                // Weight each syllable chunk by length + vowel count for natural visual sync.
+                let vowels = CharacterSet(charactersIn: "aeiouyAEIOUY")
+                let weights = chunks.map { chunk -> Double in
+                    let vowelCount = chunk.unicodeScalars.filter { vowels.contains($0) }.count
+                    return max(1.5, Double(chunk.count) + Double(vowelCount) * 0.6)
+                }
+                let totalWeight = max(1.0, weights.reduce(0, +))
+
+                let slowStart = max(0.0, decoded.speechStart / Double(slowRate))
+                let slowEnd = max(slowStart + 0.35, decoded.speechEnd / Double(slowRate))
+                let slowSpan = slowEnd - slowStart
+
+                let highlightTask = Task { @MainActor [weak self] in
+                    if slowStart > 0.02 {
+                        try? await Task.sleep(for: .seconds(slowStart))
+                    }
+                    for (idx, w) in weights.enumerated() {
+                        if Task.isCancelled { break }
+                        self?.activeSyllableIndex = idx
+                        let sliceSec = max(0.18, slowSpan * (w / totalWeight))
+                        try? await Task.sleep(for: .seconds(sliceSec))
+                    }
+                }
+
+                // Pass 1: exact same standard whole-word audio slowed with pitch preserved (0.62x, pitch = 0).
+                let player = PitchPreservedEnglishPlayer()
+                self.pitchPlayer = player
+                try await player.play(decoded.buffer, rate: slowRate)
+                highlightTask.cancel()
+                guard !Task.isCancelled else { return }
                 self.activeSyllableIndex = nil
-                self.speakWord(word.word, rate: self.settings.ttsRate)
+
+                try await Task.sleep(for: .milliseconds(380))
+                guard !Task.isCancelled else { return }
+
+                // Pass 2: exact same standard whole-word audio at normal speed.
+                try await player.play(decoded.buffer, rate: normalRate)
+                if self.pitchPlayer === player {
+                    self.pitchPlayer = nil
+                    self.activeSyllableIndex = nil
+                    self.isSpeaking = false
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                NSLog("[EnglishStudy] Same-track syllable slow read failed, falling back to whole-word en-US voice: %@", error.localizedDescription)
+                let fallbackTask = Task { @MainActor [weak self] in
+                    let estMs = max(700, cleaned.count * 135)
+                    let stepMs = max(220, estMs / max(1, chunks.count))
+                    for idx in chunks.indices {
+                        if Task.isCancelled { break }
+                        self?.activeSyllableIndex = idx
+                        try? await Task.sleep(for: .milliseconds(stepMs))
+                    }
+                }
+                self.speakOffline(cleaned, rate: 0.36)
+                let waitSlowMs = max(900, cleaned.count * 165 + 450)
+                try? await Task.sleep(for: .milliseconds(waitSlowMs))
+                fallbackTask.cancel()
+                guard !Task.isCancelled else { return }
+                self.activeSyllableIndex = nil
+                self.speakOffline(cleaned, rate: 0.48)
             }
         }
     }
@@ -387,7 +447,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         Task { @MainActor [weak self] in
             let ms = max(550, text.count * 120 + 300)
             try? await Task.sleep(for: .milliseconds(ms))
-            if self?.audioPlayer == nil && self?.speechSynthesizer.isSpeaking == false && self?.activeSyllableIndex == nil {
+            if self?.pitchPlayer == nil && self?.speechSynthesizer.isSpeaking == false && self?.activeSyllableIndex == nil {
                 self?.isSpeaking = false
             }
         }
@@ -579,5 +639,156 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     func windowCloseConfirmation() -> XiaoyaWindowCloseConfirmation? {
         nil
+    }
+}
+
+private struct DecodedEnglishAudio {
+    let buffer: AVAudioPCMBuffer
+    let speechStart: Double
+    let speechEnd: Double
+    let totalDuration: Double
+}
+
+@MainActor
+private final class PitchPreservedEnglishPlayer {
+    private var engine: AVAudioEngine?
+    private var playerNode: AVAudioPlayerNode?
+    private var activeFinish: (@Sendable () -> Void)?
+
+    private final class OnceFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var fired = false
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if fired { return false }
+            fired = true
+            return true
+        }
+    }
+
+    static func decodeAudio(data: Data, mimeType: String) throws -> DecodedEnglishAudio {
+        let ext: String
+        if data.prefix(4) == Data("RIFF".utf8) || mimeType.lowercased().contains("wav") {
+            ext = "wav"
+        } else if data.count >= 8 && data[data.startIndex + 4 ..< data.startIndex + 8] == Data("ftyp".utf8) {
+            ext = "m4a"
+        } else {
+            ext = "mp3"
+        }
+
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xiaoya-en-\(UUID().uuidString).\(ext)")
+        try data.write(to: tmpURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let file = try AVAudioFile(forReading: tmpURL)
+        let format = file.processingFormat
+        let frameCount = AVAudioFrameCount(max(1, file.length))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
+            throw NSError(domain: "EnglishStudyAudio", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法创建音频缓冲区"])
+        }
+        try file.read(into: buffer)
+
+        let sampleRate = max(1.0, format.sampleRate)
+        let totalFrames = Int(buffer.frameLength)
+        let totalDuration = Double(totalFrames) / sampleRate
+
+        var speechStart = 0.0
+        var speechEnd = totalDuration
+        if let channelData = buffer.floatChannelData, totalFrames > 0 {
+            let samples = channelData[0]
+            let threshold: Float = 0.012
+            var firstActive: Int?
+            var lastActive: Int?
+            for idx in 0..<totalFrames {
+                if abs(samples[idx]) > threshold {
+                    if firstActive == nil { firstActive = idx }
+                    lastActive = idx
+                }
+            }
+            if let first = firstActive, let last = lastActive, last > first {
+                speechStart = Double(first) / sampleRate
+                speechEnd = Double(last) / sampleRate
+            }
+        }
+
+        return DecodedEnglishAudio(
+            buffer: buffer,
+            speechStart: speechStart,
+            speechEnd: max(speechStart + 0.05, speechEnd),
+            totalDuration: max(0.05, totalDuration)
+        )
+    }
+
+    func stop() {
+        let finish = activeFinish
+        activeFinish = nil
+        playerNode?.stop()
+        engine?.stop()
+        playerNode = nil
+        engine = nil
+        finish?()
+    }
+
+    func play(_ buffer: AVAudioPCMBuffer, rate: Float) async throws {
+        stop()
+        let clampedRate = min(2.0, max(0.5, rate))
+        let engine = AVAudioEngine()
+        let playerNode = AVAudioPlayerNode()
+        let timePitch = AVAudioUnitTimePitch()
+        timePitch.rate = clampedRate
+        timePitch.pitch = 0 // Preserve natural vocal pitch while slowing or speeding.
+
+        engine.attach(playerNode)
+        engine.attach(timePitch)
+        engine.connect(playerNode, to: timePitch, format: buffer.format)
+        engine.connect(timePitch, to: engine.mainMixerNode, format: buffer.format)
+
+        try engine.start()
+        self.engine = engine
+        self.playerNode = playerNode
+
+        let once = OnceFlag()
+        let sampleRate = max(1.0, buffer.format.sampleRate)
+        let expectedSec = (Double(buffer.frameLength) / sampleRate) / Double(clampedRate)
+
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let finishOnce: @Sendable () -> Void = {
+                    if once.claim() {
+                        continuation.resume()
+                    }
+                }
+                self.activeFinish = finishOnce
+                playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+                    Task { @MainActor [weak self] in
+                        if self?.playerNode === playerNode {
+                            self?.activeFinish = nil
+                            playerNode.stop()
+                            engine.stop()
+                            self?.playerNode = nil
+                            self?.engine = nil
+                        }
+                        finishOnce()
+                    }
+                }
+                playerNode.play()
+
+                // Safety watchdog in case the audio device stalls without firing dataPlayedBack.
+                let watchdogSec = max(1.8, expectedSec + 1.2)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(watchdogSec))
+                    guard self?.playerNode === playerNode else { return }
+                    self?.stop()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                if self?.playerNode === playerNode {
+                    self?.stop()
+                }
+            }
+        }
     }
 }
