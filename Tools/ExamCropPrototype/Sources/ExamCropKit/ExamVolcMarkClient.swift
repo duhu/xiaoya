@@ -55,6 +55,7 @@ public struct ExamVolcSingleMarkOutput: Sendable {
     public let answerMarks: [ExamAnswerMark]
     public let answerSummary: String?
     public let solution: String?
+    public let handwrittenText: String?
     public let fallbackStem: String
     public let fallbackOptions: [String]
     public let durationMs: Int
@@ -62,6 +63,34 @@ public struct ExamVolcSingleMarkOutput: Sendable {
     public let completionTokens: Int
     public let totalTokens: Int
     public let estimatedCostYuan: Double
+
+    public init(
+        gradingStatus: ExamGradingStatus,
+        answerMarks: [ExamAnswerMark],
+        answerSummary: String?,
+        solution: String?,
+        handwrittenText: String? = nil,
+        fallbackStem: String,
+        fallbackOptions: [String],
+        durationMs: Int,
+        promptTokens: Int,
+        completionTokens: Int,
+        totalTokens: Int,
+        estimatedCostYuan: Double
+    ) {
+        self.gradingStatus = gradingStatus
+        self.answerMarks = answerMarks
+        self.answerSummary = answerSummary
+        self.solution = solution
+        self.handwrittenText = handwrittenText
+        self.fallbackStem = fallbackStem
+        self.fallbackOptions = fallbackOptions
+        self.durationMs = durationMs
+        self.promptTokens = promptTokens
+        self.completionTokens = completionTokens
+        self.totalTokens = totalTokens
+        self.estimatedCostYuan = estimatedCostYuan
+    }
 }
 
 public struct ExamVolcMarkProgress: Sendable {
@@ -363,6 +392,69 @@ public enum ExamVolcMarkClient {
         )
     }
 
+    struct MarkTransport: Sendable {
+        let submitURL: URL
+        let queryURL: URL
+        let authorization: String
+        let botId: String?
+        let serviceName: String?
+        let profileId: String?
+        let isPlatform: Bool
+    }
+
+    public static func platformMarkURLs(from endpoint: XiaoyaAIEndpointConfig) -> (submit: URL, query: URL)? {
+        guard case let .platformManaged(chatURL, _, _) = endpoint,
+              var comps = URLComponents(url: chatURL, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        comps.query = nil
+        comps.fragment = nil
+        comps.path = "/api/v1/device/models/exam/mark/submit"
+        guard let submitURL = comps.url, XiaoyaAIHelperEnvironment.isValidHTTPURL(submitURL) else {
+            return nil
+        }
+        comps.path = "/api/v1/device/models/exam/mark/query"
+        guard let queryURL = comps.url, XiaoyaAIHelperEnvironment.isValidHTTPURL(queryURL) else {
+            return nil
+        }
+        return (submitURL, queryURL)
+    }
+
+    static func platformMarkTransport(
+        profileId: String? = nil,
+        endpoint: XiaoyaAIEndpointConfig? = nil
+    ) -> MarkTransport? {
+        guard let resolved = endpoint ?? XiaoyaAIHelperEnvironment.loadPlatformConfig(),
+              case let .platformManaged(_, authorization, _) = resolved,
+              let urls = platformMarkURLs(from: resolved) else {
+            return nil
+        }
+        let cleanAuth = authorization.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanAuth.isEmpty else { return nil }
+        let cleanProfile = profileId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MarkTransport(
+            submitURL: urls.submit,
+            queryURL: urls.query,
+            authorization: cleanAuth,
+            botId: nil,
+            serviceName: nil,
+            profileId: (cleanProfile?.isEmpty == false) ? cleanProfile : nil,
+            isPlatform: true
+        )
+    }
+
+    private static func directMarkTransport(from creds: Credentials) -> MarkTransport {
+        MarkTransport(
+            submitURL: creds.submitURL,
+            queryURL: creds.queryURL,
+            authorization: "Bearer \(creds.apiKey)",
+            botId: creds.botId,
+            serviceName: serviceNameHeader,
+            profileId: nil,
+            isPlatform: false
+        )
+    }
+
     /// Cost-optimal on-demand grading (~¥0.06 per question):
     /// Crops ONLY one selected question from the already-dewarped page and sends it to `HomeWorkMark`
     /// with dewarp/orientation disabled so returned answer marks map cleanly back to full-page coordinates.
@@ -373,6 +465,30 @@ public enum ExamVolcMarkClient {
         guard let creds = credentials() else {
             throw ExamVolcMarkError.serverError("单题批改需要同时配置 API Key 与 Bot ID。")
         }
+        return try await markSingleQuestion(
+            region: region,
+            from: page,
+            transport: directMarkTransport(from: creds)
+        )
+    }
+
+    /// Routes single-question `HomeWorkMark` grading through the family backend proxy (`/api/v1/device/models/exam/mark/*`).
+    public static func markSingleQuestionViaPlatform(
+        region: ExamRegion,
+        from page: ExamCropPage,
+        profileId: String? = nil
+    ) async throws -> ExamVolcSingleMarkOutput {
+        guard let transport = platformMarkTransport(profileId: profileId) else {
+            throw ExamVolcMarkError.serverError("尚未连接家庭后台，无法调用作业批改 Bot。")
+        }
+        return try await markSingleQuestion(region: region, from: page, transport: transport)
+    }
+
+    private static func markSingleQuestion(
+        region: ExamRegion,
+        from page: ExamCropPage,
+        transport: MarkTransport
+    ) async throws -> ExamVolcSingleMarkOutput {
         let start = ContinuousClock.now
         guard let cropped = page.crop(region),
               let jpegData = encodeCompactJPEG(from: cropped) else {
@@ -382,25 +498,29 @@ public enum ExamVolcMarkClient {
         let croppedSize = CGSize(width: cropped.width, height: cropped.height)
         let fullPageSize = page.imageSize
 
-        let config = URLSessionConfiguration.ephemeral
+        let config = transport.isPlatform
+            ? XiaoyaPlatformHTTP.ephemeralConfiguration(for: transport.submitURL)
+            : URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 45
+        config.timeoutIntervalForRequest = 35
+        config.timeoutIntervalForResource = 50
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
         let submitBody = VolcSubmitRequest(
-            botId: creds.botId,
+            botId: transport.botId,
             imageBase64: dataURL,
             enableImageDewarp: false,
             enableOrientationClassification: false,
             enableCrossJudge: false
         )
         let submitResult: VolcSubmitResult = try await postJSON(
-            url: creds.submitURL,
+            url: transport.submitURL,
             body: submitBody,
-            apiKey: creds.apiKey,
+            authorization: transport.authorization,
+            serviceName: transport.serviceName,
+            profileId: transport.profileId,
             session: session
         )
 
@@ -409,11 +529,13 @@ public enum ExamVolcMarkClient {
             try await Task.sleep(for: .milliseconds(2200))
             try Task.checkCancellation()
 
-            let queryBody = VolcQueryRequest(taskId: submitResult.taskId, botId: creds.botId)
+            let queryBody = VolcQueryRequest(taskId: submitResult.taskId, botId: transport.botId)
             let queryResult: VolcQueryResult = try await postJSON(
-                url: creds.queryURL,
+                url: transport.queryURL,
                 body: queryBody,
-                apiKey: creds.apiKey,
+                authorization: transport.authorization,
+                serviceName: transport.serviceName,
+                profileId: transport.profileId,
                 session: session
             )
             let status = queryResult.status.lowercased()
@@ -444,32 +566,68 @@ public enum ExamVolcMarkClient {
         guard let creds = credentials() else {
             throw ExamVolcMarkError.notConfigured
         }
+        return try await markExam(
+            from: page,
+            enableCrossJudge: enableCrossJudge,
+            transport: directMarkTransport(from: creds),
+            onProgress: onProgress
+        )
+    }
+
+    /// Routes full-page `HomeWorkMark` grading through the family backend proxy (`/api/v1/device/models/exam/mark/*`).
+    public static func markExamViaPlatform(
+        from page: ExamCropPage,
+        profileId: String? = nil,
+        enableCrossJudge: Bool = false,
+        onProgress: (@Sendable @MainActor (ExamVolcMarkProgress) -> Void)? = nil
+    ) async throws -> ExamVolcMarkProgress {
+        guard let transport = platformMarkTransport(profileId: profileId) else {
+            throw ExamVolcMarkError.serverError("尚未连接家庭后台，无法调用作业批改 Bot。")
+        }
+        return try await markExam(
+            from: page,
+            enableCrossJudge: enableCrossJudge,
+            transport: transport,
+            onProgress: onProgress
+        )
+    }
+
+    private static func markExam(
+        from page: ExamCropPage,
+        enableCrossJudge: Bool,
+        transport: MarkTransport,
+        onProgress: (@Sendable @MainActor (ExamVolcMarkProgress) -> Void)?
+    ) async throws -> ExamVolcMarkProgress {
         let start = ContinuousClock.now
         guard let jpegData = encodeCompactJPEG(from: page.previewImage) else {
             throw ExamVolcMarkError.encodingFailed
         }
         let dataURL = "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
 
-        let config = URLSessionConfiguration.ephemeral
+        let config = transport.isPlatform
+            ? XiaoyaPlatformHTTP.ephemeralConfiguration(for: transport.submitURL)
+            : URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 45
+        config.timeoutIntervalForRequest = 35
+        config.timeoutIntervalForResource = 50
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
         // 1. Submit task
         let submitBody = VolcSubmitRequest(
-            botId: creds.botId,
+            botId: transport.botId,
             imageBase64: dataURL,
             enableImageDewarp: true,
             enableOrientationClassification: true,
             enableCrossJudge: enableCrossJudge
         )
         let submitResult: VolcSubmitResult = try await postJSON(
-            url: creds.submitURL,
+            url: transport.submitURL,
             body: submitBody,
-            apiKey: creds.apiKey,
+            authorization: transport.authorization,
+            serviceName: transport.serviceName,
+            profileId: transport.profileId,
             session: session
         )
 
@@ -518,11 +676,13 @@ public enum ExamVolcMarkClient {
             try await Task.sleep(for: .milliseconds(2500))
             try Task.checkCancellation()
 
-            let queryBody = VolcQueryRequest(taskId: submitResult.taskId, botId: creds.botId)
+            let queryBody = VolcQueryRequest(taskId: submitResult.taskId, botId: transport.botId)
             let queryResult: VolcQueryResult = try await postJSON(
-                url: creds.queryURL,
+                url: transport.queryURL,
                 body: queryBody,
-                apiKey: creds.apiKey,
+                authorization: transport.authorization,
+                serviceName: transport.serviceName,
+                profileId: transport.profileId,
                 session: session
             )
 
@@ -606,12 +766,43 @@ public enum ExamVolcMarkClient {
         apiKey: String,
         session: URLSession
     ) async throws -> Res {
+        try await postJSON(
+            url: url,
+            body: body,
+            authorization: "Bearer \(apiKey)",
+            serviceName: serviceNameHeader,
+            profileId: nil,
+            session: session
+        )
+    }
+
+    private struct PlatformErrorEnvelope: Decodable {
+        struct Detail: Decodable {
+            let code: String?
+            let message: String?
+        }
+        let error: Detail?
+    }
+
+    private static func postJSON<Req: Encodable, Res: Decodable>(
+        url: URL,
+        body: Req,
+        authorization: String,
+        serviceName: String?,
+        profileId: String?,
+        session: URLSession
+    ) async throws -> Res {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 35
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue(serviceNameHeader, forHTTPHeaderField: "ServiceName")
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        if let serviceName, !serviceName.isEmpty {
+            request.setValue(serviceName, forHTTPHeaderField: "ServiceName")
+        }
+        if let profileId, !profileId.isEmpty {
+            request.setValue(profileId, forHTTPHeaderField: "X-Xiaoya-Model-Profile")
+        }
         request.httpBody = try JSONEncoder().encode(body)
 
         let (data, response) = try await session.data(for: request)
@@ -628,6 +819,11 @@ public enum ExamVolcMarkClient {
             if let result = envelope.result, (200..<300).contains(http.statusCode) {
                 return result
             }
+        }
+
+        if let platformErr = try? JSONDecoder().decode(PlatformErrorEnvelope.self, from: data),
+           let msg = platformErr.error?.message, !msg.isEmpty {
+            throw ExamVolcMarkError.serverError(msg)
         }
 
         if http.statusCode == 401 || http.statusCode == 403 {
@@ -691,7 +887,7 @@ public enum ExamVolcMarkClient {
     }
 
     struct VolcSubmitRequest: Encodable {
-        let botId: String
+        let botId: String?
         let imageBase64: String
         let enableImageDewarp: Bool
         let enableOrientationClassification: Bool
@@ -708,7 +904,7 @@ public enum ExamVolcMarkClient {
 
     struct VolcQueryRequest: Encodable {
         let taskId: String
-        let botId: String
+        let botId: String?
 
         enum CodingKeys: String, CodingKey {
             case taskId = "task_id"

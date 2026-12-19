@@ -560,3 +560,103 @@ func unifiedA4PreviewAndPDFRespectCustomOrderColumnsAndExtraHeight() throws {
     let pdfSingle = try ExamWorksheetRenderer.renderPDFData(sheets: [input], options: optsSingle)
     #expect(pdfSingle.starts(with: Data("%PDF-".utf8)))
 }
+
+@Test
+func inferSubjectAndSyncGradingItemEncoding() throws {
+    #expect(ExamPlatformQuestionBankClient.inferSubject(explicit: "  数学 ", stem: "hello", title: "英语") == "数学")
+    #expect(ExamPlatformQuestionBankClient.inferSubject(explicit: "", stem: "240÷6=40，求周长", title: "周末练习") == "数学")
+    #expect(ExamPlatformQuestionBankClient.inferSubject(explicit: nil, stem: "小明花了 12 元", title: "错题本") == "数学")
+    #expect(ExamPlatformQuestionBankClient.inferSubject(explicit: nil, stem: "看拼音写词语", title: "练习") == "语文")
+    #expect(ExamPlatformQuestionBankClient.inferSubject(explicit: nil, stem: "Choose the right apple from the basket.", title: "Unit 3") == "英语")
+
+    let item = ExamPlatformSyncGradingItem(
+        questionId: nil,
+        localQuestionId: "local_1",
+        canonicalHash: "abc123",
+        displayNumber: "5",
+        questionType: "应用题",
+        stem: "3×4=?",
+        answerSummary: "12",
+        subject: "数学",
+        gradingStatus: "wrong",
+        handwrittenText: "10",
+        mistakeReason: "口诀记错",
+        gradedBy: "single_mark",
+        sourceCropImageBase64: "AAAA"
+    )
+    let encoded = try JSONEncoder().encode(item)
+    let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    #expect(json["gradingStatus"] as? String == "wrong")
+    #expect(json["handwrittenText"] as? String == "10")
+    #expect(json["canonicalHash"] as? String == "abc123")
+    #expect(json["sourceCropImageBase64"] as? String == "AAAA")
+    #expect(json["mistakeReason"] as? String == "口诀记错")
+}
+
+@Test
+func platformMarkURLsAndGradingTargetResolution() {
+    let platform = XiaoyaAIEndpointConfig.platformManaged(
+        chatCompletionsURL: URL(string: "http://127.0.0.1:8087/api/v1/device/models/chat/completions")!,
+        authorization: "Bearer dev-token"
+    )
+    let urls = ExamVolcMarkClient.platformMarkURLs(from: platform)
+    #expect(urls?.submit.absoluteString == "http://127.0.0.1:8087/api/v1/device/models/exam/mark/submit")
+    #expect(urls?.query.absoluteString == "http://127.0.0.1:8087/api/v1/device/models/exam/mark/query")
+
+    let direct = XiaoyaAIEndpointConfig.directOpenAI(
+        chatCompletionsURL: URL(string: "https://example.com/v1/chat/completions")!,
+        apiKey: "k",
+        modelId: "m"
+    )
+    #expect(ExamVolcMarkClient.platformMarkURLs(from: direct) == nil)
+
+    let markEnabled = XiaoyaPlatformModelProfile(
+        id: "bot_1",
+        name: "豆包作业批改",
+        capability: "examMark",
+        provider: "volcengine-ask-echo",
+        modelId: "7662576113400022566",
+        isEnabled: true,
+        isDefaultForCapability: true
+    )
+    let markDisabled = XiaoyaPlatformModelProfile(
+        id: "bot_off",
+        name: "停用 Bot",
+        capability: "examMark",
+        isEnabled: false
+    )
+    let visionEnabled = XiaoyaPlatformModelProfile(
+        id: "vlm_1",
+        name: "阿里百炼",
+        capability: "vision",
+        modelId: "qwen4-35b-a3b",
+        isEnabled: true,
+        isDefaultForCapability: true
+    )
+
+    // Explicit selections
+    #expect(ExamStudioCoordinator.resolvePlatformGradingTarget(
+        selectedProfileId: "bot_1",
+        profiles: [markEnabled, visionEnabled]
+    ) == .examMark(profileId: "bot_1"))
+    #expect(ExamStudioCoordinator.resolvePlatformGradingTarget(
+        selectedProfileId: "vlm_1",
+        profiles: [markEnabled, visionEnabled]
+    ) == .vision(profileId: "vlm_1"))
+
+    // Default prefers enabled examMark
+    #expect(ExamStudioCoordinator.resolvePlatformGradingTarget(
+        selectedProfileId: "",
+        profiles: [markEnabled, visionEnabled]
+    ) == .examMark(profileId: nil))
+
+    // Disabled examMark is ignored and default falls back to vision
+    #expect(ExamStudioCoordinator.resolvePlatformGradingTarget(
+        selectedProfileId: "bot_off",
+        profiles: [markDisabled, visionEnabled]
+    ) == .vision(profileId: nil))
+    #expect(ExamStudioCoordinator.resolvePlatformGradingTarget(
+        selectedProfileId: "",
+        profiles: [markDisabled, visionEnabled]
+    ) == .vision(profileId: nil))
+}

@@ -233,6 +233,7 @@ public enum ExamPlatformGrader {
             answerMarks: [],
             answerSummary: parsed.answerSummary,
             solution: parsed.solution,
+            handwrittenText: parsed.handwrittenText,
             fallbackStem: cleanStem,
             fallbackOptions: [],
             durationMs: elapsedMs,
@@ -304,6 +305,9 @@ public enum ExamPlatformGrader {
             }
             if let sol = output.solution, !sol.isEmpty {
                 doc.questions[qi].solution = sol
+            }
+            if let hw = output.handwrittenText, !hw.isEmpty {
+                doc.questions[qi].handwrittenText = hw
             }
             promptSum += output.promptTokens
             completionSum += output.completionTokens

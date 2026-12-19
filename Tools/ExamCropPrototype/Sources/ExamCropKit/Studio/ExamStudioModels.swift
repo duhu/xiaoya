@@ -194,6 +194,32 @@ public final class ExamStudioCoordinator: ObservableObject {
             : defaults.bool(forKey: Self.autoProcessKey)
     }
 
+    public enum PlatformGradingTarget: Equatable, Sendable {
+        case examMark(profileId: String?)
+        case vision(profileId: String?)
+    }
+
+    nonisolated public static func resolvePlatformGradingTarget(
+        selectedProfileId: String,
+        profiles: [XiaoyaPlatformModelProfile]
+    ) -> PlatformGradingTarget {
+        let trimmed = selectedProfileId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let enabledMarks = profiles.filter { $0.capability == "examMark" && $0.isEnabled }
+        let enabledVisions = profiles.filter { $0.capability == "vision" && $0.isEnabled }
+        if !trimmed.isEmpty {
+            if enabledMarks.contains(where: { $0.id == trimmed }) {
+                return .examMark(profileId: trimmed)
+            }
+            if enabledVisions.contains(where: { $0.id == trimmed }) {
+                return .vision(profileId: trimmed)
+            }
+        }
+        if !enabledMarks.isEmpty {
+            return .examMark(profileId: nil)
+        }
+        return .vision(profileId: nil)
+    }
+
     public var isPlatformAvailable: Bool {
         XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil || ExamVLMExtractor.cutEndpointCredentials() != nil
     }
@@ -516,6 +542,7 @@ public final class ExamStudioCoordinator: ObservableObject {
         let legacyMarkReady = isLegacyVolcMarkReady
         let ocrProfileId = gradingOCRProfileId
         let visionProfileId = gradingVisionProfileId
+        let cachedPlatformModels = platformModels
         sheets[idx].status = (mode == .fullMark) ? .grading : .cutting
 
         let task = Task { [weak self] in
@@ -531,20 +558,54 @@ public final class ExamStudioCoordinator: ObservableObject {
                 let resRegions: [ExamRegion]
                 let resDocument: ExamExtractedDocument
                 let resCost: Double
+                var usedGradedBy = "platform_full_mark"
+
+                func runPlatformFullMark() async throws -> (ExamVolcMarkProgress, [XiaoyaPlatformModelProfile]?, String) {
+                    var profiles = cachedPlatformModels
+                    var fetchedEnabled: [XiaoyaPlatformModelProfile]?
+                    if profiles.isEmpty,
+                       let fetched = try? await XiaoyaPlatformModelRegistryClient.fetchSnapshot().profiles,
+                       !fetched.isEmpty {
+                        profiles = fetched
+                        fetchedEnabled = fetched.filter(\.isEnabled)
+                    }
+                    switch ExamStudioCoordinator.resolvePlatformGradingTarget(
+                        selectedProfileId: visionProfileId,
+                        profiles: profiles
+                    ) {
+                    case .examMark(let markProfileId):
+                        let progress = try await ExamVolcMarkClient.markExamViaPlatform(
+                            from: sourcePage,
+                            profileId: markProfileId,
+                            enableCrossJudge: enableCrossJudge
+                        )
+                        return (progress, fetchedEnabled, "platform_volc_mark")
+                    case .vision(let vlmProfileId):
+                        let progress = try await ExamPlatformGrader.gradeExamPage(
+                            from: sourcePage,
+                            ocrProfileId: ocrProfileId,
+                            visionProfileId: vlmProfileId
+                        )
+                        return (progress, fetchedEnabled, "platform_full_mark")
+                    }
+                }
 
                 if mode == .fullMark {
                     if preferPlatform && platformVisionAvailable {
                         do {
-                            let progress = try await ExamPlatformGrader.gradeExamPage(
-                                from: sourcePage,
-                                ocrProfileId: ocrProfileId,
-                                visionProfileId: visionProfileId
-                            )
+                            let (progress, fetchedEnabled, gradedBy) = try await runPlatformFullMark()
+                            if let fetchedEnabled {
+                                await MainActor.run { [weak self] in
+                                    self?.platformModels = fetchedEnabled
+                                }
+                            }
+                            usedGradedBy = gradedBy
                             resPage = progress.page
                             resRegions = progress.regions
                             resDocument = progress.document
                             resCost = progress.document.estimatedCostYuan ?? 0
                         } catch where legacyMarkReady {
+                            usedGradedBy = "volc_full_mark"
                             let progress = try await ExamVolcMarkClient.markExam(from: sourcePage, enableCrossJudge: enableCrossJudge)
                             resPage = progress.page
                             resRegions = progress.regions
@@ -552,17 +613,20 @@ public final class ExamStudioCoordinator: ObservableObject {
                             resCost = progress.document.estimatedCostYuan ?? 0
                         }
                     } else if legacyMarkReady {
+                        usedGradedBy = "volc_full_mark"
                         let progress = try await ExamVolcMarkClient.markExam(from: sourcePage, enableCrossJudge: enableCrossJudge)
                         resPage = progress.page
                         resRegions = progress.regions
                         resDocument = progress.document
                         resCost = progress.document.estimatedCostYuan ?? 0
                     } else {
-                        let progress = try await ExamPlatformGrader.gradeExamPage(
-                            from: sourcePage,
-                            ocrProfileId: ocrProfileId,
-                            visionProfileId: visionProfileId
-                        )
+                        let (progress, fetchedEnabled, gradedBy) = try await runPlatformFullMark()
+                        if let fetchedEnabled {
+                            await MainActor.run { [weak self] in
+                                self?.platformModels = fetchedEnabled
+                            }
+                        }
+                        usedGradedBy = gradedBy
                         resPage = progress.page
                         resRegions = progress.regions
                         resDocument = progress.document
@@ -645,6 +709,24 @@ public final class ExamStudioCoordinator: ObservableObject {
                     } else {
                         self.statusMessage = "\(title)：完成识别 \(qCount) 题并自动存入题库"
                     }
+                    if mode == .fullMark {
+                        let gradedIds = hydratedDoc.questions.compactMap { q -> String? in
+                            guard q.gradingStatus == .correct || q.gradingStatus == .wrong else { return nil }
+                            return q.id
+                        }
+                        if !gradedIds.isEmpty {
+                            self.syncGradedQuestionsToPlatform(
+                                sheetId: self.sheets[i].bankSheetId ?? sheetId.uuidString,
+                                title: title,
+                                page: resPage,
+                                regions: resRegions,
+                                document: hydratedDoc,
+                                questionIds: Set(gradedIds),
+                                gradedBy: usedGradedBy,
+                                bankQuestionIdBySourceId: self.sheets[i].bankQuestionIdBySourceId
+                            )
+                        }
+                    }
                 }
             } catch {
                 if Task.isCancelled { return }
@@ -712,19 +794,54 @@ public final class ExamStudioCoordinator: ObservableObject {
         let platformVisionAvailable = isPlatformVisionAvailable
         let legacyMarkReady = isLegacyVolcMarkReady
         let visionProfileId = gradingVisionProfileId
+        let cachedPlatformModels = platformModels
         let printedStem = question.stem
 
         Task { [weak self] in
             do {
-                let result: ExamVolcSingleMarkOutput
-                if preferPlatform && platformVisionAvailable {
-                    do {
-                        result = try await ExamPlatformGrader.gradeSingleQuestion(
+                var usedGradedBy = "single_mark"
+                func runPlatformSingleMark() async throws -> (ExamVolcSingleMarkOutput, [XiaoyaPlatformModelProfile]?, String) {
+                    var profiles = cachedPlatformModels
+                    var fetchedEnabled: [XiaoyaPlatformModelProfile]?
+                    if profiles.isEmpty,
+                       let fetched = try? await XiaoyaPlatformModelRegistryClient.fetchSnapshot().profiles,
+                       !fetched.isEmpty {
+                        profiles = fetched
+                        fetchedEnabled = fetched.filter(\.isEnabled)
+                    }
+                    switch ExamStudioCoordinator.resolvePlatformGradingTarget(
+                        selectedProfileId: visionProfileId,
+                        profiles: profiles
+                    ) {
+                    case .examMark(let markProfileId):
+                        let output = try await ExamVolcMarkClient.markSingleQuestionViaPlatform(
+                            region: targetRegion,
+                            from: page,
+                            profileId: markProfileId
+                        )
+                        return (output, fetchedEnabled, "platform_volc_mark")
+                    case .vision(let vlmProfileId):
+                        let output = try await ExamPlatformGrader.gradeSingleQuestion(
                             region: targetRegion,
                             from: page,
                             printedStem: printedStem,
-                            visionProfileId: visionProfileId
+                            visionProfileId: vlmProfileId
                         )
+                        return (output, fetchedEnabled, "single_mark")
+                    }
+                }
+
+                let result: ExamVolcSingleMarkOutput
+                if preferPlatform && platformVisionAvailable {
+                    do {
+                        let (output, fetchedEnabled, gradedBy) = try await runPlatformSingleMark()
+                        if let fetchedEnabled {
+                            await MainActor.run { [weak self] in
+                                self?.platformModels = fetchedEnabled
+                            }
+                        }
+                        usedGradedBy = gradedBy
+                        result = output
                     } catch where legacyMarkReady {
                         result = try await ExamVolcMarkClient.markSingleQuestion(
                             region: targetRegion,
@@ -737,12 +854,14 @@ public final class ExamStudioCoordinator: ObservableObject {
                         from: page
                     )
                 } else {
-                    result = try await ExamPlatformGrader.gradeSingleQuestion(
-                        region: targetRegion,
-                        from: page,
-                        printedStem: printedStem,
-                        visionProfileId: visionProfileId
-                    )
+                    let (output, fetchedEnabled, gradedBy) = try await runPlatformSingleMark()
+                    if let fetchedEnabled {
+                        await MainActor.run { [weak self] in
+                            self?.platformModels = fetchedEnabled
+                        }
+                    }
+                    usedGradedBy = gradedBy
+                    result = output
                 }
                 if let bankQId {
                     try? await self?.bankStore.updateQuestionGrading(
@@ -751,7 +870,7 @@ public final class ExamStudioCoordinator: ObservableObject {
                         answerMarks: result.answerMarks,
                         answerSummary: result.answerSummary,
                         solution: result.solution,
-                        gradedBy: "single_mark",
+                        gradedBy: usedGradedBy,
                         additionalCostFen: Int((result.estimatedCostYuan * 100).rounded())
                     )
                 }
@@ -768,10 +887,25 @@ public final class ExamStudioCoordinator: ObservableObject {
                         if let sol = result.solution, !sol.isEmpty {
                             curDoc.questions[qi].solution = sol
                         }
+                        if let hw = result.handwrittenText, !hw.isEmpty {
+                            curDoc.questions[qi].handwrittenText = hw
+                        }
                         let p = curDoc.questions[qi].passageId.flatMap { pid in curDoc.passages.first(where: { $0.id == pid }) }
                         curDoc.questions[qi].structured = nil
                         curDoc.questions[qi].structured = curDoc.questions[qi].resolvedStructured(passage: p)
                         self.sheets[i].extractedDoc = curDoc
+                        if result.gradingStatus == .correct || result.gradingStatus == .wrong {
+                            self.syncGradedQuestionsToPlatform(
+                                sheetId: self.sheets[i].bankSheetId ?? sheetId.uuidString,
+                                title: self.sheets[i].title,
+                                page: self.sheets[i].page,
+                                regions: self.sheets[i].regions,
+                                document: curDoc,
+                                questionIds: [questionId],
+                                gradedBy: usedGradedBy,
+                                bankQuestionIdBySourceId: self.sheets[i].bankQuestionIdBySourceId
+                            )
+                        }
                     }
                     self.expandedSolutionIds.insert(questionId)
                     self.sessionPromptTokens += result.promptTokens
@@ -813,6 +947,96 @@ public final class ExamStudioCoordinator: ObservableObject {
                     gradedBy: "manual"
                 )
                 await MainActor.run {
+                    self?.bankRefreshToken += 1
+                    self?.refreshBankStats()
+                }
+            }
+        }
+        if status == .correct || status == .wrong {
+            syncGradedQuestionsToPlatform(
+                sheetId: sheets[sIdx].bankSheetId ?? sheetId.uuidString,
+                title: sheets[sIdx].title,
+                page: sheets[sIdx].page,
+                regions: sheets[sIdx].regions,
+                document: doc,
+                questionIds: [questionId],
+                gradedBy: "manual",
+                bankQuestionIdBySourceId: sheets[sIdx].bankQuestionIdBySourceId
+            )
+        }
+    }
+
+    private func syncGradedQuestionsToPlatform(
+        sheetId: String,
+        title: String,
+        page: ExamCropPage,
+        regions: [ExamRegion],
+        document: ExamExtractedDocument,
+        questionIds: Set<String>,
+        gradedBy: String,
+        bankQuestionIdBySourceId: [String: String]
+    ) {
+        guard let client = ExamPlatformQuestionBankClient.fromEnvironment() else { return }
+        let items: [ExamPlatformSyncGradingItem] = document.questions.compactMap { q in
+            guard questionIds.contains(q.id),
+                  let status = q.gradingStatus,
+                  status == .correct || status == .wrong else {
+                return nil
+            }
+            let statusStr = (status == .correct) ? "correct" : "wrong"
+            let hash = ExamQuestionFingerprint(stem: q.stem, options: q.options).canonicalHash
+            let subj = ExamPlatformQuestionBankClient.inferSubject(
+                explicit: document.subjectName,
+                stem: q.stem,
+                title: title
+            )
+            var cropB64: String?
+            if let rIdx = ExamRegionMatcher.matchRegionIndex(for: q, in: regions, allQuestions: document.questions),
+               let cropped = page.crop(regions[rIdx]),
+               let jpeg = ExamVLMExtractor.encodeUploadJPEG(from: cropped, maxEdge: 960, quality: 0.72) {
+                cropB64 = jpeg.base64EncodedString()
+            }
+            return ExamPlatformSyncGradingItem(
+                questionId: nil,
+                localQuestionId: bankQuestionIdBySourceId[q.id] ?? q.id,
+                canonicalHash: hash,
+                displayNumber: q.number,
+                questionType: q.type,
+                stem: q.stem,
+                options: q.options,
+                answerSummary: q.answerSummary,
+                solution: q.solution,
+                subject: subj,
+                gradeStage: document.departmentName ?? "",
+                gradingStatus: statusStr,
+                handwrittenText: q.handwrittenText,
+                mistakeReason: nil,
+                gradedBy: gradedBy,
+                answerMarks: q.answerMarks,
+                sourceCropImageBase64: cropB64
+            )
+        }
+        guard !items.isEmpty else { return }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let examDate = formatter.string(from: Date())
+        let sheetSubject = ExamPlatformQuestionBankClient.inferSubject(
+            explicit: document.subjectName,
+            stem: items.first?.stem ?? "",
+            title: title
+        )
+        let gradeStage = document.departmentName ?? ""
+
+        Task { [weak self] in
+            if let resp = try? await client.syncGrading(
+                sheetId: sheetId,
+                sheetTitle: title,
+                examDate: examDate,
+                subject: sheetSubject,
+                gradeStage: gradeStage,
+                items: items
+            ), resp.syncedCount > 0 {
+                await MainActor.run { [weak self] in
                     self?.bankRefreshToken += 1
                     self?.refreshBankStats()
                 }

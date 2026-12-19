@@ -176,6 +176,11 @@ public struct ExamStudioView: View {
         }
         .frame(minWidth: embeddedInHostShell ? 720 : 1080, minHeight: embeddedInHostShell ? 520 : 700)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { studioSize = $0 }
+        .task {
+            if coordinator.platformModels.isEmpty && coordinator.isPlatformVisionAvailable {
+                await coordinator.refreshPlatformModels()
+            }
+        }
         .onAppear {
             coordinator.deferAutoProcessing = (workspaceMode == .companionTutor)
             coordinator.refreshBankStats()
@@ -608,8 +613,20 @@ public struct ExamStudioView: View {
         coordinator.platformModels.filter { $0.capability == "vision" && $0.isEnabled }
     }
 
+    private var enabledExamMarkProfiles: [XiaoyaPlatformModelProfile] {
+        coordinator.platformModels.filter { $0.capability == "examMark" && $0.isEnabled }
+    }
+
+    private var enabledGradingProfiles: [XiaoyaPlatformModelProfile] {
+        enabledExamMarkProfiles + enabledVisionProfiles
+    }
+
     private var enabledOCRProfiles: [XiaoyaPlatformModelProfile] {
-        coordinator.platformModels.filter { $0.capability == "ocr" && $0.isEnabled }
+        coordinator.platformModels.filter {
+            $0.capability == "ocr"
+                && $0.isEnabled
+                && $0.modelId != "HomeWorkMarkSubmitRequest"
+        }
     }
 
     private var defaultVisionDisplayLabel: String {
@@ -617,6 +634,16 @@ public struct ExamStudioView: View {
             return "后台默认"
         }
         return match.name
+    }
+
+    private var defaultGradingDisplayLabel: String {
+        if let mark = enabledExamMarkProfiles.first(where: \.isDefaultForCapability) ?? enabledExamMarkProfiles.first {
+            return "\(mark.name) · 整页批改"
+        }
+        if let vision = enabledVisionProfiles.first(where: \.isDefaultForCapability) ?? enabledVisionProfiles.first {
+            return vision.name
+        }
+        return "后台默认"
     }
 
     private var defaultOCRDisplayLabel: String {
@@ -708,18 +735,22 @@ public struct ExamStudioView: View {
                     .foregroundStyle(XiaoyaStudioPalette.forestDeep)
 
                 HStack {
-                    Text("批改视觉模型")
+                    Text("批改模型")
                         .font(.system(size: 13))
                         .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                         .frame(width: 96, alignment: .leading)
                     Picker("", selection: $coordinator.gradingVisionProfileId) {
-                        Text("跟随后台默认（\(defaultVisionDisplayLabel)）").tag("")
+                        Text("跟随后台默认（\(defaultGradingDisplayLabel)）").tag("")
+                        ForEach(enabledExamMarkProfiles) { profile in
+                            Text("\(profile.name) · 专用作业批改")
+                                .tag(profile.id)
+                        }
                         ForEach(enabledVisionProfiles) { profile in
-                            Text(profile.modelId.isEmpty ? profile.name : "\(profile.name)（\(profile.modelId)）")
+                            Text(profile.modelId.isEmpty ? "\(profile.name) · 视觉模型" : "\(profile.name)（\(profile.modelId)）")
                                 .tag(profile.id)
                         }
                         if !coordinator.gradingVisionProfileId.isEmpty,
-                           !enabledVisionProfiles.contains(where: { $0.id == coordinator.gradingVisionProfileId }) {
+                           !enabledGradingProfiles.contains(where: { $0.id == coordinator.gradingVisionProfileId }) {
                             Text("已停用配置（将自动回退默认）")
                                 .tag(coordinator.gradingVisionProfileId)
                         }

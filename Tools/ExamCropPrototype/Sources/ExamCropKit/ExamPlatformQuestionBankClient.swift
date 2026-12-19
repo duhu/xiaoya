@@ -141,6 +141,72 @@ public actor ExamPlatformQuestionBankClient {
         return try Self.decodeMathMistakes(from: data)
     }
 
+    /// Infers the subject label (`"数学"` / `"语文"` / `"英语"`) when the upstream OCR/extractor omits it.
+    public static func inferSubject(explicit: String?, stem: String, title: String) -> String {
+        let trimmed = explicit?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return trimmed }
+        let combined = "\(title) \(stem)"
+        if title.contains("语文") || ["拼音", "组词", "古诗", "阅读理解", "造句", "看拼音", "加点字", "自然段"].contains(where: { combined.contains($0) }) {
+            return "语文"
+        }
+        if title.contains("英语") {
+            return "英语"
+        }
+        let latinCount = stem.unicodeScalars.filter { ("A"..."Z").contains($0) || ("a"..."z").contains($0) }.count
+        let hanCount = stem.unicodeScalars.filter { (0x4E00...0x9FFF).contains($0.value) }.count
+        if latinCount > 0 && latinCount >= hanCount * 2 && (latinCount + hanCount) >= 8 {
+            return "英语"
+        }
+        if title.contains("数学")
+            || ["×", "÷", "=", ">", "<", "○", "□", "厘米", "千克", "千米", "应用题", "竖式", "估算", "余数", "周长", "面积", "计算"]
+                .contains(where: { combined.contains($0) }) {
+            return "数学"
+        }
+        let hasDigits = stem.unicodeScalars.contains { ("0"..."9").contains($0) }
+        if hasDigits && ["元", "角", "分", "倍", "克", "米"].contains(where: { stem.contains($0) }) {
+            return "数学"
+        }
+        return ""
+    }
+
+    /// Syncs graded homework questions back to `/api/v1/device/question-bank/sync-grading`.
+    /// Gracefully returns an empty response on older backends (HTTP 404).
+    @discardableResult
+    public func syncGrading(
+        sheetId: String,
+        sheetTitle: String,
+        examDate: String,
+        subject: String,
+        gradeStage: String,
+        items: [ExamPlatformSyncGradingItem]
+    ) async throws -> ExamPlatformSyncGradingResponse {
+        guard !items.isEmpty else {
+            return ExamPlatformSyncGradingResponse(syncedCount: 0, synced: [])
+        }
+        let body = ExamPlatformSyncGradingPayload(
+            sheetId: sheetId,
+            sheetTitle: sheetTitle,
+            examDate: examDate,
+            subject: subject,
+            gradeStage: gradeStage,
+            items: items
+        )
+        let data = try JSONEncoder().encode(body)
+        let url = try buildURL(path: "sync-grading", queryItems: [])
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(authorization, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = data
+        let (respData, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 404 {
+            return ExamPlatformSyncGradingResponse(syncedCount: 0, synced: [])
+        }
+        try validateResponse(response, data: respData)
+        return try JSONDecoder().decode(ExamPlatformSyncGradingResponse.self, from: respData)
+    }
+
     /// Metadata edits must never create a practice attempt or change grading.
     public func updateMistakeReason(questionId: String, reason: String?) async throws -> ExamBankQuestion {
         let edit = try Self.reasonUpdate(questionId: questionId, reason: reason)
@@ -585,6 +651,90 @@ public struct ExamPlatformMathMistake: Decodable, Equatable, Sendable {
         self.figureAssetPaths = figureAssetPaths
         self.solutionFigureAssetPaths = solutionFigureAssetPaths
         self.answerShotAssetPath = answerShotAssetPath
+    }
+}
+
+public struct ExamPlatformSyncGradingItem: Encodable, Equatable, Sendable {
+    public let questionId: String?
+    public let localQuestionId: String?
+    public let canonicalHash: String?
+    public let displayNumber: String
+    public let questionType: String
+    public let stem: String
+    public let options: [String]
+    public let answerSummary: String?
+    public let solution: String?
+    public let subject: String
+    public let gradeStage: String
+    public let gradingStatus: String
+    public let handwrittenText: String?
+    public let mistakeReason: String?
+    public let gradedBy: String
+    public let answerMarks: [ExamAnswerMark]
+    public let sourceCropImageBase64: String?
+
+    public init(
+        questionId: String? = nil,
+        localQuestionId: String? = nil,
+        canonicalHash: String? = nil,
+        displayNumber: String = "",
+        questionType: String = "题目",
+        stem: String,
+        options: [String] = [],
+        answerSummary: String? = nil,
+        solution: String? = nil,
+        subject: String = "",
+        gradeStage: String = "",
+        gradingStatus: String,
+        handwrittenText: String? = nil,
+        mistakeReason: String? = nil,
+        gradedBy: String = "device_sync",
+        answerMarks: [ExamAnswerMark] = [],
+        sourceCropImageBase64: String? = nil
+    ) {
+        self.questionId = questionId
+        self.localQuestionId = localQuestionId
+        self.canonicalHash = canonicalHash
+        self.displayNumber = displayNumber
+        self.questionType = questionType
+        self.stem = stem
+        self.options = options
+        self.answerSummary = answerSummary
+        self.solution = solution
+        self.subject = subject
+        self.gradeStage = gradeStage
+        self.gradingStatus = gradingStatus
+        self.handwrittenText = handwrittenText
+        self.mistakeReason = mistakeReason
+        self.gradedBy = gradedBy
+        self.answerMarks = answerMarks
+        self.sourceCropImageBase64 = sourceCropImageBase64
+    }
+}
+
+private struct ExamPlatformSyncGradingPayload: Encodable, Sendable {
+    let sheetId: String
+    let sheetTitle: String
+    let examDate: String
+    let subject: String
+    let gradeStage: String
+    let items: [ExamPlatformSyncGradingItem]
+}
+
+public struct ExamPlatformSyncGradingResult: Decodable, Equatable, Sendable {
+    public let localQuestionId: String?
+    public let questionId: String
+    public let gradingStatus: String
+    public let masteryStatus: String
+}
+
+public struct ExamPlatformSyncGradingResponse: Decodable, Equatable, Sendable {
+    public let syncedCount: Int
+    public let synced: [ExamPlatformSyncGradingResult]
+
+    public init(syncedCount: Int, synced: [ExamPlatformSyncGradingResult]) {
+        self.syncedCount = syncedCount
+        self.synced = synced
     }
 }
 

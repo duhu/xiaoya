@@ -1343,27 +1343,41 @@ struct ExamQuestionBankView: View {
                 let visionProfileId = UserDefaults.standard.string(forKey: ExamStudioCoordinator.gradingVisionProfileKey) ?? ""
                 let hasPlatformVision = XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil
                 let legacyMarkReady = ExamVolcMarkClient.isMarkConfigured
-                let out: ExamVolcSingleMarkOutput
-                if preferPlatform && hasPlatformVision {
-                    do {
-                        out = try await ExamPlatformGrader.gradeSingleQuestion(
+                var usedGradedBy = "volc_single_mark"
+                func runPlatformBankGrading() async throws -> ExamVolcSingleMarkOutput {
+                    let profiles = (try? await XiaoyaPlatformModelRegistryClient.fetchSnapshot().profiles) ?? []
+                    switch ExamStudioCoordinator.resolvePlatformGradingTarget(
+                        selectedProfileId: visionProfileId,
+                        profiles: profiles
+                    ) {
+                    case .examMark(let markProfileId):
+                        usedGradedBy = "platform_volc_mark"
+                        return try await ExamVolcMarkClient.markSingleQuestionViaPlatform(
+                            region: region,
+                            from: page,
+                            profileId: markProfileId
+                        )
+                    case .vision(let vlmProfileId):
+                        usedGradedBy = "platform_single_mark"
+                        return try await ExamPlatformGrader.gradeSingleQuestion(
                             region: region,
                             from: page,
                             printedStem: q.stem,
-                            visionProfileId: visionProfileId
+                            visionProfileId: vlmProfileId
                         )
+                    }
+                }
+                let out: ExamVolcSingleMarkOutput
+                if preferPlatform && hasPlatformVision {
+                    do {
+                        out = try await runPlatformBankGrading()
                     } catch where legacyMarkReady {
                         out = try await ExamVolcMarkClient.markSingleQuestion(region: region, from: page)
                     }
                 } else if legacyMarkReady {
                     out = try await ExamVolcMarkClient.markSingleQuestion(region: region, from: page)
                 } else {
-                    out = try await ExamPlatformGrader.gradeSingleQuestion(
-                        region: region,
-                        from: page,
-                        printedStem: q.stem,
-                        visionProfileId: visionProfileId
-                    )
+                    out = try await runPlatformBankGrading()
                 }
                 let costFen = Int((out.estimatedCostYuan * 100.0).rounded())
                 try await store.updateQuestionGrading(
@@ -1372,9 +1386,50 @@ struct ExamQuestionBankView: View {
                     answerMarks: out.answerMarks,
                     answerSummary: out.answerSummary,
                     solution: out.solution,
-                    gradedBy: "volc_single_mark",
+                    gradedBy: usedGradedBy,
                     additionalCostFen: costFen
                 )
+                if let client = platformClient, out.gradingStatus == .correct || out.gradingStatus == .wrong {
+                    let cropB64: String? = {
+                        guard let cropped = page.crop(region),
+                              let jpeg = ExamVLMExtractor.encodeUploadJPEG(from: cropped, maxEdge: 960, quality: 0.72) else {
+                            return nil
+                        }
+                        return jpeg.base64EncodedString()
+                    }()
+                    let inferredSubj = ExamPlatformQuestionBankClient.inferSubject(
+                        explicit: q.subject,
+                        stem: q.stem,
+                        title: q.sheetTitle
+                    )
+                    let syncItem = ExamPlatformSyncGradingItem(
+                        questionId: q.remoteQuestionId,
+                        localQuestionId: q.id,
+                        canonicalHash: q.canonicalHash ?? ExamQuestionFingerprint(stem: q.stem, options: q.options).canonicalHash,
+                        displayNumber: q.displayNumber,
+                        questionType: q.questionType,
+                        stem: q.stem,
+                        options: q.options,
+                        answerSummary: out.answerSummary ?? q.answerSummary,
+                        solution: out.solution ?? q.solution,
+                        subject: inferredSubj,
+                        gradeStage: q.gradeStage,
+                        gradingStatus: out.gradingStatus == .correct ? "correct" : "wrong",
+                        handwrittenText: out.handwrittenText,
+                        mistakeReason: q.mistakeReason,
+                        gradedBy: "bank_single_mark",
+                        answerMarks: out.answerMarks,
+                        sourceCropImageBase64: cropB64
+                    )
+                    _ = try? await client.syncGrading(
+                        sheetId: q.sheetId,
+                        sheetTitle: q.sheetTitle,
+                        examDate: q.examDate,
+                        subject: inferredSubj,
+                        gradeStage: q.gradeStage,
+                        items: [syncItem]
+                    )
+                }
                 onUsageRecorded?(out.promptTokens, out.completionTokens, out.totalTokens, out.estimatedCostYuan)
                 noticeMessage = "已完成 AI 批改与解析，已自动更新到题库。"
                 await reloadBank()
