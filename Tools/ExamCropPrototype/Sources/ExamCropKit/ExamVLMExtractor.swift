@@ -294,11 +294,24 @@ public struct ExamCloudCutRegion: Codable, Equatable, Sendable {
     public let number: Int
     public let bounds: ExamNormalizedBox
     public let continuationBounds: ExamNormalizedBox?
+    public let figureBoxes: [ExamNormalizedBox]?
+    public let printedStem: String?
+    public let questionType: String?
 
-    public init(number: Int, bounds: ExamNormalizedBox, continuationBounds: ExamNormalizedBox? = nil) {
+    public init(
+        number: Int,
+        bounds: ExamNormalizedBox,
+        continuationBounds: ExamNormalizedBox? = nil,
+        figureBoxes: [ExamNormalizedBox]? = nil,
+        printedStem: String? = nil,
+        questionType: String? = nil
+    ) {
         self.number = number
         self.bounds = bounds
         self.continuationBounds = continuationBounds
+        self.figureBoxes = figureBoxes
+        self.printedStem = printedStem
+        self.questionType = questionType
     }
 
     public func toExamRegion() -> ExamRegion {
@@ -407,8 +420,9 @@ public enum ExamVLMExtractor {
         return (cutURL, base.authorization)
     }
 
-    /// Calls the platform's fast cloud Education OCR question-cutting endpoint (`RecognizeEduPaperCut`).
-    public static func cutRegions(from page: ExamCropPage) async throws -> ExamCloudCutDocument {
+    /// Calls the platform's fast cloud Education OCR question-cutting endpoint (`RecognizeEduPaperCut` / `EduQuestionCut`).
+    /// When an explicit `profileId` is disabled or unavailable (HTTP 409), transparently retries once with the family default.
+    public static func cutRegions(from page: ExamCropPage, profileId: String? = nil) async throws -> ExamCloudCutDocument {
         guard let creds = cutEndpointCredentials() else {
             throw ExamCloudCutError.notConfigured
         }
@@ -416,12 +430,8 @@ public enum ExamVLMExtractor {
             throw ExamCloudCutError.encodingFailed
         }
 
-        var request = URLRequest(url: creds.url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
-        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
-        request.setValue(creds.authorization, forHTTPHeaderField: "Authorization")
-        request.httpBody = jpegData
+        let trimmedProfile = profileId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeProfile = (trimmedProfile?.isEmpty == false) ? trimmedProfile : nil
 
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -431,9 +441,26 @@ public enum ExamVLMExtractor {
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ExamCloudCutError.serverError("平台返回了无效响应。")
+        func sendCut(withProfile selectedProfile: String?) async throws -> (Data, HTTPURLResponse) {
+            var request = URLRequest(url: creds.url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 30
+            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            request.setValue(creds.authorization, forHTTPHeaderField: "Authorization")
+            if let selectedProfile {
+                request.setValue(selectedProfile, forHTTPHeaderField: "X-Xiaoya-Exam-OCR-Profile")
+            }
+            request.httpBody = jpegData
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw ExamCloudCutError.serverError("平台返回了无效响应。")
+            }
+            return (data, http)
+        }
+
+        var (data, http) = try await sendCut(withProfile: activeProfile)
+        if http.statusCode == 409, activeProfile != nil {
+            (data, http) = try await sendCut(withProfile: nil)
         }
         if http.statusCode == 404 || http.statusCode == 409 {
             throw ExamCloudCutError.notConfigured
@@ -448,8 +475,12 @@ public enum ExamVLMExtractor {
     }
 
     /// Compresses the rectified preview image to a crisp JPEG (maxEdge 1280) and calls the platform VLM proxy.
-    public static func extract(from page: ExamCropPage) async throws -> ExamExtractedDocument {
-        try await extract(image: page.previewImage)
+    public static func extract(
+        from page: ExamCropPage,
+        ocrLayout: Bool = false,
+        profileId: String? = nil
+    ) async throws -> ExamExtractedDocument {
+        try await extract(image: page.previewImage, ocrLayout: ocrLayout, profileId: profileId)
     }
 
     /// Crops a single question region from the full-resolution page and extracts clean text via VLM (~2s, minimal tokens).
@@ -549,7 +580,11 @@ public enum ExamVLMExtractor {
         }
     }
 
-    private static func extract(image: CGImage) async throws -> ExamExtractedDocument {
+    static func extract(
+        image: CGImage,
+        ocrLayout: Bool = false,
+        profileId: String? = nil
+    ) async throws -> ExamExtractedDocument {
         guard let creds = endpointCredentials() else {
             throw ExamVLMError.notConfigured
         }
@@ -562,6 +597,12 @@ public enum ExamVLMExtractor {
         request.timeoutInterval = 85
         request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         request.setValue(creds.authorization, forHTTPHeaderField: "Authorization")
+        if ocrLayout {
+            request.setValue("ocr", forHTTPHeaderField: "X-Xiaoya-Exam-Layout")
+        }
+        if let pid = profileId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+            request.setValue(pid, forHTTPHeaderField: "X-Xiaoya-Model-Profile")
+        }
         request.httpBody = jpegData
 
         let config = URLSessionConfiguration.ephemeral

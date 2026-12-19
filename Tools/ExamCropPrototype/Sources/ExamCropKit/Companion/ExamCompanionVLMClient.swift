@@ -22,13 +22,13 @@ public enum ExamCompanionError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "请先登录小芽家庭账号，或在顶部设置中配置伴读服务的 API Key。"
+            return "请先登录小芽家庭账号，并在家庭后台「模型管理」启用视觉理解模型。"
         case .missingVisionModelId:
-            return "请先在顶部「服务与模型设置」中填写「伴读视觉模型 ID」（或连接家庭后台托管模型）。"
+            return "请先在「服务与模型设置」中选择伴读使用的后台视觉模型，或在家庭后台「模型管理」启用默认模型。"
         case .invalidEndpointURL:
-            return "伴读视觉服务地址格式无效，请检查配置。"
+            return "伴读视觉服务地址格式无效，请检查家庭后台连接。"
         case .platformEndpointNotDeployed:
-            return "家庭后台暂未开启统一对话代理接口，且本地未配置兜底模型；请在设置中填写本地模型或升级家庭后台。"
+            return "家庭后台暂未开启统一对话代理接口，且无本地兜底模型；请升级家庭后台后重试。"
         case .deviceAuthRequired(let detail):
             return detail.isEmpty ? "家庭设备登录状态已失效，请重新登录小芽家庭账号。" : detail
         case .httpStatus(let code, let detail):
@@ -209,7 +209,8 @@ public enum ExamCompanionPromptBuilder {
     public static func buildChatRequest(
         turns: [ExamCompanionTurn],
         scenario: ExamCompanionScenario,
-        modelId: String? = nil
+        modelId: String? = nil,
+        profileId: String? = nil
     ) -> XiaoyaAIChatRequest {
         let recent = Array(turns.suffix(maxHistoryTurns))
 
@@ -285,6 +286,7 @@ public enum ExamCompanionPromptBuilder {
             scenarioId: scenario.scenarioId,
             messages: messages,
             modelId: modelId,
+            profileId: profileId,
             temperature: scenario.temperature,
             maxTokens: scenario.maxTokens,
             metadata: ["client": "XiaoyaExamCrop"]
@@ -398,10 +400,12 @@ public struct ArkDirectCompanionTransport: ExamCompanionTransport {
             }
         }
 
+        let trimmedProfileId = config.platformProfileId.trimmingCharacters(in: .whitespacesAndNewlines)
         let chatRequest = ExamCompanionPromptBuilder.buildChatRequest(
             turns: turns,
             scenario: scenario,
-            modelId: nil
+            modelId: nil,
+            profileId: trimmedProfileId.isEmpty ? nil : trimmedProfileId
         )
         let factory = self.transportFactory
         let cooldown = self.cooldown

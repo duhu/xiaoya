@@ -162,6 +162,9 @@ public enum XiaoyaAIWireBuilder {
         if isPlatform {
             payload["capability"] = chatRequest.capability.rawValue
             payload["scenario"] = chatRequest.scenarioId
+            if let pid = chatRequest.profileId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+                payload["profileId"] = pid
+            }
             if !chatRequest.metadata.isEmpty {
                 payload["metadata"] = chatRequest.metadata
             }
@@ -180,6 +183,9 @@ public enum XiaoyaAIWireBuilder {
         if isPlatform {
             req.setValue(chatRequest.capability.rawValue, forHTTPHeaderField: "X-Xiaoya-Capability")
             req.setValue(chatRequest.scenarioId, forHTTPHeaderField: "X-Xiaoya-Scenario")
+            if let pid = chatRequest.profileId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+                req.setValue(pid, forHTTPHeaderField: "X-Xiaoya-Model-Profile")
+            }
         }
         req.httpBody = bodyData
         return req

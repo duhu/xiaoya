@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
+import XiaoyaAI
 
 // MARK: - Studio Navigation & Mode Types
 
@@ -149,6 +150,13 @@ public final class ExamStudioCoordinator: ObservableObject {
     @Published public var expandedSolutionIds: Set<String> = []
 
     @Published public var volcConfig: ExamVolcMarkConfig = ExamVolcMarkClient.loadSavedConfig()
+    @Published public var preferPlatformManaged: Bool
+    @Published public var gradingVisionProfileId: String
+    @Published public var gradingOCRProfileId: String
+    @Published public var autoProcessOnCapture: Bool
+    @Published public var platformModels: [XiaoyaPlatformModelProfile] = []
+    @Published public var isLoadingPlatformModels: Bool = false
+    @Published public var platformModelsError: String? = nil
     @Published public var bankStats: ExamBankStats = .empty
     @Published public var bankRefreshToken: Int = 0
     @Published public var statusMessage: String = "就绪 · 放入试卷后按空格键拍照"
@@ -162,21 +170,77 @@ public final class ExamStudioCoordinator: ObservableObject {
     @Published public var sessionTotalTokens: Int = 0
     @Published public var sessionEstimatedCostYuan: Double = 0
 
+    public static let preferPlatformKey = "xiaoya.examStudio.grading.preferPlatformManaged.v1"
+    public static let gradingVisionProfileKey = "xiaoya.examStudio.grading.visionProfileId.v1"
+    public static let gradingOCRProfileKey = "xiaoya.examStudio.grading.ocrProfileId.v1"
+    public static let autoProcessKey = "xiaoya.examStudio.grading.autoProcessOnCapture.v1"
+
     private let bankStore: ExamQuestionBankStore
+    private let defaults: UserDefaults
     private var scheduler = ExamStudioBoundedScheduler(maxConcurrent: 2)
     private var runningTasks: [UUID: Task<Void, Never>] = [:]
     private var captureCounter: Int = 0
 
-    public init(bankStore: ExamQuestionBankStore = .shared) {
+    public init(bankStore: ExamQuestionBankStore = .shared, defaults: UserDefaults = .standard) {
         self.bankStore = bankStore
+        self.defaults = defaults
+        self.preferPlatformManaged = defaults.object(forKey: Self.preferPlatformKey) == nil
+            ? true
+            : defaults.bool(forKey: Self.preferPlatformKey)
+        self.gradingVisionProfileId = defaults.string(forKey: Self.gradingVisionProfileKey) ?? ""
+        self.gradingOCRProfileId = defaults.string(forKey: Self.gradingOCRProfileKey) ?? ""
+        self.autoProcessOnCapture = defaults.object(forKey: Self.autoProcessKey) == nil
+            ? true
+            : defaults.bool(forKey: Self.autoProcessKey)
+    }
+
+    public var isPlatformAvailable: Bool {
+        XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil || ExamVLMExtractor.cutEndpointCredentials() != nil
+    }
+
+    public var isPlatformVisionAvailable: Bool {
+        XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil
+    }
+
+    public var isLegacyVolcCutReady: Bool {
+        volcConfig.isCutReady || ExamVolcMarkClient.isCutConfigured
+    }
+
+    public var isLegacyVolcMarkReady: Bool {
+        volcConfig.isMarkReady || ExamVolcMarkClient.isMarkConfigured
     }
 
     public var isCutReady: Bool {
-        !volcConfig.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (preferPlatformManaged && isPlatformAvailable) || isLegacyVolcCutReady || isPlatformAvailable
     }
 
     public var isMarkReady: Bool {
-        isCutReady && !volcConfig.botId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (preferPlatformManaged && isPlatformVisionAvailable) || isLegacyVolcMarkReady || isPlatformVisionAvailable
+    }
+
+    public func saveRoutingConfig() {
+        defaults.set(preferPlatformManaged, forKey: Self.preferPlatformKey)
+        defaults.set(gradingVisionProfileId.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.gradingVisionProfileKey)
+        defaults.set(gradingOCRProfileId.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.gradingOCRProfileKey)
+        defaults.set(autoProcessOnCapture, forKey: Self.autoProcessKey)
+    }
+
+    public func refreshPlatformModels() async {
+        guard isPlatformVisionAvailable else {
+            platformModels = []
+            platformModelsError = "尚未连接家庭后台，请先登录小芽家庭账号。"
+            return
+        }
+        isLoadingPlatformModels = true
+        platformModelsError = nil
+        defer { isLoadingPlatformModels = false }
+        do {
+            let snapshot = try await XiaoyaPlatformModelRegistryClient.fetchSnapshot()
+            platformModels = snapshot.profiles.filter(\.isEnabled)
+            platformModelsError = nil
+        } catch {
+            platformModelsError = error.localizedDescription
+        }
     }
 
     public var activeSheetIndex: Int? {
@@ -323,7 +387,7 @@ public final class ExamStudioCoordinator: ObservableObject {
             return
         }
 
-        let shouldAutoProcess = volcConfig.enabled && isCutReady
+        let shouldAutoProcess = autoProcessOnCapture && isCutReady
         let sheet = ExamStudioSheet(
             title: title,
             sourceLabel: sourceLabel,
@@ -355,7 +419,7 @@ public final class ExamStudioCoordinator: ObservableObject {
         let deferredIds = sheets.filter { $0.status == .idle }.map(\.id)
         guard !deferredIds.isEmpty else { return }
 
-        let shouldAutoProcess = volcConfig.enabled && isCutReady
+        let shouldAutoProcess = autoProcessOnCapture && isCutReady
         if shouldAutoProcess {
             for id in deferredIds {
                 guard let idx = sheets.firstIndex(where: { $0.id == id }) else { continue }
@@ -445,6 +509,13 @@ public final class ExamStudioCoordinator: ObservableObject {
         let sourcePage = sheets[idx].page
         let title = sheets[idx].title
         let enableCrossJudge = volcConfig.enableCrossJudge
+        let preferPlatform = preferPlatformManaged
+        let platformAvailable = isPlatformAvailable
+        let platformVisionAvailable = isPlatformVisionAvailable
+        let legacyCutReady = isLegacyVolcCutReady
+        let legacyMarkReady = isLegacyVolcMarkReady
+        let ocrProfileId = gradingOCRProfileId
+        let visionProfileId = gradingVisionProfileId
         sheets[idx].status = (mode == .fullMark) ? .grading : .cutting
 
         let task = Task { [weak self] in
@@ -462,17 +533,77 @@ public final class ExamStudioCoordinator: ObservableObject {
                 let resCost: Double
 
                 if mode == .fullMark {
-                    let progress = try await ExamVolcMarkClient.markExam(from: sourcePage, enableCrossJudge: enableCrossJudge)
-                    resPage = progress.page
-                    resRegions = progress.regions
-                    resDocument = progress.document
-                    resCost = progress.document.estimatedCostYuan ?? 0
+                    if preferPlatform && platformVisionAvailable {
+                        do {
+                            let progress = try await ExamPlatformGrader.gradeExamPage(
+                                from: sourcePage,
+                                ocrProfileId: ocrProfileId,
+                                visionProfileId: visionProfileId
+                            )
+                            resPage = progress.page
+                            resRegions = progress.regions
+                            resDocument = progress.document
+                            resCost = progress.document.estimatedCostYuan ?? 0
+                        } catch where legacyMarkReady {
+                            let progress = try await ExamVolcMarkClient.markExam(from: sourcePage, enableCrossJudge: enableCrossJudge)
+                            resPage = progress.page
+                            resRegions = progress.regions
+                            resDocument = progress.document
+                            resCost = progress.document.estimatedCostYuan ?? 0
+                        }
+                    } else if legacyMarkReady {
+                        let progress = try await ExamVolcMarkClient.markExam(from: sourcePage, enableCrossJudge: enableCrossJudge)
+                        resPage = progress.page
+                        resRegions = progress.regions
+                        resDocument = progress.document
+                        resCost = progress.document.estimatedCostYuan ?? 0
+                    } else {
+                        let progress = try await ExamPlatformGrader.gradeExamPage(
+                            from: sourcePage,
+                            ocrProfileId: ocrProfileId,
+                            visionProfileId: visionProfileId
+                        )
+                        resPage = progress.page
+                        resRegions = progress.regions
+                        resDocument = progress.document
+                        resCost = progress.document.estimatedCostYuan ?? 0
+                    }
                 } else {
-                    let cut = try await ExamVolcMarkClient.cutExam(from: sourcePage)
-                    resPage = cut.page
-                    resRegions = cut.regions
-                    resDocument = cut.document
-                    resCost = cut.estimatedCostYuan
+                    if preferPlatform && platformAvailable {
+                        do {
+                            let cut = try await ExamPlatformGrader.cutExam(
+                                from: sourcePage,
+                                ocrProfileId: ocrProfileId,
+                                visionProfileId: visionProfileId
+                            )
+                            resPage = cut.page
+                            resRegions = cut.regions
+                            resDocument = cut.document
+                            resCost = cut.estimatedCostYuan
+                        } catch where legacyCutReady {
+                            let cut = try await ExamVolcMarkClient.cutExam(from: sourcePage)
+                            resPage = cut.page
+                            resRegions = cut.regions
+                            resDocument = cut.document
+                            resCost = cut.estimatedCostYuan
+                        }
+                    } else if legacyCutReady {
+                        let cut = try await ExamVolcMarkClient.cutExam(from: sourcePage)
+                        resPage = cut.page
+                        resRegions = cut.regions
+                        resDocument = cut.document
+                        resCost = cut.estimatedCostYuan
+                    } else {
+                        let cut = try await ExamPlatformGrader.cutExam(
+                            from: sourcePage,
+                            ocrProfileId: ocrProfileId,
+                            visionProfileId: visionProfileId
+                        )
+                        resPage = cut.page
+                        resRegions = cut.regions
+                        resDocument = cut.document
+                        resCost = cut.estimatedCostYuan
+                    }
                 }
                 if Task.isCancelled { return }
 
@@ -549,7 +680,7 @@ public final class ExamStudioCoordinator: ObservableObject {
 
     public func gradeSingleQuestion(sheetId: UUID, questionId: String) {
         guard isMarkReady else {
-            statusMessage = "请先在右上角配置 Bot ID 以解锁单题批改与解析。"
+            statusMessage = "请先登录小芽家庭账号并在家庭后台「模型管理」启用视觉模型。"
             return
         }
         guard let sIdx = sheets.firstIndex(where: { $0.id == sheetId }),
@@ -577,12 +708,42 @@ public final class ExamStudioCoordinator: ObservableObject {
         sheets[sIdx].gradingQuestionIds.insert(questionId)
         statusMessage = "正在批改第 \(question.number.isEmpty ? "\(qIdx + 1)" : question.number) 题…"
 
+        let preferPlatform = preferPlatformManaged
+        let platformVisionAvailable = isPlatformVisionAvailable
+        let legacyMarkReady = isLegacyVolcMarkReady
+        let visionProfileId = gradingVisionProfileId
+        let printedStem = question.stem
+
         Task { [weak self] in
             do {
-                let result = try await ExamVolcMarkClient.markSingleQuestion(
-                    region: targetRegion,
-                    from: page
-                )
+                let result: ExamVolcSingleMarkOutput
+                if preferPlatform && platformVisionAvailable {
+                    do {
+                        result = try await ExamPlatformGrader.gradeSingleQuestion(
+                            region: targetRegion,
+                            from: page,
+                            printedStem: printedStem,
+                            visionProfileId: visionProfileId
+                        )
+                    } catch where legacyMarkReady {
+                        result = try await ExamVolcMarkClient.markSingleQuestion(
+                            region: targetRegion,
+                            from: page
+                        )
+                    }
+                } else if legacyMarkReady {
+                    result = try await ExamVolcMarkClient.markSingleQuestion(
+                        region: targetRegion,
+                        from: page
+                    )
+                } else {
+                    result = try await ExamPlatformGrader.gradeSingleQuestion(
+                        region: targetRegion,
+                        from: page,
+                        printedStem: printedStem,
+                        visionProfileId: visionProfileId
+                    )
+                }
                 if let bankQId {
                     try? await self?.bankStore.updateQuestionGrading(
                         questionId: bankQId,

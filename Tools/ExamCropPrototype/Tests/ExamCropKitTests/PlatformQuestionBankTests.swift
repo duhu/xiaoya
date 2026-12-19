@@ -390,3 +390,173 @@ func updateMistakeReasonNormalizesWhitespaceToNilWhilePreservingAssetsAndStructu
     #expect(afterClear.structured == before.structured)
     #expect(afterClear.stem == before.stem)
 }
+
+@Test
+func platformGraderParsesPlainAndFencedJSONStatuses() {
+    let fenced = """
+    ```json
+    {"gradingStatus":"wrong","handwrittenText":"19","answerSummary":"20","solution":"12+8=20"}
+    ```
+    """
+    let parsedWrong = ExamPlatformGrader.parseGradingJSON(fenced)
+    #expect(parsedWrong?.gradingStatus == .wrong)
+    #expect(parsedWrong?.handwrittenText == "19")
+    #expect(parsedWrong?.answerSummary == "20")
+    #expect(parsedWrong?.solution == "12+8=20")
+
+    let plainCorrect = #"{"gradingStatus":"correct","handwrittenText":"42","answerSummary":"42"}"#
+    #expect(ExamPlatformGrader.parseGradingJSON(plainCorrect)?.gradingStatus == .correct)
+
+    let blank = #"{"gradingStatus":"unanswered","handwrittenText":"","answerSummary":"10"}"#
+    #expect(ExamPlatformGrader.parseGradingJSON(blank)?.gradingStatus == .unanswered)
+    #expect(ExamPlatformGrader.parseGradingJSON(blank)?.handwrittenText == nil)
+
+    let partial = #"{"gradingStatus":"partial","answerSummary":"5"}"#
+    #expect(ExamPlatformGrader.parseGradingJSON(partial)?.gradingStatus == .wrong)
+
+    let pending = #"结果如下：{"gradingStatus":"pending"}"#
+    #expect(ExamPlatformGrader.parseGradingJSON(pending)?.gradingStatus == .pending)
+}
+
+@Test
+func companionConfigPersistsPlatformProfileId() {
+    let suite = "xiaoya.exam.profile.test.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let saved = ExamCompanionConfig(
+        preferPlatformManaged: true,
+        platformProfileId: "  vision-alt  "
+    )
+    saved.save(defaults: defaults)
+    let loaded = ExamCompanionConfig.load(defaults: defaults)
+    #expect(loaded.preferPlatformManaged == true)
+    #expect(loaded.platformProfileId == "vision-alt")
+}
+
+@Test
+func mergeMathMistakesEnrichesWholeAndAppendsSubAndManualEntries() {
+    let workbookQ = ExamBankQuestion(
+        id: "wb_q6",
+        sheetId: "sheet_u6",
+        sheetTitle: "第六单元",
+        examDate: "",
+        orderIndex: 6,
+        displayNumber: "6",
+        subject: "数学",
+        gradeStage: "三年级上册",
+        questionType: "解答题",
+        stem: "跳羚与猎豹谁更快？",
+        options: [],
+        figures: [],
+        figureDHashes: [],
+        answerMarks: [],
+        masteryStatus: .normal,
+        wrongCount: 0,
+        practiceCount: 0,
+        tags: [],
+        userEdited: false,
+        revision: 1,
+        createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+        updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        attempts: []
+    )
+    let mistakes: [ExamPlatformMathMistake] = [
+        ExamPlatformMathMistake(
+            id: "mm_whole",
+            pageNo: 70,
+            questionNo: "6",
+            question: "跳羚与猎豹谁更快？",
+            answer: "猎豹更快",
+            reasons: ["概念没懂"],
+            tags: ["估算"],
+            mastery: 0,
+            questionId: "wb_q6",
+            bookId: "book_xuebax3a_sj",
+            subNumber: 0,
+            answerShotAssetPath: "assets/ab/\(String(repeating: "ab", count: 32)).jpg"
+        ),
+        ExamPlatformMathMistake(
+            id: "mm_sub",
+            pageNo: 70,
+            questionNo: "7(2)",
+            question: "橙汁倒进两个杯子",
+            answer: "140 克",
+            reasons: ["审题不清"],
+            tags: ["倍数"],
+            mastery: 1,
+            questionId: "wb_q7",
+            bookId: "book_xuebax3a_sj",
+            subNumber: 2,
+            figureAssetPaths: ["assets/cd/\(String(repeating: "cd", count: 32)).png"]
+        ),
+        ExamPlatformMathMistake(
+            id: "mm_manual",
+            questionNo: "1",
+            question: "手动录入 2+3=?",
+            answer: "5",
+            mastery: 0,
+            questionId: nil,
+            subNumber: 0
+        ),
+    ]
+
+    let merged = ExamUnifiedQuestionBankMerger.mergeMathMistakes(into: [workbookQ], mistakes: mistakes)
+    #expect(merged.count == 3)
+    let enriched = merged.first(where: { $0.id == "wb_q6" })
+    #expect(enriched?.masteryStatus == .wrongActive)
+    #expect(enriched?.latestGradingStatus == .wrong)
+    #expect(enriched?.mistakeReason == "概念没懂")
+    #expect(enriched?.answerSummary == "猎豹更快")
+    #expect(enriched?.rawCropAssetPath?.hasPrefix("assets/ab/") == true)
+
+    let sub = merged.first(where: { $0.id == "mm:mm_sub" })
+    #expect(sub?.masteryStatus == .reviewing)
+    #expect(sub?.displayNumber == "7(2)")
+    #expect(sub?.figures.count == 1)
+
+    let manual = merged.first(where: { $0.id == "mm:mm_manual" })
+    #expect(manual?.stem == "手动录入 2+3=?")
+    #expect(manual?.sourceKind == .studentScan)
+}
+
+@Test
+func unifiedA4PreviewAndPDFRespectCustomOrderColumnsAndExtraHeight() throws {
+    let ctx = try #require(CGContext(
+        data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    let page = ExamCropPage(image: try #require(ctx.makeImage()), regions: [], elapsed: 0.05)
+    let q1 = ExamExtractedQuestion(id: "q1", number: "1", type: "计算题", stem: "1+1=( )", answerSummary: "2")
+    let q2 = ExamExtractedQuestion(id: "q2", number: "2", type: "应用题", stem: "2+3=( )", answerSummary: "5")
+    let doc = ExamExtractedDocument(modelName: "测试", modelId: "test", durationMs: 10, passages: [], questions: [q1, q2])
+    let input = ExamDocumentExporter.ExportSheetInput(title: "测试卷", page: page, document: doc)
+
+    let optsDouble = ExamWorksheetOptions(
+        title: "双栏错题卷",
+        columns: .double,
+        fontScale: .large,
+        questionGap: .wide,
+        showQuestions: true,
+        showAnswers: true,
+        answerPosition: .end,
+        customQuestionOrder: ["q2", "q1"],
+        extraHeightMmByQuestionId: ["q2": 25]
+    )
+    let previewDouble = ExamWorksheetRenderer.buildA4PreviewPages(sheets: [input], options: optsDouble)
+    #expect(previewDouble.count == 2) // 1 question page + 1 answer page
+    #expect(previewDouble[0].leftColumn.first?.questionId == "q2")
+    #expect(previewDouble[0].leftColumn.first?.extraHeightMm == 25)
+    let pdfDouble = try ExamWorksheetRenderer.renderPDFData(sheets: [input], options: optsDouble)
+    #expect(pdfDouble.starts(with: Data("%PDF-".utf8)))
+
+    var optsSingle = optsDouble
+    optsSingle.columns = .single
+    optsSingle.answerPosition = .after
+    let previewSingle = ExamWorksheetRenderer.buildA4PreviewPages(sheets: [input], options: optsSingle)
+    #expect(previewSingle.count == 1)
+    #expect(previewSingle[0].rightColumn.isEmpty)
+    #expect(previewSingle[0].leftColumn.first?.answerText == "5")
+    let pdfSingle = try ExamWorksheetRenderer.renderPDFData(sheets: [input], options: optsSingle)
+    #expect(pdfSingle.starts(with: Data("%PDF-".utf8)))
+}

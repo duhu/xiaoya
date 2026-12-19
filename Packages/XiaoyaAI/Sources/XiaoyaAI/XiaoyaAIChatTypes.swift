@@ -562,6 +562,8 @@ public struct XiaoyaAIChatRequest: Equatable, Sendable {
     public let messages: [XiaoyaAIMessage]
     /// Optional explicit model ID. When `nil` or empty under `platformManaged`, the platform routes via `/admin/models` default.
     public let modelId: String?
+    /// Optional backend model registry profile ID selected by the user for `platformManaged` routing.
+    public let profileId: String?
     public let temperature: Double
     public let maxTokens: Int
     public let metadata: [String: String]
@@ -571,6 +573,7 @@ public struct XiaoyaAIChatRequest: Equatable, Sendable {
         scenarioId: String,
         messages: [XiaoyaAIMessage],
         modelId: String? = nil,
+        profileId: String? = nil,
         temperature: Double = 0.4,
         maxTokens: Int = 640,
         metadata: [String: String] = [:]
@@ -579,6 +582,7 @@ public struct XiaoyaAIChatRequest: Equatable, Sendable {
         self.scenarioId = scenarioId
         self.messages = messages
         self.modelId = modelId
+        self.profileId = profileId
         self.temperature = temperature
         self.maxTokens = maxTokens
         self.metadata = metadata
@@ -778,5 +782,126 @@ public enum XiaoyaAIHelperEnvironment {
             }
         }
         return nil
+    }
+}
+
+// MARK: - Platform Model Registry Snapshot & Client (/api/v1/device/models)
+
+public struct XiaoyaPlatformModelProfile: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let capability: String
+    public let deployment: String
+    public let provider: String
+    public let modelId: String
+    public let isEnabled: Bool
+    public let isDefaultForCapability: Bool
+    public let hasAPIKey: Bool?
+
+    public init(
+        id: String,
+        name: String,
+        capability: String,
+        deployment: String = "external",
+        provider: String = "",
+        modelId: String = "",
+        isEnabled: Bool = true,
+        isDefaultForCapability: Bool = false,
+        hasAPIKey: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.capability = capability
+        self.deployment = deployment
+        self.provider = provider
+        self.modelId = modelId
+        self.isEnabled = isEnabled
+        self.isDefaultForCapability = isDefaultForCapability
+        self.hasAPIKey = hasAPIKey
+    }
+}
+
+public struct XiaoyaPlatformModelSnapshot: Codable, Equatable, Sendable {
+    public let revision: Int
+    public let profiles: [XiaoyaPlatformModelProfile]
+
+    public init(revision: Int, profiles: [XiaoyaPlatformModelProfile]) {
+        self.revision = revision
+        self.profiles = profiles
+    }
+}
+
+private final class XiaoyaModelRegistryNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+public enum XiaoyaPlatformModelRegistryClient {
+    public static func modelsURL(from endpoint: XiaoyaAIEndpointConfig) -> URL? {
+        guard case let .platformManaged(chatURL, _, modelsRegistryURL) = endpoint else {
+            return nil
+        }
+        if let modelsRegistryURL, XiaoyaAIHelperEnvironment.isValidHTTPURL(modelsRegistryURL) {
+            return modelsRegistryURL
+        }
+        guard var comps = URLComponents(url: chatURL, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        comps.path = "/api/v1/device/models"
+        comps.query = nil
+        comps.fragment = nil
+        guard let url = comps.url, XiaoyaAIHelperEnvironment.isValidHTTPURL(url) else {
+            return nil
+        }
+        return url
+    }
+
+    public static func fetchSnapshot(
+        endpoint: XiaoyaAIEndpointConfig? = nil
+    ) async throws -> XiaoyaPlatformModelSnapshot {
+        let resolved = endpoint ?? XiaoyaAIHelperEnvironment.loadPlatformConfig()
+        guard let resolved,
+              case let .platformManaged(_, authorization, _) = resolved,
+              let url = modelsURL(from: resolved) else {
+            throw XiaoyaAIChatError.missingEndpoint
+        }
+        let cleanAuth = authorization.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanAuth.isEmpty else {
+            throw XiaoyaAIChatError.missingCredential
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        request.setValue(cleanAuth, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let cfg = XiaoyaPlatformHTTP.ephemeralConfiguration(for: url)
+        cfg.httpShouldSetCookies = false
+        cfg.urlCache = nil
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 12
+        let delegate = XiaoyaModelRegistryNoRedirectDelegate()
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw XiaoyaAIChatError.networkFailure("未收到有效 HTTP 响应")
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw XiaoyaAIChatError.deviceAuthRequired("家庭设备登录状态已失效，请重新登录小芽家庭账号。")
+        }
+        if http.statusCode != 200 {
+            throw XiaoyaAIChatError.httpStatus(http.statusCode, "读取后台模型列表失败")
+        }
+        return try JSONDecoder().decode(XiaoyaPlatformModelSnapshot.self, from: data)
     }
 }

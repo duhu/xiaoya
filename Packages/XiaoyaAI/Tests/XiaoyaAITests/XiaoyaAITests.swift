@@ -656,4 +656,51 @@ struct XiaoyaAITests {
         #expect(afterClear[XiaoyaAIHelperEnvironment.chatAuthKey] == "Bearer old-token")
         #expect(afterClear[XiaoyaAIHelperEnvironment.questionBankBaseURLKey] == nil)
     }
+
+    @Test("profileId is forwarded only on platformManaged requests and modelsURL derives cleanly")
+    func profileIdWireSerializationAndModelsURLDerivation() throws {
+        let chatURL = URL(string: "http://127.0.0.1:18087/api/v1/device/models/chat/completions")!
+        let platformEP = XiaoyaAIEndpointConfig.platformManaged(
+            chatCompletionsURL: chatURL,
+            authorization: "Bearer token",
+            modelsRegistryURL: nil
+        )
+        #expect(
+            XiaoyaPlatformModelRegistryClient.modelsURL(from: platformEP)?.absoluteString
+                == "http://127.0.0.1:18087/api/v1/device/models"
+        )
+
+        let reqWithProfile = XiaoyaAIChatRequest(
+            capability: .vision,
+            scenarioId: "exam.grade.single",
+            messages: [XiaoyaAIMessage(role: .user, text: "hi")],
+            profileId: "  vision-alt  "
+        )
+        let platformURLReq = try XiaoyaAIWireBuilder.buildURLRequest(chatRequest: reqWithProfile, endpoint: platformEP)
+        #expect(platformURLReq.value(forHTTPHeaderField: "X-Xiaoya-Model-Profile") == "vision-alt")
+        let platformJSON = try JSONSerialization.jsonObject(with: #require(platformURLReq.httpBody)) as? [String: Any]
+        #expect(platformJSON?["profileId"] as? String == "vision-alt")
+
+        let reqWithoutProfile = XiaoyaAIChatRequest(
+            capability: .vision,
+            scenarioId: "exam.freeDesk",
+            messages: [XiaoyaAIMessage(role: .user, text: "hi")],
+            profileId: "   "
+        )
+        let platformNoProfileReq = try XiaoyaAIWireBuilder.buildURLRequest(chatRequest: reqWithoutProfile, endpoint: platformEP)
+        #expect(platformNoProfileReq.value(forHTTPHeaderField: "X-Xiaoya-Model-Profile") == nil)
+        let noProfileJSON = try JSONSerialization.jsonObject(with: #require(platformNoProfileReq.httpBody)) as? [String: Any]
+        #expect(noProfileJSON?["profileId"] == nil)
+
+        let directEP = XiaoyaAIEndpointConfig.directOpenAI(
+            chatCompletionsURL: URL(string: "https://example.com/v1/chat/completions")!,
+            apiKey: "sk-test",
+            modelId: "test-model"
+        )
+        let directURLReq = try XiaoyaAIWireBuilder.buildURLRequest(chatRequest: reqWithProfile, endpoint: directEP)
+        #expect(directURLReq.value(forHTTPHeaderField: "X-Xiaoya-Model-Profile") == nil)
+        let directJSON = try JSONSerialization.jsonObject(with: #require(directURLReq.httpBody)) as? [String: Any]
+        #expect(directJSON?["profileId"] == nil)
+        #expect(XiaoyaPlatformModelRegistryClient.modelsURL(from: directEP) == nil)
+    }
 }

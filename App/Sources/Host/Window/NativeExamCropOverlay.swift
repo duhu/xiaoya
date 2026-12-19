@@ -213,7 +213,7 @@ struct NativeExamCropOverlay: View {
                                 symbol: "slider.horizontal.3",
                                 accent: accent,
                                 isActive: controller.showSettingsSheet,
-                                helpText: "配置视觉/批改服务与离线模型选项"
+                                helpText: "选择伴读答疑与作业批改使用的后台模型"
                             ) {
                                 controller.showSettingsSheet = true
                             }

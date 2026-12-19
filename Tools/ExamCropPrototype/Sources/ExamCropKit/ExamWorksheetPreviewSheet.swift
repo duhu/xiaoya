@@ -3,7 +3,7 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Live A4 Worksheet Print & Export Preview Modal
+// MARK: - Unified Interactive A4 Worksheet Preview & Print Modal (Backend Parity)
 
 struct ExamWorksheetPreviewSheet: View {
     let sheets: [ExamDocumentExporter.ExportSheetInput]
@@ -13,11 +13,13 @@ struct ExamWorksheetPreviewSheet: View {
     let onDismiss: () -> Void
 
     @State private var options: ExamWorksheetOptions
+    @State private var previewPages: [ExamA4PreviewPage] = []
     @State private var renderedPDFData: Data?
-    @State private var pageCount: Int = 1
     @State private var isRendering = false
+    @State private var showSettingsBar = false
     @State private var errorMessage: String?
     @State private var renderTask: Task<Void, Never>?
+    @State private var dragTargetId: String?
 
     init(
         sheets: [ExamDocumentExporter.ExportSheetInput],
@@ -33,384 +35,450 @@ struct ExamWorksheetPreviewSheet: View {
         self.onExportComplete = onExportComplete
         self.onDismiss = onDismiss
         _options = State(initialValue: ExamWorksheetOptions(
-            title: defaultTitle.isEmpty ? "错题重做练习卷" : defaultTitle
+            title: defaultTitle.isEmpty ? "数学错题练习" : defaultTitle
         ))
     }
 
-    private var totalQuestionCount: Int {
-        sheets.reduce(0) { $0 + $1.document.questions.filter(\.isIncluded).count }
+    private var accentColor: Color {
+        bankAccent ?? XiaoyaStudioPalette.forestAccent
     }
 
-    private var totalFigureCount: Int {
-        sheets.reduce(0) { acc, sheet in
-            acc + sheet.document.questions.filter(\.isIncluded).reduce(0) { $0 + $1.figureBoxes.count }
-        }
+    private var pageCount: Int {
+        max(1, previewPages.count)
+    }
+
+    private var isCustomized: Bool {
+        !options.customQuestionOrder.isEmpty || !options.extraHeightMmByQuestionId.isEmpty
     }
 
     var body: some View {
-        Group {
-            if let bankAccent {
-                bankPreview(accent: bankAccent)
-                    .examBankPaper(accent: bankAccent)
-                    .frame(width: 980, height: 660)
-            } else {
-                studioPreview
+        VStack(spacing: 0) {
+            topToolbar
+            if showSettingsBar {
+                settingsDrawer
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            Divider()
+            previewStage
         }
-        .onAppear { scheduleRender(immediate: true) }
-        .onChange(of: options) { _, _ in scheduleRender(immediate: false) }
-        .onDisappear { renderTask?.cancel() }
-    }
-
-    // Reuse the renderer and output actions. The standalone grading workbench keeps its own chrome.
-    private func bankPreview(accent: Color) -> some View {
-        XiaoyaOverlayShell(
-            title: "A4 试卷预览", symbol: "doc.richtext", accent: accent,
-            maxWidth: .infinity, maxHeight: .infinity, isFullscreen: true, stagePadding: 0,
-            onClose: onDismiss
-        ) {
-            Text(isRendering ? "正在排版…" : "\(totalQuestionCount) 道题 · \(totalFigureCount) 张配图 · \(pageCount) 页")
-                .font(XiaoyaType.system(XiaoyaType.subhead)).foregroundStyle(XiaoyaPalette.secondaryInk)
-        } trailing: {
-            EmptyView()
-        } content: {
-            HStack(spacing: 0) {
-                ZStack {
-                    XiaoyaPalette.subtleSurface
-                    if let data = renderedPDFData {
-                        WorksheetPDFKitView(data: data, paper: true)
-                    } else if errorMessage == nil {
-                        Text("正在生成试卷…").foregroundStyle(XiaoyaPalette.secondaryInk)
-                    }
-                }
-                XiaoyaHairlineDivider(vertical: true)
-                VStack(spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 13) {
-                            Text("试卷抬头").font(XiaoyaType.system(XiaoyaType.sectionTitle, weight: .semibold))
-                            TextField("练习卷标题", text: $options.title)
-                                .textFieldStyle(.plain).padding(9)
-                                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(XiaoyaPalette.strongHairline))
-                            bankCheck("显示姓名、日期、用时和星级", $options.showHeaderInfoLine, accent)
-                            XiaoyaHairlineDivider()
-                            Text("版式与题号").font(XiaoyaType.system(XiaoyaType.sectionTitle, weight: .semibold))
-                            bankChoice("书写留白", $options.density)
-                            bankChoice("题目顺序", $options.grouping)
-                            bankCheck("自动重编题号", $options.renumberSequentially, accent)
-                            if options.renumberSequentially {
-                                bankCheck("保留原卷题号", $options.showOriginalNumberBadge, accent)
-                            }
-                            if totalFigureCount > 0 {
-                                XiaoyaHairlineDivider()
-                                Text("配图").font(XiaoyaType.system(XiaoyaType.sectionTitle, weight: .semibold))
-                                bankChoice("处理方式", $options.figureOptions.mode)
-                                bankCheck("过滤红笔批改痕迹", $options.figureOptions.removeRedInk, accent)
-                                bankCheck("裁去多余白边", $options.figureOptions.autoTrimWhiteMargins, accent)
-                                    .disabled(options.figureOptions.mode == .original)
-                            }
-                        }
-                        .padding(18)
-                    }
-                    XiaoyaHairlineDivider()
-                    VStack(spacing: 10) {
-                        if let errorMessage {
-                            Text(XiaoyaTextSanitizer.clean(errorMessage))
-                                .font(XiaoyaType.system(XiaoyaType.caption)).foregroundStyle(XiaoyaPalette.statusCoral)
-                        }
-                        HStack(spacing: 10) {
-                            Button("保存 PDF", action: savePDFToDisk)
-                                .disabled(renderedPDFData == nil || isRendering)
-                            Button("导出 Markdown", action: exportMarkdownBundle)
-                        }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                        Button(action: printCurrentPDF) {
-                            Label("打印试卷", systemImage: "printer").frame(maxWidth: .infinity)
-                        }
-                        .keyboardShortcut("p", modifiers: .command)
-                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                        .disabled(renderedPDFData == nil || isRendering)
-                    }
-                    .padding(14)
-                }
-                .frame(width: 326)
-                .background(XiaoyaPalette.cardSurface.opacity(0.76))
-            }
-        } overlayLayer: {
-            EmptyView()
+        .frame(minWidth: 960, idealWidth: 1080, minHeight: 680, idealHeight: 780)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            rebuildPreviewAndSchedulePDF(immediate: true)
+        }
+        .onChange(of: options) { _, _ in
+            rebuildPreviewAndSchedulePDF(immediate: false)
+        }
+        .onDisappear {
+            renderTask?.cancel()
         }
     }
 
-    private func bankChoice<Choice>(_ label: String, _ selection: Binding<Choice>) -> some View
-    where Choice: CaseIterable & Hashable & RawRepresentable, Choice.RawValue == String {
-        HStack {
-            Text(label).foregroundStyle(XiaoyaPalette.secondaryInk)
+    // MARK: - Top Toolbar (Matches Backend math.html #pdfPreview .pdf-bar)
+
+    private var topToolbar: some View {
+        HStack(spacing: 10) {
+            Text(isRendering
+                 ? "正在排版…"
+                 : "A4 预览 · \(pageCount) 页 · 拖动换序 · 拖底边改题高")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                .lineLimit(1)
+
             Spacer()
-            Menu {
-                ForEach(Array(Choice.allCases), id: \.self) { item in
-                    Button {
-                        selection.wrappedValue = item
-                    } label: {
-                        if item == selection.wrappedValue { Label(item.rawValue, systemImage: "checkmark") }
-                        else { Text(item.rawValue) }
-                    }
+
+            if isCustomized {
+                Button("重置排版") {
+                    options.customQuestionOrder = []
+                    options.extraHeightMmByQuestionId = [:]
+                }
+                .font(.system(size: 13))
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accentColor, compact: true))
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showSettingsBar.toggle()
                 }
             } label: {
-                Text(selection.wrappedValue.rawValue).font(XiaoyaType.system(XiaoyaType.body))
+                HStack(spacing: 4) {
+                    Text("预览设置")
+                    Image(systemName: showSettingsBar ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .font(.system(size: 13))
             }
-            .menuStyle(.borderlessButton).fixedSize().xiaoyaPointerHover()
-            .accessibilityLabel("\(label)，\(selection.wrappedValue.rawValue)")
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accentColor, compact: true))
+
+            Button("保存 PDF", action: savePDFToDisk)
+                .font(.system(size: 13))
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accentColor, compact: true))
+                .disabled(renderedPDFData == nil || isRendering)
+
+            Button(action: printCurrentPDF) {
+                Label("打印试卷", systemImage: "printer")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .keyboardShortcut("p", modifiers: .command)
+            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accentColor, compact: true))
+            .disabled(renderedPDFData == nil || isRendering)
+
+            Button("关闭", action: onDismiss)
+                .keyboardShortcut(.cancelAction)
+                .font(.system(size: 13))
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accentColor, compact: true))
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(XiaoyaPalette.cardSurface.opacity(0.92))
     }
 
-    private func bankCheck(_ label: String, _ value: Binding<Bool>, _ accent: Color) -> some View {
-        Button {
-            value.wrappedValue.toggle()
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: value.wrappedValue ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(value.wrappedValue ? Color.accentColor : XiaoyaPalette.secondaryInk)
-                Text(label)
+    // MARK: - Collapsible Settings Bar (Matches Backend math.js renderPdfSettings)
+
+    private var settingsDrawer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                settingLabel("试卷抬头")
+                TextField("练习卷标题", text: $options.title)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13))
+                    .frame(maxWidth: 320)
                 Spacer()
-            }.padding(.vertical, 3)
-        }
-        .accessibilityValue(value.wrappedValue ? "已选择" : "未选择")
-        .buttonStyle(XiaoyaMenuRowButtonStyle(accent: accent, baseFillOpacity: 0))
-    }
-
-
-    private var studioPreview: some View {
-        VStack(spacing: 0) {
-            // Top bar
-            HStack(spacing: 10) {
-                Image(systemName: "doc.richtext")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("错题练习卷 · 排版预览与打印")
-                        .font(.headline)
-                    Text("已精选 \(totalQuestionCount) 道错题 · 含 \(totalFigureCount) 张配图 · A4 共 \(pageCount) 页")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isRendering {
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.small)
-                        Text("正在排版…").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Button("关闭") { onDismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button("导出 Markdown", action: exportMarkdownBundle)
+                    .font(.system(size: 13))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    .xiaoyaPointerHover()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(.bar)
 
-            Divider()
+            HStack(spacing: 18) {
+                HStack(spacing: 8) {
+                    settingLabel("显示内容")
+                    settingTogglePill("题目", isOn: showQuestionsBinding)
+                    settingTogglePill("答案", isOn: $options.showAnswers)
+                }
 
-            HStack(spacing: 0) {
-                // Left: Live A4 PDF Preview
-                ZStack {
-                    Color(nsColor: .underPageBackgroundColor)
-                    if let data = renderedPDFData {
-                        WorksheetPDFKitView(data: data)
-                    } else if let errorMessage {
-                        VStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.title2)
-                                .foregroundStyle(.orange)
-                            Text(errorMessage)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    settingLabel("答案位置")
+                    ForEach(ExamWorksheetAnswerPosition.allCases) { pos in
+                        settingOptionPill(
+                            pos.rawValue,
+                            selected: options.answerPosition == pos,
+                            disabled: !options.showAnswers
+                        ) {
+                            options.answerPosition = pos
                         }
-                    } else {
-                        ProgressView("正在生成 A4 练习卷预览…")
                     }
                 }
-                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+            }
 
-                Divider()
-
-                // Right: Controls & Print/Save Actions
-                VStack(alignment: .leading, spacing: 0) {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 16) {
-                            // 1. Title & Header
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("试卷抬头").font(.subheadline.weight(.bold))
-                                TextField("输入练习卷标题", text: $options.title)
-                                    .textFieldStyle(.roundedBorder)
-                                Toggle("顶部显示姓名 / 日期 / 用时 / 星级栏", isOn: $options.showHeaderInfoLine)
-                                    .font(.caption)
-                            }
-
-                            Divider()
-
-                            // 2. Density & Restructuring
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("版式与重组").font(.subheadline.weight(.bold))
-
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("字号与书写留白").font(.caption).foregroundStyle(.secondary)
-                                    Picker("", selection: $options.density) {
-                                        ForEach(ExamWorksheetDensity.allCases) { d in
-                                            Text(d.rawValue).tag(d)
-                                        }
-                                    }
-                                    .pickerStyle(.segmented)
-                                    .labelsHidden()
-                                }
-
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("题目排列方式").font(.caption).foregroundStyle(.secondary)
-                                    Picker("", selection: $options.grouping) {
-                                        ForEach(ExamWorksheetGrouping.allCases) { g in
-                                            Text(g.rawValue).tag(g)
-                                        }
-                                    }
-                                    .pickerStyle(.segmented)
-                                    .labelsHidden()
-                                }
-
-                                Toggle("自动重编题号（1, 2, 3…）", isOn: $options.renumberSequentially)
-                                    .font(.caption)
-
-                                if options.renumberSequentially {
-                                    Toggle("在题号旁保留 [原第X题] 溯源标注", isOn: $options.showOriginalNumberBadge)
-                                        .font(.caption)
-                                        .padding(.leading, 16)
-                                }
-                            }
-
-                            Divider()
-
-                            // 3. Figure Print Cleaning
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text("配图白底净化").font(.subheadline.weight(.bold))
-                                    Spacer()
-                                    Text("\(totalFigureCount) 张")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Picker("", selection: $options.figureOptions.mode) {
-                                    ForEach(ExamFigureCleanMode.allCases) { m in
-                                        Text(m.rawValue).tag(m)
-                                    }
-                                }
-                                .pickerStyle(.segmented)
-                                .labelsHidden()
-
-                                Toggle("过滤老师红笔批改痕迹（适合数轴/几何图）", isOn: $options.figureOptions.removeRedInk)
-                                    .font(.caption)
-
-                                Toggle("自动裁去配图多余白边", isOn: $options.figureOptions.autoTrimWhiteMargins)
-                                    .font(.caption)
-                                    .disabled(options.figureOptions.mode == .original)
-
-                                Text("默认「彩色净白底」会自动漂白手机拍出来的灰黄纸底，让插图无补丁感融入白纸；窄图自动左文右图并排省纸。")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(16)
-                    }
-
-                    Divider()
-
-                    // Bottom Action Bar
-                    VStack(spacing: 8) {
-                        Button {
-                            printCurrentPDF()
-                        } label: {
-                            Label("直接打印 (⌘P)", systemImage: "printer.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .keyboardShortcut("p", modifiers: .command)
-                        .disabled(renderedPDFData == nil)
-
-                        HStack(spacing: 8) {
-                            Button {
-                                savePDFToDisk()
-                            } label: {
-                                Label("保存 PDF", systemImage: "square.and.arrow.down")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .disabled(renderedPDFData == nil)
-
-                            Button {
-                                exportMarkdownBundle()
-                            } label: {
-                                Label("导出 Markdown", systemImage: "doc.text")
-                                    .frame(maxWidth: .infinity)
-                            }
+            HStack(spacing: 18) {
+                HStack(spacing: 8) {
+                    settingLabel("题目间距")
+                    ForEach(ExamWorksheetGap.allCases) { gap in
+                        settingOptionPill(gap.rawValue, selected: options.questionGap == gap) {
+                            options.questionGap = gap
                         }
                     }
-                    .padding(14)
-                    .background(.bar)
                 }
-                .frame(width: 310)
+
+                HStack(spacing: 8) {
+                    settingLabel("排列方式")
+                    ForEach(ExamWorksheetColumns.allCases) { col in
+                        settingOptionPill(col.rawValue, selected: options.columns == col) {
+                            options.columns = col
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    settingLabel("字号大小")
+                    ForEach(ExamWorksheetFontScale.allCases) { scale in
+                        settingOptionPill(scale.rawValue, selected: options.fontScale == scale) {
+                            options.fontScale = scale
+                        }
+                    }
+                }
             }
         }
-        .frame(width: 960, height: 700)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(XiaoyaPalette.subtleSurface)
     }
 
-    // MARK: - Live Asynchronous Rendering
+    private var showQuestionsBinding: Binding<Bool> {
+        Binding(
+            get: { options.showQuestions },
+            set: { next in
+                if !next && !options.showAnswers {
+                    options.showAnswers = true
+                }
+                options.showQuestions = next
+            }
+        )
+    }
 
-    private func scheduleRender(immediate: Bool) {
+    private func settingLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+            .frame(width: 60, alignment: .leading)
+    }
+
+    private func settingOptionPill(
+        _ title: String,
+        selected: Bool,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? accentColor : XiaoyaStudioPalette.inkPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    selected ? accentColor.opacity(0.12) : XiaoyaPalette.cardSurface,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(selected ? accentColor.opacity(0.45) : XiaoyaPalette.strongHairline, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .xiaoyaPointerHover()
+    }
+
+    private func settingTogglePill(_ title: String, isOn: Binding<Bool>) -> some View {
+        settingOptionPill(title, selected: isOn.wrappedValue) {
+            isOn.wrappedValue.toggle()
+        }
+    }
+
+    // MARK: - Interactive A4 Canvas (Drag to Reorder + Drag Bottom Handle to Resize)
+
+    private var previewStage: some View {
+        ZStack {
+            XiaoyaPalette.subtleSurface
+            if let errorMessage {
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 26))
+                        .foregroundStyle(XiaoyaPalette.statusCoral)
+                    Text(XiaoyaTextSanitizer.clean(errorMessage))
+                        .font(.system(size: 13))
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                }
+            } else if previewPages.isEmpty {
+                ProgressView("正在生成 A4 预览…")
+                    .font(.system(size: 13))
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(spacing: 20) {
+                        ForEach(previewPages) { page in
+                            a4SheetView(page)
+                        }
+                    }
+                    .padding(.vertical, 22)
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func a4SheetView(_ page: ExamA4PreviewPage) -> some View {
+        let sheetW: CGFloat = 760
+        let scale = sheetW / 595.28 // 210mm in pt
+        let sheetH = sheetW * (297.0 / 210.0)
+        let marginPt = (14.0 * 72.0 / 25.4) * scale
+        let colGapPt = (9.0 * 72.0 / 25.4) * scale
+        let headerHPt = (12.0 * 72.0 / 25.4) * scale
+        let headerGapPt = (5.0 * 72.0 / 25.4) * scale
+        let mmPx = (72.0 / 25.4) * scale
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Sheet header
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(page.headerTitle)   /   共 \(page.totalQuestions) 题")
+                    .font(.system(size: 14 * scale, weight: .semibold))
+                    .foregroundStyle(Color(red: 25/255, green: 42/255, blue: 56/255))
+                Spacer(minLength: 0)
+                Rectangle()
+                    .fill(Color(red: 172/255, green: 187/255, blue: 201/255))
+                    .frame(height: 1)
+            }
+            .frame(height: headerHPt)
+            .padding(.bottom, headerGapPt)
+
+            // Body columns
+            HStack(alignment: .top, spacing: options.columns == .double ? colGapPt : 0) {
+                columnView(
+                    items: options.columns == .double ? page.leftColumn : (page.leftColumn + page.rightColumn),
+                    mmPx: mmPx,
+                    scale: scale
+                )
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                if options.columns == .double {
+                    columnView(
+                        items: page.rightColumn,
+                        mmPx: mmPx,
+                        scale: scale
+                    )
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+
+            // Running page folio
+            Text("第 \(page.pageNumber) 页 / 共 \(pageCount) 页")
+                .font(.system(size: 10 * scale))
+                .foregroundStyle(Color(red: 94/255, green: 113/255, blue: 129/255))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 6)
+        }
+        .padding(marginPt)
+        .frame(width: sheetW, height: sheetH, alignment: .top)
+        .background(Color.white)
+        .shadow(color: .black.opacity(0.08), radius: 10, x: 0, y: 3)
+        .overlay(
+            Rectangle()
+                .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+        )
+    }
+
+    private func columnView(items: [ExamA4PreviewItem], mmPx: CGFloat, scale: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items) { item in
+                A4InteractiveQuestionBlock(
+                    item: item,
+                    fontSizePt: options.fontScale.bodyPt * scale,
+                    sourceFontSizePt: 10.0 * scale,
+                    mmPx: mmPx,
+                    isDropTarget: dragTargetId == item.questionId && !item.isAnswerBlock,
+                    accent: accentColor,
+                    onResizeExtraMm: { nextMm in
+                        let clamped = max(0, min(120, nextMm))
+                        if clamped <= 0.5 {
+                            options.extraHeightMmByQuestionId.removeValue(forKey: item.questionId)
+                        } else {
+                            options.extraHeightMmByQuestionId[item.questionId] = clamped.rounded()
+                        }
+                    },
+                    onResetExtraMm: {
+                        options.extraHeightMmByQuestionId.removeValue(forKey: item.questionId)
+                    }
+                )
+                .modifier(A4DragReorderModifier(
+                    enabled: !item.isAnswerBlock,
+                    itemId: item.questionId,
+                    onTargetChanged: { active in
+                        if active {
+                            dragTargetId = item.questionId
+                        } else if dragTargetId == item.questionId {
+                            dragTargetId = nil
+                        }
+                    },
+                    onDropId: { sourceId in
+                        reorderQuestion(from: sourceId, beforeOrAt: item.questionId)
+                        dragTargetId = nil
+                    }
+                ))
+            }
+        }
+    }
+
+    private func reorderQuestion(from sourceId: String, beforeOrAt targetId: String) {
+        guard sourceId != targetId else { return }
+        var currentOrder = currentOrderedQuestionIds()
+        guard let fromIdx = currentOrder.firstIndex(of: sourceId),
+              let toIdx = currentOrder.firstIndex(of: targetId) else {
+            return
+        }
+        let moved = currentOrder.remove(at: fromIdx)
+        currentOrder.insert(moved, at: toIdx)
+        options.customQuestionOrder = currentOrder
+    }
+
+    private func currentOrderedQuestionIds() -> [String] {
+        var ids: [String] = []
+        var seen: Set<String> = []
+        for page in previewPages where !page.isAnswerSection {
+            for item in page.leftColumn + page.rightColumn {
+                if seen.insert(item.questionId).inserted {
+                    ids.append(item.questionId)
+                }
+            }
+        }
+        if ids.isEmpty {
+            for sheet in sheets {
+                for q in sheet.document.questions where q.isIncluded && seen.insert(q.id).inserted {
+                    ids.append(q.id)
+                }
+            }
+        }
+        return ids
+    }
+
+    // MARK: - Live Preview & PDF Rendering
+
+    private func rebuildPreviewAndSchedulePDF(immediate: Bool) {
         renderTask?.cancel()
-        let currentOptions = options
         let currentSheets = sheets
-        isRendering = true
+        let currentOptions = options
         errorMessage = nil
+        previewPages = ExamWorksheetRenderer.buildA4PreviewPages(sheets: currentSheets, options: currentOptions)
+        isRendering = true
 
         renderTask = Task {
             if !immediate {
-                try? await Task.sleep(for: .milliseconds(160))
-                guard !Task.isCancelled else { return }
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                if Task.isCancelled { return }
             }
             do {
                 let data = try await Task.detached(priority: .userInitiated) {
                     try ExamWorksheetRenderer.renderPDFData(sheets: currentSheets, options: currentOptions)
                 }.value
-                guard !Task.isCancelled else { return }
-                renderedPDFData = data
-                pageCount = PDFDocument(data: data)?.pageCount ?? 1
-                isRendering = false
+                if Task.isCancelled { return }
+                await MainActor.run {
+                    renderedPDFData = data
+                    isRendering = false
+                }
             } catch {
-                guard !Task.isCancelled else { return }
-                renderedPDFData = nil
-                pageCount = 0
-                errorMessage = error.localizedDescription
-                isRendering = false
+                if Task.isCancelled { return }
+                await MainActor.run {
+                    errorMessage = error.localizedDescription
+                    isRendering = false
+                }
             }
         }
     }
 
-    // MARK: - Print & Export Actions
+    // MARK: - Print / Save PDF / Export Markdown
 
     private func printCurrentPDF() {
         guard let data = renderedPDFData, let doc = PDFDocument(data: data) else { return }
-        let printInfo = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo()
-        printInfo.paperSize = NSSize(width: 595.28, height: 841.89) // A4
+        let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
+        printInfo.paperSize = NSSize(width: 595.28, height: 841.89)
         printInfo.topMargin = 0
         printInfo.bottomMargin = 0
         printInfo.leftMargin = 0
         printInfo.rightMargin = 0
         printInfo.isHorizontallyCentered = true
         printInfo.isVerticallyCentered = true
-
-        guard let op = doc.printOperation(for: printInfo, scalingMode: .pageScaleDownToFit, autoRotate: true) else {
-            return
+        if let op = doc.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: false) {
+            op.showsPrintPanel = true
+            op.showsProgressPanel = true
+            if let window = NSApp.keyWindow {
+                op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+            } else {
+                op.run()
+            }
         }
-        op.showsPrintPanel = true
-        op.showsProgressPanel = true
-        op.run()
     }
 
     private func savePDFToDisk() {
@@ -419,7 +487,7 @@ struct ExamWorksheetPreviewSheet: View {
         if bankAccent != nil { panel.appearance = NSAppearance(named: .aqua) }
         panel.allowedContentTypes = [.pdf]
         let base = options.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        panel.nameFieldStringValue = "\(base.isEmpty ? "错题重做练习卷" : base).pdf"
+        panel.nameFieldStringValue = "\(base.isEmpty ? "数学错题练习" : base).pdf"
         panel.canCreateDirectories = true
         panel.begin { result in
             guard result == .OK, let targetURL = panel.url else { return }
@@ -450,7 +518,7 @@ struct ExamWorksheetPreviewSheet: View {
             let currentSheets = sheets
             let figOpts = options.figureOptions
             let base = options.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let safeBase = base.isEmpty ? "错题重做练习卷" : base
+            let safeBase = base.isEmpty ? "数学错题练习" : base
             Task {
                 do {
                     let target = try await Task.detached(priority: .userInitiated) {
@@ -476,26 +544,156 @@ struct ExamWorksheetPreviewSheet: View {
     }
 }
 
-private struct WorksheetPDFKitView: NSViewRepresentable {
-    let data: Data
-    var paper = false
+// MARK: - Interactive Question Block (Hover Highlight + Bottom Resize Handle)
 
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displaysPageBreaks = true
-        view.backgroundColor = paper ? NSColor(XiaoyaPalette.stagePaperBottom) : .underPageBackgroundColor
-        view.document = PDFDocument(data: data)
-        return view
+private struct A4InteractiveQuestionBlock: View {
+    let item: ExamA4PreviewItem
+    let fontSizePt: CGFloat
+    let sourceFontSizePt: CGFloat
+    let mmPx: CGFloat
+    let isDropTarget: Bool
+    let accent: Color
+    let onResizeExtraMm: (Double) -> Void
+    let onResetExtraMm: () -> Void
+
+    @State private var isHovered = false
+    @State private var isResizing = false
+    @State private var liveExtraMm: Double?
+    @State private var dragStartMm: Double?
+
+    private var displayedExtraMm: Double {
+        liveExtraMm ?? item.extraHeightMm
     }
 
-    func updateNSView(_ nsView: PDFView, context: Context) {
-        let previousPageIndex = nsView.currentPage.flatMap { nsView.document?.index(for: $0) } ?? 0
-        let newDoc = PDFDocument(data: data)
-        nsView.document = newDoc
-        if let newDoc, previousPageIndex < newDoc.pageCount, let targetPage = newDoc.page(at: previousPageIndex) {
-            nsView.go(to: targetPage)
+    private var displayedBottomPadding: CGFloat {
+        let baseMm = item.bottomGapMm - item.extraHeightMm
+        return CGFloat(max(2.0, baseMm + displayedExtraMm)) * mmPx
+    }
+
+    var body: some View {
+        let ink = Color(red: 25/255, green: 42/255, blue: 56/255)
+        let muted = Color(red: 94/255, green: 113/255, blue: 129/255)
+        let ansBlue = Color(red: 38/255, green: 77/255, blue: 115/255)
+
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.sourceLabel)
+                .font(.system(size: sourceFontSizePt))
+                .foregroundStyle(muted)
+
+            Text(item.bodyText)
+                .font(.custom("Songti SC", size: fontSizePt))
+                .foregroundStyle(item.isAnswerBlock ? ansBlue : ink)
+                .lineSpacing(fontSizePt * 0.4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ForEach(Array(item.figures.enumerated()), id: \.offset) { _, fig in
+                Image(decorative: fig, scale: 1.0)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 65.0 * mmPx)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 2)
+            }
+
+            if let ans = item.answerText, !ans.isEmpty {
+                Text("参考答案  \(ans)")
+                    .font(.custom("Songti SC", size: fontSizePt))
+                    .foregroundStyle(ansBlue)
+                    .lineSpacing(fontSizePt * 0.4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.bottom, displayedBottomPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isHovered && !item.isAnswerBlock ? Color(red: 241/255, green: 248/255, blue: 255/255) : Color.clear)
+        .overlay(alignment: .top) {
+            if isDropTarget {
+                Rectangle()
+                    .fill(accent)
+                    .frame(height: 2)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if item.showsResizeHandle {
+                ZStack(alignment: .trailing) {
+                    Rectangle()
+                        .fill(Color.clear)
+                        .frame(height: 12)
+                        .overlay {
+                            Capsule()
+                                .fill(isResizing ? accent : Color(red: 137/255, green: 164/255, blue: 189/255))
+                                .frame(width: 44, height: 3)
+                        }
+                    if isResizing || displayedExtraMm > 0.5 {
+                        Text("+\(Int(displayedExtraMm.rounded())) mm")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(ansBlue)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color(red: 232/255, green: 242/255, blue: 252/255), in: RoundedRectangle(cornerRadius: 4))
+                            .offset(y: -12)
+                    }
+                }
+                .opacity(isHovered || isResizing ? 1 : 0)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    if hovering {
+                        NSCursor.resizeUpDown.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
+                .onTapGesture(count: 2) {
+                    liveExtraMm = nil
+                    dragStartMm = nil
+                    onResetExtraMm()
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { value in
+                            if dragStartMm == nil {
+                                dragStartMm = item.extraHeightMm
+                                isResizing = true
+                            }
+                            let start = dragStartMm ?? item.extraHeightMm
+                            let deltaMm = Double(value.translation.height / max(0.1, mmPx))
+                            liveExtraMm = max(0, min(120, start + deltaMm))
+                        }
+                        .onEnded { _ in
+                            let finalMm = liveExtraMm ?? item.extraHeightMm
+                            isResizing = false
+                            dragStartMm = nil
+                            liveExtraMm = nil
+                            onResizeExtraMm(finalMm)
+                        }
+                )
+            }
+        }
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+private struct A4DragReorderModifier: ViewModifier {
+    let enabled: Bool
+    let itemId: String
+    let onTargetChanged: (Bool) -> Void
+    let onDropId: (String) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .draggable(itemId)
+                .dropDestination(for: String.self) { items, _ in
+                    guard let sourceId = items.first else { return false }
+                    onDropId(sourceId)
+                    return true
+                } isTargeted: { targeted in
+                    onTargetChanged(targeted)
+                }
+        } else {
+            content
         }
     }
 }

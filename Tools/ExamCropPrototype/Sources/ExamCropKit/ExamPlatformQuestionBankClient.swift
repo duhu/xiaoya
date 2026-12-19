@@ -86,8 +86,10 @@ public actor ExamPlatformQuestionBankClient {
         return try Self.decodeTaxonomy(from: data)
     }
 
-    /// Fetches all visible questions from the family platform (paginated in 200-item chunks).
+    /// Fetches all visible questions from the family platform (paginated in 200-item chunks)
+    /// and merges active backend math mistakes (`/api/v1/device/math/mistakes`).
     public func fetchAllQuestions(includeUnpracticedWorkbook: Bool = true) async throws -> [ExamBankQuestion] {
+        async let mistakesTask: [ExamPlatformMathMistake] = (try? await fetchMathMistakes()) ?? []
         let pageSize = 200
         var offset = 0
         var collected: [ExamBankQuestion] = []
@@ -111,7 +113,32 @@ public actor ExamPlatformQuestionBankClient {
             offset += page.questions.count
             if offset > 10_000 { break } // safety ceiling
         }
-        return collected
+        let mistakes = await mistakesTask
+        return ExamUnifiedQuestionBankMerger.mergeMathMistakes(into: collected, mistakes: mistakes)
+    }
+
+    /// Fetches per-child math mistakes from `/api/v1/device/math/mistakes`.
+    /// Returns an empty array on older backends where the route is not yet deployed (HTTP 404).
+    public func fetchMathMistakes() async throws -> [ExamPlatformMathMistake] {
+        guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            throw ExamPlatformQuestionBankError.invalidURL
+        }
+        comps.path = "/api/v1/device/math/mistakes"
+        comps.query = nil
+        comps.fragment = nil
+        guard let url = comps.url, XiaoyaAIHelperEnvironment.isValidHTTPURL(url) else {
+            throw ExamPlatformQuestionBankError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue(authorization, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 404 {
+            return []
+        }
+        try validateResponse(response, data: data)
+        return try Self.decodeMathMistakes(from: data)
     }
 
     /// Metadata edits must never create a practice attempt or change grading.
@@ -455,6 +482,110 @@ public actor ExamPlatformQuestionBankClient {
             attempts: []
         )
     }
+
+    static func decodeMathMistakes(from data: Data) throws -> [ExamPlatformMathMistake] {
+        struct Envelope: Decodable {
+            let mistakes: [ExamPlatformMathMistake]
+        }
+        return try JSONDecoder().decode(Envelope.self, from: data).mistakes
+    }
+}
+
+public struct ExamPlatformMathMistake: Decodable, Equatable, Sendable {
+    public let id: String
+    public let subject: String
+    public let grade: String?
+    public let term: String?
+    public let topic: String?
+    public let source: String?
+    public let pageNo: Int?
+    public let questionNo: String?
+    public let question: String
+    public let myAnswer: String?
+    public let answer: String?
+    public let solution: String?
+    public let reasons: [String]?
+    public let tags: [String]?
+    public let mastery: Int?
+    public let createdAt: Int64?
+    public let wrongCount: Int?
+    public let reviewCount: Int?
+    public let questionId: String?
+    public let bookId: String?
+    public let bookNodeId: String?
+    public let sheetId: String?
+    public let sheetTitle: String?
+    public let questionType: String?
+    public let questionTypeCode: String?
+    public let difficultyTier: Int?
+    public let subNumber: Int?
+    public let figureAssetPaths: [String]?
+    public let solutionFigureAssetPaths: [String]?
+    public let answerShotAssetPath: String?
+
+    public init(
+        id: String,
+        subject: String = "数学",
+        grade: String? = nil,
+        term: String? = nil,
+        topic: String? = nil,
+        source: String? = nil,
+        pageNo: Int? = nil,
+        questionNo: String? = nil,
+        question: String,
+        myAnswer: String? = nil,
+        answer: String? = nil,
+        solution: String? = nil,
+        reasons: [String]? = nil,
+        tags: [String]? = nil,
+        mastery: Int? = 0,
+        createdAt: Int64? = nil,
+        wrongCount: Int? = 0,
+        reviewCount: Int? = 0,
+        questionId: String? = nil,
+        bookId: String? = nil,
+        bookNodeId: String? = nil,
+        sheetId: String? = nil,
+        sheetTitle: String? = nil,
+        questionType: String? = nil,
+        questionTypeCode: String? = nil,
+        difficultyTier: Int? = nil,
+        subNumber: Int? = 0,
+        figureAssetPaths: [String]? = nil,
+        solutionFigureAssetPaths: [String]? = nil,
+        answerShotAssetPath: String? = nil
+    ) {
+        self.id = id
+        self.subject = subject
+        self.grade = grade
+        self.term = term
+        self.topic = topic
+        self.source = source
+        self.pageNo = pageNo
+        self.questionNo = questionNo
+        self.question = question
+        self.myAnswer = myAnswer
+        self.answer = answer
+        self.solution = solution
+        self.reasons = reasons
+        self.tags = tags
+        self.mastery = mastery
+        self.createdAt = createdAt
+        self.wrongCount = wrongCount
+        self.reviewCount = reviewCount
+        self.questionId = questionId
+        self.bookId = bookId
+        self.bookNodeId = bookNodeId
+        self.sheetId = sheetId
+        self.sheetTitle = sheetTitle
+        self.questionType = questionType
+        self.questionTypeCode = questionTypeCode
+        self.difficultyTier = difficultyTier
+        self.subNumber = subNumber
+        self.figureAssetPaths = figureAssetPaths
+        self.solutionFigureAssetPaths = solutionFigureAssetPaths
+        self.answerShotAssetPath = answerShotAssetPath
+    }
 }
 
 // MARK: - Unified Question Bank Merger (Canonical Enrichment + Fingerprint Deduplication)
@@ -624,6 +755,127 @@ public enum ExamUnifiedQuestionBankMerger {
             merged.updatedAt = local.updatedAt
         }
         return merged
+    }
+
+    /// Enriches platform workbook questions with active backend `math_mistakes` entries:
+    /// - Whole-question links (`questionId != nil && subNumber == 0`) update the matching row in place (no duplicate cards).
+    /// - Sub-question links (`subNumber > 0`) and manual entries (`questionId == nil`) append as distinct `mm:<id>` entries.
+    public static func mergeMathMistakes(
+        into questions: [ExamBankQuestion],
+        mistakes: [ExamPlatformMathMistake]
+    ) -> [ExamBankQuestion] {
+        guard !mistakes.isEmpty else { return questions }
+        var result = questions
+        var indexById: [String: Int] = [:]
+        for (idx, q) in result.enumerated() {
+            indexById[q.id] = idx
+        }
+
+        func mastery(from level: Int?) -> ExamMasteryStatus {
+            switch level ?? 0 {
+            case 3...: return .mastered
+            case 1...2: return .reviewing
+            default: return .wrongActive
+            }
+        }
+
+        func grading(from level: Int?) -> ExamGradingStatus {
+            (level ?? 0) >= 3 ? .correct : .wrong
+        }
+
+        func reasonString(from list: [String]?) -> String? {
+            let joined = (list ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "、")
+            return joined.isEmpty ? nil : joined
+        }
+
+        for m in mistakes {
+            let subNo = m.subNumber ?? 0
+            let nextMastery = mastery(from: m.mastery)
+            let nextGrading = grading(from: m.mastery)
+            let nextReason = reasonString(from: m.reasons)
+            let nextTags = (m.tags ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let nextWrong = max(1, m.wrongCount ?? 1)
+            let createdDate = m.createdAt.map { Date(timeIntervalSince1970: Double($0) / 1000.0) } ?? Date()
+
+            if let qid = m.questionId, !qid.isEmpty, subNo == 0, let idx = indexById[qid] {
+                var q = result[idx]
+                q.masteryStatus = nextMastery
+                q.latestGradingStatus = nextGrading
+                q.wrongCount = max(q.wrongCount, nextWrong)
+                if let nextReason { q.mistakeReason = nextReason }
+                if let ans = m.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !ans.isEmpty {
+                    q.answerSummary = ans
+                }
+                if let sol = m.solution?.trimmingCharacters(in: .whitespacesAndNewlines), !sol.isEmpty {
+                    q.solution = sol
+                }
+                if let shot = m.answerShotAssetPath, !shot.isEmpty, (q.rawCropAssetPath ?? "").isEmpty {
+                    q.rawCropAssetPath = shot
+                }
+                for tag in nextTags where !q.tags.contains(tag) {
+                    q.tags.append(tag)
+                }
+                if q.updatedAt < createdDate { q.updatedAt = createdDate }
+                result[idx] = q
+                continue
+            }
+
+            let sourceTitle: String = {
+                if let sheetTitle = m.sheetTitle, !sheetTitle.isEmpty { return sheetTitle }
+                let parts = [m.source ?? "", m.pageNo.flatMap { $0 > 0 ? "p\($0)" : nil } ?? ""].filter { !$0.isEmpty }
+                return parts.isEmpty ? (m.topic ?? "数学错题本") : parts.joined(separator: " · ")
+            }()
+            let figs: [ExamBankFigureAsset] = (m.figureAssetPaths ?? []).enumerated().map { idx, path in
+                ExamBankFigureAsset(
+                    id: "\(m.id)_fig_\(idx)",
+                    box: ExamNormalizedBox(x1: 0, y1: 0, x2: 1, y2: 1),
+                    cleanAssetPath: path
+                )
+            }
+            let effectiveAnswer = m.answer?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveSolution = m.solution?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let synthetic = ExamBankQuestion(
+                id: "mm:\(m.id)",
+                sheetId: m.sheetId ?? "math_mistakes",
+                sheetTitle: sourceTitle,
+                examDate: "",
+                orderIndex: m.pageNo ?? 0,
+                displayNumber: m.questionNo ?? "",
+                subject: m.subject.isEmpty ? "数学" : m.subject,
+                gradeStage: (m.grade ?? "") + (m.term ?? ""),
+                questionType: m.questionType ?? "题目",
+                stem: m.question,
+                options: [],
+                rawCropAssetPath: m.answerShotAssetPath,
+                figures: figs,
+                answerSummary: effectiveAnswer?.isEmpty == false ? effectiveAnswer : nil,
+                solution: effectiveSolution?.isEmpty == false ? effectiveSolution : effectiveAnswer,
+                figureDHashes: [],
+                latestGradingStatus: nextGrading,
+                answerMarks: [],
+                masteryStatus: nextMastery,
+                wrongCount: nextWrong,
+                practiceCount: m.reviewCount ?? 0,
+                mistakeReason: nextReason,
+                tags: nextTags,
+                userEdited: false,
+                revision: 1,
+                sourceKind: m.questionId == nil ? .studentScan : .workbookCanonical,
+                bookId: m.bookId,
+                bookNodeId: m.bookNodeId,
+                difficultyTier: m.difficultyTier,
+                questionTypeCode: m.questionTypeCode,
+                questionTypeLabel: m.questionType,
+                remoteQuestionId: m.questionId,
+                localQuestionId: nil,
+                matchedCanonicalWorkbook: m.questionId != nil,
+                createdAt: createdDate,
+                updatedAt: createdDate,
+                attempts: []
+            )
+            result.append(synthetic)
+        }
+        return result
     }
 
     /// Computes aggregate stats for the unified bank list (matching `ExamBankStats`).

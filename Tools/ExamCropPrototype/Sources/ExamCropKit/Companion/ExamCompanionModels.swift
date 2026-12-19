@@ -278,6 +278,8 @@ public struct ExamCompanionUsage: Equatable, Sendable {
 public struct ExamCompanionConfig: Equatable, Sendable {
     /// When launched from paired `XiaoyaLauncher`, prefer family `/admin/models` managed proxy first.
     public var preferPlatformManaged: Bool
+    /// Optional backend `/admin/models` profile ID selected for companion tutoring (empty = backend default).
+    public var platformProfileId: String
     /// Multimodal VLM model or endpoint ID (e.g. `qwen3-vl-plus`, `doubao-1-5-vision-pro-32k-250115`, or `ep-...`).
     public var visionModelId: String
     /// Optional custom OpenAI-compatible chat completions base URL (defaults to Ark `/api/v3`).
@@ -289,17 +291,20 @@ public struct ExamCompanionConfig: Equatable, Sendable {
     public static let dashScopeBaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
     private static let preferPlatformKey = "xiaoya.examStudio.companion.preferPlatformManaged.v1"
+    private static let platformProfileIdKey = "xiaoya.examStudio.companion.platformProfileId.v1"
     private static let modelIdKey = "xiaoya.examStudio.companion.visionModelId.v1"
     private static let baseURLKey = "xiaoya.examStudio.companion.baseURL.v1"
     private static let apiKeyKey = "xiaoya.examStudio.companion.apiKey.v1"
 
     public init(
         preferPlatformManaged: Bool = true,
+        platformProfileId: String = "",
         visionModelId: String = "",
         customBaseURL: String = "",
         customAPIKey: String = ""
     ) {
         self.preferPlatformManaged = preferPlatformManaged
+        self.platformProfileId = platformProfileId
         self.visionModelId = visionModelId
         self.customBaseURL = customBaseURL
         self.customAPIKey = customAPIKey
@@ -314,6 +319,7 @@ public struct ExamCompanionConfig: Equatable, Sendable {
         }
         return ExamCompanionConfig(
             preferPlatformManaged: preferPlatform,
+            platformProfileId: defaults.string(forKey: platformProfileIdKey) ?? "",
             visionModelId: defaults.string(forKey: modelIdKey) ?? "",
             customBaseURL: defaults.string(forKey: baseURLKey) ?? "",
             customAPIKey: defaults.string(forKey: apiKeyKey) ?? ""
@@ -322,6 +328,7 @@ public struct ExamCompanionConfig: Equatable, Sendable {
 
     public func save(defaults: UserDefaults = .standard) {
         defaults.set(preferPlatformManaged, forKey: Self.preferPlatformKey)
+        defaults.set(platformProfileId.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.platformProfileIdKey)
         defaults.set(visionModelId.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.modelIdKey)
         defaults.set(customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.baseURLKey)
         defaults.set(customAPIKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.apiKeyKey)

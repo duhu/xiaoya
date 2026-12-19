@@ -92,6 +92,75 @@ public enum ExamWorksheetGrouping: String, CaseIterable, Codable, Sendable, Iden
     public var id: String { rawValue }
 }
 
+public enum ExamWorksheetColumns: String, CaseIterable, Codable, Sendable, Identifiable {
+    case double = "双栏"
+    case single = "单栏"
+
+    public var id: String { rawValue }
+}
+
+public enum ExamWorksheetFontScale: String, CaseIterable, Codable, Sendable, Identifiable {
+    case standard = "标准"
+    case large = "大号"
+
+    public var id: String { rawValue }
+
+    public var bodyPt: CGFloat {
+        switch self {
+        case .standard: return 12.0
+        case .large: return 14.0
+        }
+    }
+}
+
+public enum ExamWorksheetGap: String, CaseIterable, Codable, Sendable, Identifiable {
+    case tight = "无间距"
+    case normal = "少间距"
+    case wide = "大间距"
+
+    public var id: String { rawValue }
+
+    public var baseMm: Double {
+        switch self {
+        case .tight: return 2.0
+        case .normal: return 9.0
+        case .wide: return 20.0
+        }
+    }
+}
+
+public enum ExamWorksheetAnswerPosition: String, CaseIterable, Codable, Sendable, Identifiable {
+    case end = "统一放到最后"
+    case after = "跟在题目后"
+
+    public var id: String { rawValue }
+}
+
+public struct ExamA4PreviewItem: Identifiable, Sendable {
+    public let id: String
+    public let questionId: String
+    public let displayNumber: Int
+    public let sourceLabel: String
+    public let bodyText: String
+    public let answerText: String?
+    public let isAnswerBlock: Bool
+    public let figures: [CGImage]
+    public let bottomGapMm: Double
+    public let extraHeightMm: Double
+    public let estimatedHeightMm: Double
+    public let showsResizeHandle: Bool
+}
+
+public struct ExamA4PreviewPage: Identifiable, Sendable {
+    public let id: Int
+    public let pageNumber: Int
+    public let headerTitle: String
+    public let totalQuestions: Int
+    public let isAnswerSection: Bool
+    public let leftColumn: [ExamA4PreviewItem]
+    public let rightColumn: [ExamA4PreviewItem]
+}
+
 public struct ExamWorksheetOptions: Equatable, Sendable {
     public var title: String
     public var density: ExamWorksheetDensity
@@ -100,15 +169,33 @@ public struct ExamWorksheetOptions: Equatable, Sendable {
     public var grouping: ExamWorksheetGrouping
     public var showHeaderInfoLine: Bool
     public var figureOptions: ExamFigureCleanOptions
+    public var columns: ExamWorksheetColumns
+    public var fontScale: ExamWorksheetFontScale
+    public var questionGap: ExamWorksheetGap
+    public var showQuestions: Bool
+    public var showAnswers: Bool
+    public var answerPosition: ExamWorksheetAnswerPosition
+    public var customQuestionOrder: [String]
+    public var extraHeightMmByQuestionId: [String: Double]
+    public var useUnifiedA4Layout: Bool
 
     public init(
-        title: String = "错题重做练习卷",
+        title: String = "数学错题练习",
         density: ExamWorksheetDensity = .juniorLarge,
         renumberSequentially: Bool = true,
         showOriginalNumberBadge: Bool = true,
         grouping: ExamWorksheetGrouping = .keepOrder,
         showHeaderInfoLine: Bool = true,
-        figureOptions: ExamFigureCleanOptions = ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: true, autoTrimWhiteMargins: true)
+        figureOptions: ExamFigureCleanOptions = ExamFigureCleanOptions(mode: .colorWhitePaper, removeRedInk: true, autoTrimWhiteMargins: true),
+        columns: ExamWorksheetColumns = .double,
+        fontScale: ExamWorksheetFontScale = .standard,
+        questionGap: ExamWorksheetGap = .normal,
+        showQuestions: Bool = true,
+        showAnswers: Bool = false,
+        answerPosition: ExamWorksheetAnswerPosition = .end,
+        customQuestionOrder: [String] = [],
+        extraHeightMmByQuestionId: [String: Double] = [:],
+        useUnifiedA4Layout: Bool = true
     ) {
         self.title = title
         self.density = density
@@ -117,6 +204,15 @@ public struct ExamWorksheetOptions: Equatable, Sendable {
         self.grouping = grouping
         self.showHeaderInfoLine = showHeaderInfoLine
         self.figureOptions = figureOptions
+        self.columns = columns
+        self.fontScale = fontScale
+        self.questionGap = questionGap
+        self.showQuestions = showQuestions
+        self.showAnswers = showAnswers
+        self.answerPosition = answerPosition
+        self.customQuestionOrder = customQuestionOrder
+        self.extraHeightMmByQuestionId = extraHeightMmByQuestionId
+        self.useUnifiedA4Layout = useUnifiedA4Layout
     }
 }
 
@@ -148,11 +244,526 @@ public enum ExamWorksheetRenderer {
         sheets: [ExamDocumentExporter.ExportSheetInput],
         options: ExamWorksheetOptions = ExamWorksheetOptions()
     ) throws -> Data {
+        if options.useUnifiedA4Layout {
+            return try renderUnifiedA4PDF(sheets: sheets, options: options)
+        }
         let prepared = try prepareQuestions(from: sheets, options: options)
         // Pass 1: measure total pages accurately
         let totalPages = try renderPass(prepared: prepared, options: options, knownTotalPages: nil).pageCount
         // Pass 2: draw final PDF with "第 X 页 / 共 Y 页"
         return try renderPass(prepared: prepared, options: options, knownTotalPages: max(1, totalPages)).data
+    }
+
+    // MARK: - Unified Backend-Parity A4 Layout (Matches math-print.css & math.js 1:1)
+
+    private static let mmToPt: CGFloat = 72.0 / 25.4
+    private static let a4MarginMm: CGFloat = 14.0
+    private static let a4HeaderMm: CGFloat = 12.0
+    private static let a4HeaderGapMm: CGFloat = 5.0
+    private static let a4BodyMm: CGFloat = 250.0
+    private static let a4ColumnGapMm: CGFloat = 9.0
+    private static let a4MaxFigureMm: CGFloat = 65.0
+
+    private static func orderedPreparedQuestions(
+        from sheets: [ExamDocumentExporter.ExportSheetInput],
+        options: ExamWorksheetOptions
+    ) throws -> [(key: String, sourceTitle: String, prepared: PreparedQuestion)] {
+        let basePrepared = try prepareQuestions(from: sheets, options: options)
+        var titleByQuestionId: [String: String] = [:]
+        for sheet in sheets {
+            for q in sheet.document.questions where q.isIncluded {
+                let parts = [sheet.title, q.number.isEmpty ? "" : "第\(q.number)题"].filter { !$0.isEmpty }
+                titleByQuestionId[q.id] = parts.joined(separator: " · ")
+            }
+        }
+        let keyed = basePrepared.map { item in
+            let src = titleByQuestionId[item.question.id] ?? (item.originalNumber.isEmpty ? item.question.type : "第\(item.originalNumber)题")
+            return (key: item.question.id, sourceTitle: src, prepared: item)
+        }
+        guard !options.customQuestionOrder.isEmpty else { return keyed }
+        let orderMap = Dictionary(uniqueKeysWithValues: options.customQuestionOrder.enumerated().map { ($1, $0) })
+        return keyed.sorted { lhs, rhs in
+            let li = orderMap[lhs.key] ?? Int.max
+            let ri = orderMap[rhs.key] ?? Int.max
+            if li != ri { return li < ri }
+            return lhs.prepared.displayIndex < rhs.prepared.displayIndex
+        }
+    }
+
+    private static func bodyAttributedString(
+        text: String,
+        fontSizePt: CGFloat,
+        color: NSColor,
+        lineHeightMultiple: CGFloat = 1.65
+    ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = lineHeightMultiple
+        paragraph.lineBreakMode = .byWordWrapping
+        let font = NSFont(name: "Songti SC", size: fontSizePt) ?? NSFont.systemFont(ofSize: fontSizePt)
+        return NSAttributedString(string: text, attributes: [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: paragraph,
+        ])
+    }
+
+    private static func buildUnifiedItemText(
+        _ item: PreparedQuestion,
+        displayIndex: Int,
+        includePassage: Bool,
+        isAnswerSection: Bool
+    ) -> (body: String, inlineAnswer: String?) {
+        if isAnswerSection {
+            let answer = [item.question.answerSummary, item.question.solution]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? "—"
+            return ("\(displayIndex). \(answer)", nil)
+        }
+        var lines: [String] = []
+        if includePassage, let passage = item.passage {
+            if !passage.title.isEmpty { lines.append("【\(passage.title)】") }
+            lines.append(passage.content)
+        }
+        let stemLine = "\(displayIndex). \(item.question.stem)"
+        lines.append(stemLine)
+        for mat in item.structured.materials {
+            if let title = mat.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !title.isEmpty,
+               !item.question.stem.contains(title) {
+                lines.append("【\(title)】")
+            }
+            for p in mat.paragraphs {
+                let clean = p.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty && !item.question.stem.contains(clean) {
+                    lines.append(clean)
+                }
+            }
+            if !mat.items.isEmpty {
+                let joined = mat.items.joined(separator: "   ")
+                if !item.question.stem.contains(joined) {
+                    lines.append(joined)
+                }
+            }
+            for row in mat.tableRows {
+                let rowText = row.joined(separator: " | ")
+                if !rowText.isEmpty && !item.question.stem.contains(rowText) {
+                    lines.append(rowText)
+                }
+            }
+        }
+        for sub in item.structured.subQuestions {
+            let prompt = sub.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prompt.isEmpty && !item.question.stem.contains(prompt) {
+                lines.append("\(sub.label) \(prompt)")
+            }
+        }
+        for opt in item.question.options {
+            lines.append(opt)
+        }
+        let answer = [item.question.answerSummary, item.question.solution]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        return (lines.joined(separator: "\n"), answer)
+    }
+
+    private static func estimateItemHeightPt(
+        source: String,
+        body: String,
+        inlineAnswer: String?,
+        figures: [CGImage],
+        bottomGapMm: Double,
+        columnWidthPt: CGFloat,
+        fontScale: ExamWorksheetFontScale
+    ) -> CGFloat {
+        let bodyPt = fontScale.bodyPt
+        var total: CGFloat = 14.0 + 3.0 // source line (10pt * 1.4)
+        let bodyAttr = bodyAttributedString(text: body, fontSizePt: bodyPt, color: .black)
+        let bodySize = CTFramesetterSuggestFrameSizeWithConstraints(
+            CTFramesetterCreateWithAttributedString(bodyAttr),
+            CFRange(location: 0, length: bodyAttr.length),
+            nil,
+            CGSize(width: columnWidthPt, height: .greatestFiniteMagnitude),
+            nil
+        )
+        total += ceil(bodySize.height) + 4.0
+
+        let maxFigH = a4MaxFigureMm * mmToPt
+        for fig in figures {
+            let aspect = max(0.05, CGFloat(fig.height) / max(1, CGFloat(fig.width)))
+            let drawW = min(columnWidthPt, maxFigH / aspect)
+            let drawH = min(maxFigH, drawW * aspect)
+            total += drawH + 8.0
+        }
+
+        if let inlineAnswer, !inlineAnswer.isEmpty {
+            let ansAttr = bodyAttributedString(text: "参考答案  \(inlineAnswer)", fontSizePt: bodyPt, color: .black)
+            let ansSize = CTFramesetterSuggestFrameSizeWithConstraints(
+                CTFramesetterCreateWithAttributedString(ansAttr),
+                CFRange(location: 0, length: ansAttr.length),
+                nil,
+                CGSize(width: columnWidthPt, height: .greatestFiniteMagnitude),
+                nil
+            )
+            total += ceil(ansSize.height) + 4.0
+        }
+
+        total += CGFloat(bottomGapMm) * mmToPt
+        return total
+    }
+
+    /// Builds interactive A4 preview pages matching `ExamWorksheetRenderer.renderPDFData` 1:1.
+    public static func buildA4PreviewPages(
+        sheets: [ExamDocumentExporter.ExportSheetInput],
+        options: ExamWorksheetOptions
+    ) -> [ExamA4PreviewPage] {
+        guard let ordered = try? orderedPreparedQuestions(from: sheets, options: options) else {
+            return []
+        }
+        let effectiveShowQ = options.showQuestions || !options.showAnswers
+        let effectiveShowA = options.showAnswers
+        let colCount = options.columns == .double ? 2 : 1
+        let pageWidthPt = 210.0 * mmToPt
+        let contentWidthPt = pageWidthPt - (a4MarginMm * 2.0 * mmToPt)
+        let colWidthPt = colCount == 2
+            ? (contentWidthPt - a4ColumnGapMm * mmToPt) / 2.0
+            : contentWidthPt
+        let maxColHeightPt = a4BodyMm * mmToPt
+        let cleanTitle = options.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "数学错题练习"
+            : options.title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var groups: [(title: String, isAnswer: Bool, items: [ExamA4PreviewItem])] = []
+        if effectiveShowQ {
+            var emittedPassages: Set<String> = []
+            let qItems: [ExamA4PreviewItem] = ordered.enumerated().map { idx, entry in
+                let includePassage: Bool = {
+                    guard let pKey = entry.prepared.passageKey else { return false }
+                    return emittedPassages.insert(pKey).inserted
+                }()
+                let text = buildUnifiedItemText(
+                    entry.prepared,
+                    displayIndex: idx + 1,
+                    includePassage: includePassage,
+                    isAnswerSection: false
+                )
+                let extraMm = max(0, min(120, options.extraHeightMmByQuestionId[entry.key] ?? 0))
+                let gapMm = options.questionGap.baseMm + extraMm
+                let inlineAns = (effectiveShowA && options.answerPosition == .after) ? (text.inlineAnswer ?? "—") : nil
+                let sourceText = "\(idx + 1)  /  \(entry.sourceTitle)"
+                let estPt = estimateItemHeightPt(
+                    source: sourceText,
+                    body: text.body,
+                    inlineAnswer: inlineAns,
+                    figures: entry.prepared.cleanedFigures,
+                    bottomGapMm: gapMm,
+                    columnWidthPt: colWidthPt,
+                    fontScale: options.fontScale
+                )
+                return ExamA4PreviewItem(
+                    id: entry.key,
+                    questionId: entry.key,
+                    displayNumber: idx + 1,
+                    sourceLabel: sourceText,
+                    bodyText: text.body,
+                    answerText: inlineAns,
+                    isAnswerBlock: false,
+                    figures: entry.prepared.cleanedFigures,
+                    bottomGapMm: gapMm,
+                    extraHeightMm: extraMm,
+                    estimatedHeightMm: Double(estPt / mmToPt),
+                    showsResizeHandle: true
+                )
+            }
+            groups.append((cleanTitle, false, qItems))
+        }
+        if effectiveShowA && (!effectiveShowQ || options.answerPosition == .end) {
+            let aItems: [ExamA4PreviewItem] = ordered.enumerated().map { idx, entry in
+                let text = buildUnifiedItemText(
+                    entry.prepared,
+                    displayIndex: idx + 1,
+                    includePassage: false,
+                    isAnswerSection: true
+                )
+                let gapMm = options.questionGap.baseMm
+                let sourceText = "\(idx + 1)  /  \(entry.sourceTitle)"
+                let estPt = estimateItemHeightPt(
+                    source: sourceText,
+                    body: text.body,
+                    inlineAnswer: nil,
+                    figures: [],
+                    bottomGapMm: gapMm,
+                    columnWidthPt: colWidthPt,
+                    fontScale: options.fontScale
+                )
+                return ExamA4PreviewItem(
+                    id: "ans_\(entry.key)",
+                    questionId: entry.key,
+                    displayNumber: idx + 1,
+                    sourceLabel: sourceText,
+                    bodyText: text.body,
+                    answerText: nil,
+                    isAnswerBlock: true,
+                    figures: [],
+                    bottomGapMm: gapMm,
+                    extraHeightMm: 0,
+                    estimatedHeightMm: Double(estPt / mmToPt),
+                    showsResizeHandle: false
+                )
+            }
+            groups.append(("参考答案", true, aItems))
+        }
+
+        var pages: [ExamA4PreviewPage] = []
+        var pageNo = 0
+        for group in groups {
+            var left: [ExamA4PreviewItem] = []
+            var right: [ExamA4PreviewItem] = []
+            var usedPt: CGFloat = 0
+            var onRight = false
+
+            func flushPage() {
+                pageNo += 1
+                pages.append(ExamA4PreviewPage(
+                    id: pageNo,
+                    pageNumber: pageNo,
+                    headerTitle: group.title,
+                    totalQuestions: ordered.count,
+                    isAnswerSection: group.isAnswer,
+                    leftColumn: left,
+                    rightColumn: right
+                ))
+                left = []
+                right = []
+                usedPt = 0
+                onRight = false
+            }
+
+            for item in group.items {
+                let itemPt = CGFloat(item.estimatedHeightMm) * mmToPt
+                let colHasItem = onRight ? !right.isEmpty : !left.isEmpty
+                if usedPt + itemPt > maxColHeightPt + 1 && colHasItem {
+                    if colCount == 2 && !onRight {
+                        onRight = true
+                        usedPt = 0
+                    } else {
+                        flushPage()
+                    }
+                }
+                if onRight {
+                    right.append(item)
+                } else {
+                    left.append(item)
+                }
+                usedPt += itemPt
+            }
+            if !left.isEmpty || !right.isEmpty || group.items.isEmpty {
+                flushPage()
+            }
+        }
+        return pages
+    }
+
+    private static func renderUnifiedA4PDF(
+        sheets: [ExamDocumentExporter.ExportSheetInput],
+        options: ExamWorksheetOptions
+    ) throws -> Data {
+        let pages = buildA4PreviewPages(sheets: sheets, options: options)
+        let pageW: CGFloat = 210.0 * mmToPt
+        let pageH: CGFloat = 297.0 * mmToPt
+        let margin: CGFloat = a4MarginMm * mmToPt
+        let contentW = pageW - margin * 2
+        let colCount = options.columns == .double ? 2 : 1
+        let colGap = a4ColumnGapMm * mmToPt
+        let colW = colCount == 2 ? (contentW - colGap) / 2.0 : contentW
+        let headerH = a4HeaderMm * mmToPt
+        let headerGap = a4HeaderGapMm * mmToPt
+        let bodyTopY = pageH - margin - headerH - headerGap
+        let bodyBottomY = bodyTopY - a4BodyMm * mmToPt
+        let maxFigH = a4MaxFigureMm * mmToPt
+        var mediaBox = CGRect(x: 0, y: 0, width: pageW, height: pageH)
+
+        let mutedColor = NSColor(srgbRed: 94.0 / 255.0, green: 113.0 / 255.0, blue: 129.0 / 255.0, alpha: 1.0)
+        let inkColor = NSColor(srgbRed: 25.0 / 255.0, green: 42.0 / 255.0, blue: 56.0 / 255.0, alpha: 1.0)
+        let ansColor = NSColor(srgbRed: 38.0 / 255.0, green: 77.0 / 255.0, blue: 115.0 / 255.0, alpha: 1.0)
+        let ruleColor = NSColor(srgbRed: 172.0 / 255.0, green: 187.0 / 255.0, blue: 201.0 / 255.0, alpha: 1.0)
+
+        func drawPass(knownTotalPages: Int?) throws -> (Data, Int) {
+            let buffer = NSMutableData()
+            guard let c = CGDataConsumer(data: buffer as CFMutableData),
+                  let ctx = CGContext(consumer: c, mediaBox: &mediaBox, nil) else {
+                throw ExamCropError.exportFailed("PDF 内存上下文初始化失败")
+            }
+            var pageIdx = 0
+            func openSheet(headerTitle: String, totalQuestions: Int) {
+                if pageIdx > 0 { ctx.endPDFPage() }
+                pageIdx += 1
+                ctx.beginPDFPage(nil)
+                ctx.saveGState()
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fill(mediaBox)
+                ctx.restoreGState()
+
+                let headRect = CGRect(x: margin, y: pageH - margin - headerH + 6, width: contentW, height: headerH - 6)
+                drawSingleBoxText(
+                    "\(headerTitle)   /   共 \(totalQuestions) 题",
+                    fontSize: 14,
+                    weight: .semibold,
+                    color: inkColor,
+                    alignment: .left,
+                    in: headRect,
+                    context: ctx
+                )
+                ctx.saveGState()
+                ctx.setStrokeColor(ruleColor.cgColor)
+                ctx.setLineWidth(1.0)
+                let ruleY = pageH - margin - headerH
+                ctx.move(to: CGPoint(x: margin, y: ruleY))
+                ctx.addLine(to: CGPoint(x: pageW - margin, y: ruleY))
+                ctx.strokePath()
+                ctx.restoreGState()
+
+                let folio = knownTotalPages.map { "第 \(pageIdx) 页 / 共 \($0) 页" } ?? "第 \(pageIdx) 页"
+                drawSingleBoxText(
+                    folio,
+                    fontSize: 10,
+                    weight: .regular,
+                    color: mutedColor,
+                    alignment: .center,
+                    in: CGRect(x: margin, y: 6.0 * mmToPt, width: contentW, height: 14),
+                    context: ctx
+                )
+            }
+
+            func drawTextPaginated(
+                _ attr: NSAttributedString,
+                columnX: CGFloat,
+                cursorY: inout CGFloat,
+                headerTitle: String,
+                totalQuestions: Int
+            ) {
+                let setter = CTFramesetterCreateWithAttributedString(attr)
+                var offset = 0
+                while offset < attr.length {
+                    var availH = cursorY - bodyBottomY
+                    if availH < 20 {
+                        openSheet(headerTitle: headerTitle, totalQuestions: totalQuestions)
+                        cursorY = bodyTopY
+                        availH = cursorY - bodyBottomY
+                    }
+                    let probe = CTFramesetterCreateFrame(
+                        setter,
+                        CFRange(location: offset, length: 0),
+                        CGPath(rect: CGRect(x: 0, y: 0, width: colW, height: availH), transform: nil),
+                        nil
+                    )
+                    let vis = CTFrameGetVisibleStringRange(probe)
+                    if vis.length <= 0 { break }
+                    let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+                        setter,
+                        CFRange(location: offset, length: vis.length),
+                        nil,
+                        CGSize(width: colW, height: availH),
+                        nil
+                    )
+                    let drawH = min(availH, ceil(suggested.height) + 2)
+                    let frameRect = CGRect(x: columnX, y: cursorY - drawH, width: colW, height: drawH)
+                    let drawFrame = CTFramesetterCreateFrame(
+                        setter,
+                        CFRange(location: offset, length: vis.length),
+                        CGPath(rect: frameRect, transform: nil),
+                        nil
+                    )
+                    ctx.saveGState()
+                    ctx.textMatrix = .identity
+                    CTFrameDraw(drawFrame, ctx)
+                    ctx.restoreGState()
+                    cursorY -= drawH
+                    offset += vis.length
+                }
+            }
+
+            for page in pages {
+                openSheet(headerTitle: page.headerTitle, totalQuestions: page.totalQuestions)
+                let columns: [(CGFloat, [ExamA4PreviewItem])] = colCount == 2
+                    ? [(margin, page.leftColumn), (margin + colW + colGap, page.rightColumn)]
+                    : [(margin, page.leftColumn + page.rightColumn)]
+                for (colX, items) in columns {
+                    var cursorY = bodyTopY
+                    for item in items {
+                        if cursorY - 18 < bodyBottomY {
+                            openSheet(headerTitle: page.headerTitle, totalQuestions: page.totalQuestions)
+                            cursorY = bodyTopY
+                        }
+                        drawSingleBoxText(
+                            item.sourceLabel,
+                            fontSize: 10,
+                            weight: .regular,
+                            color: mutedColor,
+                            alignment: .left,
+                            in: CGRect(x: colX, y: cursorY - 14, width: colW, height: 14),
+                            context: ctx
+                        )
+                        cursorY -= 17
+
+                        let bodyAttr = bodyAttributedString(
+                            text: item.bodyText,
+                            fontSizePt: options.fontScale.bodyPt,
+                            color: item.isAnswerBlock ? ansColor : inkColor
+                        )
+                        drawTextPaginated(
+                            bodyAttr,
+                            columnX: colX,
+                            cursorY: &cursorY,
+                            headerTitle: page.headerTitle,
+                            totalQuestions: page.totalQuestions
+                        )
+                        cursorY -= 4
+
+                        for fig in item.figures {
+                            let aspect = max(0.05, CGFloat(fig.height) / max(1, CGFloat(fig.width)))
+                            let drawW = min(colW, maxFigH / aspect)
+                            let drawH = min(maxFigH, drawW * aspect)
+                            if cursorY - drawH < bodyBottomY {
+                                openSheet(headerTitle: page.headerTitle, totalQuestions: page.totalQuestions)
+                                cursorY = bodyTopY
+                            }
+                            let figX = colX + (colW - drawW) / 2.0
+                            ctx.draw(fig, in: CGRect(x: figX, y: cursorY - drawH, width: drawW, height: drawH))
+                            cursorY -= (drawH + 8)
+                        }
+
+                        if let ans = item.answerText, !ans.isEmpty {
+                            let ansAttr = bodyAttributedString(
+                                text: "参考答案  \(ans)",
+                                fontSizePt: options.fontScale.bodyPt,
+                                color: ansColor
+                            )
+                            drawTextPaginated(
+                                ansAttr,
+                                columnX: colX,
+                                cursorY: &cursorY,
+                                headerTitle: page.headerTitle,
+                                totalQuestions: page.totalQuestions
+                            )
+                            cursorY -= 4
+                        }
+
+                        cursorY -= CGFloat(item.bottomGapMm) * mmToPt
+                    }
+                }
+            }
+
+            if pageIdx == 0 {
+                openSheet(headerTitle: options.title, totalQuestions: 0)
+            }
+            ctx.endPDFPage()
+            ctx.closePDF()
+            return (buffer as Data, pageIdx)
+        }
+
+        let pass1 = try drawPass(knownTotalPages: nil)
+        let pass2 = try drawPass(knownTotalPages: max(1, pass1.1))
+        return pass2.0
     }
 
     /// Saves rendered A4 PDF bytes cleanly to the target directory.

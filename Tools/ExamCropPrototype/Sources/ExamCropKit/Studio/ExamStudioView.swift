@@ -32,8 +32,6 @@ public struct ExamStudioView: View {
     @State private var bankSession = ExamBankSession()
     @State private var studioSize = CGSize(width: 1360, height: 820)
     @State private var showConfigPopover = false
-    @State private var revealAPIKey = false
-    @State private var revealCompanionAPIKey = false
     @State private var showPrintPreview = false
     @State private var isPickingFiles = false
     @State private var keyMonitor: Any?
@@ -596,198 +594,226 @@ public struct ExamStudioView: View {
         return coordinator.isCutReady
     }
 
-    // MARK: - Clean Service Configuration Popover
+    private var unifiedPreferPlatformBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.preferPlatformManaged && companion.config.preferPlatformManaged },
+            set: { nextValue in
+                coordinator.preferPlatformManaged = nextValue
+                companion.config.preferPlatformManaged = nextValue
+            }
+        )
+    }
+
+    private var enabledVisionProfiles: [XiaoyaPlatformModelProfile] {
+        coordinator.platformModels.filter { $0.capability == "vision" && $0.isEnabled }
+    }
+
+    private var enabledOCRProfiles: [XiaoyaPlatformModelProfile] {
+        coordinator.platformModels.filter { $0.capability == "ocr" && $0.isEnabled }
+    }
+
+    private var defaultVisionDisplayLabel: String {
+        guard let match = enabledVisionProfiles.first(where: \.isDefaultForCapability) ?? enabledVisionProfiles.first else {
+            return "后台默认"
+        }
+        return match.name
+    }
+
+    private var defaultOCRDisplayLabel: String {
+        guard let match = enabledOCRProfiles.first(where: \.isDefaultForCapability) ?? enabledOCRProfiles.first else {
+            return "后台默认"
+        }
+        return match.name
+    }
+
+    // MARK: - Clean Key-Free Service Configuration Popover
 
     private var serviceConfigPopover: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
                 Label("服务与模型设置", systemImage: "slider.horizontal.3")
-                    .font(.system(size: 14.5, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+
                 Spacer()
-                if coordinator.isCutReady {
-                    Text(coordinator.isMarkReady ? "切题+批改就绪" : "切题就绪")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(XiaoyaStudioPalette.forestDeep)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(XiaoyaStudioPalette.forestLight, in: Capsule())
+
+                Button {
+                    Task { await coordinator.refreshPlatformModels() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
                 }
+                .buttonStyle(.borderless)
+                .disabled(coordinator.isLoadingPlatformModels)
+                .help("刷新后台模型列表")
+                .xiaoyaStudioPointerHover()
+
+                Text(coordinator.isPlatformAvailable ? "已连接家庭后台" : "未连接后台")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(coordinator.isPlatformAvailable ? XiaoyaStudioPalette.forestDeep : XiaoyaStudioPalette.inkSecondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(
+                        (coordinator.isPlatformAvailable ? XiaoyaStudioPalette.forestLight : XiaoyaStudioPalette.cardSoftSurface),
+                        in: Capsule()
+                    )
             }
 
-            // Section 1: Companion Tutor Model (Dual-Channel: Platform Managed /admin/models + Local Direct Fallback)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("伴读答疑视觉模型")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(XiaoyaStudioPalette.forestDeep)
-                    Spacer()
-                    if companion.isPlatformManagedAvailable {
-                        Text(companion.config.preferPlatformManaged ? "家庭后台托管" : "本地直连")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(companion.config.preferPlatformManaged ? XiaoyaStudioPalette.forestDeep : XiaoyaStudioPalette.inkSecondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(XiaoyaStudioPalette.forestLight, in: Capsule())
-                    }
-                    Button("百炼预设") {
-                        companion.config.customBaseURL = ExamCompanionConfig.dashScopeBaseURL
-                        if companion.config.visionModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            companion.config.visionModelId = "qwen3-vl-plus"
-                        }
-                    }
-                    .buttonStyle(XiaoyaStudioChipButtonStyle(isSelected: false))
-                    .controlSize(.mini)
-
-                    Button("恢复默认") {
-                        companion.config.customBaseURL = ""
-                        companion.config.customAPIKey = ""
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption2)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("优先使用家庭后台模型配置", isOn: unifiedPreferPlatformBinding)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+                Text("开启后，伴读答疑与作业批改均优先使用家庭后台模型；后台不可用时自动启用本地兜底。")
+                    .font(.system(size: 13))
                     .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                }
-
-                if companion.isPlatformManagedAvailable {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Toggle("优先使用小芽家庭后台托管模型（/admin/models）", isOn: $companion.config.preferPlatformManaged)
-                            .font(.caption)
-                        Text("免填本地 Key；若后台暂未开启统一对话代理，将自动回退下方本地直连配置。")
-                            .font(.caption2)
-                            .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    }
-                    .padding(8)
-                    .background(XiaoyaStudioPalette.cardSoftSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("视觉模型 ID")
-                        .font(.caption2)
-                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    TextField("例如：qwen3-vl-plus / qwen3.5-omni-plus / ep-...", text: $companion.config.visionModelId)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Base URL（留空自动匹配）")
-                        .font(.caption2)
-                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    TextField("https://dashscope.aliyuncs.com/compatible-mode/v1", text: $companion.config.customBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("伴读独立 API Key（留空复用下方切题 Key）")
-                        .font(.caption2)
-                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    HStack(spacing: 6) {
-                        if revealCompanionAPIKey {
-                            TextField("粘贴百炼 sk-... 或留空", text: $companion.config.customAPIKey)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption.monospaced())
-                        } else {
-                            SecureField("粘贴百炼 sk-... 或留空", text: $companion.config.customAPIKey)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption.monospaced())
-                        }
-                        Button {
-                            revealCompanionAPIKey.toggle()
-                        } label: {
-                            Image(systemName: revealCompanionAPIKey ? "eye.slash" : "eye")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
 
-            // Section 2: Homework Cut & Grade
-            VStack(alignment: .leading, spacing: 8) {
-                Text("作业切题与批改服务")
-                    .font(.caption.weight(.bold))
+            VStack(alignment: .leading, spacing: 10) {
+                Text("伴读答疑")
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(XiaoyaStudioPalette.forestDeep)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("API Key")
-                        .font(.caption2)
+                HStack {
+                    Text("视觉模型")
+                        .font(.system(size: 13))
                         .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    HStack(spacing: 6) {
-                        if revealAPIKey {
-                            TextField("粘贴 API Key", text: $coordinator.volcConfig.apiKey)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption.monospaced())
-                        } else {
-                            SecureField("粘贴 API Key", text: $coordinator.volcConfig.apiKey)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption.monospaced())
+                        .frame(width: 96, alignment: .leading)
+                    Picker("", selection: $companion.config.platformProfileId) {
+                        Text("跟随后台默认（\(defaultVisionDisplayLabel)）").tag("")
+                        ForEach(enabledVisionProfiles) { profile in
+                            Text(profile.modelId.isEmpty ? profile.name : "\(profile.name)（\(profile.modelId)）")
+                                .tag(profile.id)
                         }
-                        Button {
-                            revealAPIKey.toggle()
-                        } label: {
-                            Image(systemName: revealAPIKey ? "eye.slash" : "eye")
-                                .font(.caption)
+                        if !companion.config.platformProfileId.isEmpty,
+                           !enabledVisionProfiles.contains(where: { $0.id == companion.config.platformProfileId }) {
+                            Text("已停用配置（将自动回退默认）")
+                                .tag(companion.config.platformProfileId)
                         }
-                        .buttonStyle(.borderless)
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Bot ID（选填 · 解锁单题/整页批改）")
-                        .font(.caption2)
-                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                    TextField("例如：7662576113400022566", text: $coordinator.volcConfig.botId)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                }
-
-                Toggle("拍照或导入后自动后台切题并保存", isOn: $coordinator.volcConfig.enabled)
-                    .font(.caption)
-
-                if coordinator.isMarkReady {
-                    Toggle("整页批改开启双栏跨栏续题", isOn: $coordinator.volcConfig.enableCrossJudge)
-                        .font(.caption)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
             Divider()
 
-            HStack {
-                if coordinator.bankStats.totalQuestions > 0 {
-                    Button {
-                        showConfigPopover = false
-                        showBankSheet = true
-                    } label: {
-                        Label("题库 (\(coordinator.bankStats.totalQuestions))", systemImage: "books.vertical")
-                            .font(.caption)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("作业批改")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(XiaoyaStudioPalette.forestDeep)
+
+                HStack {
+                    Text("批改视觉模型")
+                        .font(.system(size: 13))
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                        .frame(width: 96, alignment: .leading)
+                    Picker("", selection: $coordinator.gradingVisionProfileId) {
+                        Text("跟随后台默认（\(defaultVisionDisplayLabel)）").tag("")
+                        ForEach(enabledVisionProfiles) { profile in
+                            Text(profile.modelId.isEmpty ? profile.name : "\(profile.name)（\(profile.modelId)）")
+                                .tag(profile.id)
+                        }
+                        if !coordinator.gradingVisionProfileId.isEmpty,
+                           !enabledVisionProfiles.contains(where: { $0.id == coordinator.gradingVisionProfileId }) {
+                            Text("已停用配置（将自动回退默认）")
+                                .tag(coordinator.gradingVisionProfileId)
+                        }
                     }
-                    .buttonStyle(.borderless)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                HStack {
+                    Text("切题 OCR 服务")
+                        .font(.system(size: 13))
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                        .frame(width: 96, alignment: .leading)
+                    Picker("", selection: $coordinator.gradingOCRProfileId) {
+                        Text("跟随后台默认（\(defaultOCRDisplayLabel)）").tag("")
+                        ForEach(enabledOCRProfiles) { profile in
+                            Text(profile.modelId.isEmpty ? profile.name : "\(profile.name)（\(profile.modelId)）")
+                                .tag(profile.id)
+                        }
+                        if !coordinator.gradingOCRProfileId.isEmpty,
+                           !enabledOCRProfiles.contains(where: { $0.id == coordinator.gradingOCRProfileId }) {
+                            Text("已停用配置（将自动回退默认）")
+                                .tag(coordinator.gradingOCRProfileId)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Toggle("拍照或导入后自动切题并入库", isOn: $coordinator.autoProcessOnCapture)
+                    .font(.system(size: 13))
+                    .foregroundStyle(XiaoyaStudioPalette.inkPrimary)
+            }
+
+            if coordinator.isLoadingPlatformModels {
+                Text("正在同步后台模型列表…")
+                    .font(.system(size: 13))
                     .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
-                }
+            } else if let loadError = coordinator.platformModelsError, !loadError.isEmpty {
+                Text(loadError)
+                    .font(.system(size: 13))
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                Spacer()
+            Divider()
 
-                if embeddedInHostShell {
-                    Button("关闭") {
-                        showConfigPopover = false
+            VStack(alignment: .leading, spacing: 10) {
+                Text("模型增删与 API Key 请在家庭后台「模型管理」维护")
+                    .font(.system(size: 13))
+                    .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+
+                HStack(spacing: 10) {
+                    if coordinator.bankStats.totalQuestions > 0 {
+                        Button {
+                            showConfigPopover = false
+                            showBankSheet = true
+                        } label: {
+                            Label("题库 (\(coordinator.bankStats.totalQuestions))", systemImage: "books.vertical")
+                                .font(.system(size: 13))
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(XiaoyaStudioPalette.inkSecondary)
+                        .xiaoyaStudioPointerHover()
                     }
-                    .buttonStyle(XiaoyaStudioChipButtonStyle())
-                }
 
-                Button("保存配置") {
-                    coordinator.saveVolcConfig()
-                    companion.saveConfig()
-                    showConfigPopover = false
-                    coordinator.statusMessage = "已保存服务与模型配置"
+                    Spacer()
+
+                    if embeddedInHostShell {
+                        Button("关闭") {
+                            showConfigPopover = false
+                        }
+                        .buttonStyle(XiaoyaStudioChipButtonStyle())
+                    }
+
+                    Button("保存设置") {
+                        coordinator.saveRoutingConfig()
+                        companion.saveConfig()
+                        showConfigPopover = false
+                        coordinator.statusMessage = "已保存服务与模型设置"
+                    }
+                    .buttonStyle(XiaoyaStudioPrimaryButtonStyle(compact: true))
                 }
-                .buttonStyle(XiaoyaStudioPrimaryButtonStyle(compact: true))
             }
         }
-        .padding(16)
-        .frame(width: 400)
+        .padding(18)
+        .frame(width: 440)
+        .task(id: showConfigPopover) {
+            if showConfigPopover {
+                await coordinator.refreshPlatformModels()
+            }
+        }
     }
 
     // MARK: - Understated Morning-Paper Footer Strip (Exclusive Place for Token & Cost Telemetry)

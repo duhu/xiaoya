@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import XiaoyaAI
 
 struct ExamQuestionBankView: View {
     let store: ExamQuestionBankStore
@@ -1336,7 +1337,34 @@ struct ExamQuestionBankView: View {
                     noticeMessage = "原卷图片缺失，无法对本题进行 AI 批改。"
                     return
                 }
-                let out = try await ExamVolcMarkClient.markSingleQuestion(region: region, from: page)
+                let preferPlatform = UserDefaults.standard.object(forKey: ExamStudioCoordinator.preferPlatformKey) == nil
+                    ? true
+                    : UserDefaults.standard.bool(forKey: ExamStudioCoordinator.preferPlatformKey)
+                let visionProfileId = UserDefaults.standard.string(forKey: ExamStudioCoordinator.gradingVisionProfileKey) ?? ""
+                let hasPlatformVision = XiaoyaAIHelperEnvironment.loadPlatformConfig() != nil
+                let legacyMarkReady = ExamVolcMarkClient.isMarkConfigured
+                let out: ExamVolcSingleMarkOutput
+                if preferPlatform && hasPlatformVision {
+                    do {
+                        out = try await ExamPlatformGrader.gradeSingleQuestion(
+                            region: region,
+                            from: page,
+                            printedStem: q.stem,
+                            visionProfileId: visionProfileId
+                        )
+                    } catch where legacyMarkReady {
+                        out = try await ExamVolcMarkClient.markSingleQuestion(region: region, from: page)
+                    }
+                } else if legacyMarkReady {
+                    out = try await ExamVolcMarkClient.markSingleQuestion(region: region, from: page)
+                } else {
+                    out = try await ExamPlatformGrader.gradeSingleQuestion(
+                        region: region,
+                        from: page,
+                        printedStem: q.stem,
+                        visionProfileId: visionProfileId
+                    )
+                }
                 let costFen = Int((out.estimatedCostYuan * 100.0).rounded())
                 try await store.updateQuestionGrading(
                     questionId: localId,
