@@ -7,7 +7,7 @@ import XiaoyaPlatform
 
 enum EnglishStudyScreen: String, Equatable {
     case today
-    case cards
+    case cards // UI title: 「全部词库」 (with live word card)
     case dictation
     case quickQuiz
 }
@@ -54,6 +54,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var splitTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
+    private var catalogLoadTask: Task<Void, Never>?
     private var lastAdvanceTime: Date = .distantPast
     private var dictationStartedAt: Date = Date()
     private var imageLoadingURLs: Set<String> = []
@@ -63,6 +64,18 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var statusBanner: String? = nil
     @Published var snapshot: EnglishTodaySnapshot? = nil
     @Published var words: [EnglishWordItem] = []
+    @Published var wordbooks: [EnglishWordbookSummary] = []
+
+    // Unified Wordbank ("全部词库") state
+    @Published var selectedCatalogKey: String = "WRONG" // "WRONG" | "LOOKUP" | "CUSTOM" | "BOOK:<bookId>"
+    @Published var selectedUnitTag: String = ""
+    @Published var wordbankSearch: String = ""
+    @Published var catalogWords: [EnglishWordItem] = []
+    @Published var catalogTotal: Int = 0
+    @Published var catalogOffset: Int = 0
+    @Published var isLoadingCatalog: Bool = false
+    let catalogPageSize: Int = 80
+
     @Published var selectedWordId: String? = nil
     @Published var activeSyllableIndex: Int? = nil
     @Published var isSpeaking: Bool = false
@@ -74,6 +87,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var lookupResult: EnglishLookupResponse? = nil
 
     // Dictation
+    @Published var activeSessionTitle: String = ""
     @Published var dictationPhase: EnglishDictationPhase = .setup
     @Published var dictationPromptMode: String = "zh"
     @Published var dictationSession: EnglishSession? = nil
@@ -86,6 +100,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     // Quick Quiz
     @Published var quickMode: EnglishQuickQuizMode = .enToZh
+    @Published var quickSessionTitle: String = ""
     @Published var quickSession: EnglishSession? = nil
     @Published var quickQuestions: [EnglishQuizQuestion] = []
     @Published var quickIndex: Int = 0
@@ -108,11 +123,42 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         snapshot?.settings ?? .defaultValue
     }
 
+    var totalPublicWordCount: Int {
+        wordbooks.reduce(0) { $0 + $1.wordCount }
+    }
+
+    var wrongOrLearningCount: Int {
+        words.filter { $0.status == "wrong" || $0.status == "learning" }.count
+    }
+
+    var lookupWordCount: Int {
+        words.filter { $0.sourceType == "lookup" }.count
+    }
+
+    var customWordCount: Int {
+        words.filter { $0.sourceType == "custom" }.count
+    }
+
+    var activeWordbook: EnglishWordbookSummary? {
+        guard selectedCatalogKey.hasPrefix("BOOK:") else { return nil }
+        let bid = String(selectedCatalogKey.dropFirst(5))
+        return wordbooks.first(where: { $0.id == bid })
+    }
+
     var selectedWord: EnglishWordItem? {
-        if let id = selectedWordId, let hit = words.first(where: { $0.id == id }) {
-            return hit
+        if let id = selectedWordId {
+            if let hit = catalogWords.first(where: { $0.id == id }) { return hit }
+            if let hit = words.first(where: { $0.id == id }) { return hit }
         }
-        return words.first
+        return catalogWords.first ?? words.first
+    }
+
+    var todayPendingTaskCount: Int {
+        guard let snap = snapshot else { return 0 }
+        let pPending = snap.todayPlans.filter { !($0.completedToday ?? false) }.count
+        let rPending = snap.todayReviewPlans.filter { $0.status != "completed" && !($0.completedToday ?? false) }.count
+        let sum = pPending + rPending
+        return sum > 0 ? sum : (snap.counts.due > 0 ? 1 : 0)
     }
 
     func setScope(_ newScope: PlatformGrowthScope?) {
@@ -120,6 +166,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         scope = newScope
         snapshot = nil
         words = []
+        wordbooks = []
+        catalogWords = []
         wordImages = [:]
         lookupResult = nil
     }
@@ -128,19 +176,112 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         isLoading = true
         defer { isLoading = false }
         do {
-            let today = try await pairing.fetchEnglishToday()
-            let allWords = try await pairing.fetchEnglishWords()
+            async let todayTask = pairing.fetchEnglishToday()
+            async let wordsTask = pairing.fetchEnglishWords()
+            let today = try await todayTask
+            let allWords = try await wordsTask
             snapshot = today
             words = allWords
+            if let booksFromToday = today.wordbooks, !booksFromToday.isEmpty {
+                wordbooks = booksFromToday
+            } else if let fetchedBooks = try? await pairing.fetchEnglishWordbooks() {
+                wordbooks = fetchedBooks
+            }
             dictationPromptMode = today.settings.defaultPromptMode
-            if selectedWordId == nil || !allWords.contains(where: { $0.id == selectedWordId }) {
-                selectedWordId = allWords.first?.id
+            if selectedCatalogKey == "WRONG", wrongOrLearningCount == 0, let firstBook = wordbooks.first {
+                selectedCatalogKey = "BOOK:\(firstBook.id)"
             }
-            if let curr = selectedWord {
-                loadImageIfNeeded(for: curr)
-            }
+            await loadCatalogEntries(resetOffset: false)
         } catch {
             showBanner(error.localizedDescription)
+        }
+    }
+
+    func selectCatalog(_ key: String, unitTag: String = "") {
+        selectedCatalogKey = key
+        selectedUnitTag = unitTag
+        catalogOffset = 0
+        Task { await loadCatalogEntries(resetOffset: true) }
+    }
+
+    func selectUnit(_ unitTag: String) {
+        selectedUnitTag = unitTag
+        catalogOffset = 0
+        Task { await loadCatalogEntries(resetOffset: true) }
+    }
+
+    func searchWordbank() {
+        catalogOffset = 0
+        Task { await loadCatalogEntries(resetOffset: true) }
+    }
+
+    func pageCatalog(delta: Int) {
+        let next = max(0, catalogOffset + delta * catalogPageSize)
+        guard next < max(1, catalogTotal) else { return }
+        catalogOffset = next
+        Task { await loadCatalogEntries(resetOffset: false) }
+    }
+
+    func openWordbankForScope(bookCode: String, unitTag: String = "") {
+        if let book = wordbooks.first(where: { $0.code.caseInsensitiveCompare(bookCode) == .orderedSame }) {
+            selectedCatalogKey = "BOOK:\(book.id)"
+            selectedUnitTag = unitTag
+            catalogOffset = 0
+            wordbankSearch = ""
+            screen = .cards
+            Task { await loadCatalogEntries(resetOffset: true) }
+        } else {
+            screen = .cards
+        }
+    }
+
+    func loadCatalogEntries(resetOffset: Bool) async {
+        catalogLoadTask?.cancel()
+        if resetOffset { catalogOffset = 0 }
+        let query = wordbankSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let book = activeWordbook {
+            isLoadingCatalog = true
+            defer { isLoadingCatalog = false }
+            do {
+                let res = try await pairing.fetchEnglishWordbookEntries(
+                    bookId: book.id,
+                    unit: selectedUnitTag,
+                    query: query,
+                    limit: catalogPageSize,
+                    offset: catalogOffset
+                )
+                catalogWords = res.entries.map(\.asWordItem)
+                catalogTotal = res.total
+            } catch {
+                showBanner("加载词书失败：\(error.localizedDescription)")
+            }
+        } else {
+            var filtered = words
+            if selectedCatalogKey == "WRONG" {
+                filtered = filtered.filter { $0.status == "wrong" || $0.status == "learning" }
+            } else if selectedCatalogKey == "LOOKUP" {
+                filtered = filtered.filter { $0.sourceType == "lookup" }
+            } else if selectedCatalogKey == "CUSTOM" {
+                filtered = filtered.filter { $0.sourceType == "custom" }
+            }
+            if !query.isEmpty {
+                let lower = query.lowercased()
+                filtered = filtered.filter {
+                    $0.normalizedWord.contains(lower) || $0.zhSummary.lowercased().contains(lower)
+                }
+            }
+            catalogTotal = filtered.count
+            let start = min(catalogOffset, max(0, filtered.count - 1))
+            let end = min(filtered.count, start + catalogPageSize)
+            catalogWords = filtered.isEmpty ? [] : Array(filtered[start..<end])
+        }
+
+        if selectedWordId == nil || !catalogWords.contains(where: { $0.id == selectedWordId }) {
+            selectedWordId = catalogWords.first?.id
+        }
+        if let curr = selectedWord {
+            loadImageIfNeeded(for: curr)
         }
     }
 
@@ -163,10 +304,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func stepWord(offset: Int) {
-        guard !words.isEmpty else { return }
-        let idx = words.firstIndex(where: { $0.id == selectedWord?.id }) ?? 0
-        let next = (idx + offset + words.count) % words.count
-        selectWord(words[next])
+        let pool = catalogWords.isEmpty ? words : catalogWords
+        guard !pool.isEmpty else { return }
+        let idx = pool.firstIndex(where: { $0.id == selectedWord?.id }) ?? 0
+        let next = (idx + offset + pool.count) % pool.count
+        selectWord(pool[next])
     }
 
     func loadImageIfNeeded(for word: EnglishWordItem) {
@@ -193,6 +335,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             if let idx = words.firstIndex(where: { $0.id == updated.id }) {
                 words[idx] = updated
             }
+            if let idx = catalogWords.firstIndex(where: { $0.id == updated.id }) {
+                catalogWords[idx] = updated
+            }
             showBanner(updated.familiarSkimmed ? "已标认读跳过（仍须纸上默写验证）" : "已取消认读跳过")
         } catch {
             showBanner("操作失败：\(error.localizedDescription)")
@@ -215,7 +360,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 if !words.contains(where: { $0.id == res.word.id }) {
                     words.insert(res.word, at: 0)
                 }
-                showBanner("已查词并自动入库「\(res.word.word)」")
+                showBanner("已查词并自动存入查词本「\(res.word.word)」")
                 Task { await refreshAll() }
             }
         } catch {
@@ -225,8 +370,14 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     func openLookupInCards() {
         guard let item = lookupResult?.word else { return }
+        selectedCatalogKey = "LOOKUP"
+        selectedUnitTag = ""
+        wordbankSearch = ""
         if !words.contains(where: { $0.id == item.id }) {
             words.insert(item, at: 0)
+        }
+        if !catalogWords.contains(where: { $0.id == item.id }) {
+            catalogWords.insert(item, at: 0)
         }
         selectWord(item)
         screen = .cards
@@ -248,20 +399,19 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         isSpeaking = false
     }
 
-    private func resolveEnglishAudio(for cleaned: String, speed: Double) async throws -> (data: Data, mimeType: String, playbackSpeed: Float) {
+    private func resolveSpeechAudio(for cleaned: String, speed: Double, role: String) async throws -> (data: Data, mimeType: String, playbackSpeed: Float) {
         let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
-        let cacheRole = "english_us"
-        let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: cacheRole, modelRevision: modelRev)
+        let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: role, modelRevision: modelRev)
         if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: cleaned, voiceId: cacheScope) {
             let inferredMime = cached.prefix(4) == Data("RIFF".utf8) ? "audio/wav" : "audio/mpeg"
             return (cached, inferredMime, Float(min(1.3, max(0.7, speed))))
         }
-        let tts = try await pairing.synthesizeEnglishSpeech(text: cleaned, speed: speed)
+        let tts = try await pairing.synthesizeEnglishSpeech(text: cleaned, speed: speed, voiceProfile: role)
         guard !Task.isCancelled else { throw CancellationError() }
         let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
             tts.voiceId,
             playbackSpeed: tts.playbackSpeed,
-            forRole: cacheRole,
+            forRole: role,
             modelRevision: modelRev
         )
         XiaoyaVoicePlayer.shared.storeCachedAudio(
@@ -273,23 +423,61 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return (tts.audioData, tts.mimeType, tts.playbackSpeed)
     }
 
-    func speakWord(_ text: String, rate: Double? = nil) {
+    func speakWord(_ text: String, rate: Double? = nil, repeats: Int = 1) {
+        speakText(text, role: "english_us", rate: rate, repeats: repeats, offlineLang: "en-US")
+    }
+
+    func speakSentence(_ text: String) {
+        speakText(text, role: "english_us", rate: settings.ttsRate, repeats: 1, offlineLang: "en-US")
+    }
+
+    func speakChinesePrompt(_ text: String, repeats: Int = 1) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        speakText(cleaned, role: "dictation", rate: settings.ttsRate, repeats: repeats, offlineLang: "zh-CN")
+    }
+
+    func speakDictationPrompt(for word: EnglishWordItem, repeats: Int? = nil) {
+        let count = max(1, min(5, repeats ?? settings.ttsRepeats))
+        if dictationPromptMode == "zh" {
+            let zhText = word.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !zhText.isEmpty {
+                speakChinesePrompt(zhText, repeats: count)
+            }
+        } else {
+            speakWord(word.word, repeats: count)
+        }
+    }
+
+    func replayCurrentDictationPrompt() {
+        guard dictationPhase == .writing, dictationIndex < dictationQueue.count else { return }
+        speakDictationPrompt(for: dictationQueue[dictationIndex], repeats: 1)
+    }
+
+    private func speakText(_ text: String, role: String, rate: Double?, repeats: Int, offlineLang: String) {
         stopSpeech()
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         isSpeaking = true
         let targetSpeed = min(1.3, max(0.7, rate ?? settings.ttsRate))
+        let totalRepeats = max(1, min(5, repeats))
         speakTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let resolved = try await self.resolveEnglishAudio(for: cleaned, speed: targetSpeed)
+                let resolved = try await self.resolveSpeechAudio(for: cleaned, speed: targetSpeed, role: role)
                 guard !Task.isCancelled else { return }
                 let decoded = try PitchPreservedEnglishPlayer.decodeAudio(data: resolved.data, mimeType: resolved.mimeType)
                 guard !Task.isCancelled else { return }
                 let player = PitchPreservedEnglishPlayer()
                 self.pitchPlayer = player
                 let clampedRate = Float(min(1.3, max(0.7, targetSpeed)))
-                try await player.play(decoded.buffer, rate: clampedRate)
+                for pass in 0..<totalRepeats {
+                    guard !Task.isCancelled else { return }
+                    try await player.play(decoded.buffer, rate: clampedRate)
+                    if pass < totalRepeats - 1 {
+                        try await Task.sleep(for: .milliseconds(650))
+                    }
+                }
                 if self.pitchPlayer === player {
                     self.pitchPlayer = nil
                     self.isSpeaking = false
@@ -298,8 +486,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                NSLog("[EnglishStudy] English audio playback failed, falling back to en-US system voice: %@", error.localizedDescription)
-                self.speakOffline(cleaned, rate: Float(min(0.55, max(0.32, targetSpeed * 0.50))))
+                NSLog("[EnglishStudy] Speech playback (%@) failed, falling back to offline voice: %@", role, error.localizedDescription)
+                self.speakOffline(cleaned, rate: Float(min(0.55, max(0.32, targetSpeed * 0.50))), language: offlineLang)
             }
         }
     }
@@ -316,12 +504,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         splitTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let resolved = try await self.resolveEnglishAudio(for: cleaned, speed: Double(normalRate))
+                let resolved = try await self.resolveSpeechAudio(for: cleaned, speed: Double(normalRate), role: "english_us")
                 guard !Task.isCancelled else { return }
                 let decoded = try PitchPreservedEnglishPlayer.decodeAudio(data: resolved.data, mimeType: resolved.mimeType)
                 guard !Task.isCancelled else { return }
 
-                // Weight each syllable chunk by length + vowel count for natural visual sync.
                 let vowels = CharacterSet(charactersIn: "aeiouyAEIOUY")
                 let weights = chunks.map { chunk -> Double in
                     let vowelCount = chunk.unicodeScalars.filter { vowels.contains($0) }.count
@@ -345,7 +532,6 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     }
                 }
 
-                // Pass 1: exact same standard whole-word audio slowed with pitch preserved (0.62x, pitch = 0).
                 let player = PitchPreservedEnglishPlayer()
                 self.pitchPlayer = player
                 try await player.play(decoded.buffer, rate: slowRate)
@@ -356,7 +542,6 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 try await Task.sleep(for: .milliseconds(380))
                 guard !Task.isCancelled else { return }
 
-                // Pass 2: exact same standard whole-word audio at normal speed.
                 try await player.play(decoded.buffer, rate: normalRate)
                 if self.pitchPlayer === player {
                     self.pitchPlayer = nil
@@ -377,13 +562,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                         try? await Task.sleep(for: .milliseconds(stepMs))
                     }
                 }
-                self.speakOffline(cleaned, rate: 0.36)
+                self.speakOffline(cleaned, rate: 0.36, language: "en-US")
                 let waitSlowMs = max(900, cleaned.count * 165 + 450)
                 try? await Task.sleep(for: .milliseconds(waitSlowMs))
                 fallbackTask.cancel()
                 guard !Task.isCancelled else { return }
                 self.activeSyllableIndex = nil
-                self.speakOffline(cleaned, rate: 0.48)
+                self.speakOffline(cleaned, rate: 0.48, language: "en-US")
             }
         }
     }
@@ -439,9 +624,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return candidates.first ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
-    private func speakOffline(_ text: String, rate: Float) {
+    private func speakOffline(_ text: String, rate: Float, language: String = "en-US") {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = Self.preferredEnglishUSVoice()
+        if language.lowercased().hasPrefix("zh") {
+            utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        } else {
+            utterance.voice = Self.preferredEnglishUSVoice()
+        }
         utterance.rate = rate
         speechSynthesizer.speak(utterance)
         Task { @MainActor [weak self] in
@@ -455,15 +644,58 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     // MARK: - Paper Dictation
 
-    func startDictation(kind: String = "dictation_daily", planId: String? = nil, reviewPlanId: String? = nil) async {
+    func startPrimaryTodayTask() async {
+        if let rp = snapshot?.todayReviewPlans.first(where: { $0.status != "completed" && !($0.completedToday ?? false) }) {
+            if rp.mode == "quick_zh" || rp.mode == "quick_en" {
+                await startQuickQuiz(
+                    mode: rp.mode == "quick_en" ? .zhAudioToEn : .enToZh,
+                    reviewPlanId: rp.id,
+                    title: rp.title
+                )
+            } else {
+                await startDictation(
+                    kind: "review_plan",
+                    reviewPlanId: rp.id,
+                    title: rp.title,
+                    promptModeOverride: rp.promptMode
+                )
+            }
+            return
+        }
+        if let plan = snapshot?.todayPlans.first(where: { !($0.completedToday ?? false) }) ?? snapshot?.todayPlans.first {
+            await startDictation(
+                kind: "dictation_daily",
+                planId: plan.id,
+                title: plan.title,
+                promptModeOverride: plan.promptMode
+            )
+            return
+        }
+        await startDictation(title: "今日待默写")
+    }
+
+    func startDictation(
+        kind: String = "dictation_daily",
+        planId: String? = nil,
+        reviewPlanId: String? = nil,
+        scope: EnglishPlanScope? = nil,
+        title: String? = nil,
+        promptModeOverride: String? = nil
+    ) async {
         stopSpeech()
+        let effectivePrompt = (promptModeOverride == "en" || promptModeOverride == "zh")
+            ? promptModeOverride!
+            : dictationPromptMode
+        dictationPromptMode = effectivePrompt
         do {
             let res = try await pairing.createEnglishSession(
                 kind: kind,
                 planId: planId,
                 reviewPlanId: reviewPlanId,
-                promptMode: dictationPromptMode
+                promptMode: effectivePrompt,
+                scope: scope
             )
+            activeSessionTitle = title ?? "今日纸上默写"
             dictationSession = res.session
             dictationQueue = res.words
             dictationIndex = 0
@@ -473,8 +705,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             dictationStartedAt = Date()
             dictationPhase = .writing
             screen = .dictation
-            if dictationPromptMode == "en", let first = res.words.first {
-                speakWord(first.word)
+            if let first = res.words.first {
+                speakDictationPrompt(for: first)
             }
         } catch {
             showBanner(error.localizedDescription)
@@ -494,9 +726,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
         if dictationIndex < dictationQueue.count - 1 {
             dictationIndex += 1
-            if dictationPromptMode == "en" {
-                speakWord(dictationQueue[dictationIndex].word)
-            }
+            speakDictationPrompt(for: dictationQueue[dictationIndex])
         } else {
             enterDictationCheck()
         }
@@ -546,7 +776,12 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     // MARK: - Quick Quiz (Non-mutating warm-up)
 
-    func startQuickQuiz(mode: EnglishQuickQuizMode? = nil) async {
+    func startQuickQuiz(
+        mode: EnglishQuickQuizMode? = nil,
+        reviewPlanId: String? = nil,
+        scope: EnglishPlanScope? = nil,
+        title: String? = nil
+    ) async {
         stopSpeech()
         let targetMode = mode ?? quickMode
         quickMode = targetMode
@@ -555,8 +790,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         do {
             let res = try await pairing.createEnglishSession(
                 kind: targetMode.rawValue,
-                promptMode: targetMode == .zhAudioToEn ? "en" : "zh"
+                reviewPlanId: reviewPlanId,
+                promptMode: targetMode == .zhAudioToEn ? "en" : "zh",
+                scope: scope
             )
+            quickSessionTitle = title ?? "快速复习"
             quickSession = res.session
             quickQuestions = res.questions ?? []
             quickIndex = 0
@@ -599,6 +837,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             quickDone = true
             if let sid = quickSession?.id {
                 _ = try? await pairing.submitEnglishSession(sessionId: sid, items: quickAnswers)
+                await refreshAll()
             }
         }
     }
@@ -738,7 +977,7 @@ private final class PitchPreservedEnglishPlayer {
         let playerNode = AVAudioPlayerNode()
         let timePitch = AVAudioUnitTimePitch()
         timePitch.rate = clampedRate
-        timePitch.pitch = 0 // Preserve natural vocal pitch while slowing or speeding.
+        timePitch.pitch = 0
 
         engine.attach(playerNode)
         engine.attach(timePitch)
@@ -775,7 +1014,6 @@ private final class PitchPreservedEnglishPlayer {
                 }
                 playerNode.play()
 
-                // Safety watchdog in case the audio device stalls without firing dataPlayedBack.
                 let watchdogSec = max(1.8, expectedSec + 1.2)
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(watchdogSec))

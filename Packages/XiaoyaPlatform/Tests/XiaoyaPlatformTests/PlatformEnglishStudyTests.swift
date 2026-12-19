@@ -167,4 +167,55 @@ struct PlatformEnglishStudyTests {
         #expect(tts.playbackSpeed == 0.85)
         #expect(tts.voiceId == "english_us:qwen3-tts-flash:Cherry:abcd1234")
     }
+
+    @Test("Decodes wordbook entries with overlaid personal learning status")
+    func decodesWordbookEntriesWithProgress() throws {
+        let json = """
+        {
+          "total": 1,
+          "limit": 80,
+          "offset": 0,
+          "entries": [
+            {
+              "id": "engwbe_1",
+              "wordId": "engw_9",
+              "bookId": "engwb_pu5",
+              "bookCode": "PU5",
+              "unitTag": "U1",
+              "lessonTag": "L1",
+              "sortOrder": 1,
+              "word": "blouse",
+              "normalizedWord": "blouse",
+              "phoneticUs": "/blaʊs/",
+              "posList": [{ "pos": "n.", "zh": "女式衬衫" }],
+              "zhSummary": "女式衬衫",
+              "syllables": "blouse",
+              "pronunciationChunks": ["blouse"],
+              "phonics": [],
+              "structureHint": "",
+              "mnemonicHint": "",
+              "imageAssetPath": "",
+              "imageUrl": "",
+              "exampleEn": "A white cotton blouse.",
+              "exampleZh": "白色纯棉女式衬衫。",
+              "inPersonal": true,
+              "status": "wrong",
+              "dictationCount": 3,
+              "correctCount": 1,
+              "wrongCount": 2,
+              "correctStreak": 0,
+              "familiarSkimmed": false,
+              "nextReviewDay": "2026-12-20"
+            }
+          ]
+        }
+        """
+        let page = try JSONDecoder().decode(EnglishWordbookEntriesResponse.self, from: Data(json.utf8))
+        #expect(page.total == 1)
+        let word = try #require(page.entries.first?.asWordItem)
+        #expect(word.id == "engw_9")
+        #expect(word.status == "wrong")
+        #expect(word.wrongCount == 2)
+        #expect(word.tagSummary == "PU5 / U1 / L1")
+    }
 }

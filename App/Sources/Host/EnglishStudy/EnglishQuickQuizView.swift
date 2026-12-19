@@ -11,7 +11,7 @@ struct EnglishQuickQuizView: View {
         VStack(spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("快速复习")
+                    Text(controller.quickSessionTitle.isEmpty ? "快速复习" : controller.quickSessionTitle)
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
                     Text("仅作认读预热与碎片巩固，不改写纸上默写「已会」状态")

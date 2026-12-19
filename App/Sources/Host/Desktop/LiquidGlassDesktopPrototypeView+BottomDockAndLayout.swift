@@ -176,7 +176,7 @@ extension LiquidGlassDesktopPrototypeView {
             }
             .contextMenu {
                 Button("打开小芽英语") { openEnglishStudy() }
-                Button("背词卡片") { openEnglishStudy(initialScreen: .cards) }
+                Button("全部词库") { openEnglishStudy(initialScreen: .cards) }
                 Button("今日默写") { openEnglishStudy(initialScreen: .dictation) }
             }
 

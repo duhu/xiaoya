@@ -23,16 +23,16 @@ struct NativeEnglishStudyOverlay: View {
         [
             XiaoyaWindowSidebarItem(
                 id: EnglishStudyScreen.today.rawValue,
-                title: "今日学习",
+                title: "今日默写",
                 symbol: "sun.max",
-                badgeCount: controller.counts.due,
+                badgeCount: controller.todayPendingTaskCount,
                 badgeIsWarning: false
             ),
             XiaoyaWindowSidebarItem(
                 id: EnglishStudyScreen.cards.rawValue,
-                title: "背词卡片",
-                symbol: "rectangle.on.rectangle",
-                badgeCount: controller.counts.total,
+                title: "全部词库",
+                symbol: "books.vertical",
+                badgeCount: max(controller.totalPublicWordCount, controller.counts.total),
                 badgeIsWarning: false
             ),
             XiaoyaWindowSidebarItem(
@@ -52,8 +52,8 @@ struct NativeEnglishStudyOverlay: View {
 
     private var sectionSubtitle: String {
         switch controller.screen {
-        case .today: return "今日学习"
-        case .cards: return "音节拼读背词卡"
+        case .today: return "今日默写"
+        case .cards: return "全部词库与点读"
         case .dictation: return "纸上防偷看默写"
         case .quickQuiz: return "快速复习"
         }
@@ -112,6 +112,8 @@ struct NativeEnglishStudyOverlay: View {
                             controller.screen = next
                             if next == .quickQuiz && controller.quickQuestions.isEmpty {
                                 Task { await controller.startQuickQuiz() }
+                            } else if next == .cards && controller.catalogWords.isEmpty {
+                                Task { await controller.loadCatalogEntries(resetOffset: false) }
                             }
                         }
                     }
@@ -123,7 +125,7 @@ struct NativeEnglishStudyOverlay: View {
                                 Image(systemName: "waveform")
                                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                Text("美音 en-US 兜底就绪")
+                                Text("真人美音 + AI 例句就绪")
                                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
                                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                                     .lineLimit(1)
@@ -155,7 +157,7 @@ struct NativeEnglishStudyOverlay: View {
                             EnglishQuickQuizView(controller: controller, accent: accent)
                         }
                     }
-                    .frame(maxWidth: 1080, alignment: .leading)
+                    .frame(maxWidth: 1120, alignment: .leading)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
@@ -165,82 +167,65 @@ struct NativeEnglishStudyOverlay: View {
 
     private var todayView: some View {
         let c = controller.counts
-        let masteredFraction = c.total > 0 ? Double(c.mastered) / Double(c.total) : 0
+        let todayPlans = controller.snapshot?.todayPlans ?? []
+        let todayReviews = controller.snapshot?.todayReviewPlans ?? []
 
         return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("今日英语学习")
+                    Text("今日默写")
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("先看音节与联想配图认读，再拿出纸笔完成防偷看默写")
+                    Text("已会 \(c.mastered) 词 · 待复习错词 \(c.wrong) 词 · 家长后台安排的默写与复习直接显示在这里")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
                 Button {
-                    Task { await controller.startDictation() }
+                    Task { await controller.startPrimaryTodayTask() }
                 } label: {
                     Label("开始今日默写", systemImage: "pencil.and.outline")
                 }
                 .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
             }
 
-            HStack(spacing: 14) {
-                kpiTile(title: "今日待默写", value: "\(c.due)", unit: "词", dot: accent, hint: "含新词与到期错词")
-                kpiTile(title: "错词待巩固", value: "\(c.wrong)", unit: "词", dot: XiaoyaPalette.statusCoral, hint: "艾宾浩斯优先调度")
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Circle().fill(accent).frame(width: 7, height: 7)
-                        Text("已会词汇")
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
-                    }
-                    Text("\(c.mastered) / \(c.total)")
-                        .font(XiaoyaType.rounded(26, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(XiaoyaPalette.ink)
-                    XiaoyaProgressTrack(value: masteredFraction, total: 1, accent: accent)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .xiaoyaPaperCard(cornerRadius: 16, padding: 16)
-
-                kpiTile(title: "待巩固中", value: "\(c.learning)", unit: "词", dot: XiaoyaPalette.statusAmber, hint: "连对 3 次回到已会")
-            }
-
             HStack(alignment: .top, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("今日学习任务")
-                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
-                        .foregroundStyle(XiaoyaPalette.ink)
-                    Text("后台配置或修改日期后自动同步到这里")
-                        .font(XiaoyaType.rounded(XiaoyaType.caption))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-
-                    VStack(spacing: 0) {
-                        taskRow(icon: "pencil.and.outline", title: "按日默写计划", desc: "默认\(controller.settings.defaultPromptMode == "en" ? "念英文" : "念中文") · 纸笔书写防偷看", buttonTitle: "去默写") {
-                            Task { await controller.startDictation() }
-                        }
-                        XiaoyaHairlineDivider()
-                        taskRow(icon: "rectangle.on.rectangle", title: "音节拼读背词卡", desc: "音节色块、自然拼读提示与联想配图", buttonTitle: "去认读") {
+                // Left: Real synced tasks from backend (todayPlans + todayReviewPlans)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("今天要默的词")
+                            .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                        Spacer()
+                        Button("去全部词库自选") {
                             controller.screen = .cards
                         }
-                        XiaoyaHairlineDivider()
-                        taskRow(icon: "bolt", title: "快速认读预热", desc: "看英选义 / 听音选词（不改写已会状态）", buttonTitle: "去练习") {
-                            Task { await controller.startQuickQuiz() }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    }
+
+                    if todayPlans.isEmpty && todayReviews.isEmpty {
+                        fallbackDueCard
+                    } else {
+                        VStack(spacing: 12) {
+                            ForEach(todayPlans) { plan in
+                                dailyPlanCard(plan)
+                            }
+                            ForEach(todayReviews) { rp in
+                                reviewPlanCard(rp)
+                            }
                         }
                     }
-                    .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
 
+                // Right: Quick lookup
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("随手查词")
                             .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.ink)
-                        Text("输入生词查询，查完自动入库并标记「查词」")
+                        Text("输入生词查询，查完自动存入「查词本」")
                             .font(XiaoyaType.rounded(XiaoyaType.caption))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
@@ -281,7 +266,7 @@ struct NativeEnglishStudyOverlay: View {
                                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                                 }
                                 Spacer()
-                                Text(result.isNew && result.saved ? "已入库 · 查词" : "已在词库")
+                                Text(result.isNew && result.saved ? "已存查词本" : "已在词库")
                                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
                                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                             }
@@ -299,64 +284,169 @@ struct NativeEnglishStudyOverlay: View {
                                 Button {
                                     controller.openLookupInCards()
                                 } label: {
-                                    Text("打开背词卡")
+                                    Text("看例句与词卡")
                                 }
                                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                             }
                         }
                     }
                 }
-                .frame(width: 360, alignment: .leading)
+                .frame(width: 348, alignment: .leading)
                 .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
             }
         }
     }
 
-    private func kpiTile(title: String, value: String, unit: String, dot: Color, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle().fill(dot).frame(width: 7, height: 7)
-                Text(title)
-                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value)
-                    .font(XiaoyaType.rounded(26, weight: .bold))
-                    .monospacedDigit()
+    private var fallbackDueCard: some View {
+        let c = controller.counts
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("艾宾浩斯到期默写")
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.ink)
-                Text(unit)
-                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                Spacer()
+                Text("待默 \(c.due) 词")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
             }
-            Text(hint)
-                .font(XiaoyaType.rounded(XiaoyaType.caption))
-                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                .lineLimit(1)
+            Text("优先抽查写错的词，再推进新词；也可去「全部词库」直接选教材单元开默。")
+                .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
+            HStack(spacing: 8) {
+                Button("先去词库预习") {
+                    controller.screen = .cards
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                Button("开始纸上默写") {
+                    Task { await controller.startDictation(title: "今日待默写") }
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .xiaoyaPaperCard(cornerRadius: 16, padding: 16)
+        .padding(.vertical, 6)
     }
 
-    private func taskRow(icon: String, title: String, desc: String, buttonTitle: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                .frame(width: 28, height: 28)
-                .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+    private func dailyPlanCard(_ plan: EnglishDictationPlan) -> some View {
+        let done = plan.completedToday ?? false
+        let wordCount = plan.matchedCount ?? plan.dailyCount
+        let preview = (plan.previewWords ?? []).joined(separator: "、")
+        let orderText = plan.scope?.orderMode == "random" ? "随机出词" : "按顺序推进"
+        let promptText = plan.promptMode == "en" ? "念英文" : "念中文"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(done ? accent : XiaoyaPalette.statusAmber)
+                    .frame(width: 7, height: 7)
+                Text("日常默写")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                Text(plan.title)
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.ink)
-                Text(desc)
-                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                Spacer()
+                Text(done ? "今日已完成" : "\(wordCount) 词 · \(promptText)")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(done ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
             }
-            Spacer()
-            Button(buttonTitle, action: action)
+
+            Text("遗忘曲线错词优先 + \(orderText)\(preview.isEmpty ? "" : " · 含：\(preview)…")")
+                .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                .lineLimit(2)
+
+            HStack(spacing: 8) {
+                Button("先看词预习") {
+                    if let book = plan.scope?.book, !book.isEmpty {
+                        controller.openWordbankForScope(bookCode: book, unitTag: plan.scope?.units?.first ?? "")
+                    } else {
+                        controller.screen = .cards
+                    }
+                }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                Button(done ? "再默一轮" : "开始纸上默写") {
+                    Task {
+                        await controller.startDictation(
+                            kind: "dictation_daily",
+                            planId: plan.id,
+                            title: plan.title,
+                            promptModeOverride: plan.promptMode
+                        )
+                    }
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: !done, compact: true))
+            }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { XiaoyaHairlineDivider() }
+    }
+
+    private func reviewPlanCard(_ rp: EnglishReviewPlan) -> some View {
+        let done = rp.status == "completed" || (rp.completedToday ?? false)
+        let isQuick = rp.mode == "quick_zh" || rp.mode == "quick_en"
+        let modeDesc: String = {
+            if rp.mode == "quick_zh" { return "看英选义（三选一）" }
+            if rp.mode == "quick_en" { return "听音选词（三选一）" }
+            return rp.promptMode == "en" ? "纸上默写 · 念英文" : "纸上默写 · 念中文"
+        }()
+        let preview = (rp.previewWords ?? []).joined(separator: "、")
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(done ? accent : XiaoyaPalette.statusAmber)
+                    .frame(width: 7, height: 7)
+                Text("今日指定复习")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                Text(rp.title)
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                Text(done ? "已完成" : "\(rp.matchedCount ?? 0) 词 · \(modeDesc)")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(done ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+            }
+
+            if !preview.isEmpty {
+                Text("包含词汇：\(preview)…")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 8) {
+                if let book = rp.scope?.book, !book.isEmpty {
+                    Button("看本范围单词") {
+                        controller.openWordbankForScope(bookCode: book, unitTag: rp.scope?.units?.first ?? "")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                }
+
+                Button(done ? "再练一次" : (isQuick ? "开始快速复习" : "开始纸上默写")) {
+                    Task {
+                        if isQuick {
+                            await controller.startQuickQuiz(
+                                mode: rp.mode == "quick_en" ? .zhAudioToEn : .enToZh,
+                                reviewPlanId: rp.id,
+                                title: rp.title
+                            )
+                        } else {
+                            await controller.startDictation(
+                                kind: "review_plan",
+                                reviewPlanId: rp.id,
+                                title: rp.title,
+                                promptModeOverride: rp.promptMode
+                            )
+                        }
+                    }
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: !done, compact: true))
+            }
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { XiaoyaHairlineDivider() }
     }
 }

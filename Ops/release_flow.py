@@ -86,11 +86,23 @@ def run_cmd(
     return result
 
 
+def _ssh_override_args(ssh_host: str) -> list[str]:
+    raw = os.environ.get("XIAOYA_SSH_HOST_OVERRIDES", "").strip()
+    if not raw:
+        return []
+    for item in raw.split(","):
+        alias, sep, target_ip = item.partition("=")
+        if sep and alias.strip() == ssh_host and target_ip.strip():
+            return ["-o", f"HostName={target_ip.strip()}"]
+    return []
+
+
 def ssh_base(ssh_host: str, timeout: int = 8) -> list[str]:
     return [
         "ssh",
         "-o", "BatchMode=yes",
         "-o", f"ConnectTimeout={timeout}",
+        *_ssh_override_args(ssh_host),
         ssh_host,
     ]
 
@@ -100,6 +112,7 @@ def scp_to(local_path: Path, ssh_host: str, remote_path: str, timeout: int = 10)
         "scp",
         "-o", "BatchMode=yes",
         "-o", f"ConnectTimeout={timeout}",
+        *_ssh_override_args(ssh_host),
         str(local_path),
         f"{ssh_host}:{remote_path}",
     ])

@@ -81,24 +81,157 @@ public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct EnglishPlanScope: Codable, Equatable, Sendable {
+    public let book: String?
+    public let units: [String]?
+    public let lessons: [String]?
+    public let wordIds: [String]?
+    public let orderMode: String?
+    public let limit: Int?
+    public let onlyWrong: Bool?
+    public let includeMastered: Bool?
+
+    public init(
+        book: String? = nil,
+        units: [String]? = nil,
+        lessons: [String]? = nil,
+        wordIds: [String]? = nil,
+        orderMode: String? = nil,
+        limit: Int? = nil,
+        onlyWrong: Bool? = nil,
+        includeMastered: Bool? = nil
+    ) {
+        self.book = book
+        self.units = units
+        self.lessons = lessons
+        self.wordIds = wordIds
+        self.orderMode = orderMode
+        self.limit = limit
+        self.onlyWrong = onlyWrong
+        self.includeMastered = includeMastered
+    }
+}
+
+public struct EnglishWordbookUnitSummary: Codable, Equatable, Identifiable, Sendable {
+    public let unitTag: String
+    public let count: Int
+    public var id: String { unitTag }
+}
+
+public struct EnglishWordbookSummary: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let code: String
+    public let title: String
+    public let level: String
+    public let description: String
+    public let wordCount: Int
+    public let isPublic: Bool?
+    public let units: [EnglishWordbookUnitSummary]?
+}
+
+public struct EnglishWordbooksResponse: Codable, Equatable, Sendable {
+    public let wordbooks: [EnglishWordbookSummary]
+}
+
+public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let wordId: String?
+    public let bookId: String
+    public let bookCode: String
+    public let unitTag: String
+    public let lessonTag: String
+    public let sortOrder: Int
+    public let word: String
+    public let normalizedWord: String
+    public let phoneticUs: String
+    public let posList: [EnglishPosEntry]
+    public let zhSummary: String
+    public let syllables: String
+    public let pronunciationChunks: [String]
+    public let phonics: [EnglishPhonicsTip]
+    public let structureHint: String
+    public let mnemonicHint: String
+    public let imageAssetPath: String
+    public let imageUrl: String
+    public let exampleEn: String
+    public let exampleZh: String
+    public let inPersonal: Bool
+    public let status: String?
+    public let dictationCount: Int?
+    public let correctCount: Int?
+    public let wrongCount: Int?
+    public let correctStreak: Int?
+    public let familiarSkimmed: Bool?
+    public let nextReviewDay: String?
+
+    public var asWordItem: EnglishWordItem {
+        EnglishWordItem(
+            id: (wordId?.isEmpty == false) ? wordId! : id,
+            word: word,
+            normalizedWord: normalizedWord,
+            sourceType: "wordbook",
+            sourceLabel: bookCode,
+            tagBook: bookCode,
+            tagUnit: unitTag,
+            tagLesson: lessonTag,
+            phoneticUs: phoneticUs,
+            posList: posList,
+            zhSummary: zhSummary,
+            syllables: syllables,
+            pronunciationChunks: pronunciationChunks,
+            phonics: phonics,
+            structureHint: structureHint,
+            mnemonicHint: mnemonicHint,
+            imageAssetPath: imageAssetPath,
+            imageUrl: imageUrl,
+            exampleEn: exampleEn,
+            exampleZh: exampleZh,
+            enrichmentStatus: "ready",
+            status: status ?? "new",
+            dictationCount: dictationCount ?? 0,
+            correctCount: correctCount ?? 0,
+            wrongCount: wrongCount ?? 0,
+            correctStreak: correctStreak ?? 0,
+            familiarSkimmed: familiarSkimmed ?? false,
+            srsStage: 0,
+            nextReviewDay: nextReviewDay ?? ""
+        )
+    }
+}
+
+public struct EnglishWordbookEntriesResponse: Codable, Equatable, Sendable {
+    public let total: Int
+    public let limit: Int
+    public let offset: Int
+    public let entries: [EnglishWordbookEntryItem]
+}
+
 public struct EnglishDictationPlan: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let planKind: String
+    public let scope: EnglishPlanScope?
     public let weekdays: [Int]
     public let dailyCount: Int
     public let promptMode: String
     public let scheduledDay: String
     public let status: String
+    public let matchedCount: Int?
+    public let previewWords: [String]?
+    public let completedToday: Bool?
 }
 
 public struct EnglishReviewPlan: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let scheduledDay: String
+    public let scope: EnglishPlanScope?
     public let mode: String
     public let promptMode: String
     public let status: String
+    public let matchedCount: Int?
+    public let previewWords: [String]?
+    public let completedToday: Bool?
 }
 
 public struct EnglishSettings: Codable, Equatable, Sendable {
@@ -118,7 +251,7 @@ public struct EnglishSettings: Codable, Equatable, Sendable {
         wrongResetPolicy: "reset_to_zero",
         masteryRule: "streak_3",
         defaultPromptMode: "zh",
-        ttsRate: 1.0,
+        ttsRate: 0.9,
         ttsRepeats: 2,
         lookupAutoAdd: true,
         homeworkSyncEnabled: true
@@ -154,9 +287,11 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let day: String
     public let counts: EnglishTodayCounts
     public let dueWords: [EnglishWordItem]
+    public let wrongWords: [EnglishWordItem]?
     public let todayPlans: [EnglishDictationPlan]
     public let todayReviewPlans: [EnglishReviewPlan]
     public let upcomingReviewPlans: [EnglishReviewPlan]
+    public let wordbooks: [EnglishWordbookSummary]?
     public let sessions: [EnglishSession]
     public let settings: EnglishSettings
 }
@@ -286,6 +421,52 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(EnglishWordsResponse.self, from: data).words
     }
 
+    public func fetchEnglishWordbooks() async throws -> [EnglishWordbookSummary] {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        let request = binding.request(path: "english/wordbooks")
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbooksResponse.self, from: data).wordbooks
+    }
+
+    public func fetchEnglishWordbookEntries(
+        bookId: String,
+        unit: String = "",
+        query: String = "",
+        limit: Int = 100,
+        offset: Int = 0
+    ) async throws -> EnglishWordbookEntriesResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/wordbooks/\(bookId)/entries")
+        if var components = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            var items: [URLQueryItem] = [
+                URLQueryItem(name: "limit", value: String(limit)),
+                URLQueryItem(name: "offset", value: String(offset)),
+            ]
+            if !unit.isEmpty { items.append(URLQueryItem(name: "unit", value: unit)) }
+            if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+            components.queryItems = items
+            request.url = components.url
+        }
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbookEntriesResponse.self, from: data)
+    }
+
     public func lookupEnglishWord(_ word: String) async throws -> EnglishLookupResponse {
         struct Body: Encodable { let word: String }
         guard let binding = try deviceBinding() else {
@@ -330,7 +511,8 @@ extension PlatformPairingClient {
         planId: String? = nil,
         reviewPlanId: String? = nil,
         promptMode: String = "zh",
-        wordIds: [String]? = nil
+        wordIds: [String]? = nil,
+        scope: EnglishPlanScope? = nil
     ) async throws -> EnglishSessionCreateResponse {
         struct Body: Encodable {
             let kind: String
@@ -338,6 +520,7 @@ extension PlatformPairingClient {
             let reviewPlanId: String?
             let promptMode: String
             let wordIds: [String]?
+            let scope: EnglishPlanScope?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -346,7 +529,7 @@ extension PlatformPairingClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(
-            Body(kind: kind, planId: planId, reviewPlanId: reviewPlanId, promptMode: promptMode, wordIds: wordIds)
+            Body(kind: kind, planId: planId, reviewPlanId: reviewPlanId, promptMode: promptMode, wordIds: wordIds, scope: scope)
         )
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
@@ -399,7 +582,7 @@ extension PlatformPairingClient {
         return data
     }
 
-    public func synthesizeEnglishSpeech(text: String, speed: Double = 1.0) async throws -> EnglishTTSResponse {
+    public func synthesizeEnglishSpeech(text: String, speed: Double = 0.9, voiceProfile: String = "english_us") async throws -> EnglishTTSResponse {
         struct Body: Encodable {
             let text: String
             let voiceProfile: String
@@ -415,7 +598,7 @@ extension PlatformPairingClient {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(
-            Body(text: text, voiceProfile: "english_us", style: "clear", format: "wav", speed: speed)
+            Body(text: text, voiceProfile: voiceProfile, style: "clear", format: "wav", speed: speed)
         )
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }

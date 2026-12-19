@@ -15,283 +15,531 @@ struct EnglishWordCardView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if controller.words.isEmpty {
-                emptyState
-            } else if let word = controller.selectedWord {
-                wordStrip
-                mainCard(word)
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle")
-                        .font(XiaoyaType.rounded(XiaoyaType.caption))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    Text("「认识 · 斩」仅跳过认读展示，不会直接标为「已会」，仍须通过纸上默写验证。")
-                        .font(XiaoyaType.rounded(XiaoyaType.caption))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                }
+        VStack(alignment: .leading, spacing: 16) {
+            catalogToolbar
+            unitAndSearchBar
+
+            HStack(alignment: .top, spacing: 18) {
+                wordListColumn
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                detailCardColumn
+                    .frame(width: 416, alignment: .leading)
             }
         }
         .onAppear {
+            if controller.catalogWords.isEmpty {
+                Task { await controller.loadCatalogEntries(resetOffset: false) }
+            }
             if let word = controller.selectedWord {
                 controller.loadImageIfNeeded(for: word)
             }
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "books.vertical")
-                .font(XiaoyaType.rounded(26, weight: .medium))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-            Text("词库里还没有单词")
-                .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
-                .foregroundStyle(XiaoyaPalette.ink)
-            Text("请先在家长后台「学习资源 → 英语词库」批量导入，或回到今日学习随手查词。")
-                .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 60)
-        .xiaoyaPaperCard(cornerRadius: 18, padding: 24)
-    }
+    // MARK: - Top Catalog Pills & Quick Dictation Actions
 
-    private var wordStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(controller.words) { item in
-                    let isSelected = item.id == controller.selectedWord?.id
-                    let dotColor: Color = item.status == "wrong"
-                        ? XiaoyaPalette.statusCoral
-                        : item.status == "learning" ? XiaoyaPalette.statusAmber : accent
-                    Button {
-                        controller.selectWord(item)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle().fill(dotColor).frame(width: 6, height: 6)
-                            Text(item.word)
-                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: isSelected ? .semibold : .medium))
-                            if item.familiarSkimmed {
-                                Text("斩")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            }
-                        }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .foregroundStyle(isSelected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
-                        .background(isSelected ? accent.opacity(0.12) : XiaoyaPalette.cardSurface, in: Capsule())
-                        .overlay(
-                            Capsule().strokeBorder(isSelected ? accent.opacity(0.35) : XiaoyaPalette.hairline, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(PlainHoverButtonStyle())
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func mainCard(_ word: EnglishWordItem) -> some View {
-        HStack(alignment: .top, spacing: 24) {
-            // Left: Phonics Syllables + Audio + Meaning + Example
-            VStack(alignment: .leading, spacing: 18) {
+    private var catalogToolbar: some View {
+        HStack(spacing: 12) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    statusChip(word)
-                    if !word.sourceLabel.isEmpty {
-                        Text("\(word.sourceLabel)\(word.tagSummary.isEmpty ? "" : " · \(word.tagSummary)")")
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                    catalogPill(key: "WRONG", title: "错词本", count: controller.wrongOrLearningCount)
+                    ForEach(controller.wordbooks) { wb in
+                        catalogPill(key: "BOOK:\(wb.id)", title: wb.title, count: wb.wordCount)
                     }
-                    Spacer()
+                    catalogPill(key: "LOOKUP", title: "查词本", count: controller.lookupWordCount)
+                    if controller.customWordCount > 0 {
+                        catalogPill(key: "CUSTOM", title: "自定义", count: controller.customWordCount)
+                    }
                 }
+                .padding(.vertical, 2)
+            }
 
-                syllableRow(word)
+            HStack(spacing: 8) {
+                Button {
+                    launchCurrentCatalogDictation(randomLimit: 10)
+                } label: {
+                    Text("随机抽 10 词默")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                .disabled(controller.catalogTotal == 0)
 
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    if !word.phoneticUs.isEmpty {
-                        Text(word.phoneticUs)
-                            .font(XiaoyaType.mono(XiaoyaType.body, weight: .regular))
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                Button {
+                    launchCurrentCatalogDictation(randomLimit: nil)
+                } label: {
+                    Label(controller.selectedUnitTag.isEmpty ? "默写当前范围" : "默写本单元", systemImage: "pencil.and.outline")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                .disabled(controller.catalogTotal == 0)
+            }
+        }
+    }
+
+    private func catalogPill(key: String, title: String, count: Int) -> some View {
+        let active = controller.selectedCatalogKey == key
+        return Button {
+            controller.selectCatalog(key)
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: active ? .semibold : .medium))
+                Text("\(count)")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                    .monospacedDigit()
+                    .opacity(active ? 0.9 : 0.72)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+            .background(active ? accent.opacity(0.14) : XiaoyaPalette.cardSurface, in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(active ? accent.opacity(0.45) : XiaoyaPalette.hairline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(WordbankHoverButtonStyle())
+    }
+
+    // MARK: - Unit Chips & Search
+
+    private var unitAndSearchBar: some View {
+        HStack(spacing: 12) {
+            if let wb = controller.activeWordbook, let units = wb.units, !units.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        unitChip(tag: "", label: "全部 (\(wb.wordCount))")
+                        ForEach(units) { u in
+                            unitChip(tag: u.unitTag, label: "\(u.unitTag) (\(u.count))")
+                        }
                     }
-                    Text("\(word.primaryPos)\(word.primaryPos.isEmpty ? "" : " ")\(word.zhSummary.isEmpty ? "待补充释义" : word.zhSummary)")
+                    .padding(.vertical, 2)
+                }
+            } else {
+                Text(currentCatalogHeading)
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                Spacer()
+            }
+
+            HStack(spacing: 6) {
+                TextField("搜索英文或中文", text: $controller.wordbankSearch)
+                    .textFieldStyle(.plain)
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .frame(width: 184)
+                    .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1)
+                    )
+                    .onSubmit {
+                        controller.searchWordbank()
+                    }
+                Button("搜索") {
+                    controller.searchWordbank()
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            }
+        }
+    }
+
+    private func unitChip(tag: String, label: String) -> some View {
+        let active = controller.selectedUnitTag == tag
+        return Button {
+            controller.selectUnit(tag)
+        } label: {
+            Text(label)
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: active ? .semibold : .medium))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                .background(active ? accent.opacity(0.13) : XiaoyaPalette.subtleSurface, in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(active ? accent.opacity(0.4) : .clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(WordbankHoverButtonStyle())
+    }
+
+    // MARK: - Left Column: Full Word List
+
+    private var wordListColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(currentCatalogHeading)
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                Text("共 \(controller.catalogTotal) 词")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .monospacedDigit()
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+            .padding(.bottom, 10)
+
+            XiaoyaHairlineDivider()
+
+            if controller.isLoadingCatalog {
+                Text("正在加载词库…")
+                    .font(XiaoyaType.rounded(XiaoyaType.body))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+            } else if controller.catalogWords.isEmpty {
+                VStack(spacing: 8) {
+                    Text("当前范围暂无单词")
                         .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.ink)
+                    Text("可以切换上方教材词书，或回到「今日默写」随手查词。")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
-
-                HStack(spacing: 10) {
-                    Button {
-                        controller.speakWord(word.word)
-                    } label: {
-                        Label("美音朗读", systemImage: "speaker.wave.2")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 52)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(controller.catalogWords) { item in
+                        wordListRow(item)
+                        XiaoyaHairlineDivider()
                     }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-
-                    Button {
-                        controller.speakSyllables(for: word)
-                    } label: {
-                        Label(controller.isSpeaking && controller.activeSyllableIndex != nil ? "慢读中" : "音节慢读", systemImage: "textformat.abc")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: controller.activeSyllableIndex != nil))
-
-                    Button {
-                        Task { await controller.toggleSkim(for: word) }
-                    } label: {
-                        Label(word.familiarSkimmed ? "取消斩" : "认识 · 斩", systemImage: "bolt")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                }
-
-                XiaoyaHairlineDivider()
-
-                if !word.phonics.isEmpty || !word.structureHint.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if !word.phonics.isEmpty {
-                            Text("自然拼读规律")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            HStack(spacing: 8) {
-                                ForEach(word.phonics, id: \.self) { tip in
-                                    Text(tip.tip)
-                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                        .foregroundStyle(XiaoyaPalette.ink)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                }
-                            }
-                        }
-                        if !word.structureHint.isEmpty {
-                            Text("结构拆解：\(word.structureHint)")
-                                .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        }
-                    }
-                }
-
-                if !word.exampleEn.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("语境例句")
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                        Text(word.exampleEn)
-                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                        if !word.exampleZh.isEmpty {
-                            Text(word.exampleZh)
-                                .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        }
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            XiaoyaHairlineDivider(vertical: true)
+            if controller.catalogTotal > controller.catalogPageSize {
+                let pageNum = controller.catalogOffset / controller.catalogPageSize + 1
+                let pageTotal = max(1, (controller.catalogTotal + controller.catalogPageSize - 1) / controller.catalogPageSize)
+                HStack {
+                    Text("第 \(pageNum) / \(pageTotal) 页")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Spacer()
+                    Button("上一页") {
+                        controller.pageCatalog(delta: -1)
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(controller.catalogOffset <= 0)
 
-            // Right: Mnemonic Illustration & Hint
-            VStack(alignment: .leading, spacing: 14) {
-                Text("联想记忆插画")
-                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Button("下一页") {
+                        controller.pageCatalog(delta: 1)
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(controller.catalogOffset + controller.catalogPageSize >= controller.catalogTotal)
+                }
+                .padding(.top, 12)
+            }
+        }
+        .xiaoyaPaperCard(cornerRadius: 18, padding: 18)
+    }
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(XiaoyaPalette.warmPaper)
+    private func wordListRow(_ item: EnglishWordItem) -> some View {
+        let isSelected = item.id == controller.selectedWord?.id
+        let dotColor: Color = item.status == "wrong"
+            ? XiaoyaPalette.statusCoral
+            : item.status == "learning"
+                ? XiaoyaPalette.statusAmber
+                : item.status == "mastered" ? accent : XiaoyaPalette.tertiaryInk
+
+        return HStack(spacing: 10) {
+            Button {
+                controller.selectWord(item)
+                controller.speakWord(item.word)
+            } label: {
+                Image(systemName: "speaker.wave.2")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    .frame(width: 32, height: 32)
+                    .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(WordbankHoverButtonStyle())
+            .help("播放美音")
+
+            Button {
+                controller.selectWord(item)
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(item.word)
+                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                            if !item.phoneticUs.isEmpty {
+                                Text(item.phoneticUs)
+                                    .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Text("\(item.primaryPos)\(item.primaryPos.isEmpty ? "" : " ")\(item.zhSummary)")
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Circle().fill(dotColor).frame(width: 6, height: 6)
+                        Text(item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(WordbankHoverButtonStyle())
+        }
+        .padding(.vertical, 9)
+        .padding(.horizontal, 8)
+        .background(isSelected ? accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    // MARK: - Right Column: Live Word Detail Card
+
+    private var detailCardColumn: some View {
+        Group {
+            if let word = controller.selectedWord {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        statusChip(word)
+                        if !word.tagSummary.isEmpty {
+                            Text(word.tagSummary)
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+
+                    syllableRow(word)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !word.phoneticUs.isEmpty {
+                            Text(word.phoneticUs)
+                                .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .regular))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
+                        Text("\(word.primaryPos)\(word.primaryPos.isEmpty ? "" : " ")\(word.zhSummary.isEmpty ? "待补充释义" : word.zhSummary)")
+                            .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            controller.speakWord(word.word)
+                        } label: {
+                            Label("美音朗读", systemImage: "speaker.wave.2")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+
+                        Button {
+                            controller.speakSyllables(for: word)
+                        } label: {
+                            Label(controller.isSpeaking && controller.activeSyllableIndex != nil ? "慢读中" : "拆分发音", systemImage: "textformat.abc")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: controller.activeSyllableIndex != nil))
+                    }
+
+                    XiaoyaHairlineDivider()
+
+                    if !word.phonics.isEmpty || !word.structureHint.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !word.phonics.isEmpty {
+                                Text("自然拼读")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                ForEach(word.phonics, id: \.self) { tip in
+                                    Text(tip.tip)
+                                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                                        .foregroundStyle(XiaoyaPalette.ink)
+                                }
+                            }
+                            if !word.structureHint.isEmpty {
+                                Text(word.structureHint)
+                                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            }
+                        }
+                    }
+
+                    if !word.exampleEn.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("语境例句")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                Spacer()
+                                Button {
+                                    controller.speakSentence(word.exampleEn)
+                                } label: {
+                                    Label("朗读例句", systemImage: "speaker.wave.2")
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            }
+                            Text(word.exampleEn)
+                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                            if !word.exampleZh.isEmpty {
+                                Text(word.exampleZh)
+                                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
                     if let nsImage = controller.wordImages[word.imageUrl] {
                         Image(nsImage: nsImage)
                             .resizable()
                             .scaledToFill()
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    } else {
-                        VStack(spacing: 8) {
-                            Image(systemName: "photo")
-                                .font(XiaoyaType.rounded(24, weight: .regular))
+                            .frame(height: 150)
+                            .frame(maxWidth: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    if !word.mnemonicHint.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("记忆口诀")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                                 .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            Text(word.word)
+                            Text(word.mnemonicHint)
                                 .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                .foregroundStyle(XiaoyaPalette.ink)
+                        }
+                    }
+
+                    XiaoyaHairlineDivider()
+
+                    HStack {
+                        Text("默写 \(word.dictationCount) 次 · 错 \(word.wrongCount) 次 · 连对 \(word.correctStreak) 次")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .monospacedDigit()
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Button {
+                                controller.stepWord(offset: -1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            .help("上一个")
+
+                            Button {
+                                controller.stepWord(offset: 1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            .help("下一个")
                         }
                     }
                 }
-                .frame(height: 196)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                if !word.mnemonicHint.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("记忆口诀")
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                        Text(word.mnemonicHint)
-                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .medium))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                    }
+                .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "text.book.closed")
+                        .font(XiaoyaType.rounded(24, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    Text("在左侧点选任意单词查看发音与例句")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
-
-                Spacer(minLength: 8)
-                XiaoyaHairlineDivider()
-
-                Text("默写 \(word.dictationCount) 次 · 错 \(word.wrongCount) 次 · 连对 \(word.correctStreak) 次")
-                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                    .monospacedDigit()
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-
-                HStack(spacing: 8) {
-                    Button {
-                        controller.stepWord(offset: -1)
-                    } label: {
-                        Label("上一个", systemImage: "chevron.left")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-
-                    Button {
-                        controller.stepWord(offset: 1)
-                    } label: {
-                        Label("下一个", systemImage: "chevron.right")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 72)
+                .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
             }
-            .frame(width: 286, alignment: .leading)
         }
-        .xiaoyaPaperCard(cornerRadius: 20, padding: 26)
+    }
+
+    // MARK: - Helpers
+
+    private var currentCatalogHeading: String {
+        if let wb = controller.activeWordbook {
+            return controller.selectedUnitTag.isEmpty ? wb.title : "\(wb.title) · \(controller.selectedUnitTag)"
+        }
+        switch controller.selectedCatalogKey {
+        case "WRONG": return "待复习错词"
+        case "LOOKUP": return "随手查词本"
+        case "CUSTOM": return "自定义导入词"
+        default: return "全部词库"
+        }
+    }
+
+    private func launchCurrentCatalogDictation(randomLimit: Int?) {
+        let titleSuffix = randomLimit.map { " 随机\($0)词" } ?? ""
+        if let wb = controller.activeWordbook {
+            let units = controller.selectedUnitTag.isEmpty ? nil : [controller.selectedUnitTag]
+            let scope = EnglishPlanScope(
+                book: wb.code,
+                units: units,
+                orderMode: randomLimit != nil ? "random" : "sequential",
+                limit: randomLimit,
+                includeMastered: true
+            )
+            Task {
+                await controller.startDictation(
+                    kind: "dictation_once",
+                    scope: scope,
+                    title: "\(currentCatalogHeading)\(titleSuffix)"
+                )
+            }
+        } else if controller.selectedCatalogKey == "WRONG" {
+            let scope = EnglishPlanScope(
+                orderMode: randomLimit != nil ? "random" : "sequential",
+                limit: randomLimit,
+                onlyWrong: true,
+                includeMastered: false
+            )
+            Task {
+                await controller.startDictation(
+                    kind: "dictation_once",
+                    scope: scope,
+                    title: "错词本默写\(titleSuffix)"
+                )
+            }
+        } else {
+            let ids = controller.catalogWords.map(\.id)
+            let pickedIds = randomLimit.map { Array(ids.shuffled().prefix($0)) } ?? ids
+            let scope = EnglishPlanScope(wordIds: pickedIds, includeMastered: true)
+            Task {
+                await controller.startDictation(
+                    kind: "dictation_once",
+                    scope: scope,
+                    title: "\(currentCatalogHeading)\(titleSuffix)"
+                )
+            }
+        }
     }
 
     private func syllableRow(_ word: EnglishWordItem) -> some View {
         let chunks = word.displayChunks
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             ForEach(Array(chunks.enumerated()), id: \.offset) { idx, part in
                 let tone = syllableTones[idx % syllableTones.count]
                 let isSpeaking = controller.activeSyllableIndex == idx
                 Text(part)
-                    .font(XiaoyaType.rounded(30, weight: .bold))
+                    .font(XiaoyaType.rounded(26, weight: .bold))
                     .foregroundStyle(tone.ink)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(tone.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(tone.bg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(alignment: .bottom) {
                         RoundedRectangle(cornerRadius: 2)
                             .fill(isSpeaking ? accent : tone.bar)
                             .frame(height: 3)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 5)
                     }
                     .overlay(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .strokeBorder(isSpeaking ? accent : .clear, lineWidth: 2)
                     )
-                    .scaleEffect(isSpeaking ? 1.06 : 1.0)
-                    .offset(y: isSpeaking ? -3 : 0)
-                    .animation(.easeOut(duration: 0.18), value: isSpeaking)
+                    .scaleEffect(isSpeaking ? 1.05 : 1.0)
+                    .animation(.easeOut(duration: 0.16), value: isSpeaking)
                 if idx < chunks.count - 1 {
                     Text("·")
-                        .font(XiaoyaType.rounded(22, weight: .semibold))
+                        .font(XiaoyaType.rounded(18, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
             }
@@ -314,13 +562,14 @@ struct EnglishWordCardView: View {
     }
 }
 
-private struct PlainHoverButtonStyle: ButtonStyle {
+private struct WordbankHoverButtonStyle: ButtonStyle {
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : (hovered ? 1.02 : 1.0))
-            .animation(.easeOut(duration: 0.14), value: hovered)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .opacity(hovered ? 0.92 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: hovered)
             .xiaoyaPointerHover { hovered = $0 }
     }
 }

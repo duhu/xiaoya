@@ -52,12 +52,12 @@ struct EnglishDictationStageView: View {
             .padding(4)
             .background(XiaoyaPalette.subtleSurface, in: Capsule())
 
-            Text("今日队列共 \(max(controller.counts.due, controller.words.count)) 个单词 · 空格下一题 · R 键重播")
+            Text("今日待默写 \(controller.counts.due) 词 · 自动播报 \(controller.settings.ttsRepeats) 遍 · 空格下一题 · R 键重播")
                 .font(XiaoyaType.rounded(XiaoyaType.caption))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
 
             Button {
-                Task { await controller.startDictation() }
+                Task { await controller.startPrimaryTodayTask() }
             } label: {
                 Label("开始纸上默写", systemImage: "pencil.and.outline")
             }
@@ -94,7 +94,7 @@ struct EnglishDictationStageView: View {
 
         return VStack(spacing: 24) {
             HStack {
-                Text("防偷看模式 · \(controller.dictationPromptMode == "zh" ? "念中文" : "念英文")")
+                Text("\(controller.activeSessionTitle.isEmpty ? "防偷看模式" : controller.activeSessionTitle) · \(controller.dictationPromptMode == "zh" ? "念中文" : "念英文")")
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                 Spacer()
@@ -123,6 +123,12 @@ struct EnglishDictationStageView: View {
                         Text("\(word.primaryPos) · 英文拼写与音标已隐藏")
                             .font(XiaoyaType.rounded(XiaoyaType.caption))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        Button {
+                            controller.replayCurrentDictationPrompt()
+                        } label: {
+                            Label("重播中文报题 (R)", systemImage: "speaker.wave.2")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
                     .padding(.vertical, 10)
                 } else {
@@ -131,9 +137,9 @@ struct EnglishDictationStageView: View {
                             .font(XiaoyaType.rounded(XiaoyaType.body))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                         Button {
-                            controller.speakWord(word.word)
+                            controller.replayCurrentDictationPrompt()
                         } label: {
-                            Label("播放美音 (R)", systemImage: "speaker.wave.2")
+                            Label("重播美音 (R)", systemImage: "speaker.wave.2")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
                     }
@@ -303,9 +309,7 @@ struct EnglishDictationStageView: View {
             }
             if event.charactersIgnoringModifiers?.lowercased() == "r" {
                 Task { @MainActor in
-                    if controller.dictationIndex < controller.dictationQueue.count {
-                        controller.speakWord(controller.dictationQueue[controller.dictationIndex].word)
-                    }
+                    controller.replayCurrentDictationPrompt()
                 }
                 return nil
             }
