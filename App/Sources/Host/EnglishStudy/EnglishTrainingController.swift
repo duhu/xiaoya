@@ -1,0 +1,1386 @@
+import AppKit
+import AVFoundation
+import Foundation
+import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
+
+// MARK: - Word Source Selection for Training
+
+enum EnglishTrainingSource: Equatable, Hashable {
+    case smartDue
+    case wrongOnly
+    case lookup
+    case wordbook(bookId: String, bookCode: String, title: String, unitTag: String)
+
+    var label: String {
+        switch self {
+        case .smartDue: return "智能推荐"
+        case .wrongOnly: return "错词本"
+        case .lookup: return "查词本"
+        case let .wordbook(_, _, title, unitTag):
+            return unitTag.isEmpty ? title : "\(title) · \(unitTag)"
+        }
+    }
+}
+
+enum EnglishTrainingPhase: Equatable {
+    case loading
+    case empty(String)
+    case active
+    case completed(EnglishTrainingRoundSummary)
+}
+
+// MARK: - Unified Training Controller (9 Quick + Specialized Training Modes)
+
+@MainActor
+final class EnglishTrainingController: ObservableObject {
+    private unowned let study: EnglishStudyController
+    private let pairing: PlatformPairingClient
+
+    // Shared configuration
+    @Published var activeKind: EnglishTrainingKind = .selfCheck
+    @Published var source: EnglishTrainingSource = .smartDue
+    @Published var roundSize: Int = 10 // 10, 20, or 0 (all, capped at 40)
+    @Published var soundEffectsEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(soundEffectsEnabled, forKey: "xiaoya.english.training.sfx") }
+    }
+    @Published var autoPlayAudio: Bool = true {
+        didSet { UserDefaults.standard.set(autoPlayAudio, forKey: "xiaoya.english.training.autoplay") }
+    }
+    @Published var customSessionTitle: String? = nil
+
+    // Shared round runtime state
+    @Published var phase: EnglishTrainingPhase = .loading
+    @Published var queue: [EnglishTrainingWordCard] = []
+    @Published var currentIndex: Int = 0
+    @Published var currentStreak: Int = 0
+    @Published var maxStreak: Int = 0
+    @Published var comboPulseId: Int = 0
+    @Published var wrongShakeId: Int = 0
+    @Published var correctCount: Int = 0
+    @Published var wrongCardIds: [String] = []
+    @Published var localDailyCounts: [EnglishTrainingKind: Int] = [:]
+
+    // 1. 单词自检 (Self Check)
+    @Published var selfCheckRevealed: Bool = false
+    @Published var selfCheckMarkedUnknown: Bool = false
+
+    // 2. 单词速听 (Speed Listen)
+    @Published var speedIsPlaying: Bool = false
+    @Published var speedBlindMode: Bool = false
+    @Published var speedPeekRevealed: Bool = false
+    @Published var speedRate: Double = 1.0
+    @Published var speedEnRepeats: Int = 2
+    @Published var speedSpeakZh: Bool = true
+    @Published var speedFlaggedIds: Set<String> = []
+
+    // 3/4/5. 四选一专项 (enToZh / zhToEn / listenToZh)
+    @Published var choiceQuestions: [EnglishTrainingChoiceQuestion] = []
+    @Published var selectedChoiceOptionId: String? = nil
+
+    // 6. 单词拼写 (Full Spelling)
+    @Published var spellTyped: String = ""
+    @Published var spellShowFirstLetter: Bool = true
+    @Published var spellHintUsed: Bool = false
+    @Published var spellEvaluation: EnglishSpellingEvaluation? = nil
+
+    // 7. 组合拼写 (Chunk Assembly)
+    @Published var chunkPuzzle: EnglishChunkPuzzle? = nil
+    @Published var placedTileIds: [Int] = []
+    @Published var chunkResult: Bool? = nil
+
+    // 8. 填空拼写 (Cloze Spelling)
+    @Published var clozeSlots: [EnglishClozeSlot] = []
+    @Published var clozeAnswers: [Int: Character] = [:]
+    @Published var clozeActiveBlankOrder: Int = 0
+    @Published var clozeHintUsed: Bool = false
+    @Published var clozeResult: Bool? = nil
+
+    // 9. 读词填空 (Speak Cloze)
+    @Published var speakingPrompt: EnglishSpeakingClozePrompt? = nil
+    @Published var isRecordingSpeech: Bool = false
+    @Published var isTranscribingSpeech: Bool = false
+    @Published var voiceLevel: Double = 0
+    @Published var lastTranscript: String = ""
+    @Published var speakResult: Bool? = nil
+    @Published var speakFeedbackMessage: String = ""
+    @Published var speakMicUnavailable: Bool = false
+
+    // Internal tracking & async jobs
+    private var poolCards: [EnglishTrainingWordCard] = []
+    private var submittedItems: [EnglishSessionSubmitItem] = []
+    private var backendSessionId: String? = nil
+    private var backendReviewPlanId: String? = nil
+    private var roundStartedAt: Date = Date()
+    private var lastKeyActionAt: Date = .distantPast
+    private var autoAdvanceTask: Task<Void, Never>? = nil
+    private var speedLoopTask: Task<Void, Never>? = nil
+    private var backendCreateTask: Task<Void, Never>? = nil
+    private var speechCapture: HanziAudioCapture? = nil
+    private var audioLockToken: UUID? = nil
+    private var voiceSessionId: UUID? = nil
+    private var speechStopRequestedBeforeStart: Bool = false
+    private var cachedBookEntries: [String: [EnglishTrainingWordCard]] = [:]
+
+    init(study: EnglishStudyController, pairing: PlatformPairingClient) {
+        self.study = study
+        self.pairing = pairing
+        if UserDefaults.standard.object(forKey: "xiaoya.english.training.sfx") != nil {
+            self.soundEffectsEnabled = UserDefaults.standard.bool(forKey: "xiaoya.english.training.sfx")
+        }
+        if UserDefaults.standard.object(forKey: "xiaoya.english.training.autoplay") != nil {
+            self.autoPlayAudio = UserDefaults.standard.bool(forKey: "xiaoya.english.training.autoplay")
+        }
+        loadLocalDailyCounts()
+    }
+
+    var currentCard: EnglishTrainingWordCard? {
+        guard currentIndex >= 0, currentIndex < queue.count else { return nil }
+        return queue[currentIndex]
+    }
+
+    var currentChoiceQuestion: EnglishTrainingChoiceQuestion? {
+        guard currentIndex >= 0, currentIndex < choiceQuestions.count else { return nil }
+        return choiceQuestions[currentIndex]
+    }
+
+    var progressFraction: Double {
+        guard !queue.isEmpty else { return 0 }
+        let completedOffset: Int
+        switch activeKind {
+        case .selfCheck:
+            completedOffset = selfCheckRevealed ? 0 : 0
+        case .speedListen:
+            completedOffset = 1
+        case .enToZh, .zhToEn, .listenToZh:
+            completedOffset = selectedChoiceOptionId == nil ? 0 : 1
+        case .spellFull:
+            completedOffset = spellEvaluation == nil ? 0 : 1
+        case .spellChunks:
+            completedOffset = chunkResult == nil ? 0 : 1
+        case .spellCloze:
+            completedOffset = clozeResult == nil ? 0 : 1
+        case .speakCloze:
+            completedOffset = speakResult == true ? 1 : 0
+        }
+        return min(1.0, Double(currentIndex + completedOffset) / Double(queue.count))
+    }
+
+    var comboBannerText: String? {
+        guard currentStreak >= 2 else { return nil }
+        switch currentStreak {
+        case 2: return "连对 ×2"
+        case 3...4: return "连对 ×\(currentStreak) · 手感火热"
+        case 5...7: return "连对 ×\(currentStreak) · 势不可挡"
+        default: return "连对 ×\(currentStreak) · 单词超人"
+        }
+    }
+
+    func todayCount(for kind: EnglishTrainingKind) -> Int {
+        let serverCount = (study.snapshot?.sessions ?? []).filter {
+            $0.status == "completed" && $0.kind == kind.rawValue
+        }.count
+        let localCount = localDailyCounts[kind] ?? 0
+        return max(serverCount, localCount)
+    }
+
+    // MARK: - Lifecycle & Launch
+
+    func stopAllActivity() {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = nil
+        speedLoopTask?.cancel()
+        speedLoopTask = nil
+        backendCreateTask?.cancel()
+        backendCreateTask = nil
+        speedIsPlaying = false
+        cancelSpeechRecording()
+        study.stopSpeech()
+    }
+
+    func open(
+        kind: EnglishTrainingKind,
+        explicitCards: [EnglishTrainingWordCard]? = nil,
+        reviewPlanId: String? = nil,
+        title: String? = nil
+    ) async {
+        stopAllActivity()
+        activeKind = kind
+        customSessionTitle = title
+        backendReviewPlanId = reviewPlanId
+
+        if let explicitCards, !explicitCards.isEmpty {
+            let pool = mergePool(primary: explicitCards)
+            startRound(with: explicitCards, pool: pool, recordBackend: true)
+            return
+        }
+
+        phase = .loading
+        let resolved = await loadCardsForCurrentSource()
+        if resolved.targets.isEmpty {
+            phase = .empty("当前范围还没有单词，可切换上方词书，或在「今日默写」随手查几个词。")
+            return
+        }
+
+        let limit = roundSize > 0 ? roundSize : 40
+        let picked = pickCardsForRound(from: resolved.targets, limit: limit)
+        startRound(with: picked, pool: resolved.pool, recordBackend: true)
+    }
+
+    func restartRound() async {
+        await open(kind: activeKind, reviewPlanId: backendReviewPlanId, title: customSessionTitle)
+    }
+
+    func practiceWrongCards(_ wrongCards: [EnglishTrainingWordCard]) async {
+        guard !wrongCards.isEmpty else {
+            await restartRound()
+            return
+        }
+        await open(
+            kind: activeKind,
+            explicitCards: wrongCards,
+            title: "\(activeKind.title) · 错词强化"
+        )
+    }
+
+    func changeSource(_ nextSource: EnglishTrainingSource) async {
+        source = nextSource
+        customSessionTitle = nil
+        backendReviewPlanId = nil
+        await open(kind: activeKind)
+    }
+
+    func changeRoundSize(_ nextSize: Int) async {
+        roundSize = nextSize
+        await open(kind: activeKind)
+    }
+
+    private func startRound(
+        with targets: [EnglishTrainingWordCard],
+        pool: [EnglishTrainingWordCard],
+        recordBackend: Bool
+    ) {
+        stopAllActivity()
+        queue = targets
+        poolCards = pool
+        currentIndex = 0
+        currentStreak = 0
+        maxStreak = 0
+        correctCount = 0
+        wrongCardIds = []
+        submittedItems = []
+        backendSessionId = nil
+        roundStartedAt = Date()
+
+        if activeKind.isChoiceMode {
+            choiceQuestions = EnglishTrainingEngine.buildChoiceQuestions(
+                targets: targets,
+                pool: pool,
+                optionCount: 4
+            )
+        } else {
+            choiceQuestions = []
+        }
+
+        speedFlaggedIds = []
+        speedPeekRevealed = false
+        phase = .active
+        prepareCurrentItem()
+
+        if recordBackend {
+            spawnBackendSessionCreation(kind: activeKind, cards: targets)
+        }
+    }
+
+    private func prepareCurrentItem() {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = nil
+        cancelSpeechRecording()
+        study.stopSpeech()
+
+        // Reset per-question states
+        selfCheckRevealed = false
+        selfCheckMarkedUnknown = false
+        speedPeekRevealed = false
+        selectedChoiceOptionId = nil
+        spellTyped = ""
+        spellHintUsed = false
+        spellEvaluation = nil
+        placedTileIds = []
+        chunkResult = nil
+        clozeAnswers = [:]
+        clozeActiveBlankOrder = 0
+        clozeHintUsed = false
+        clozeResult = nil
+        lastTranscript = ""
+        speakResult = nil
+        speakFeedbackMessage = ""
+        speakMicUnavailable = false
+
+        guard let card = currentCard else { return }
+
+        switch activeKind {
+        case .selfCheck:
+            if autoPlayAudio { study.speakWord(card.word) }
+        case .speedListen:
+            break
+        case .enToZh:
+            if autoPlayAudio { study.speakWord(card.word) }
+        case .zhToEn:
+            break // Don't spoil English spelling via audio before choosing
+        case .listenToZh:
+            study.speakWord(card.word)
+        case .spellFull:
+            if autoPlayAudio { study.speakWord(card.word) }
+        case .spellChunks:
+            chunkPuzzle = EnglishTrainingEngine.buildChunkPuzzle(for: card)
+            if autoPlayAudio { study.speakWord(card.word) }
+        case .spellCloze:
+            clozeSlots = EnglishTrainingEngine.buildClozeSlots(for: card.word)
+            clozeActiveBlankOrder = 0
+            if autoPlayAudio { study.speakWord(card.word) }
+        case .speakCloze:
+            speakingPrompt = EnglishTrainingEngine.buildSpeakingClozePrompt(for: card)
+        }
+    }
+
+    // MARK: - Word Source Resolution
+
+    private func loadCardsForCurrentSource() async -> (targets: [EnglishTrainingWordCard], pool: [EnglishTrainingWordCard]) {
+        let personalCards = study.words.map(\.asTrainingCard)
+
+        switch source {
+        case .smartDue:
+            if !personalCards.isEmpty {
+                let prioritized = personalCards.sorted { lhs, rhs in
+                    let lr = statusPriority(lhs.status)
+                    let rr = statusPriority(rhs.status)
+                    if lr != rr { return lr < rr }
+                    return lhs.wrongCount > rhs.wrongCount
+                }
+                return (prioritized, mergePool(primary: prioritized))
+            }
+            // Fall back smoothly to first available textbook wordbook so kids never hit an empty wall!
+            if let firstBook = study.wordbooks.first {
+                let bookCards = await fetchWordbookCards(bookId: firstBook.id, unitTag: "")
+                return (bookCards, mergePool(primary: bookCards))
+            }
+            return ([], [])
+
+        case .wrongOnly:
+            let wrong = personalCards.filter { $0.status == "wrong" || $0.status == "learning" }
+            return (wrong, mergePool(primary: wrong + personalCards))
+
+        case .lookup:
+            let lookup = study.words.filter { $0.sourceType == "lookup" }.map(\.asTrainingCard)
+            return (lookup, mergePool(primary: lookup + personalCards))
+
+        case let .wordbook(bookId, _, _, unitTag):
+            let bookCards = await fetchWordbookCards(bookId: bookId, unitTag: unitTag)
+            return (bookCards, mergePool(primary: bookCards + personalCards))
+        }
+    }
+
+    private func fetchWordbookCards(bookId: String, unitTag: String) async -> [EnglishTrainingWordCard] {
+        let cacheKey = "\(bookId)|\(unitTag)"
+        if let hit = cachedBookEntries[cacheKey], !hit.isEmpty {
+            return hit
+        }
+        do {
+            let res = try await pairing.fetchEnglishWordbookEntries(
+                bookId: bookId,
+                unit: unitTag,
+                query: "",
+                limit: 180,
+                offset: 0
+            )
+            let cards = res.entries.map { $0.asWordItem.asTrainingCard }
+            cachedBookEntries[cacheKey] = cards
+            return cards
+        } catch {
+            return study.catalogWords.map(\.asTrainingCard)
+        }
+    }
+
+    private func mergePool(primary: [EnglishTrainingWordCard]) -> [EnglishTrainingWordCard] {
+        var seen: Set<String> = []
+        var merged: [EnglishTrainingWordCard] = []
+        for card in primary + study.words.map(\.asTrainingCard) + study.catalogWords.map(\.asTrainingCard) {
+            if seen.insert(card.normalizedWord).inserted {
+                merged.append(card)
+            }
+        }
+        return merged
+    }
+
+    private func pickCardsForRound(from targets: [EnglishTrainingWordCard], limit: Int) -> [EnglishTrainingWordCard] {
+        guard targets.count > limit else {
+            return activeKind == .speedListen ? targets : targets.shuffled()
+        }
+        // Keep wrong/learning priority in the front half, then shuffle for variety
+        if source == .smartDue {
+            let urgent = targets.filter { $0.status == "wrong" || $0.status == "learning" }
+            let rest = targets.filter { $0.status != "wrong" && $0.status != "learning" }.shuffled()
+            let combined = Array((urgent.shuffled() + rest).prefix(limit))
+            return activeKind == .speedListen ? combined : combined.shuffled()
+        }
+        return Array(targets.shuffled().prefix(limit))
+    }
+
+    private func statusPriority(_ status: String) -> Int {
+        switch status {
+        case "wrong": return 0
+        case "learning": return 1
+        case "new": return 2
+        default: return 3
+        }
+    }
+
+    // MARK: - Recording Outcomes & Round Progression
+
+    private func recordOutcome(card: EnglishTrainingWordCard, isCorrect: Bool, selectedOption: String? = nil) {
+        submittedItems.append(
+            EnglishSessionSubmitItem(
+                wordId: card.id,
+                result: isCorrect ? "correct" : "wrong",
+                selectedOption: selectedOption
+            )
+        )
+        if isCorrect {
+            correctCount += 1
+            currentStreak += 1
+            if currentStreak > maxStreak { maxStreak = currentStreak }
+            comboPulseId += 1
+            if soundEffectsEnabled {
+                EnglishTrainingSoundFX.shared.playCorrect(streak: currentStreak)
+            }
+        } else {
+            currentStreak = 0
+            wrongShakeId += 1
+            if !wrongCardIds.contains(card.id) {
+                wrongCardIds.append(card.id)
+            }
+            if soundEffectsEnabled {
+                EnglishTrainingSoundFX.shared.playWrong()
+            }
+        }
+    }
+
+    func advanceToNext() {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = nil
+        guard phase == .active else { return }
+        if currentIndex < queue.count - 1 {
+            currentIndex += 1
+            prepareCurrentItem()
+        } else {
+            finishRound()
+        }
+    }
+
+    private func scheduleAutoAdvance(delayMs: Int) {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled, let self, self.phase == .active else { return }
+            self.advanceToNext()
+        }
+    }
+
+    func finishRound() {
+        stopAllActivity()
+        let duration = max(1, Int(Date().timeIntervalSince(roundStartedAt)))
+
+        // Speed listen builds outcomes from flagged words
+        if activeKind == .speedListen && submittedItems.isEmpty {
+            var corr = 0
+            var wrongIds: [String] = []
+            for card in queue {
+                let flagged = speedFlaggedIds.contains(card.id)
+                submittedItems.append(
+                    EnglishSessionSubmitItem(wordId: card.id, result: flagged ? "wrong" : "correct")
+                )
+                if flagged {
+                    wrongIds.append(card.id)
+                } else {
+                    corr += 1
+                }
+            }
+            correctCount = corr
+            wrongCardIds = wrongIds
+            maxStreak = max(maxStreak, corr)
+        }
+
+        let wrongSet = Set(wrongCardIds)
+        let wrongCards = queue.filter { wrongSet.contains($0.id) }
+        let summary = EnglishTrainingEngine.makeSummary(
+            kind: activeKind,
+            total: queue.count,
+            correct: correctCount,
+            maxStreak: maxStreak,
+            durationSec: duration,
+            wrongCards: wrongCards
+        )
+        phase = .completed(summary)
+        incrementLocalDailyCount(for: activeKind)
+        if soundEffectsEnabled {
+            EnglishTrainingSoundFX.shared.playVictory()
+        }
+        submitBackendSession(durationSec: duration)
+    }
+
+    // MARK: - 1. 单词自检 (Self Check)
+
+    func selfCheckKnow() {
+        guard activeKind == .selfCheck, phase == .active, let card = currentCard else { return }
+        guard !selfCheckRevealed else {
+            advanceToNext()
+            return
+        }
+        recordOutcome(card: card, isCorrect: true)
+        advanceToNext()
+    }
+
+    func selfCheckDontKnow() {
+        guard activeKind == .selfCheck, phase == .active, let card = currentCard else { return }
+        if !selfCheckRevealed {
+            selfCheckRevealed = true
+            selfCheckMarkedUnknown = true
+            recordOutcome(card: card, isCorrect: false)
+            study.speakWord(card.word)
+        } else {
+            advanceToNext()
+        }
+    }
+
+    func selfCheckSpaceAction() {
+        guard activeKind == .selfCheck, phase == .active, let card = currentCard else { return }
+        if !selfCheckRevealed {
+            selfCheckRevealed = true
+            if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+            study.speakWord(card.word)
+        } else {
+            // If child peeked via Space without hitting "不认识", count as reviewed & advance
+            if !selfCheckMarkedUnknown {
+                recordOutcome(card: card, isCorrect: true)
+            }
+            advanceToNext()
+        }
+    }
+
+    // MARK: - 2. 单词速听 (Speed Listen)
+
+    func toggleSpeedPlay() {
+        guard activeKind == .speedListen, phase == .active, !queue.isEmpty else { return }
+        if speedIsPlaying {
+            pauseSpeedListen()
+        } else {
+            startSpeedListenLoop()
+        }
+    }
+
+    func pauseSpeedListen() {
+        speedIsPlaying = false
+        speedLoopTask?.cancel()
+        speedLoopTask = nil
+        study.stopSpeech()
+    }
+
+    func stepSpeedListen(delta: Int) {
+        guard activeKind == .speedListen, phase == .active, !queue.isEmpty else { return }
+        let wasPlaying = speedIsPlaying
+        pauseSpeedListen()
+        let next = max(0, min(queue.count - 1, currentIndex + delta))
+        currentIndex = next
+        speedPeekRevealed = false
+        if wasPlaying {
+            startSpeedListenLoop()
+        } else if let card = currentCard {
+            study.speakWord(card.word, rate: speedRate)
+        }
+    }
+
+    func toggleSpeedBlindMode() {
+        speedBlindMode.toggle()
+        speedPeekRevealed = false
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+    }
+
+    func toggleSpeedFlagCurrent() {
+        guard let card = currentCard else { return }
+        if speedFlaggedIds.contains(card.id) {
+            speedFlaggedIds.remove(card.id)
+        } else {
+            speedFlaggedIds.insert(card.id)
+        }
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+    }
+
+    private func startSpeedListenLoop() {
+        speedLoopTask?.cancel()
+        speedIsPlaying = true
+        speedLoopTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.speedIsPlaying && self.phase == .active {
+                guard let card = self.currentCard else { break }
+                await self.study.speakWordAndWait(card.word, rate: self.speedRate, repeats: self.speedEnRepeats)
+                if Task.isCancelled || !self.speedIsPlaying { break }
+
+                try? await Task.sleep(for: .milliseconds(650))
+                if Task.isCancelled || !self.speedIsPlaying { break }
+
+                if self.speedSpeakZh && !card.zhSummary.isEmpty {
+                    await self.study.speakChineseAndWait(card.zhSummary)
+                    if Task.isCancelled || !self.speedIsPlaying { break }
+                }
+
+                try? await Task.sleep(for: .milliseconds(850))
+                if Task.isCancelled || !self.speedIsPlaying { break }
+
+                if self.currentIndex < self.queue.count - 1 {
+                    self.currentIndex += 1
+                    self.speedPeekRevealed = false
+                } else {
+                    self.finishRound()
+                    break
+                }
+            }
+        }
+    }
+
+    // MARK: - 3/4/5. 四选一专项 (enToZh / zhToEn / listenToZh)
+
+    func selectChoice(option: EnglishTrainingChoiceOption) {
+        guard activeKind.isChoiceMode,
+              phase == .active,
+              selectedChoiceOptionId == nil,
+              let question = currentChoiceQuestion else { return }
+
+        selectedChoiceOptionId = option.id
+        recordOutcome(card: question.card, isCorrect: option.isCorrect, selectedOption: option.wordId)
+
+        if activeKind == .zhToEn || !option.isCorrect {
+            study.speakWord(question.card.word)
+        }
+
+        if option.isCorrect {
+            scheduleAutoAdvance(delayMs: activeKind == .zhToEn ? 850 : 620)
+        }
+    }
+
+    func selectChoiceByNumber(_ oneBasedIndex: Int) {
+        guard let question = currentChoiceQuestion else { return }
+        let idx = oneBasedIndex - 1
+        guard idx >= 0, idx < question.options.count else { return }
+        selectChoice(option: question.options[idx])
+    }
+
+    // MARK: - 6. 单词拼写 (Full Spelling)
+
+    func appendSpellCharacter(_ ch: Character) {
+        guard activeKind == .spellFull, phase == .active, spellEvaluation == nil, let card = currentCard else { return }
+        let maxLen = card.word.trimmingCharacters(in: .whitespacesAndNewlines).count
+        guard spellTyped.count < maxLen else { return }
+        spellTyped.append(ch)
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+    }
+
+    func deleteSpellCharacter() {
+        guard activeKind == .spellFull, phase == .active, spellEvaluation == nil else { return }
+        guard !spellTyped.isEmpty else { return }
+        spellTyped.removeLast()
+    }
+
+    func revealSpellHintLetter() {
+        guard activeKind == .spellFull, phase == .active, spellEvaluation == nil, let card = currentCard else { return }
+        let targetChars = Array(card.word.trimmingCharacters(in: .whitespacesAndNewlines))
+        let typedChars = Array(spellTyped)
+
+        // Find first position where typed differs or hasn't reached yet
+        var prefixLen = 0
+        while prefixLen < typedChars.count && prefixLen < targetChars.count {
+            if String(typedChars[prefixLen]).caseInsensitiveCompare(String(targetChars[prefixLen])) != .orderedSame {
+                break
+            }
+            prefixLen += 1
+        }
+        guard prefixLen < targetChars.count else { return }
+        spellTyped = String(targetChars[0...prefixLen])
+        spellHintUsed = true
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+    }
+
+    func submitOrAdvanceSpellFull() {
+        guard activeKind == .spellFull, phase == .active, let card = currentCard else { return }
+        if spellEvaluation != nil {
+            advanceToNext()
+            return
+        }
+        guard !spellTyped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let eval = EnglishTrainingEngine.evaluateSpelling(expected: card.word, typed: spellTyped)
+        spellEvaluation = eval
+        let passed = eval.isExactMatch && !spellHintUsed
+        recordOutcome(card: card, isCorrect: passed, selectedOption: eval.typedWord)
+        study.speakWord(card.word)
+        if eval.isExactMatch {
+            scheduleAutoAdvance(delayMs: 760)
+        }
+    }
+
+    func retryCurrentSpellFull() {
+        guard activeKind == .spellFull, phase == .active, let card = currentCard else { return }
+        autoAdvanceTask?.cancel()
+        spellTyped = ""
+        spellEvaluation = nil
+        study.speakWord(card.word)
+    }
+
+    // MARK: - 7. 组合拼写 (Chunk Assembly)
+
+    func tapChunkTile(id tileId: Int) {
+        guard activeKind == .spellChunks,
+              phase == .active,
+              chunkResult == nil,
+              let puzzle = chunkPuzzle,
+              let card = currentCard else { return }
+
+        if let existingIdx = placedTileIds.firstIndex(of: tileId) {
+            placedTileIds.remove(at: existingIdx)
+            if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+            return
+        }
+
+        placedTileIds.append(tileId)
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+
+        if placedTileIds.count == puzzle.shuffledTiles.count {
+            let built = placedTileIds.compactMap { tid in
+                puzzle.shuffledTiles.first(where: { $0.id == tid })?.text
+            }.joined()
+            let target = puzzle.targetChunks.joined()
+            let isRight = built.caseInsensitiveCompare(target) == .orderedSame
+            chunkResult = isRight
+            recordOutcome(card: card, isCorrect: isRight, selectedOption: built)
+            study.speakWord(card.word)
+            if isRight {
+                scheduleAutoAdvance(delayMs: 720)
+            }
+        }
+    }
+
+    func tapChunkByNumber(_ oneBasedIndex: Int) {
+        guard let puzzle = chunkPuzzle else { return }
+        let idx = oneBasedIndex - 1
+        guard idx >= 0, idx < puzzle.shuffledTiles.count else { return }
+        let tile = puzzle.shuffledTiles[idx]
+        guard !placedTileIds.contains(tile.id) else { return }
+        tapChunkTile(id: tile.id)
+    }
+
+    func undoLastChunkTile() {
+        guard activeKind == .spellChunks, phase == .active, chunkResult == nil else { return }
+        guard !placedTileIds.isEmpty else { return }
+        placedTileIds.removeLast()
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+    }
+
+    // MARK: - 8. 填空拼写 (Cloze Spelling)
+
+    private var clozeBlankCount: Int {
+        clozeSlots.filter(\.isBlank).count
+    }
+
+    func inputClozeCharacter(_ ch: Character) {
+        guard activeKind == .spellCloze,
+              phase == .active,
+              clozeResult == nil,
+              let card = currentCard else { return }
+        let totalBlanks = clozeBlankCount
+        guard totalBlanks > 0 else { return }
+
+        let targetBlank = min(max(0, clozeActiveBlankOrder), totalBlanks - 1)
+        clozeAnswers[targetBlank] = ch
+        if soundEffectsEnabled { EnglishTrainingSoundFX.shared.playTileTap() }
+
+        if let nextEmpty = (0..<totalBlanks).first(where: { clozeAnswers[$0] == nil }) {
+            clozeActiveBlankOrder = nextEmpty
+        } else {
+            evaluateClozeSpelling(card: card)
+        }
+    }
+
+    func deleteClozeCharacter() {
+        guard activeKind == .spellCloze, phase == .active, clozeResult == nil else { return }
+        let totalBlanks = clozeBlankCount
+        guard totalBlanks > 0 else { return }
+        if clozeAnswers[clozeActiveBlankOrder] != nil {
+            clozeAnswers[clozeActiveBlankOrder] = nil
+        } else if clozeActiveBlankOrder > 0 {
+            clozeActiveBlankOrder -= 1
+            clozeAnswers[clozeActiveBlankOrder] = nil
+        }
+    }
+
+    func revealClozeHint() {
+        guard activeKind == .spellCloze, phase == .active, clozeResult == nil, let card = currentCard else { return }
+        guard let slot = clozeSlots.first(where: { $0.blankOrder == clozeActiveBlankOrder }) else { return }
+        clozeHintUsed = true
+        inputClozeCharacter(slot.expected)
+        _ = card
+    }
+
+    func submitOrAdvanceCloze() {
+        guard activeKind == .spellCloze, phase == .active, let card = currentCard else { return }
+        if clozeResult != nil {
+            advanceToNext()
+            return
+        }
+        evaluateClozeSpelling(card: card)
+    }
+
+    private func evaluateClozeSpelling(card: EnglishTrainingWordCard) {
+        let blanks = clozeSlots.filter(\.isBlank)
+        let allExact = blanks.allSatisfy { slot in
+            guard let order = slot.blankOrder, let typed = clozeAnswers[order] else { return false }
+            return String(typed).caseInsensitiveCompare(String(slot.expected)) == .orderedSame
+        }
+        clozeResult = allExact
+        recordOutcome(card: card, isCorrect: allExact && !clozeHintUsed)
+        study.speakWord(card.word)
+        if allExact {
+            scheduleAutoAdvance(delayMs: 740)
+        }
+    }
+
+    // MARK: - 9. 读词填空 (Speak Cloze via HanziAudioCapture + Local Qwen3-ASR)
+
+    func toggleSpeakingRecording() {
+        if isRecordingSpeech {
+            stopSpeakingRecording()
+        } else {
+            startSpeakingRecording()
+        }
+    }
+
+    func startSpeakingRecording() {
+        guard activeKind == .speakCloze,
+              phase == .active,
+              !isRecordingSpeech,
+              !isTranscribingSpeech,
+              speakResult != true else { return }
+
+        guard let lockToken = XiaoyaAudioCaptureCoordinator.shared.acquire(owner: .englishStudy) else {
+            speakFeedbackMessage = "麦克风正被占用，稍等一下再读哦"
+            return
+        }
+        audioLockToken = lockToken
+        let sid = UUID()
+        voiceSessionId = sid
+        speechStopRequestedBeforeStart = false
+        study.stopSpeech()
+        XiaoyaVoicePlayer.shared.stop()
+        speakResult = nil
+        speakFeedbackMessage = "正在倾听，请大声读出这个单词…"
+        voiceLevel = 0.08
+
+        Task { @MainActor [weak self] in
+            guard let self, self.voiceSessionId == sid, self.audioLockToken == lockToken else { return }
+            let status = AVCaptureDevice.authorizationStatus(for: .audio)
+            if status == .notDetermined {
+                let granted = await Self.requestMicAccessNonisolated()
+                guard self.voiceSessionId == sid, self.audioLockToken == lockToken else { return }
+                if !granted {
+                    self.releaseVoiceLock()
+                    self.speakMicUnavailable = true
+                    self.speakFeedbackMessage = "未授权麦克风，可点「听示范」跟读后点「我已读准」"
+                    return
+                }
+            } else if status != .authorized {
+                self.releaseVoiceLock()
+                self.speakMicUnavailable = true
+                self.speakFeedbackMessage = "请在系统设置允许麦克风，或跟读后点「我已读准」"
+                return
+            }
+
+            guard self.voiceSessionId == sid, !self.speechStopRequestedBeforeStart else {
+                self.releaseVoiceLock()
+                return
+            }
+            do {
+                let capture = try HanziAudioCapture()
+                self.speechCapture = capture
+                self.isRecordingSpeech = true
+                try capture.start(onLevel: { [weak self] level in
+                    self?.voiceLevel = level
+                }) { [weak self] result in
+                    self?.handleSpeechCaptureFinished(result, sessionId: sid)
+                }
+            } catch {
+                self.releaseVoiceLock()
+                self.speakMicUnavailable = true
+                self.speakFeedbackMessage = "麦克风暂不可用，可点「听示范」跟读后点「我已读准」"
+            }
+        }
+    }
+
+    func stopSpeakingRecording() {
+        if isRecordingSpeech {
+            speechCapture?.stop()
+        } else if voiceSessionId != nil {
+            speechStopRequestedBeforeStart = true
+            cancelSpeechRecording()
+            speakFeedbackMessage = "按住空格稍微久一点再松开哦"
+        }
+    }
+
+    func markSpeakClozeSelfPassed() {
+        guard activeKind == .speakCloze, phase == .active, let card = currentCard else { return }
+        guard speakResult != true else {
+            advanceToNext()
+            return
+        }
+        cancelSpeechRecording()
+        speakResult = true
+        speakFeedbackMessage = "已确认读准！标准发音再巩固一遍"
+        recordOutcome(card: card, isCorrect: true, selectedOption: "self_confirmed")
+        study.speakWord(card.word)
+        scheduleAutoAdvance(delayMs: 1_050)
+    }
+
+    func skipSpeakClozeWord() {
+        guard activeKind == .speakCloze, phase == .active, let card = currentCard else { return }
+        cancelSpeechRecording()
+        if speakResult != true {
+            recordOutcome(card: card, isCorrect: false, selectedOption: "skipped")
+        }
+        advanceToNext()
+    }
+
+    private func handleSpeechCaptureFinished(_ result: Result<Data, HanziAudioCapture.Failure>, sessionId: UUID) {
+        guard voiceSessionId == sessionId else { return }
+        isRecordingSpeech = false
+        speechCapture = nil
+        voiceLevel = 0
+        releaseVoiceLock()
+
+        guard case let .success(wavData) = result, wavData.count > 2_400 else {
+            speakFeedbackMessage = "声音太短啦，按住空格大声读一遍试试"
+            return
+        }
+        guard let card = currentCard else { return }
+
+        isTranscribingSpeech = true
+        speakFeedbackMessage = "正在听辨你的发音…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isTranscribingSpeech = false }
+            do {
+                let res = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData)
+                guard self.phase == .active, self.currentCard?.id == card.id else { return }
+                let text = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.lastTranscript = text
+                let matchedTarget = self.speakingPrompt?.matchedTargetInSentence ?? card.word
+                let isMatch = EnglishTrainingEngine.matchesSpokenAnswer(transcript: text, expectedWord: card.word)
+                    || EnglishTrainingEngine.matchesSpokenAnswer(transcript: text, expectedWord: matchedTarget)
+
+                if isMatch {
+                    self.speakResult = true
+                    self.speakFeedbackMessage = "读得太棒啦！「\(card.word)」"
+                    self.recordOutcome(card: card, isCorrect: true, selectedOption: text)
+                    self.study.speakWord(card.word)
+                    self.scheduleAutoAdvance(delayMs: 1_150)
+                } else {
+                    self.speakResult = false
+                    if text.isEmpty {
+                        self.speakFeedbackMessage = "没有听清，靠近麦克风再大声读一遍吧"
+                    } else {
+                        self.speakFeedbackMessage = "听到「\(text)」，再试一遍或按 R 听示范"
+                    }
+                    self.wrongShakeId += 1
+                    if self.soundEffectsEnabled { EnglishTrainingSoundFX.shared.playWrong() }
+                }
+            } catch {
+                self.speakMicUnavailable = true
+                self.speakFeedbackMessage = "本地语音识别暂未就绪，可按 R 听示范跟读后按 K 通过"
+            }
+        }
+    }
+
+    private func cancelSpeechRecording() {
+        voiceSessionId = nil
+        isRecordingSpeech = false
+        isTranscribingSpeech = false
+        voiceLevel = 0
+        if let capture = speechCapture {
+            speechCapture = nil
+            capture.stop()
+        }
+        releaseVoiceLock()
+    }
+
+    private func releaseVoiceLock() {
+        XiaoyaAudioCaptureCoordinator.shared.release(token: audioLockToken)
+        audioLockToken = nil
+    }
+
+    private nonisolated static func requestMicAccessNonisolated() async -> Bool {
+        await AVCaptureDevice.requestAccess(for: .audio)
+    }
+
+    // MARK: - Audio Replay Helpers
+
+    func replayCurrentAudio(slow: Bool = false) {
+        guard let card = currentCard else { return }
+        if slow {
+            study.speakWord(card.word, rate: 0.68)
+        } else {
+            study.speakWord(card.word)
+        }
+    }
+
+    func replayCurrentSentenceOrWord() {
+        guard let card = currentCard else { return }
+        if speakingPrompt?.hasSentenceCloze == true && !card.exampleEn.isEmpty {
+            study.speakSentence(card.exampleEn)
+        } else {
+            study.speakWord(card.word)
+        }
+    }
+
+    // MARK: - Unified Keyboard Dispatcher (Safe for Typing & Non-Typing Modes)
+
+    func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard phase == .active else {
+            // On summary screen, Enter / Space starts another round quickly
+            if case .completed = phase, event.keyCode == 36 || event.keyCode == 49 {
+                let now = Date()
+                guard now.timeIntervalSince(lastKeyActionAt) >= 0.35 else { return true }
+                lastKeyActionAt = now
+                Task { await restartRound() }
+                return true
+            }
+            return false
+        }
+
+        // Never hijack when user is actively typing in an NSTextView (e.g., lookup/search field)
+        if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
+            return false
+        }
+
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let keyCode = event.keyCode
+        let lower = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        // Allow Cmd+R for audio replay everywhere (essential for typing modes!)
+        if mods.contains(.command) {
+            if lower == "r" {
+                replayCurrentAudio(slow: false)
+                return true
+            }
+            return false
+        }
+        if mods.contains(.control) || mods.contains(.option) {
+            return false
+        }
+
+        // Escape is left to XiaoyaWindowManager
+        if keyCode == 53 { return false }
+
+        // Mode-specific keyboard handling
+        switch activeKind {
+        case .selfCheck:
+            guard !event.isARepeat else { return true }
+            if keyCode == 49 || keyCode == 36 { // Space / Return
+                selfCheckSpaceAction()
+                return true
+            }
+            if lower == "1" || keyCode == 124 { // 1 or Right Arrow
+                selfCheckKnow()
+                return true
+            }
+            if lower == "2" || keyCode == 123 { // 2 or Left Arrow
+                selfCheckDontKnow()
+                return true
+            }
+            if lower == "r" {
+                replayCurrentAudio()
+                return true
+            }
+            return false
+
+        case .speedListen:
+            guard !event.isARepeat else { return true }
+            if keyCode == 49 { // Space
+                toggleSpeedPlay()
+                return true
+            }
+            if keyCode == 123 { // Left
+                stepSpeedListen(delta: -1)
+                return true
+            }
+            if keyCode == 124 { // Right
+                stepSpeedListen(delta: 1)
+                return true
+            }
+            if lower == "h" {
+                toggleSpeedBlindMode()
+                return true
+            }
+            if lower == "r" {
+                replayCurrentAudio()
+                return true
+            }
+            if lower == "s" {
+                toggleSpeedFlagCurrent()
+                return true
+            }
+            return false
+
+        case .enToZh, .zhToEn, .listenToZh:
+            guard !event.isARepeat else { return true }
+            if let num = Int(lower), (1...4).contains(num) {
+                selectChoiceByNumber(num)
+                return true
+            }
+            if keyCode == 49 || keyCode == 36 { // Space / Return
+                if selectedChoiceOptionId != nil {
+                    advanceToNext()
+                    return true
+                }
+                if activeKind == .listenToZh {
+                    replayCurrentAudio()
+                    return true
+                }
+            }
+            if lower == "r" {
+                if activeKind != .zhToEn || selectedChoiceOptionId != nil {
+                    replayCurrentAudio(slow: false)
+                }
+                return true
+            }
+            if lower == "s" && activeKind == .listenToZh {
+                replayCurrentAudio(slow: true)
+                return true
+            }
+            return false
+
+        case .spellFull:
+            if keyCode == 36 { // Return
+                guard !event.isARepeat else { return true }
+                if mods.contains(.shift) && spellEvaluation != nil {
+                    retryCurrentSpellFull()
+                } else {
+                    submitOrAdvanceSpellFull()
+                }
+                return true
+            }
+            if keyCode == 51 { // Backspace
+                deleteSpellCharacter()
+                return true
+            }
+            if keyCode == 48 { // Tab -> hint 1 letter
+                guard !event.isARepeat else { return true }
+                revealSpellHintLetter()
+                return true
+            }
+            if keyCode == 49 { // Space -> allow space inside phrase words, or advance after evaluated
+                if spellEvaluation != nil {
+                    guard !event.isARepeat else { return true }
+                    advanceToNext()
+                    return true
+                }
+                if let w = currentCard?.word, w.contains(" ") {
+                    appendSpellCharacter(" ")
+                    return true
+                }
+                return false
+            }
+            if lower.count == 1, let ch = lower.first, (ch.isASCII && (ch.isLetter || ch == "-" || ch == "'")) {
+                appendSpellCharacter(ch)
+                return true
+            }
+            return false
+
+        case .spellChunks:
+            guard !event.isARepeat else { return true }
+            if let num = Int(lower), (1...9).contains(num) {
+                tapChunkByNumber(num)
+                return true
+            }
+            if keyCode == 51 { // Backspace
+                undoLastChunkTile()
+                return true
+            }
+            if keyCode == 49 || keyCode == 36 {
+                if chunkResult != nil {
+                    advanceToNext()
+                    return true
+                }
+            }
+            if lower == "r" {
+                replayCurrentAudio()
+                return true
+            }
+            return false
+
+        case .spellCloze:
+            if keyCode == 36 { // Return
+                guard !event.isARepeat else { return true }
+                submitOrAdvanceCloze()
+                return true
+            }
+            if keyCode == 49 && clozeResult != nil {
+                guard !event.isARepeat else { return true }
+                advanceToNext()
+                return true
+            }
+            if keyCode == 51 { // Backspace
+                deleteClozeCharacter()
+                return true
+            }
+            if keyCode == 48 { // Tab -> hint current blank
+                guard !event.isARepeat else { return true }
+                revealClozeHint()
+                return true
+            }
+            if lower.count == 1, let ch = lower.first, ch.isASCII && ch.isLetter {
+                inputClozeCharacter(ch)
+                return true
+            }
+            return false
+
+        case .speakCloze:
+            if keyCode == 49 { // Hold Space to speak!
+                if !event.isARepeat {
+                    if speakResult == true {
+                        advanceToNext()
+                    } else {
+                        startSpeakingRecording()
+                    }
+                }
+                return true
+            }
+            guard !event.isARepeat else { return true }
+            if keyCode == 36 { // Return
+                if speakResult == true {
+                    advanceToNext()
+                    return true
+                }
+            }
+            if lower == "r" {
+                replayCurrentAudio()
+                return true
+            }
+            if lower == "k" {
+                markSpeakClozeSelfPassed()
+                return true
+            }
+            return false
+        }
+    }
+
+    func handleKeyUp(_ event: NSEvent) -> Bool {
+        guard activeKind == .speakCloze, phase == .active else { return false }
+        if event.keyCode == 49 && (isRecordingSpeech || voiceSessionId != nil) {
+            stopSpeakingRecording()
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Backend Silent Sync & Local Daily Counter
+
+    private func spawnBackendSessionCreation(kind: EnglishTrainingKind, cards: [EnglishTrainingWordCard]) {
+        backendCreateTask?.cancel()
+        let reviewPlanId = backendReviewPlanId
+        let wordIds = cards.map(\.id)
+        let scopePayload: EnglishPlanScope?
+        switch source {
+        case let .wordbook(_, bookCode, _, unitTag):
+            scopePayload = EnglishPlanScope(
+                book: bookCode,
+                units: unitTag.isEmpty ? nil : [unitTag],
+                orderMode: "random",
+                limit: cards.count,
+                includeMastered: true
+            )
+        default:
+            scopePayload = nil
+        }
+
+        backendCreateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let res = try await self.pairing.createEnglishSession(
+                    kind: kind.rawValue,
+                    reviewPlanId: reviewPlanId,
+                    promptMode: kind == .listenToZh ? "en" : "zh",
+                    wordIds: scopePayload == nil ? wordIds : nil,
+                    scope: scopePayload
+                )
+                guard !Task.isCancelled else { return }
+                self.backendSessionId = res.session.id
+            } catch {
+                // Silent fallback: local training continues seamlessly even offline or on older server.
+            }
+        }
+    }
+
+    private func submitBackendSession(durationSec: Int) {
+        guard let sid = backendSessionId, !submittedItems.isEmpty else { return }
+        let itemsToSend = submittedItems
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = try? await self.pairing.submitEnglishSession(
+                sessionId: sid,
+                items: itemsToSend,
+                durationSec: durationSec
+            )
+            await self.study.refreshAll()
+        }
+    }
+
+    private static func todayKeyPrefix() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return "xiaoya.english.trainDaily.\(f.string(from: Date()))."
+    }
+
+    private func loadLocalDailyCounts() {
+        let prefix = Self.todayKeyPrefix()
+        var map: [EnglishTrainingKind: Int] = [:]
+        for kind in EnglishTrainingKind.allCases {
+            map[kind] = UserDefaults.standard.integer(forKey: prefix + kind.rawValue)
+        }
+        localDailyCounts = map
+    }
+
+    private func incrementLocalDailyCount(for kind: EnglishTrainingKind) {
+        let next = (localDailyCounts[kind] ?? 0) + 1
+        localDailyCounts[kind] = next
+        UserDefaults.standard.set(next, forKey: Self.todayKeyPrefix() + kind.rawValue)
+    }
+}
+
+// MARK: - Word Mapping Extension
+
+extension EnglishWordItem {
+    var asTrainingCard: EnglishTrainingWordCard {
+        EnglishTrainingWordCard(
+            id: id,
+            word: word,
+            normalizedWord: normalizedWord,
+            phoneticUs: phoneticUs,
+            primaryPos: primaryPos,
+            zhSummary: zhSummary,
+            chunks: displayChunks,
+            exampleEn: exampleEn,
+            exampleZh: exampleZh,
+            tagBook: tagBook,
+            tagUnit: tagUnit,
+            status: status,
+            wrongCount: wrongCount
+        )
+    }
+}

@@ -19,43 +19,12 @@ struct NativeEnglishStudyOverlay: View {
         windowManager.isSidebarCollapsed(forAppId: XiaoyaBuiltInAppID.englishStudy)
     }
 
-    private var sidebarItems: [XiaoyaWindowSidebarItem] {
-        [
-            XiaoyaWindowSidebarItem(
-                id: EnglishStudyScreen.today.rawValue,
-                title: "今日默写",
-                symbol: "sun.max",
-                badgeCount: controller.todayPendingTaskCount,
-                badgeIsWarning: false
-            ),
-            XiaoyaWindowSidebarItem(
-                id: EnglishStudyScreen.cards.rawValue,
-                title: "全部词库",
-                symbol: "books.vertical",
-                badgeCount: max(controller.totalPublicWordCount, controller.counts.total),
-                badgeIsWarning: false
-            ),
-            XiaoyaWindowSidebarItem(
-                id: EnglishStudyScreen.dictation.rawValue,
-                title: "纸上默写",
-                symbol: "pencil.and.outline",
-                badgeCount: controller.counts.wrong,
-                badgeIsWarning: controller.counts.wrong > 0
-            ),
-            XiaoyaWindowSidebarItem(
-                id: EnglishStudyScreen.quickQuiz.rawValue,
-                title: "快速复习",
-                symbol: "bolt"
-            ),
-        ]
-    }
-
     private var sectionSubtitle: String {
         switch controller.screen {
         case .today: return "今日默写"
         case .cards: return "全部词库与点读"
         case .dictation: return "纸上防偷看默写"
-        case .quickQuiz: return "快速复习"
+        case let .training(kind): return "\(kind.group.title) · \(kind.title)"
         }
     }
 
@@ -102,37 +71,11 @@ struct NativeEnglishStudyOverlay: View {
                 onClose()
             },
             sidebar: {
-                XiaoyaWindowSidebar(
-                    items: sidebarItems,
-                    selectedId: controller.screen.rawValue,
-                    accent: accent,
-                    onSelect: { nextId in
-                        controller.stopSpeech()
-                        if let next = EnglishStudyScreen(rawValue: nextId) {
-                            controller.screen = next
-                            if next == .quickQuiz && controller.quickQuestions.isEmpty {
-                                Task { await controller.startQuickQuiz() }
-                            } else if next == .cards && controller.catalogWords.isEmpty {
-                                Task { await controller.loadCatalogEntries(resetOffset: false) }
-                            }
-                        }
-                    }
-                ) {
-                    VStack(spacing: 8) {
-                        XiaoyaHairlineDivider()
-                        XiaoyaWindowSidebarFooterStatCard {
-                            HStack(spacing: 6) {
-                                Image(systemName: "waveform")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                Text("真人美音 + AI 例句就绪")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
+                EnglishStudyGroupedSidebar(
+                    controller: controller,
+                    training: controller.training,
+                    accent: accent
+                )
             },
             headerLeading: { EmptyView() },
             headerTrailing: {
@@ -153,8 +96,12 @@ struct NativeEnglishStudyOverlay: View {
                             EnglishWordCardView(controller: controller, accent: accent)
                         case .dictation:
                             EnglishDictationStageView(controller: controller, accent: accent)
-                        case .quickQuiz:
-                            EnglishQuickQuizView(controller: controller, accent: accent)
+                        case .training:
+                            EnglishTrainingStageShell(
+                                study: controller,
+                                training: controller.training,
+                                accent: accent
+                            )
                         }
                     }
                     .frame(maxWidth: 1120, alignment: .leading)
@@ -448,5 +395,148 @@ struct NativeEnglishStudyOverlay: View {
         }
         .padding(.vertical, 10)
         .overlay(alignment: .bottom) { XiaoyaHairlineDivider() }
+    }
+}
+
+// MARK: - 3-Group Sidebar (日常学习 + 快速训练 2 项 + 专项训练 7 项)
+
+private struct EnglishStudyGroupedSidebar: View {
+    @ObservedObject var controller: EnglishStudyController
+    @ObservedObject var training: EnglishTrainingController
+    let accent: Color
+
+    private var coreItems: [XiaoyaWindowSidebarItem] {
+        [
+            XiaoyaWindowSidebarItem(
+                id: EnglishStudyScreen.today.sidebarId,
+                title: "今日默写",
+                symbol: "sun.max",
+                badgeCount: controller.todayPendingTaskCount,
+                badgeIsWarning: false
+            ),
+            XiaoyaWindowSidebarItem(
+                id: EnglishStudyScreen.cards.sidebarId,
+                title: "全部词库",
+                symbol: "books.vertical",
+                badgeCount: max(controller.totalPublicWordCount, controller.counts.total),
+                badgeIsWarning: false
+            ),
+            XiaoyaWindowSidebarItem(
+                id: EnglishStudyScreen.dictation.sidebarId,
+                title: "纸上默写",
+                symbol: "pencil.and.outline",
+                badgeCount: controller.counts.wrong,
+                badgeIsWarning: controller.counts.wrong > 0
+            ),
+        ]
+    }
+
+    var body: some View {
+        let selectedId = controller.screen.sidebarId
+        XiaoyaWindowSidebarContainer(
+            content: {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Group 1: 日常学习
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("日常学习")
+                        ForEach(coreItems) { item in
+                            XiaoyaWindowSidebarRow(
+                                item: item,
+                                isSelected: item.id == selectedId,
+                                accent: accent
+                            ) {
+                                selectSidebarItem(item.id)
+                            }
+                        }
+                    }
+
+                    // Group 2: 快速训练 (2 项)
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("快速训练")
+                        ForEach(EnglishTrainingKind.quickKinds) { kind in
+                            let done = training.todayCount(for: kind)
+                            let item = XiaoyaWindowSidebarItem(
+                                id: kind.rawValue,
+                                title: kind.title,
+                                symbol: kind.symbol,
+                                badgeText: done > 0 ? "\(done)" : nil,
+                                badgeIsAccent: done >= kind.dailyGoal
+                            )
+                            XiaoyaWindowSidebarRow(
+                                item: item,
+                                isSelected: item.id == selectedId,
+                                accent: accent
+                            ) {
+                                selectSidebarItem(item.id)
+                            }
+                        }
+                    }
+
+                    // Group 3: 专项训练 (7 项)
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("专项训练")
+                        ForEach(EnglishTrainingKind.specializedKinds) { kind in
+                            let done = training.todayCount(for: kind)
+                            let reached = done >= kind.dailyGoal
+                            let item = XiaoyaWindowSidebarItem(
+                                id: kind.rawValue,
+                                title: kind.title,
+                                symbol: kind.symbol,
+                                badgeText: "\(min(done, kind.dailyGoal))/\(kind.dailyGoal)",
+                                badgeIsAccent: reached
+                            )
+                            XiaoyaWindowSidebarRow(
+                                item: item,
+                                isSelected: item.id == selectedId,
+                                accent: accent
+                            ) {
+                                selectSidebarItem(item.id)
+                            }
+                        }
+                    }
+                }
+            },
+            footer: {
+                VStack(spacing: 8) {
+                    XiaoyaHairlineDivider()
+                    XiaoyaWindowSidebarFooterStatCard {
+                        HStack(spacing: 6) {
+                            Image(systemName: "waveform")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                            Text("真人美音 + 键盘快练就绪")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    private func selectSidebarItem(_ nextId: String) {
+        controller.training.stopAllActivity()
+        controller.stopSpeech()
+        guard let next = EnglishStudyScreen(rawValueOrSidebarId: nextId) else { return }
+        switch next {
+        case .today:
+            controller.screen = .today
+        case .cards:
+            controller.screen = .cards
+            if controller.catalogWords.isEmpty {
+                Task { await controller.loadCatalogEntries(resetOffset: false) }
+            }
+        case .dictation:
+            controller.screen = .dictation
+        case let .training(kind):
+            controller.openTraining(kind)
+        }
+    }
+}
+
+private extension EnglishStudyScreen {
+    init?(rawValueOrSidebarId id: String) {
+        self.init(sidebarId: id)
     }
 }

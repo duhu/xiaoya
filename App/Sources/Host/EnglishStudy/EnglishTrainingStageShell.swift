@@ -1,0 +1,473 @@
+import AppKit
+import SwiftUI
+import XiaoyaCore
+import XiaoyaPlatform
+import XiaoyaUI
+
+// MARK: - Unified Training Stage Shell (Top Bar + Paper Card + Combo + Summary + Keyboard Monitor)
+
+struct EnglishTrainingStageShell: View {
+    @ObservedObject var study: EnglishStudyController
+    @ObservedObject var training: EnglishTrainingController
+    let accent: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var keyDownMonitor: Any?
+    @State private var keyUpMonitor: Any?
+    @State private var revealedStars: Int = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            topControlBar
+
+            switch training.phase {
+            case .loading:
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("正在准备本轮单词…")
+                        .font(XiaoyaType.rounded(XiaoyaType.body))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 72)
+                .xiaoyaPaperCard(cornerRadius: 20, padding: 26)
+
+            case let .empty(message):
+                VStack(spacing: 14) {
+                    Image(systemName: training.activeKind.symbol)
+                        .font(XiaoyaType.rounded(26, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    Text(message)
+                        .font(XiaoyaType.rounded(XiaoyaType.body))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 10) {
+                        Button("去全部词库选书") {
+                            study.screen = .cards
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+
+                        Button("重新加载") {
+                            Task { await training.restartRound() }
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    }
+                }
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 56)
+                .xiaoyaPaperCard(cornerRadius: 20, padding: 26)
+
+            case .active:
+                activeStageCard
+                keyboardHintStrip
+
+            case let .completed(summary):
+                summaryCard(summary)
+                keyboardHintStrip
+            }
+        }
+        .onAppear { installKeyMonitors() }
+        .onDisappear { removeKeyMonitors() }
+    }
+
+    // MARK: - Top Control Bar
+
+    private var topControlBar: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(training.customSessionTitle ?? training.activeKind.title)
+                        .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text(training.activeKind.dimensionLabel)
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(accent.opacity(0.12), in: Capsule())
+                }
+                Text(training.activeKind.subtitle)
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+
+            Spacer(minLength: 10)
+
+            HStack(spacing: 8) {
+                sourceMenuPicker
+                roundSizePicker
+
+                Button {
+                    training.soundEffectsEnabled.toggle()
+                } label: {
+                    Image(systemName: training.soundEffectsEnabled ? "speaker.wave.2" : "speaker.slash")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                .help(training.soundEffectsEnabled ? "关闭答题音效" : "开启答题音效")
+
+                Button {
+                    Task { await training.restartRound() }
+                } label: {
+                    Label("换一组", systemImage: "shuffle")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            }
+        }
+    }
+
+    private var sourceMenuPicker: some View {
+        Menu {
+            Button("智能推荐（错词优先）") {
+                Task { await training.changeSource(.smartDue) }
+            }
+            if study.wrongOrLearningCount > 0 {
+                Button("仅错词本（\(study.wrongOrLearningCount) 词）") {
+                    Task { await training.changeSource(.wrongOnly) }
+                }
+            }
+            if study.lookupWordCount > 0 {
+                Button("随手查词本（\(study.lookupWordCount) 词）") {
+                    Task { await training.changeSource(.lookup) }
+                }
+            }
+            if !study.wordbooks.isEmpty {
+                Divider()
+                ForEach(study.wordbooks) { wb in
+                    if let units = wb.units, !units.isEmpty {
+                        Menu("\(wb.title)（\(wb.wordCount)）") {
+                            Button("全书随机") {
+                                Task {
+                                    await training.changeSource(
+                                        .wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: "")
+                                    )
+                                }
+                            }
+                            Divider()
+                            ForEach(units) { u in
+                                Button("\(u.unitTag)（\(u.count) 词）") {
+                                    Task {
+                                        await training.changeSource(
+                                            .wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: u.unitTag)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Button("\(wb.title)（\(wb.wordCount)）") {
+                            Task {
+                                await training.changeSource(
+                                    .wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: "")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(training.source.label, systemImage: "books.vertical")
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                .foregroundStyle(XiaoyaPalette.ink)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(XiaoyaPalette.cardSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .xiaoyaPointerHover()
+    }
+
+    private var roundSizePicker: some View {
+        HStack(spacing: 2) {
+            ForEach([10, 20, 0], id: \.self) { count in
+                let active = training.roundSize == count
+                Button {
+                    Task { await training.changeRoundSize(count) }
+                } label: {
+                    Text(count == 0 ? "全部" : "\(count)词")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: active ? .semibold : .medium))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                        .background(active ? XiaoyaPalette.cardSurface : .clear, in: Capsule())
+                }
+                .buttonStyle(EnglishTrainingHoverStyle())
+            }
+        }
+        .padding(3)
+        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+    }
+
+    // MARK: - Active Stage Card
+
+    private var activeStageCard: some View {
+        VStack(spacing: 18) {
+            HStack(alignment: .center, spacing: 10) {
+                Text("第 \(training.currentIndex + 1) / \(max(1, training.queue.count)) 词")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+
+                if let combo = training.comboBannerText {
+                    HStack(spacing: 4) {
+                        Image(systemName: training.currentStreak >= 5 ? "sparkles" : "flame.fill")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                        Text(combo)
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(accent.opacity(0.14), in: Capsule())
+                    .transition(.scale.combined(with: .opacity))
+                    .id("combo-\(training.comboPulseId)")
+                }
+
+                Spacer()
+
+                let doneToday = training.todayCount(for: training.activeKind)
+                HStack(spacing: 4) {
+                    Image(systemName: doneToday >= training.activeKind.dailyGoal ? "checkmark.circle.fill" : "flag")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(doneToday >= training.activeKind.dailyGoal ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.tertiaryInk)
+                    Text("今日 \(doneToday)/\(training.activeKind.dailyGoal) 轮")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+            }
+            .animation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion), value: training.currentStreak)
+
+            XiaoyaProgressTrack(value: training.progressFraction, total: 1, accent: accent)
+
+            Group {
+                switch training.activeKind {
+                case .selfCheck:
+                    EnglishSelfCheckStageView(study: study, training: training, accent: accent)
+                case .speedListen:
+                    EnglishSpeedListenStageView(study: study, training: training, accent: accent)
+                case .enToZh, .zhToEn, .listenToZh:
+                    EnglishChoiceTrainingView(study: study, training: training, accent: accent)
+                case .spellFull:
+                    EnglishFullSpellingView(study: study, training: training, accent: accent)
+                case .spellChunks:
+                    EnglishChunkSpellingView(study: study, training: training, accent: accent)
+                case .spellCloze:
+                    EnglishClozeSpellingView(study: study, training: training, accent: accent)
+                case .speakCloze:
+                    EnglishSpeakingClozeView(study: study, training: training, accent: accent)
+                }
+            }
+            .modifier(EnglishTrainingShakeModifier(trigger: reduceMotion ? 0 : training.wrongShakeId))
+        }
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 28)
+    }
+
+    // MARK: - Celebration Summary Card
+
+    private func summaryCard(_ summary: EnglishTrainingRoundSummary) -> some View {
+        VStack(spacing: 20) {
+            HStack(spacing: 10) {
+                ForEach(1...3, id: \.self) { starIndex in
+                    let lit = starIndex <= revealedStars
+                    Image(systemName: lit ? "star.fill" : "star")
+                        .font(XiaoyaType.rounded(34, weight: .bold))
+                        .foregroundStyle(lit ? XiaoyaPalette.statusAmber : XiaoyaPalette.strongHairline)
+                        .scaleEffect(lit ? 1.0 : 0.82)
+                        .animation(
+                            reduceMotion ? .none : .spring(response: 0.36, dampingFraction: 0.56),
+                            value: lit
+                        )
+                }
+            }
+            .onAppear {
+                revealedStars = 0
+                if reduceMotion {
+                    revealedStars = summary.stars
+                } else {
+                    for s in 1...summary.stars {
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(120 * s))
+                            revealedStars = s
+                        }
+                    }
+                }
+            }
+
+            VStack(spacing: 6) {
+                Text(summary.encouragement)
+                    .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                    .multilineTextAlignment(.center)
+                Text("本轮 \(summary.total) 词 · 正确 \(summary.correct) 词（\(summary.accuracyPercent)%）· 最高连对 \(summary.maxStreak) · 用时 \(summary.durationSec) 秒")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .monospacedDigit()
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+
+            if !summary.wrongCards.isEmpty {
+                XiaoyaHairlineDivider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("本轮需要加强（\(summary.wrongCards.count) 词）")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+
+                    VStack(spacing: 0) {
+                        ForEach(Array(summary.wrongCards.enumerated()), id: \.element.id) { idx, card in
+                            HStack(spacing: 12) {
+                                Text(card.word)
+                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
+                                if !card.phoneticUs.isEmpty {
+                                    Text(card.phoneticUs)
+                                        .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
+                                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                }
+                                Text("\(card.primaryPos)\(card.primaryPos.isEmpty ? "" : " ")\(card.zhSummary)")
+                                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button {
+                                    study.speakWord(card.word)
+                                } label: {
+                                    Image(systemName: "speaker.wave.2")
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                            }
+                            .padding(.vertical, 8)
+                            if idx < summary.wrongCards.count - 1 {
+                                XiaoyaHairlineDivider()
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack(spacing: 12) {
+                if !summary.wrongCards.isEmpty {
+                    Button("再来新一轮") {
+                        Task { await training.restartRound() }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+
+                    Button {
+                        Task { await training.practiceWrongCards(summary.wrongCards) }
+                    } label: {
+                        Label("只练这 \(summary.wrongCards.count) 个词", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                } else {
+                    Button {
+                        Task { await training.restartRound() }
+                    } label: {
+                        Label("再来一轮 (Enter)", systemImage: "sparkles")
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                }
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: 700)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 28)
+    }
+
+    // MARK: - Keyboard Hint Strip
+
+    private var keyboardHintStrip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "keyboard")
+                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+            Text(training.activeKind.keyboardHint)
+                .font(XiaoyaType.rounded(XiaoyaType.floor))
+                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Local Keyboard Monitor
+
+    private func installKeyMonitors() {
+        if keyDownMonitor == nil {
+            keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak study, weak training] event in
+                guard let study, let training else { return event }
+                guard case .training = study.screen else { return event }
+                let handled = MainActor.assumeIsolated {
+                    training.handleKeyDown(event)
+                }
+                return handled ? nil : event
+            }
+        }
+        if keyUpMonitor == nil {
+            keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak study, weak training] event in
+                guard let study, let training else { return event }
+                guard case .training = study.screen else { return event }
+                let handled = MainActor.assumeIsolated {
+                    training.handleKeyUp(event)
+                }
+                return handled ? nil : event
+            }
+        }
+    }
+
+    private func removeKeyMonitors() {
+        if let monitor = keyDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyDownMonitor = nil
+        }
+        if let monitor = keyUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyUpMonitor = nil
+        }
+    }
+}
+
+// MARK: - Shared Subtle Hover & Shake Modifiers
+
+struct EnglishTrainingHoverStyle: ButtonStyle {
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : (hovered ? 1.01 : 1.0))
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.easeOut(duration: 0.13), value: hovered)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .xiaoyaPointerHover { hovered = $0 }
+    }
+}
+
+private struct EnglishTrainingShakeModifier: ViewModifier {
+    let trigger: Int
+    @State private var offsetX: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offsetX)
+            .onChange(of: trigger) { _, newValue in
+                guard newValue > 0 else { return }
+                withAnimation(.easeInOut(duration: 0.06)) { offsetX = -7 }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(60))
+                    withAnimation(.easeInOut(duration: 0.06)) { offsetX = 7 }
+                    try? await Task.sleep(for: .milliseconds(60))
+                    withAnimation(.easeInOut(duration: 0.06)) { offsetX = -4 }
+                    try? await Task.sleep(for: .milliseconds(60))
+                    withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) { offsetX = 0 }
+                }
+            }
+    }
+}

@@ -5,11 +5,31 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
-enum EnglishStudyScreen: String, Equatable {
+enum EnglishStudyScreen: Equatable, Hashable {
     case today
     case cards // UI title: 「全部词库」 (with live word card)
     case dictation
-    case quickQuiz
+    case training(EnglishTrainingKind)
+
+    var sidebarId: String {
+        switch self {
+        case .today: return "today"
+        case .cards: return "cards"
+        case .dictation: return "dictation"
+        case let .training(kind): return kind.rawValue
+        }
+    }
+
+    init?(sidebarId: String) {
+        switch sidebarId {
+        case "today": self = .today
+        case "cards": self = .cards
+        case "dictation": self = .dictation
+        default:
+            guard let kind = EnglishTrainingKind(rawValue: sidebarId) else { return nil }
+            self = .training(kind)
+        }
+    }
 }
 
 enum EnglishDictationPhase: Equatable {
@@ -98,17 +118,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
 
-    // Quick Quiz
-    @Published var quickMode: EnglishQuickQuizMode = .enToZh
-    @Published var quickSessionTitle: String = ""
-    @Published var quickSession: EnglishSession? = nil
-    @Published var quickQuestions: [EnglishQuizQuestion] = []
-    @Published var quickIndex: Int = 0
-    @Published var quickSelectedOptionId: String? = nil
-    @Published var quickScore: Int = 0
-    @Published var quickAnswers: [EnglishSessionSubmitItem] = []
-    @Published var quickDone: Bool = false
-    @Published var isLoadingQuiz: Bool = false
+    // Quick Quiz (legacy review-plan compatibility routed into EnglishTrainingController)
+    lazy var training: EnglishTrainingController = EnglishTrainingController(study: self, pairing: pairing)
 
     init(pairing: PlatformPairingClient) {
         self.pairing = pairing
@@ -435,6 +446,50 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         speakText(cleaned, role: "dictation", rate: settings.ttsRate, repeats: repeats, offlineLang: "zh-CN")
+    }
+
+    func speakWordAndWait(_ text: String, rate: Double? = nil, repeats: Int = 1) async {
+        await speakTextAndWait(text, role: "english_us", rate: rate, repeats: repeats, offlineLang: "en-US")
+    }
+
+    func speakChineseAndWait(_ text: String) async {
+        await speakTextAndWait(text, role: "dictation", rate: settings.ttsRate, repeats: 1, offlineLang: "zh-CN")
+    }
+
+    private func speakTextAndWait(_ text: String, role: String, rate: Double?, repeats: Int, offlineLang: String) async {
+        stopSpeech()
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        isSpeaking = true
+        let targetSpeed = min(1.3, max(0.7, rate ?? settings.ttsRate))
+        let totalRepeats = max(1, min(5, repeats))
+        do {
+            let resolved = try await resolveSpeechAudio(for: cleaned, speed: targetSpeed, role: role)
+            guard !Task.isCancelled else { return }
+            let decoded = try PitchPreservedEnglishPlayer.decodeAudio(data: resolved.data, mimeType: resolved.mimeType)
+            guard !Task.isCancelled else { return }
+            let player = PitchPreservedEnglishPlayer()
+            self.pitchPlayer = player
+            let clampedRate = Float(min(1.3, max(0.7, targetSpeed)))
+            for pass in 0..<totalRepeats {
+                guard !Task.isCancelled else { return }
+                try await player.play(decoded.buffer, rate: clampedRate)
+                if pass < totalRepeats - 1 {
+                    try await Task.sleep(for: .milliseconds(550))
+                }
+            }
+            if self.pitchPlayer === player {
+                self.pitchPlayer = nil
+                self.isSpeaking = false
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            speakOffline(cleaned, rate: Float(min(0.55, max(0.32, targetSpeed * 0.50))), language: offlineLang)
+            let estMs = max(700, cleaned.count * 130 + 380) * totalRepeats
+            try? await Task.sleep(for: .milliseconds(estMs))
+        }
     }
 
     func speakDictationPrompt(for word: EnglishWordItem, repeats: Int? = nil) {
@@ -774,7 +829,25 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
-    // MARK: - Quick Quiz (Non-mutating warm-up)
+    // MARK: - Training Launcher (9 Quick & Specialized Modes)
+
+    func openTraining(
+        _ kind: EnglishTrainingKind,
+        explicitCards: [EnglishTrainingWordCard]? = nil,
+        reviewPlanId: String? = nil,
+        title: String? = nil
+    ) {
+        stopSpeech()
+        screen = .training(kind)
+        Task {
+            await training.open(
+                kind: kind,
+                explicitCards: explicitCards,
+                reviewPlanId: reviewPlanId,
+                title: title
+            )
+        }
+    }
 
     func startQuickQuiz(
         mode: EnglishQuickQuizMode? = nil,
@@ -783,68 +856,37 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         title: String? = nil
     ) async {
         stopSpeech()
-        let targetMode = mode ?? quickMode
-        quickMode = targetMode
-        isLoadingQuiz = true
-        defer { isLoadingQuiz = false }
-        do {
-            let res = try await pairing.createEnglishSession(
-                kind: targetMode.rawValue,
-                reviewPlanId: reviewPlanId,
-                promptMode: targetMode == .zhAudioToEn ? "en" : "zh",
-                scope: scope
-            )
-            quickSessionTitle = title ?? "快速复习"
-            quickSession = res.session
-            quickQuestions = res.questions ?? []
-            quickIndex = 0
-            quickSelectedOptionId = nil
-            quickScore = 0
-            quickAnswers = []
-            quickDone = quickQuestions.isEmpty
-            screen = .quickQuiz
-            if targetMode == .zhAudioToEn, let first = quickQuestions.first {
-                speakWord(first.word)
-            }
-        } catch {
-            showBanner(error.localizedDescription)
-        }
-    }
+        let targetMode = mode ?? .enToZh
+        let targetKind: EnglishTrainingKind = targetMode == .zhAudioToEn ? .listenToZh : .enToZh
+        screen = .training(targetKind)
 
-    func selectQuickOption(_ optionId: String) {
-        guard quickSelectedOptionId == nil, quickIndex < quickQuestions.count else { return }
-        let q = quickQuestions[quickIndex]
-        quickSelectedOptionId = optionId
-        let isCorrect = optionId == q.wordId
-        if isCorrect { quickScore += 1 }
-        quickAnswers.append(
-            EnglishSessionSubmitItem(
-                wordId: q.wordId,
-                result: isCorrect ? "correct" : "wrong",
-                selectedOption: optionId
-            )
-        )
-    }
-
-    func advanceQuickQuiz() async {
-        if quickIndex < quickQuestions.count - 1 {
-            quickIndex += 1
-            quickSelectedOptionId = nil
-            if quickMode == .zhAudioToEn {
-                speakWord(quickQuestions[quickIndex].word)
-            }
-        } else {
-            quickDone = true
-            if let sid = quickSession?.id {
-                _ = try? await pairing.submitEnglishSession(sessionId: sid, items: quickAnswers)
-                await refreshAll()
+        if reviewPlanId != nil || scope != nil {
+            do {
+                let res = try await pairing.createEnglishSession(
+                    kind: targetMode.rawValue,
+                    reviewPlanId: reviewPlanId,
+                    promptMode: targetMode == .zhAudioToEn ? "en" : "zh",
+                    scope: scope
+                )
+                let cards = res.words.map(\.asTrainingCard)
+                await training.open(
+                    kind: targetKind,
+                    explicitCards: cards,
+                    reviewPlanId: reviewPlanId,
+                    title: title ?? targetKind.title
+                )
+                return
+            } catch {
+                showBanner(error.localizedDescription)
             }
         }
+        await training.open(kind: targetKind, reviewPlanId: reviewPlanId, title: title)
     }
 
     // MARK: - Lifecycle
 
     func cleanupOnClose() {
+        training.stopAllActivity()
         stopSpeech()
     }
 
@@ -855,16 +897,19 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func windowDidEnterBackground(reason: XiaoyaBackgroundReason) {
+        training.stopAllActivity()
         stopSpeech()
     }
 
     func windowReleaseResources(_ resources: XiaoyaResourceClaims) {
         if resources.contains(.audioPlayback) {
+            training.stopAllActivity()
             stopSpeech()
         }
     }
 
     func windowWillTerminate(reason: XiaoyaTerminationReason) {
+        training.stopAllActivity()
         stopSpeech()
     }
 
