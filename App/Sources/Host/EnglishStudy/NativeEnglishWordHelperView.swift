@@ -115,7 +115,16 @@ struct NativeEnglishWordHelperOverlay: View {
 
     private var ink: Color { XiaoyaPalette.ink }
     private var muted: Color { XiaoyaPalette.secondaryInk }
+    private var subtleInk: Color { XiaoyaPalette.tertiaryInk }
     private var brandAccent: Color { accent }
+
+    private var unifiedExamples: [EnglishExampleSentence] {
+        controller.libraryExamples + controller.aiExamples
+    }
+
+    private var isVoiceTranscriptStatus: Bool {
+        controller.statusText.hasPrefix("听到：") || controller.statusText.hasPrefix("听到「")
+    }
 
     var body: some View {
         let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.englishWordHelper)?.geometry
@@ -154,7 +163,7 @@ struct NativeEnglishWordHelperOverlay: View {
             content: {
                 HStack(alignment: .top, spacing: 16) {
                     leftCardColumn
-                        .frame(minWidth: 340, maxWidth: 460)
+                        .frame(minWidth: 340, maxWidth: 448)
                         .frame(maxHeight: .infinity)
                     rightDictionaryColumn
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -212,7 +221,7 @@ struct NativeEnglishWordHelperOverlay: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .foregroundStyle(subtleInk)
                 }
                 .buttonStyle(.plain)
                 .xiaoyaPointerHover()
@@ -230,21 +239,18 @@ struct NativeEnglishWordHelperOverlay: View {
         .xiaoyaFrostedHUD(in: Capsule())
     }
 
-    // MARK: - Left Column: Headword, Phonics, Syllables & Illustration
+    // MARK: - Left Card: Hero Spelling, Phonics Syllables, Audio & Generous Illustration
 
     private var leftCardColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if let word = controller.currentWord {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
-                        wordMetaHeader(word)
-                        XiaoyaHairlineDivider()
                         headwordAndPronunciationBlock(word)
-                        if !word.phonics.isEmpty || !word.structureHint.isEmpty {
-                            phonicsRulesBlock(word)
-                        }
-                        XiaoyaHairlineDivider()
                         illustrationBlock(word)
+                        if !word.phonics.isEmpty {
+                            phonemeStrip(word)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -253,39 +259,35 @@ struct NativeEnglishWordHelperOverlay: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 20)
     }
 
-    private func wordMetaHeader(_ word: EnglishWordItem) -> some View {
+    private func headwordAndPronunciationBlock(_ word: EnglishWordItem) -> some View {
         let dotColor: Color = word.status == "wrong"
             ? XiaoyaPalette.statusCoral
             : word.status == "learning"
                 ? XiaoyaPalette.statusAmber
-                : word.status == "mastered" ? brandAccent : XiaoyaPalette.tertiaryInk
+                : word.status == "mastered" ? brandAccent : subtleInk
         let letterCount = word.word.filter { $0.isLetter }.count
-        let syllableCount = max(1, word.displayChunks.count)
 
-        return HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                Circle().fill(dotColor).frame(width: 7, height: 7)
-                Text(word.statusLabel)
-                    .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                    .foregroundStyle(muted)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(XiaoyaTextSanitizer.clean(word.word))
+                    .font(XiaoyaType.rounded(40, weight: .bold))
+                    .foregroundStyle(ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 4) {
+                    Circle().fill(dotColor).frame(width: 6, height: 6)
+                    Text("\(word.statusLabel) · \(letterCount)字母")
+                        .font(XiaoyaType.rounded(13, weight: .medium))
+                        .foregroundStyle(subtleInk)
+                        .lineLimit(1)
+                }
             }
-            Spacer(minLength: 4)
-            Text("\(letterCount) 字母 · \(syllableCount) 音节")
-                .font(XiaoyaType.mono(13.5, weight: .medium))
-                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-        }
-    }
-
-    private func headwordAndPronunciationBlock(_ word: EnglishWordItem) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text(XiaoyaTextSanitizer.clean(word.word))
-                .font(XiaoyaType.rounded(34, weight: .bold))
-                .foregroundStyle(ink)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
 
             if word.displayChunks.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -303,18 +305,21 @@ struct NativeEnglishWordHelperOverlay: View {
                 }
             }
 
-            if !word.phoneticUs.isEmpty {
-                Text("美  \(XiaoyaTextSanitizer.clean(word.phoneticUs))")
-                    .font(XiaoyaType.mono(15, weight: .medium))
-                    .foregroundStyle(muted)
-                    .textSelection(.enabled)
-            }
-
             HStack(spacing: 8) {
+                if !word.phoneticUs.isEmpty {
+                    Text("美 \(XiaoyaTextSanitizer.clean(word.phoneticUs))")
+                        .font(XiaoyaType.mono(15, weight: .medium))
+                        .foregroundStyle(muted)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
                 Button {
                     controller.speakWord(word.word)
                 } label: {
-                    Label("美音朗读", systemImage: "speaker.wave.2.fill")
+                    Label("美音", systemImage: "speaker.wave.2.fill")
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true, compact: true))
 
@@ -322,7 +327,7 @@ struct NativeEnglishWordHelperOverlay: View {
                     controller.speakSyllables(for: word)
                 } label: {
                     Label(
-                        controller.isSpeaking && controller.activeSyllableIndex != nil ? "慢读中…" : "拆音慢读",
+                        controller.isSpeaking && controller.activeSyllableIndex != nil ? "慢读中" : "慢读",
                         systemImage: "waveform"
                     )
                 }
@@ -331,101 +336,10 @@ struct NativeEnglishWordHelperOverlay: View {
         }
     }
 
-    private func phonicsRulesBlock(_ word: EnglishWordItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("自然拼读拆解")
-                .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-
-            if !word.phonics.isEmpty {
-                ParentFlowLayout(spacing: 7, rowSpacing: 7) {
-                    ForEach(word.phonics, id: \.self) { tip in
-                        phonicsPill(for: tip)
-                    }
-                }
-                let notes = word.phonics
-                    .map { XiaoyaTextSanitizer.clean($0.tip) }
-                    .filter { !$0.isEmpty }
-                if !notes.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(notes.prefix(4).enumerated()), id: \.offset) { _, note in
-                            Text("· \(note)")
-                                .font(XiaoyaType.rounded(13.5))
-                                .foregroundStyle(muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-
-            if !word.structureHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(XiaoyaTextSanitizer.clean(word.structureHint))
-                    .font(XiaoyaType.rounded(13.5, weight: .medium))
-                    .foregroundStyle(muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func phonicsPill(for tip: EnglishPhonicsTip) -> some View {
-        let part = XiaoyaTextSanitizer.clean(tip.part)
-        let ipa = XiaoyaTextSanitizer.clean(tip.ipa)
-        let label = part.isEmpty ? ipa : part
-        if let urlPath = tip.playableAudioUrl {
-            let isPlaying = controller.activePhonicsURL == urlPath
-            Button {
-                controller.playPhonicsTip(tip)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: isPlaying ? "speaker.wave.3.fill" : "speaker.wave.2")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill : XiaoyaAccentContrast(brandAccent).onPaper)
-                    Text(label)
-                        .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                        .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill : ink)
-                    if !part.isEmpty && !ipa.isEmpty {
-                        Text(ipa)
-                            .font(XiaoyaType.mono(13, weight: .regular))
-                            .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill.opacity(0.9) : XiaoyaPalette.tertiaryInk)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(isPlaying ? brandAccent : XiaoyaPalette.subtleSurface, in: Capsule())
-                .overlay(
-                    Capsule().strokeBorder(isPlaying ? brandAccent : XiaoyaPalette.hairline, lineWidth: 0.9)
-                )
-            }
-            .buttonStyle(.plain)
-            .xiaoyaPointerHover()
-            .help(tip.tip.isEmpty ? "点击试听标准音素" : XiaoyaTextSanitizer.clean(tip.tip))
-        } else {
-            HStack(spacing: 4) {
-                Text(label)
-                    .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                    .foregroundStyle(muted)
-                if !part.isEmpty && !ipa.isEmpty {
-                    Text(ipa)
-                        .font(XiaoyaType.mono(13, weight: .regular))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(XiaoyaPalette.subtleSurface, in: Capsule())
-            .help(XiaoyaTextSanitizer.clean(tip.tip))
-        }
-    }
-
     private func illustrationBlock(_ word: EnglishWordItem) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("图文联想示意图")
-                .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-
+        VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(XiaoyaPalette.warmPaper)
 
                 if let image = controller.wordImages[word.imageUrl] {
@@ -441,29 +355,98 @@ struct NativeEnglishWordHelperOverlay: View {
                     VStack(spacing: 6) {
                         Image(systemName: "photo")
                             .font(.system(size: 24, weight: .regular))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            .foregroundStyle(subtleInk)
                         Text("正在准备示意图…")
-                            .font(XiaoyaType.rounded(13.5))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            .font(XiaoyaType.rounded(13))
+                            .foregroundStyle(subtleInk)
                     }
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 172)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(height: 204)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             if !word.mnemonicHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "lightbulb")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(subtleInk)
                         .padding(.top, 2)
-                    Text("巧记：\(XiaoyaTextSanitizer.clean(word.mnemonicHint))")
-                        .font(XiaoyaType.rounded(14, weight: .medium))
-                        .foregroundStyle(ink)
+                    Text(XiaoyaTextSanitizer.clean(word.mnemonicHint))
+                        .font(XiaoyaType.rounded(13.5, weight: .regular))
+                        .foregroundStyle(muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, 2)
             }
+        }
+        .padding(.top, 2)
+    }
+
+    private func phonemeStrip(_ word: EnglishWordItem) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("点读音素")
+                .font(XiaoyaType.rounded(13, weight: .medium))
+                .foregroundStyle(subtleInk)
+                .padding(.top, 5)
+                .fixedSize()
+
+            ParentFlowLayout(spacing: 6, rowSpacing: 6) {
+                ForEach(word.phonics, id: \.self) { tip in
+                    phonicsPill(for: tip)
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func phonicsPill(for tip: EnglishPhonicsTip) -> some View {
+        let part = XiaoyaTextSanitizer.clean(tip.part)
+        let ipa = XiaoyaTextSanitizer.clean(tip.ipa)
+        let label = part.isEmpty ? ipa : part
+        let tooltip = tip.tip.isEmpty ? "点击试听标准音素" : XiaoyaTextSanitizer.clean(tip.tip)
+
+        if let urlPath = tip.playableAudioUrl {
+            let isPlaying = controller.activePhonicsURL == urlPath
+            Button {
+                controller.playPhonicsTip(tip)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isPlaying ? "speaker.wave.3.fill" : "speaker.wave.2")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill : muted)
+                    Text(label)
+                        .font(XiaoyaType.rounded(13, weight: .semibold))
+                        .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill : muted)
+                    if !part.isEmpty && !ipa.isEmpty {
+                        Text(ipa)
+                            .font(XiaoyaType.mono(13, weight: .regular))
+                            .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill.opacity(0.9) : subtleInk)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(isPlaying ? brandAccent : XiaoyaPalette.subtleSurface, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .xiaoyaPointerHover()
+            .help(tooltip)
+        } else {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(XiaoyaType.rounded(13, weight: .medium))
+                    .foregroundStyle(muted)
+                if !part.isEmpty && !ipa.isEmpty {
+                    Text(ipa)
+                        .font(XiaoyaType.mono(13, weight: .regular))
+                        .foregroundStyle(subtleInk)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+            .help(tooltip)
         }
     }
 
@@ -499,21 +482,24 @@ struct NativeEnglishWordHelperOverlay: View {
             .padding(.top, 4)
 
             if !controller.recentWords.isEmpty {
-                XiaoyaHairlineDivider()
-                    .padding(.vertical, 6)
-                VStack(spacing: 8) {
-                    Text("最近查过")
-                        .font(XiaoyaType.rounded(13.5, weight: .medium))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    ParentFlowLayout(spacing: 7, rowSpacing: 7) {
-                        ForEach(controller.recentWords.prefix(6), id: \.self) { recent in
-                            Button(recent) {
-                                controller.lookupText(recent)
-                            }
-                            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: false, compact: true))
+                HStack(spacing: 6) {
+                    Text("最近：")
+                        .font(XiaoyaType.rounded(13, weight: .medium))
+                        .foregroundStyle(subtleInk)
+                    ForEach(controller.recentWords.prefix(4), id: \.self) { recent in
+                        Button(recent) {
+                            controller.lookupText(recent)
                         }
+                        .buttonStyle(.plain)
+                        .font(XiaoyaType.rounded(13, weight: .medium))
+                        .foregroundStyle(muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                        .xiaoyaPointerHover()
                     }
                 }
+                .padding(.top, 10)
             }
 
             Spacer(minLength: 8)
@@ -530,11 +516,11 @@ struct NativeEnglishWordHelperOverlay: View {
         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true, compact: true))
     }
 
-    // MARK: - Right Column: Definitions, Textbooks, Library & AI Examples, Voice Bar
+    // MARK: - Right Column: Hero Core Meaning, Unified Examples, Grouped Weakened Metadata
 
     private var rightDictionaryColumn: some View {
         VStack(spacing: 12) {
-            topCandidateOrStatusBar
+            topCandidateOrRecentStrip
             dictionaryDetailCard
             holdToTalkButton
         }
@@ -542,7 +528,7 @@ struct NativeEnglishWordHelperOverlay: View {
     }
 
     @ViewBuilder
-    private var topCandidateOrStatusBar: some View {
+    private var topCandidateOrRecentStrip: some View {
         if controller.candidates.count > 1 {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
@@ -558,25 +544,43 @@ struct NativeEnglishWordHelperOverlay: View {
                 }
                 .padding(.vertical, 2)
             }
-            .frame(height: 32)
-        } else if !controller.statusText.isEmpty {
-            HStack(spacing: 8) {
+            .frame(height: 30)
+        } else if controller.isStatusError || isVoiceTranscriptStatus {
+            HStack {
                 Text(XiaoyaTextSanitizer.clean(controller.statusText))
-                    .font(XiaoyaType.rounded(14, weight: .medium))
+                    .font(XiaoyaType.rounded(13.5, weight: .medium))
                     .foregroundStyle(controller.isStatusError ? XiaoyaPalette.statusAmber : muted)
                     .lineLimit(1)
-                Spacer(minLength: 4)
-                if controller.currentWord != nil && !controller.recentWords.isEmpty {
-                    ForEach(controller.recentWords.prefix(3).filter { $0.caseInsensitiveCompare(controller.currentWord?.word ?? "") != .orderedSame }, id: \.self) { recent in
+                Spacer()
+            }
+            .frame(height: 26)
+            .padding(.horizontal, 4)
+        } else if controller.currentWord != nil {
+            let others = controller.recentWords
+                .filter { $0.caseInsensitiveCompare(controller.currentWord?.word ?? "") != .orderedSame }
+                .prefix(4)
+            if !others.isEmpty {
+                HStack(spacing: 6) {
+                    Text("最近：")
+                        .font(XiaoyaType.rounded(13, weight: .medium))
+                        .foregroundStyle(subtleInk)
+                    ForEach(Array(others), id: \.self) { recent in
                         Button(recent) {
                             controller.lookupText(recent)
                         }
-                        .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: false, compact: true))
+                        .buttonStyle(.plain)
+                        .font(XiaoyaType.rounded(13, weight: .medium))
+                        .foregroundStyle(muted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                        .xiaoyaPointerHover()
                     }
+                    Spacer()
                 }
+                .frame(height: 26)
+                .padding(.horizontal, 2)
             }
-            .frame(height: 32)
-            .padding(.horizontal, 4)
         }
     }
 
@@ -587,221 +591,140 @@ struct NativeEnglishWordHelperOverlay: View {
                     VStack(alignment: .leading, spacing: 15) {
                         definitionsSection(word)
                         XiaoyaHairlineDivider()
-                        textbooksSection
-                        XiaoyaHairlineDivider()
                         examplesSection(word)
+                        XiaoyaHairlineDivider()
+                        groupedMetadataFooter(word)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 VStack(spacing: 10) {
-                    Text("这里会展示专业儿童词典解析")
-                        .font(XiaoyaType.rounded(16, weight: .semibold))
+                    Text("专业儿童词典解析")
+                        .font(XiaoyaType.rounded(18, weight: .semibold))
                         .foregroundStyle(ink)
-                    Text("包含精确拼写、自然拼读、词性与准确释义、所属教材与单元位置，以及词库例句和 2 条 AI 拓展例句。")
+                    Text("精确拼写、自然拼读、核心释义、教材收录位置，以及词库与 AI 拓展例句。")
                         .font(XiaoyaType.rounded(14))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .foregroundStyle(subtleInk)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 380)
+                        .frame(maxWidth: 360)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .xiaoyaPaperCard(cornerRadius: 20, padding: 18)
+        .xiaoyaPaperCard(cornerRadius: 20, padding: 20)
     }
 
     private func definitionsSection(_ word: EnglishWordItem) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("词性与释义")
-                .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-
+        VStack(alignment: .leading, spacing: 8) {
             if !word.posList.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(word.posList.enumerated()), id: \.offset) { _, entry in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            if !entry.pos.trimmingCharacters(in: .whitespaces).isEmpty {
-                                Text(XiaoyaTextSanitizer.clean(entry.pos))
-                                    .font(XiaoyaType.mono(13.5, weight: .semibold))
-                                    .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 2)
-                                    .background(brandAccent.opacity(0.10), in: Capsule())
-                            }
-                            Text(XiaoyaTextSanitizer.clean(entry.zh))
-                                .font(XiaoyaType.rounded(17, weight: .semibold))
-                                .foregroundStyle(ink)
-                                .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(word.posList.enumerated()), id: \.offset) { index, entry in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        if !entry.pos.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text(XiaoyaTextSanitizer.clean(entry.pos))
+                                .font(XiaoyaType.mono(13.5, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(brandAccent.opacity(0.10), in: Capsule())
                         }
+                        Text(XiaoyaTextSanitizer.clean(entry.zh))
+                            .font(XiaoyaType.rounded(index == 0 ? 22 : 16.5, weight: index == 0 ? .bold : .semibold))
+                            .foregroundStyle(ink)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else {
                 Text(word.zhSummary.isEmpty ? "待补充释义" : XiaoyaTextSanitizer.clean(word.zhSummary))
-                    .font(XiaoyaType.rounded(18, weight: .semibold))
+                    .font(XiaoyaType.rounded(22, weight: .bold))
                     .foregroundStyle(ink)
             }
         }
     }
 
-    private var textbooksSection: some View {
-        let items = controller.textbooks
-        let visibleItems = expandAllTextbooks ? items : Array(items.prefix(4))
-        let hiddenCount = max(0, items.count - visibleItems.count)
-
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                Text("所属教材位置")
-                    .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                if !items.isEmpty {
-                    Text("共命中 \(items.count) 处")
-                        .font(XiaoyaType.rounded(13, weight: .medium))
-                        .foregroundStyle(muted)
-                }
-                Spacer()
-            }
-
-            if items.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    Text("课外拓展词（暂未收录在已导入教材中）")
-                        .font(XiaoyaType.rounded(14))
-                        .foregroundStyle(muted)
-                }
-                .padding(.vertical, 2)
-            } else {
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(visibleItems) { place in
-                        HStack(alignment: .center, spacing: 9) {
-                            Image(systemName: "book.closed.fill")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(place.tier == "primary" ? XiaoyaAccentContrast(brandAccent).onPaper : XiaoyaPalette.tertiaryInk)
-                                .frame(width: 20)
-                            Text(XiaoyaTextSanitizer.clean(place.locationLabel))
-                                .font(XiaoyaType.rounded(14.5, weight: place.tier == "primary" ? .semibold : .medium))
-                                .foregroundStyle(ink)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 6)
-                            if !place.level.isEmpty {
-                                Text(XiaoyaTextSanitizer.clean(place.level))
-                                    .font(XiaoyaType.mono(13, weight: .medium))
-                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            }
-                        }
-                    }
-
-                    if hiddenCount > 0 {
-                        Button("展开其余 \(hiddenCount) 处教材位置") {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                expandAllTextbooks = true
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(XiaoyaType.rounded(13.5, weight: .medium))
-                        .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
-                        .xiaoyaPointerHover()
-                        .padding(.top, 2)
-                    } else if expandAllTextbooks && items.count > 4 {
-                        Button("收起部分教材位置") {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                expandAllTextbooks = false
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(XiaoyaType.rounded(13.5, weight: .medium))
-                        .foregroundStyle(muted)
-                        .xiaoyaPointerHover()
-                        .padding(.top, 2)
-                    }
-                }
-            }
-        }
-    }
-
     private func examplesSection(_ word: EnglishWordItem) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("语境例句")
+                Text("例句")
                     .font(XiaoyaType.rounded(13.5, weight: .semibold))
-                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    .foregroundStyle(subtleInk)
                 Spacer()
                 Button {
                     controller.fetchAIExamples(refresh: true)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: controller.isLoadingAIExamples ? "hourglass" : "arrow.clockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(controller.isLoadingAIExamples ? "生成中…" : "换 2 句 AI 例句")
+                            .font(.system(size: 13, weight: .medium))
+                        Text(controller.isLoadingAIExamples ? "生成中…" : "换 2 句")
+                            .font(XiaoyaType.rounded(13, weight: .medium))
                     }
+                    .foregroundStyle(controller.isLoadingAIExamples ? subtleInk : muted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
                 }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
+                .buttonStyle(.plain)
                 .disabled(controller.isLoadingAIExamples)
+                .xiaoyaPointerHover(enabled: !controller.isLoadingAIExamples)
+                .help("用 AI 生成 2 条新的生活场景例句")
             }
 
-            if !controller.libraryExamples.isEmpty {
+            if !unifiedExamples.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("词库例句")
-                        .font(XiaoyaType.rounded(13, weight: .medium))
-                        .foregroundStyle(muted)
-                    ForEach(controller.libraryExamples) { ex in
+                    ForEach(unifiedExamples) { ex in
                         exampleRow(ex, targetWord: word.word)
                     }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("AI 拓展例句")
-                    .font(XiaoyaType.rounded(13, weight: .medium))
-                    .foregroundStyle(muted)
-
-                if controller.isLoadingAIExamples && controller.aiExamples.isEmpty {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在为你补充 2 条生动的小学例句…")
-                            .font(XiaoyaType.rounded(14))
-                            .foregroundStyle(muted)
-                    }
-                    .padding(.vertical, 6)
-                } else if !controller.aiExamples.isEmpty {
-                    ForEach(controller.aiExamples) { ex in
-                        exampleRow(ex, targetWord: word.word)
-                    }
-                } else if let err = controller.aiExamplesError {
-                    HStack(spacing: 10) {
-                        Text(XiaoyaTextSanitizer.clean(err))
-                            .font(XiaoyaType.rounded(13.5))
-                            .foregroundStyle(XiaoyaPalette.statusAmber)
-                        Spacer()
-                        Button("重试") {
-                            controller.fetchAIExamples(refresh: true)
-                        }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    Text("点击右上角「换 2 句 AI 例句」，补充更多生活场景例句。")
+            if controller.isLoadingAIExamples && controller.aiExamples.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在补充 2 条 AI 例句…")
                         .font(XiaoyaType.rounded(13.5))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .foregroundStyle(subtleInk)
                 }
+                .padding(.vertical, 4)
+            } else if let err = controller.aiExamplesError, controller.aiExamples.isEmpty {
+                HStack(spacing: 10) {
+                    Text(XiaoyaTextSanitizer.clean(err))
+                        .font(XiaoyaType.rounded(13.5))
+                        .foregroundStyle(XiaoyaPalette.statusAmber)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("重试") {
+                        controller.fetchAIExamples(refresh: true)
+                    }
+                    .buttonStyle(.plain)
+                    .font(XiaoyaType.rounded(13.5, weight: .semibold))
+                    .foregroundStyle(XiaoyaAccentContrast(brandAccent).onPaper)
+                    .xiaoyaPointerHover()
+                }
+                .padding(.vertical, 2)
+            } else if unifiedExamples.isEmpty {
+                Text("暂无例句，点击右上角「换 2 句」生成生活场景例句。")
+                    .font(XiaoyaType.rounded(13.5))
+                    .foregroundStyle(subtleInk)
             }
         }
     }
 
     private func exampleRow(_ ex: EnglishExampleSentence, targetWord: String) -> some View {
         let isPlaying = controller.activeExampleId == ex.id
+        let badgeText: String = {
+            if ex.source == "library" { return "词库" }
+            let trimmedScene = (ex.scene ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmedScene.isEmpty ? "AI" : trimmedScene
+        }()
+
         return HStack(alignment: .top, spacing: 10) {
             Button {
                 controller.speakExample(ex)
             } label: {
                 Image(systemName: isPlaying ? "speaker.wave.3.fill" : "speaker.wave.2")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(isPlaying ? XiaoyaAccentContrast(brandAccent).onFill : XiaoyaAccentContrast(brandAccent).onPaper)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
                     .background(isPlaying ? brandAccent : XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -816,17 +739,105 @@ struct NativeEnglishWordHelperOverlay: View {
                         .foregroundStyle(muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if !ex.sourceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(XiaoyaTextSanitizer.clean(ex.sourceLabel))
-                        .font(XiaoyaType.rounded(13, weight: .medium))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(XiaoyaTextSanitizer.clean(badgeText))
+                .font(XiaoyaType.rounded(13, weight: .medium))
+                .foregroundStyle(subtleInk)
+                .padding(.top, 2)
+                .fixedSize()
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
         .background(isPlaying ? brandAccent.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func groupedMetadataFooter(_ word: EnglishWordItem) -> some View {
+        let items = controller.textbooks
+        let visibleItems = expandAllTextbooks ? items : Array(items.prefix(3))
+        let hiddenCount = max(0, items.count - visibleItems.count)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 8) {
+                Text("教材收录")
+                    .font(XiaoyaType.rounded(13, weight: .medium))
+                    .foregroundStyle(subtleInk)
+                    .padding(.top, 4)
+                    .fixedSize()
+
+                if items.isEmpty {
+                    Text("课外拓展词")
+                        .font(XiaoyaType.rounded(13))
+                        .foregroundStyle(subtleInk)
+                        .padding(.top, 4)
+                } else {
+                    ParentFlowLayout(spacing: 6, rowSpacing: 6) {
+                        ForEach(visibleItems) { place in
+                            HStack(spacing: 5) {
+                                if place.tier == "primary" {
+                                    Circle()
+                                        .fill(brandAccent.opacity(0.72))
+                                        .frame(width: 5, height: 5)
+                                }
+                                Text(compactTextbookLabel(place))
+                                    .font(XiaoyaType.rounded(13, weight: .medium))
+                                    .foregroundStyle(muted)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                            .help(XiaoyaTextSanitizer.clean(place.locationLabel))
+                        }
+
+                        if hiddenCount > 0 {
+                            Button("+\(hiddenCount) 本") {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    expandAllTextbooks = true
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(XiaoyaType.rounded(13, weight: .medium))
+                            .foregroundStyle(muted)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                            .xiaoyaPointerHover()
+                        } else if expandAllTextbooks && items.count > 3 {
+                            Button("收起") {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    expandAllTextbooks = false
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(XiaoyaType.rounded(13, weight: .medium))
+                            .foregroundStyle(subtleInk)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                            .xiaoyaPointerHover()
+                        }
+                    }
+                }
+            }
+
+            if !word.structureHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("构词提示：\(XiaoyaTextSanitizer.clean(word.structureHint))")
+                    .font(XiaoyaType.rounded(13))
+                    .foregroundStyle(subtleInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func compactTextbookLabel(_ place: EnglishTextbookPlacement) -> String {
+        let book = XiaoyaTextSanitizer.clean(place.bookTitle.isEmpty ? place.bookCode : place.bookTitle)
+        let detail = [place.unitTag, place.lessonTag]
+            .map { XiaoyaTextSanitizer.clean($0) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return detail.isEmpty ? book : "\(book) · \(detail)"
     }
 
     // MARK: - Single Primary Solid CTA: Hold-to-Talk Voice Button
