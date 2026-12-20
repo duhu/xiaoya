@@ -155,9 +155,9 @@ struct NativeExamCropOverlay: View {
 
         XiaoyaWindowShell(
             appId: XiaoyaBuiltInAppID.examCrop,
-            title: "小芽作业台",
+            title: "作业批改台",
             subtitle: currentSectionTitle,
-            symbol: "sparkles.rectangle.stack",
+            symbol: "doc.text.viewfinder",
             accent: accent,
             geometrySpec: geometrySpec,
             isFullscreen: isFullscreen,

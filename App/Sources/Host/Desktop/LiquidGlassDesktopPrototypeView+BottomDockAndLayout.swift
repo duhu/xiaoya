@@ -21,88 +21,19 @@ extension LiquidGlassDesktopPrototypeView {
     @ViewBuilder
     var bottomDock: some View {
         let canChangeDock = viewModel.canEdit && viewModel.isEditing
-        let hasChineseStudyPlugin = viewModel.apps.contains { $0.id == "chinese-dictation" }
         let visibleDockApps = viewModel.dockApps.filter { app in
-            !(app.id == "homework-2" && canUseNativeHomework)
+            if app.id == "homework-2" && canUseNativeHomework { return false }
+            if app.id == "chinese-dictation" && canUseNativeChineseStudy { return false }
+            return true
         }
-        let dockContent = HStack(spacing: 12) {
-            // Permanent leftmost core entry: 小芽作业台 (In-Process ExamCropKit)
-            let examDotColor: Color = isExamCropMinimized
-                ? Color(red: 0.98, green: 0.73, blue: 0.22)
-                : (showExamCrop ? effectiveAccent : .clear)
-            dockTile(
-                id: "xiaoya-exam-crop",
-                title: isExamCropMinimized ? "小芽作业台（已收起，点此恢复）" : "小芽作业台",
-                dotColor: examDotColor,
-                isRunning: showExamCrop || isExamCropMinimized
-            ) {
-                onOpenExamCrop()
-            } icon: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.11, green: 0.67, blue: 0.52),
-                                    Color(red: 0.05, green: 0.45, blue: 0.37)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-                        )
-                    Image(systemName: "sparkles.rectangle.stack.fill")
-                        .font(.system(size: 17.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 34, height: 34)
-            }
+        let hasExtraZone = !visibleDockApps.isEmpty || !nativeDock.shortcuts.isEmpty || canChangeDock
+        let minimizedAmber = Color(red: 0.98, green: 0.73, blue: 0.22)
 
-            // Independent OS entry: 学习资料 (Finder-style Learning Resources & Paper Reading)
-            let lrDotColor: Color = isLearningResourcesMinimized
-                ? Color(red: 0.98, green: 0.73, blue: 0.22)
-                : (showLearningResources ? effectiveAccent : .clear)
-            dockTile(
-                id: "xiaoya-learning-resources",
-                title: isLearningResourcesMinimized ? "学习资料（已收起，点此恢复）" : "学习资料",
-                dotColor: lrDotColor,
-                isRunning: showLearningResources || isLearningResourcesMinimized
-            ) {
-                openLearningResources(initialTab: .library)
-            } icon: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.16, green: 0.56, blue: 0.44),
-                                    Color(red: 0.09, green: 0.39, blue: 0.31)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-                        )
-                    Image(systemName: "books.vertical.fill")
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 34, height: 34)
-            }
-            .contextMenu {
-                Button("打开学习资料库") { openLearningResources(initialTab: .library) }
-                Button("今日纸书伴读") { openLearningResources(initialTab: .today) }
-            }
-
-            if !hasChineseStudyPlugin && canUseNativeChineseStudy {
+        let dockContent = HStack(spacing: 10) {
+            // MARK: Zone 1 — 三大学科（语 · 数 · 英）
+            if canUseNativeChineseStudy {
                 let csDotColor: Color = isChineseStudyMinimized
-                    ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                    ? minimizedAmber
                     : (showChineseStudy ? effectiveAccent : .clear)
                 dockTile(
                     id: "native-chinese-study-core",
@@ -112,27 +43,7 @@ extension LiquidGlassDesktopPrototypeView {
                 ) {
                     openChineseStudy()
                 } icon: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.95, green: 0.56, blue: 0.20),
-                                        Color(red: 0.82, green: 0.38, blue: 0.14)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-                            )
-                        Image(systemName: "pencil.and.outline")
-                            .font(.system(size: 17.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 34, height: 34)
+                    XiaoyaDockAppIcon(kind: .subjectChinese)
                 }
                 .contextMenu {
                     Button("打开小芽语文") { openChineseStudy() }
@@ -141,8 +52,26 @@ extension LiquidGlassDesktopPrototypeView {
                 }
             }
 
+            let mathDotColor: Color = isMathStudyMinimized
+                ? minimizedAmber
+                : (showMathStudy ? effectiveAccent : .clear)
+            dockTile(
+                id: "native-math-study-core",
+                title: isMathStudyMinimized ? "小芽数学（已收起，点此恢复）" : "小芽数学",
+                dotColor: mathDotColor,
+                isRunning: showMathStudy || isMathStudyMinimized
+            ) {
+                openMathStudy()
+            } icon: {
+                XiaoyaDockAppIcon(kind: .subjectMath)
+            }
+            .contextMenu {
+                Button("打开小芽数学") { openMathStudy() }
+                Button("去作业批改台拍数学题") { onOpenExamCrop() }
+            }
+
             let enDotColor: Color = isEnglishStudyMinimized
-                ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                ? minimizedAmber
                 : (showEnglishStudy ? effectiveAccent : .clear)
             dockTile(
                 id: "native-english-study-core",
@@ -152,32 +81,53 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 openEnglishStudy()
             } icon: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.22, green: 0.56, blue: 0.85),
-                                    Color(red: 0.14, green: 0.40, blue: 0.70)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-                        )
-                    Image(systemName: "character.book.closed.fill")
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 34, height: 34)
+                XiaoyaDockAppIcon(kind: .subjectEnglish)
             }
             .contextMenu {
                 Button("打开小芽英语") { openEnglishStudy() }
                 Button("全部词库") { openEnglishStudy(initialScreen: .cards) }
-                Button("今日默写") { openEnglishStudy(initialScreen: .dictation) }
+                Button("纸上默写") { openEnglishStudy(initialScreen: .dictation) }
+                Button("单词自检") { openEnglishStudy(initialScreen: .training(.selfCheck)) }
+            }
+
+            XiaoyaDockSectionDivider()
+
+            // MARK: Zone 2 — 公用学习工具（学习资料·伴读 / 作业批改台）
+            let lrDotColor: Color = isLearningResourcesMinimized
+                ? minimizedAmber
+                : (showLearningResources ? effectiveAccent : .clear)
+            dockTile(
+                id: "xiaoya-learning-resources",
+                title: isLearningResourcesMinimized ? "学习资料（已收起，点此恢复）" : "学习资料 · 伴读",
+                dotColor: lrDotColor,
+                isRunning: showLearningResources || isLearningResourcesMinimized
+            ) {
+                openLearningResources(initialTab: .library)
+            } icon: {
+                XiaoyaDockAppIcon(kind: .toolLearningResources)
+            }
+            .contextMenu {
+                Button("打开学习资料库") { openLearningResources(initialTab: .library) }
+                Button("今日纸书伴读") { openLearningResources(initialTab: .today) }
+            }
+
+            let examDotColor: Color = isExamCropMinimized
+                ? minimizedAmber
+                : (showExamCrop ? effectiveAccent : .clear)
+            dockTile(
+                id: "xiaoya-exam-crop",
+                title: isExamCropMinimized ? "作业批改台（已收起，点此恢复）" : "作业批改台",
+                dotColor: examDotColor,
+                isRunning: showExamCrop || isExamCropMinimized
+            ) {
+                onOpenExamCrop()
+            } icon: {
+                XiaoyaDockAppIcon(kind: .toolGradingDesk)
+            }
+
+            // MARK: Zone 3 — 扩展插件与本机应用
+            if hasExtraZone {
+                XiaoyaDockSectionDivider()
             }
 
             ForEach(visibleDockApps) { app in
@@ -185,36 +135,23 @@ extension LiquidGlassDesktopPrototypeView {
                 let unifiedWebId = XiaoyaBuiltInAppID.webApp(id: app.id)
                 let isWebWindowActive = windowManager.coordination.activePrimaryAppId == unifiedWebId
                 let isWebWindowMinimized = windowManager.coordination.minimizedAppIds.contains(unifiedWebId)
-                let isNativeOverlayActive =
-                    (app.id == "chinese-dictation" && canUseNativeChineseStudy && showChineseStudy)
-                let isNativeOverlayMinimized =
-                    (app.id == "chinese-dictation" && canUseNativeChineseStudy && isChineseStudyMinimized)
-                let isRunningWindow = isWebWindowActive || isWebWindowMinimized || isNativeOverlayActive || isNativeOverlayMinimized
-                let isMinimizedWindow = isWebWindowMinimized || isNativeOverlayMinimized
+                let isRunningWindow = isWebWindowActive || isWebWindowMinimized
+                let isMinimizedWindow = isWebWindowMinimized
                 let title = isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name
-                let dotColor = isMinimizedWindow ? Color(red: 0.98, green: 0.73, blue: 0.22)
+                let dotColor = isMinimizedWindow ? minimizedAmber
                     : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)
 
                 dockTile(id: app.id, title: title, dotColor: dotColor, isRunning: isRunningWindow) {
                     if app.id == "homework-2" && canUseNativeHomework {
                         openHomeworkComposer()
-                    } else if app.id == "chinese-dictation" && canUseNativeChineseStudy {
-                        openChineseStudy()
                     } else {
                         onOpenApp(app.id, nil)
                     }
                 } icon: {
                     if let iconURL = app.iconFileURL, let img = viewModel.cachedImage(at: iconURL) {
-                        Image(nsImage: img).resizable().scaledToFit().frame(width: 34, height: 34)
+                        Image(nsImage: img).resizable().scaledToFit().frame(width: 36, height: 36)
                     } else {
                         Image(systemName: "app.fill").font(.system(size: 26))
-                    }
-                }
-                .contextMenu {
-                    if app.id == "chinese-dictation" && canUseNativeChineseStudy {
-                        Button("打开小芽语文") { openChineseStudy() }
-                        Button("今日默写") { openChineseStudyQuickDictation() }
-                        Button("录生词") { openChineseStudyQuickWordEntry() }
                     }
                 }
             }
@@ -225,7 +162,7 @@ extension LiquidGlassDesktopPrototypeView {
                          dotColor: isRunning ? effectiveAccent : .clear, isRunning: isRunning) {
                     onNativeDockCommand(.open(shortcut.id))
                 } icon: {
-                    Image(nsImage: nativeDock.icon(for: shortcut)).resizable().scaledToFit().frame(width: 34, height: 34)
+                    Image(nsImage: nativeDock.icon(for: shortcut)).resizable().scaledToFit().frame(width: 36, height: 36)
                 }
                 .contextMenu {
                     if canChangeDock {
