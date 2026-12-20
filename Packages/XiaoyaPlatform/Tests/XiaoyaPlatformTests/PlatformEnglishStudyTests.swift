@@ -103,6 +103,37 @@ struct PlatformEnglishStudyTests {
         #expect(tips[2].playableAudioUrl == nil)
     }
 
+    @Test("Decodes combo unitLessons, groups, and poolCount on plans")
+    func decodesComboPlanScope() throws {
+        let json = """
+        {
+          "id": "engrp_combo",
+          "title": "组合默写",
+          "scheduledDay": "2026-12-20",
+          "mode": "dictation",
+          "promptMode": "zh",
+          "status": "pending",
+          "matchedCount": 40,
+          "poolCount": 55,
+          "scope": {
+            "includeMastered": true,
+            "groups": [
+              { "book": "PU5", "unitLessons": [{ "unit": "U1", "lesson": "L1" }, { "unit": "U2", "lesson": "L2" }] },
+              { "onlyWrong": true }
+            ]
+          }
+        }
+        """
+        let rp = try JSONDecoder().decode(EnglishReviewPlan.self, from: Data(json.utf8))
+        #expect(rp.matchedCount == 40)
+        #expect(rp.poolCount == 55)
+        #expect(rp.scope?.groups?.count == 2)
+        #expect(rp.scope?.groups?[0].unitLessons?.count == 2)
+        #expect(rp.scope?.groups?[0].unitLessons?[1].unit == "U2")
+        #expect(rp.scope?.groups?[0].unitLessons?[1].lesson == "L2")
+        #expect(rp.scope?.groups?[1].onlyWrong == true)
+    }
+
     @Test("Decodes quick quiz session response")
     func decodesQuizSession() throws {
         let json = """

@@ -99,10 +99,22 @@ public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct EnglishUnitLessonRef: Codable, Equatable, Sendable, Hashable {
+    public let unit: String
+    public let lesson: String?
+
+    public init(unit: String, lesson: String? = nil) {
+        self.unit = unit
+        self.lesson = lesson
+    }
+}
+
 public struct EnglishPlanScope: Codable, Equatable, Sendable {
     public let book: String?
     public let units: [String]?
     public let lessons: [String]?
+    public let unitLessons: [EnglishUnitLessonRef]?
+    public let groups: [EnglishPlanScope]?
     public let wordIds: [String]?
     public let orderMode: String?
     public let limit: Int?
@@ -113,6 +125,8 @@ public struct EnglishPlanScope: Codable, Equatable, Sendable {
         book: String? = nil,
         units: [String]? = nil,
         lessons: [String]? = nil,
+        unitLessons: [EnglishUnitLessonRef]? = nil,
+        groups: [EnglishPlanScope]? = nil,
         wordIds: [String]? = nil,
         orderMode: String? = nil,
         limit: Int? = nil,
@@ -122,6 +136,8 @@ public struct EnglishPlanScope: Codable, Equatable, Sendable {
         self.book = book
         self.units = units
         self.lessons = lessons
+        self.unitLessons = unitLessons
+        self.groups = groups
         self.wordIds = wordIds
         self.orderMode = orderMode
         self.limit = limit
@@ -235,6 +251,7 @@ public struct EnglishDictationPlan: Codable, Equatable, Identifiable, Sendable {
     public let scheduledDay: String
     public let status: String
     public let matchedCount: Int?
+    public let poolCount: Int?
     public let previewWords: [String]?
     public let completedToday: Bool?
 }
@@ -248,6 +265,7 @@ public struct EnglishReviewPlan: Codable, Equatable, Identifiable, Sendable {
     public let promptMode: String
     public let status: String
     public let matchedCount: Int?
+    public let poolCount: Int?
     public let previewWords: [String]?
     public let completedToday: Bool?
 }

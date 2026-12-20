@@ -478,14 +478,16 @@ struct EnglishWordCardView: View {
     }
 
     private func launchCurrentCatalogDictation(randomLimit: Int?) {
-        let titleSuffix = randomLimit.map { " 随机\($0)词" } ?? ""
+        let maxSingleDictation = 40
+        let cappedLimit = randomLimit.map { min(maxSingleDictation, max(1, $0)) }
+        let titleSuffix = cappedLimit.map { " 随机\($0)词" } ?? ""
         if let wb = controller.activeWordbook {
             let units = controller.selectedUnitTag.isEmpty ? nil : [controller.selectedUnitTag]
             let scope = EnglishPlanScope(
                 book: wb.code,
                 units: units,
-                orderMode: randomLimit != nil ? "random" : "sequential",
-                limit: randomLimit,
+                orderMode: cappedLimit != nil ? "random" : "sequential",
+                limit: cappedLimit,
                 includeMastered: true
             )
             Task {
@@ -497,8 +499,8 @@ struct EnglishWordCardView: View {
             }
         } else if controller.selectedCatalogKey == "WRONG" {
             let scope = EnglishPlanScope(
-                orderMode: randomLimit != nil ? "random" : "sequential",
-                limit: randomLimit,
+                orderMode: cappedLimit != nil ? "random" : "sequential",
+                limit: cappedLimit,
                 onlyWrong: true,
                 includeMastered: false
             )
@@ -511,7 +513,8 @@ struct EnglishWordCardView: View {
             }
         } else {
             let ids = controller.catalogWords.map(\.id)
-            let pickedIds = randomLimit.map { Array(ids.shuffled().prefix($0)) } ?? ids
+            let cap = cappedLimit ?? maxSingleDictation
+            let pickedIds = Array((cappedLimit != nil ? ids.shuffled() : ids).prefix(cap))
             let scope = EnglishPlanScope(wordIds: pickedIds, includeMastered: true)
             Task {
                 await controller.startDictation(

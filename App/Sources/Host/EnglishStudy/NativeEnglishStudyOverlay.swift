@@ -293,7 +293,8 @@ struct NativeEnglishStudyOverlay: View {
                     .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.ink)
                 Spacer()
-                Text(done ? "今日已完成" : "\(wordCount) 词 · \(promptText)")
+                let poolNote = (plan.poolCount ?? 0) > wordCount ? "（池\(plan.poolCount ?? 0)词）" : ""
+                Text(done ? "今日已完成" : "\(wordCount) 词\(poolNote) · \(promptText)")
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                     .foregroundStyle(done ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
             }
@@ -305,8 +306,10 @@ struct NativeEnglishStudyOverlay: View {
 
             HStack(spacing: 8) {
                 Button("先看词预习") {
-                    if let book = plan.scope?.book, !book.isEmpty {
-                        controller.openWordbankForScope(bookCode: book, unitTag: plan.scope?.units?.first ?? "")
+                    let targetBook = plan.scope?.book ?? plan.scope?.groups?.first(where: { !($0.book ?? "").isEmpty })?.book
+                    let targetUnit = plan.scope?.units?.first ?? plan.scope?.unitLessons?.first?.unit ?? ""
+                    if let book = targetBook, !book.isEmpty {
+                        controller.openWordbankForScope(bookCode: book, unitTag: targetUnit)
                     } else {
                         controller.screen = .cards
                     }
@@ -352,7 +355,9 @@ struct NativeEnglishStudyOverlay: View {
                     .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.ink)
                 Spacer()
-                Text(done ? "已完成" : "\(rp.matchedCount ?? 0) 词 · \(modeDesc)")
+                let rpCount = rp.matchedCount ?? 0
+                let rpPoolNote = (rp.poolCount ?? 0) > rpCount ? "（池\(rp.poolCount ?? 0)词）" : ""
+                Text(done ? "已完成" : "\(rpCount) 词\(rpPoolNote) · \(modeDesc)")
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                     .foregroundStyle(done ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
             }
