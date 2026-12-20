@@ -171,6 +171,7 @@ final class LauncherUpdateController: ObservableObject {
         activeActionTask?.cancel()
         activeActionTask = Task { [weak self] in
             guard let self else { return }
+            LauncherUpdateInstaller.appendLog("downloadAndInstall start target=v\(manifest.version) (\(manifest.build)) current=v\(self.currentVersion) (\(self.currentBuild))")
             self.state = .downloading(manifest, progress: 0)
             var pausedSupervision = false
             do {
@@ -201,15 +202,21 @@ final class LauncherUpdateController: ObservableObject {
                     }
                 )
                 self.lastManifest = staged.manifest
+                LauncherUpdateInstaller.appendLog("staged ok v\(staged.manifest.version) (\(staged.manifest.build)) path=\(staged.appBundleURL.path)")
                 self.state = .installing(staged.manifest)
-                pausedSupervision = await onPauseSupervision?() ?? false
-                try LauncherUpdateInstaller.installAndRelaunch(
+                if let onPauseSupervision {
+                    pausedSupervision = await onPauseSupervision()
+                    LauncherUpdateInstaller.appendLog("pauseSupervision finished paused=\(pausedSupervision)")
+                }
+                try await LauncherUpdateInstaller.installAndRelaunchAsync(
                     staged: staged,
                     relaunchArguments: pausedSupervision ? ["--post-update-resume-supervision"] : []
                 )
+                LauncherUpdateInstaller.appendLog("calling onBeforeExit and NSApp.terminate")
                 onBeforeExit()
                 NSApp.terminate(nil)
             } catch {
+                LauncherUpdateInstaller.appendLog("update failed: \(error.localizedDescription)")
                 if pausedSupervision {
                     await onResumeSupervision?()
                 }

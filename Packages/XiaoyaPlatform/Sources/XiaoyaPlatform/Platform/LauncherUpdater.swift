@@ -540,16 +540,33 @@ public actor LauncherUpdateClient {
         }
     }
 
+    fileprivate static func readPipeConcurrently(_ pipe: Pipe, during process: Process) throws -> Data {
+        let box = DataBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            box.data = pipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        try process.run()
+        process.waitUntilExit()
+        group.wait()
+        return box.data
+    }
+
+    private final class DataBox: @unchecked Sendable {
+        var data = Data()
+    }
+
     private func runTool(_ launchPath: String, arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
         let stderr = Pipe()
         process.standardError = stderr
-        try process.run()
-        process.waitUntilExit()
+        let errData = try Self.readPipeConcurrently(stderr, during: process)
         guard process.terminationStatus == 0 else {
-            let detail = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            let detail = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(process.terminationStatus)"
             throw LauncherUpdateError.extractionFailed(detail)
         }
@@ -742,10 +759,9 @@ public actor LauncherUpdateClient {
         process.arguments = ["--verify", "--deep", "--strict", appURL.path]
         let stderr = Pipe()
         process.standardError = stderr
-        try process.run()
-        process.waitUntilExit()
+        let errData = try readPipeConcurrently(stderr, during: process)
         guard process.terminationStatus == 0 else {
-            let detail = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            let detail = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? "codesign failed"
             throw LauncherUpdateError.codeSignatureInvalid(detail)
         }
@@ -755,9 +771,8 @@ public actor LauncherUpdateClient {
             infoProc.arguments = ["-dv", appURL.path]
             let infoErr = Pipe()
             infoProc.standardError = infoErr
-            try infoProc.run()
-            infoProc.waitUntilExit()
-            let output = String(data: infoErr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let infoData = try readPipeConcurrently(infoErr, during: infoProc)
+            let output = String(data: infoData, encoding: .utf8) ?? ""
             guard output.contains("TeamIdentifier=\(team)") else {
                 throw LauncherUpdateError.codeSignatureInvalid("TeamIdentifier 与要求 (\(team)) 不匹配。")
             }
@@ -766,6 +781,27 @@ public actor LauncherUpdateClient {
 }
 
 public enum LauncherUpdateInstaller {
+    public static func defaultLogFileURL() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/XiaoyaLauncher", isDirectory: true)
+            .appendingPathComponent("updater.log", isDirectory: false)
+    }
+
+    public static func appendLog(_ message: String, logURL: URL = defaultLogFileURL()) {
+        let fm = FileManager.default
+        let dir = logURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = Data("[\(stamp)] \(message)\n".utf8)
+        if fm.fileExists(atPath: logURL.path), let handle = try? FileHandle(forWritingTo: logURL) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        } else {
+            try? line.write(to: logURL, options: .atomic)
+        }
+    }
+
     public static func makeSwapScript(
         pid: Int32,
         stagedAppPath: String,
@@ -773,7 +809,8 @@ public enum LauncherUpdateInstaller {
         backupAppPath: String,
         stagingDirPath: String,
         launchUID: uid_t = getuid(),
-        relaunchArguments: [String] = []
+        relaunchArguments: [String] = [],
+        logFilePath: String? = nil
     ) -> String {
         func shQuote(_ value: String) -> String {
             "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -784,10 +821,17 @@ public enum LauncherUpdateInstaller {
         } else {
             openArgsSuffix = " --args " + relaunchArguments.map(shQuote).joined(separator: " ")
         }
+        let resolvedLog = logFilePath ?? defaultLogFileURL().path
         return """
         #!/bin/sh
         set -eu
-        trap 'rm -f "$0"' EXIT
+        LOG=\(shQuote(resolvedLog))
+        mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+        if touch "$LOG" 2>/dev/null; then
+          exec >>"$LOG" 2>&1
+        fi
+        echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] swap start pid=\(pid) uid=$(id -u) target=\(targetAppPath)"
+        trap 'code=$?; echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] swap exit code=$code"; rm -f "$0"' EXIT
         PID=\(pid)
         LAUNCH_UID=\(launchUID)
         STAGED=\(shQuote(stagedAppPath))
@@ -801,30 +845,47 @@ public enum LauncherUpdateInstaller {
           sleep 0.1
           i=$((i + 1))
         done
+        if kill -0 "$PID" 2>/dev/null; then
+          echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] warning: old pid $PID still alive after 15s"
+        else
+          echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] old pid $PID exited after ${i} ticks"
+        fi
+
+        if [ ! -d "$STAGED" ]; then
+          echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] error: staged app missing at $STAGED"
+          exit 2
+        fi
 
         if [ "$TARGET" != "$BACKUP" ] && [ -d "$TARGET" ]; then
           mkdir -p "$(dirname "$BACKUP")"
+          chflags -R nouchg "$BACKUP" 2>/dev/null || true
           rm -rf "$BACKUP"
           mv "$TARGET" "$BACKUP"
+          echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] backed up target to $BACKUP"
         elif [ -d "$TARGET" ]; then
+          chflags -R nouchg "$TARGET" 2>/dev/null || true
           rm -rf "$TARGET"
         fi
         if ! mv "$STAGED" "$TARGET"; then
+          echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] error: mv staged->target failed, rolling back"
           if [ "$TARGET" != "$BACKUP" ] && [ ! -e "$TARGET" ] && [ -d "$BACKUP" ]; then
             mv "$BACKUP" "$TARGET"
           fi
           exit 1
         fi
+        echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] moved staged app into $TARGET"
         if [ "$LEGACY_BACKUP" != "$TARGET" ] && [ "$LEGACY_BACKUP" != "$BACKUP" ] && [ -d "$LEGACY_BACKUP" ]; then
           rm -rf "$LEGACY_BACKUP" 2>/dev/null || true
         fi
         rm -rf "$STAGE_DIR" 2>/dev/null || true
         if [ "$(id -u)" -eq 0 ] && [ "$LAUNCH_UID" -ne 0 ]; then
           chown -R "$LAUNCH_UID" "$(dirname "$BACKUP")" 2>/dev/null || true
+          chown "$LAUNCH_UID" "$LOG" 2>/dev/null || true
           /bin/launchctl asuser "$LAUNCH_UID" /usr/bin/open -n "$TARGET"\(openArgsSuffix)
         else
           /usr/bin/open -n "$TARGET"\(openArgsSuffix)
         fi
+        echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] open launched successfully"
         """
     }
 
@@ -866,31 +927,56 @@ public enum LauncherUpdateInstaller {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
 
         let fm = FileManager.default
+        let logURL = defaultLogFileURL()
         let isWritable = fm.isWritableFile(atPath: parentDir.path) && fm.isWritableFile(atPath: resolvedTarget.path)
+        appendLog("installAndRelaunch start target=\(resolvedTarget.path) staged=\(staged.appBundleURL.path) pid=\(currentPID) writable=\(isWritable)", logURL: logURL)
         if isWritable {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/bin/sh")
             proc.arguments = [scriptURL.path]
             try proc.run()
+            appendLog("spawned direct /bin/sh swap script \(scriptURL.path)", logURL: logURL)
         } else {
             // Standard macOS Touch ID / password elevation without opening Terminal.
             let escaped = scriptURL.path
                 .replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "\"", with: "\\\"")
-            let appleScript = "do shell script \"/bin/sh \\\"\(escaped)\\\" >/dev/null 2>&1 &\" with administrator privileges"
+            let escapedLog = logURL.path
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let appleScript = "do shell script \"/bin/sh \\\"\(escaped)\\\" >>\\\"\(escapedLog)\\\" 2>&1 </dev/null &\" with administrator privileges"
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             proc.arguments = ["-e", appleScript]
             let errPipe = Pipe()
             proc.standardError = errPipe
-            try proc.run()
-            proc.waitUntilExit()
+            let errData = try LauncherUpdateClient.readPipeConcurrently(errPipe, during: proc)
             guard proc.terminationStatus == 0 else {
                 try? fm.removeItem(at: scriptURL)
-                let detail = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                let detail = String(data: errData, encoding: .utf8)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "用户取消或授权失败"
+                appendLog("osascript failed status=\(proc.terminationStatus) detail=\(detail)", logURL: logURL)
                 throw LauncherUpdateError.installFailed(detail)
             }
+            appendLog("spawned elevated swap script via osascript \(scriptURL.path)", logURL: logURL)
         }
+    }
+
+    public static func installAndRelaunchAsync(
+        staged: StagedLauncherUpdate,
+        targetBundleURL: URL = Bundle.main.bundleURL,
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        launchUID: uid_t = getuid(),
+        relaunchArguments: [String] = []
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try installAndRelaunch(
+                staged: staged,
+                targetBundleURL: targetBundleURL,
+                currentPID: currentPID,
+                launchUID: launchUID,
+                relaunchArguments: relaunchArguments
+            )
+        }.value
     }
 }

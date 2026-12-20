@@ -419,7 +419,8 @@ struct LauncherUpdaterTests {
             relaunchArguments: ["--post-update-resume-supervision"]
         )
 
-        #expect(script.contains("trap 'rm -f \"$0\"' EXIT"))
+        #expect(script.contains("trap 'code=$?; echo \"[$(date -u +%Y-%m-%dT%H:%M:%SZ)] swap exit code=$code\"; rm -f \"$0\"' EXIT"))
+        #expect(script.contains("if touch \"$LOG\" 2>/dev/null; then"))
         #expect(script.contains("rm -rf \"$LEGACY_BACKUP\" 2>/dev/null || true"))
         #expect(script.contains("rm -rf \"$STAGE_DIR\" 2>/dev/null || true"))
 
@@ -454,13 +455,15 @@ struct LauncherUpdaterTests {
         try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: legacyBackup.path)
 
         let relaunchMarker = work.appendingPathComponent("relaunched.txt")
+        let logFile = work.appendingPathComponent("updater.log")
         let generated = LauncherUpdateInstaller.makeSwapScript(
             pid: 999999,
             stagedAppPath: stagedApp.path,
             targetAppPath: targetApp.path,
             backupAppPath: backupApp.path,
             stagingDirPath: stageDir.path,
-            launchUID: getuid()
+            launchUID: getuid(),
+            logFilePath: logFile.path
         )
         // Stub `/usr/bin/open -n "$TARGET"` so the test verifies execution reaches relaunch without launching GUI apps
         let testableScript = generated.replacingOccurrences(
@@ -482,8 +485,12 @@ struct LauncherUpdaterTests {
         #expect(try String(contentsOf: targetApp.appendingPathComponent("marker.txt"), encoding: .utf8) == "new")
         #expect(try String(contentsOf: backupApp.appendingPathComponent("marker.txt"), encoding: .utf8) == "old")
         #expect(try String(contentsOf: relaunchMarker, encoding: .utf8) == "ok")
-        // Verify EXIT trap deleted the temporary script itself
+        // Verify EXIT trap deleted the temporary script itself and wrote persistent swap logs
         #expect(!fm.fileExists(atPath: scriptURL.path))
+        let logText = try String(contentsOf: logFile, encoding: .utf8)
+        #expect(logText.contains("swap start"))
+        #expect(logText.contains("moved staged app into"))
+        #expect(logText.contains("swap exit code=0"))
     }
 
     @Test("downloadAndStage auto-refreshes manifest and retries once when cached release returns HTTP 404")

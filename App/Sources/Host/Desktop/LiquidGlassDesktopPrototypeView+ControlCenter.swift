@@ -516,6 +516,9 @@ extension LiquidGlassDesktopPrototypeView {
         if !XiaoyaAppEnvironment.allowsProductionAutoUpdate {
             return "开发版已关闭"
         }
+        if case .failed = updateController.state {
+            return "更新失败 · 点重试"
+        }
         if let manifest = controlCenterActiveUpdateManifest {
             return "v\(manifest.version) (b\(manifest.build))"
         }
@@ -526,8 +529,6 @@ extension LiquidGlassDesktopPrototypeView {
             return "v\(updateController.currentVersion) · 最新"
         case .notPaired:
             return "需先配对家庭"
-        case .failed:
-            return "点击重试"
         default:
             return "当前 v\(updateController.currentVersion)"
         }
@@ -596,13 +597,31 @@ extension LiquidGlassDesktopPrototypeView {
                         .foregroundStyle(effectiveAccent)
                 }
             default:
+                if case let .failed(errorMessage) = updateController.state {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.orange)
+                        Text(errorMessage)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
                 Button {
                     onInstallLauncherUpdate()
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("下载并重启更新")
+                        Text({
+                            if case .failed = updateController.state { return "重试更新" }
+                            return "下载并重启更新"
+                        }())
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
