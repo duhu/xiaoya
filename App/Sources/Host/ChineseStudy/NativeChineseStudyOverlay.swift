@@ -201,26 +201,31 @@ struct NativeChineseStudyOverlay: View {
                     accent: brandGreen,
                     onSelect: handleSelectSidebarModule
                 ) {
-                    let g = growth.snapshot
-                    let balance = g.cardsOnly ? (g.learningCards?.wallet.available ?? 0) : g.outfitTickets
                     VStack(spacing: 8) {
                         XiaoyaHairlineDivider()
-                        XiaoyaWindowSidebarFooterStatCard {
-                            HStack(spacing: 0) {
-                                Label("\(g.fertilizerBalance) 袋", systemImage: "leaf")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(XiaoyaAccentContrast(brandGreen).onPaper)
-                                    .help("成长肥料 \(g.fertilizerBalance) 袋")
-                                Spacer(minLength: 4)
-                                XiaoyaHairlineDivider(vertical: true)
-                                    .frame(height: 12)
-                                Spacer(minLength: 4)
-                                Label("\(balance) 张", systemImage: g.cardsOnly ? "rectangle.stack" : "ticket")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(ink)
-                                    .help(g.cardsOnly ? "可用卡片 \(balance) 张" : "大饼装扮礼券 \(balance) 张")
+                        if controller.isParentWordManagerUnlocked {
+                            XiaoyaWindowSidebarFooterAction(
+                                title: "管理模式 · 点击锁定",
+                                symbol: "lock.open",
+                                accent: brandGreen,
+                                isActive: true,
+                                helpText: "点击退出家长词库管理模式"
+                            ) {
+                                withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                                    controller.lockParentWordManager()
+                                }
+                            }
+                        } else {
+                            XiaoyaWindowSidebarFooterAction(
+                                title: "家长管理",
+                                symbol: "lock",
+                                accent: brandGreen,
+                                isActive: false,
+                                helpText: "验证家长 PIN 后编辑词库或筛选字词加入今日默写"
+                            ) {
+                                controller.unlockParentWordManager {
+                                    controller.screen = .wordBank
+                                }
                             }
                         }
                     }
@@ -1055,18 +1060,6 @@ struct NativeChineseStudyOverlay: View {
                     isCustomLessons: isCustomLessons,
                     selectedLessons: selectedLessons
                 )
-            } else {
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Button {
-                        controller.unlockParentWordManager {
-                            controller.screen = .wordBank
-                        }
-                    } label: {
-                        Label("家长管理词库", systemImage: "lock")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-                }
             }
 
             // Bottom Action Deck
@@ -1249,33 +1242,6 @@ struct NativeChineseStudyOverlay: View {
                 .xiaoyaPointerHover()
                 .help("恢复今日计划默写")
             }
-
-            Button {
-                controller.unlockParentWordManager {
-                    controller.screen = .wordBank
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: controller.isParentWordManagerUnlocked ? "slider.horizontal.3" : "lock")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("家长筛词")
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(controller.pinnedWordsForToday.isEmpty ? muted : buttonContrast.onPaper)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(
-                    controller.pinnedWordsForToday.isEmpty ? paperBg : brandGreen.opacity(0.09),
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(controller.pinnedWordsForToday.isEmpty ? ink.opacity(0.08) : brandGreen.opacity(0.32), lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .xiaoyaPointerHover()
-            .help("验证家长 PIN 后管理词库、筛选字词加入今日默写")
         }
     }
 
@@ -3666,14 +3632,6 @@ struct NativeChineseStudyOverlay: View {
                 }
 
                 Spacer()
-
-                Button {
-                    controller.unlockParentWordManager()
-                } label: {
-                    Label("家长管理", systemImage: "lock")
-                }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-                .help("验证家长 PIN 后编辑词库或筛选字词加入今日默写")
 
                 Button {
                     openWordEntryModal()
