@@ -11,6 +11,21 @@ struct HanziLookupEvent: Codable, Sendable {
     let character: String
     let source: HanziLookupSource
     let lookedUpAtMs: Int64
+    let suggestedWord: String?
+
+    init(
+        eventId: String,
+        character: String,
+        source: HanziLookupSource,
+        lookedUpAtMs: Int64,
+        suggestedWord: String? = nil
+    ) {
+        self.eventId = eventId
+        self.character = character
+        self.source = source
+        self.lookedUpAtMs = lookedUpAtMs
+        self.suggestedWord = suggestedWord
+    }
 }
 
 struct GRDBHanziLookupStore: Sendable {

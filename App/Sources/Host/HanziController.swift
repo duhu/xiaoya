@@ -284,21 +284,59 @@ final class HanziController: ObservableObject {
         } else {
             statusText = "标准笔顺演示 · 共找到 \(res.chars.count) 个字"
         }
-        if let primary = res.chars.first?.char {
+        if let primaryItem = res.chars.first {
+            let primary = primaryItem.char
             var next = [primary] + recentChars.filter { $0 != primary }
             if next.count > 8 { next = Array(next.prefix(8)) }
             recentChars = next
             UserDefaults.standard.set(next, forKey: Self.recentCharsKey)
             if let pairing {
                 let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+                let contextCandidate = Self.validElementarySuggestion(res.contextWord, containing: primary)
+                let offlineCandidate = primaryItem.words.compactMap {
+                    Self.validElementarySuggestion($0, containing: primary)
+                }.first
+                let primaryPinyin = primaryItem.pinyin
+                let primaryWords = primaryItem.words
                 Task {
+                    var bestWord = contextCandidate ?? offlineCandidate
+                    // When the offline curated word list has no entry for this character, try the local LLM
+                    // to select an elementary-friendly common word from phrase candidates before recording.
+                    if bestWord == nil, !primaryPinyin.isEmpty {
+                        let related = HanziStrokeDatabase.shared.relatedWords(
+                            character: primary, pinyin: primaryPinyin, limit: 36
+                        )
+                        var candidates = primaryWords
+                        candidates.append(contentsOf: related.filter { !primaryWords.contains($0) })
+                        if !candidates.isEmpty {
+                            let suggested = await XiaoyaOSKernel.shared.suggestedHanziWords(
+                                character: primary, pinyin: primaryPinyin, candidates: candidates
+                            )
+                            bestWord = suggested.compactMap {
+                                Self.validElementarySuggestion($0, containing: primary)
+                            }.first
+                        }
+                    }
                     do {
-                        try await pairing.recordHanziLookup(character: primary, source: source, lookedUpAtMs: timestamp)
+                        try await pairing.recordHanziLookup(
+                            character: primary,
+                            source: source,
+                            lookedUpAtMs: timestamp,
+                            suggestedWord: bestWord
+                        )
                     } catch {
                         NSLog("[XiaoyaLauncher] Unable to queue Hanzi lookup")
                     }
                 }
             }
         }
+    }
+
+    private static func validElementarySuggestion(_ raw: String?, containing character: String) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              trimmed.count >= 2, trimmed.count <= 4,
+              trimmed.contains(character) else { return nil }
+        let allCJK = trimmed.unicodeScalars.allSatisfy { HanziQueryEngine.isCJK($0) }
+        return allCJK ? trimmed : nil
     }
 }

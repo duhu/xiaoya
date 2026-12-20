@@ -299,7 +299,7 @@ struct ChineseStudyLogicTests {
         )
         #expect(ignored == .ignoredByUser)
 
-        // 3. Brand new char maps to elementary 2-char word
+        // 3. Brand new char maps to elementary 2-char word (kept in word bank without crowding auto-due queue)
         let created = HanziWordMerger.mergeHanziLookup(
             character: "傲",
             lookupCount: 1,
@@ -310,10 +310,29 @@ struct ChineseStudyLogicTests {
         if case let .createdMappedWord(word, _) = created {
             #expect(word.text == "骄傲")
             #expect(word.coreChar == "傲")
-            #expect(word.nextReviewDay == today)
+            #expect(word.nextReviewDay == nil)
         } else {
             Issue.record("Expected created mapped word 骄傲")
         }
+
+        // 4. Never creates an isolated 1-character entry when no 2-4 char elementary word is available
+        let noWord = HanziWordMerger.mergeHanziLookup(
+            character: "嗯",
+            lookupCount: 2,
+            existingWords: existing,
+            suggestedElementaryWord: nil,
+            today: today
+        )
+        #expect(noWord == .noElementaryWord)
+
+        let singleWord = HanziWordMerger.mergeHanziLookup(
+            character: "嗯",
+            lookupCount: 2,
+            existingWords: existing,
+            suggestedElementaryWord: "嗯",
+            today: today
+        )
+        #expect(singleWord == .noElementaryWord)
     }
 
     @Test("BulkWordParser strips numbering and deduplicates, and LessonPlanScheduler shifts only pending lessons")

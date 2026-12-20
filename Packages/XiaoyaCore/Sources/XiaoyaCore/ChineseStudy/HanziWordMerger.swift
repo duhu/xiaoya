@@ -6,12 +6,13 @@ public enum HanziLookupMergeResult: Equatable, Sendable {
     case ignoredByUser
     case belowThreshold
     case disabledByRule
+    case noElementaryWord
 }
 
 /// Handles smart single-char-to-word merging for desktop Hanzi lookups, bulk word parsing, and lesson shifting.
 public enum HanziWordMerger {
     /// Merges a looked-up Hanzi character into the review pool without creating duplicate single-char entries
-    /// or homophone-ambiguous isolated characters when a common elementary word is available.
+    /// or homophone-ambiguous isolated characters. Never inserts a 1-character word into the dictation pool.
     public static func mergeHanziLookup(
         character: String,
         lookupCount: Int,
@@ -34,9 +35,9 @@ public enum HanziWordMerger {
             return .ignoredByUser
         }
 
-        // Prefer merging into an existing active word that already contains this character (e.g. 蝶 -> 蝴蝶).
+        // Prefer merging into an existing active multi-char word that already contains this character (e.g. 蝶 -> 蝴蝶).
         if var existing = existingWords.first(where: {
-            $0.status == .active && $0.text.contains(char)
+            $0.status == .active && $0.text.count >= 2 && $0.text.contains(char)
         }) {
             if !existing.sources.contains(.hanziLookup) {
                 existing.sources.append(.hanziLookup)
@@ -54,9 +55,11 @@ public enum HanziWordMerger {
             return .mergedIntoExisting(word: existing, event: event)
         }
 
-        // Otherwise map single character to a suggested 2-4 char elementary word to avoid homophone ambiguity.
+        // Always map single character to a 2-4 char elementary word; never store an isolated single character.
         let candidate = suggestedElementaryWord?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mappedText = (candidate != nil && !candidate!.isEmpty && candidate!.contains(char)) ? candidate! : char
+        guard let mappedText = candidate, mappedText.count >= 2, mappedText.count <= 4, mappedText.contains(char) else {
+            return .noElementaryWord
+        }
         let wordId = idGenerator()
         let word = DictationWord(
             id: wordId,
@@ -66,7 +69,7 @@ public enum HanziWordMerger {
             sources: [.hanziLookup],
             status: .active,
             srsStage: 0,
-            nextReviewDay: today,
+            nextReviewDay: nil,
             wrongCount: 0,
             correctStreak: 0
         )
@@ -75,7 +78,7 @@ public enum HanziWordMerger {
             wordId: wordId,
             eventDay: today,
             sourceType: .hanziLookup,
-            note: mappedText == char ? "问生字「\(char)」入池" : "问生字「\(char)」自动配词「\(mappedText)」入池"
+            note: "问生字「\(char)」自动配词「\(mappedText)」入池"
         )
         return .createdMappedWord(word: word, event: event)
     }

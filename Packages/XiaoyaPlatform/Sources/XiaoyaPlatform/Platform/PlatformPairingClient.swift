@@ -598,11 +598,19 @@ public actor PlatformPairingClient {
         return rewardsConfirmed
     }
 
-    public func recordHanziLookup(character: String, source: HanziLookupSource, lookedUpAtMs: Int64) async throws {
+    public func recordHanziLookup(
+        character: String,
+        source: HanziLookupSource,
+        lookedUpAtMs: Int64,
+        suggestedWord: String? = nil
+    ) async throws {
         guard let hanziStore, let binding = try deviceBinding() else { return }
+        let cleanedSuggested = suggestedWord?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSuggested = (cleanedSuggested?.isEmpty == false) ? cleanedSuggested : nil
         try hanziStore.enqueue(
             HanziLookupEvent(eventId: UUID().uuidString.lowercased(), character: character,
-                             source: source, lookedUpAtMs: lookedUpAtMs),
+                             source: source, lookedUpAtMs: lookedUpAtMs,
+                             suggestedWord: normalizedSuggested),
             owner: binding.growthScope.ownerKey
         )
         await syncPendingHanziLookups()
