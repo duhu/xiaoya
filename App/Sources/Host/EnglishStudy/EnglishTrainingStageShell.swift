@@ -311,6 +311,14 @@ struct EnglishTrainingStageShell: View {
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
 
+            if let reward = training.lastReward, reward.hasVisibleReward {
+                EnglishRewardStripView(reward: reward, accent: accent)
+            } else if summary.total < 5 {
+                Text("再多练几题：每轮满 5 题就能领真星星与「虹音鹦鹉」卡片进度")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+            }
+
             if !summary.wrongCards.isEmpty {
                 XiaoyaHairlineDivider()
 
@@ -469,5 +477,64 @@ private struct EnglishTrainingShakeModifier: ViewModifier {
                     withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) { offsetX = 0 }
                 }
             }
+    }
+}
+
+struct EnglishRewardStripView: View {
+    let reward: EnglishSessionReward
+    let accent: Color
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if reward.stars > 0 || reward.energy > 0 {
+                HStack(spacing: 12) {
+                    if reward.stars > 0 {
+                        Label("+\(reward.stars) 颗星星", systemImage: "star.fill")
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.statusAmber)
+                    }
+                    if reward.energy > 0 {
+                        Label("+\(reward.energy) 能量", systemImage: "sparkles")
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    }
+                    if reward.fixedWrongCount > 0 {
+                        Text("订正旧错词 \(reward.fixedWrongCount) 个")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                }
+            } else if reward.cappedToday {
+                Text("今日英语星星已拿满，继续练习也能巩固记忆")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+
+            if !reward.cardUpdates.isEmpty {
+                ParentFlowLayout(spacing: 8, rowSpacing: 6) {
+                    ForEach(reward.cardUpdates) { card in
+                        let gotNew = card.issued > 0
+                        HStack(spacing: 5) {
+                            Image(systemName: gotNew ? "seal.fill" : "square.stack.3d.up.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(gotNew ? XiaoyaPalette.statusAmber : accent)
+                            Text(gotNew ? "集得「\(card.name)」×\(card.issued)" : "\(card.name) \(card.points)/\(card.goal)")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            (gotNew ? XiaoyaPalette.statusAmber : accent).opacity(0.11),
+                            in: Capsule()
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

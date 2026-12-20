@@ -99,6 +99,7 @@ final class EnglishTrainingController: ObservableObject {
 
     // 9. 读词填空 (Speak Cloze)
     @Published var speakingPrompt: EnglishSpeakingClozePrompt? = nil
+    @Published var lastReward: EnglishSessionReward? = nil
     @Published var isRecordingSpeech: Bool = false
     @Published var isTranscribingSpeech: Bool = false
     @Published var voiceLevel: Double = 0
@@ -206,6 +207,7 @@ final class EnglishTrainingController: ObservableObject {
         title: String? = nil
     ) async {
         stopAllActivity()
+        lastReward = nil
         activeKind = kind
         customSessionTitle = title
         backendReviewPlanId = reviewPlanId
@@ -1332,11 +1334,13 @@ final class EnglishTrainingController: ObservableObject {
         let itemsToSend = submittedItems
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = try? await self.pairing.submitEnglishSession(
+            if let res = try? await self.pairing.submitEnglishSession(
                 sessionId: sid,
                 items: itemsToSend,
                 durationSec: durationSec
-            )
+            ) {
+                self.lastReward = res.reward
+            }
             await self.study.refreshAll()
         }
     }

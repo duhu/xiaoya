@@ -134,6 +134,47 @@ struct PlatformEnglishStudyTests {
         #expect(rp.scope?.groups?[1].onlyWrong == true)
     }
 
+    @Test("Decodes session submit reward receipt cleanly")
+    func decodesSessionRewardReceipt() throws {
+        let json = """
+        {
+          "session": {
+            "id": "engs_1",
+            "kind": "train_spell_chunks",
+            "sessionDay": "2026-12-20",
+            "promptMode": "zh",
+            "totalCount": 5,
+            "correctCount": 5,
+            "wrongCount": 0,
+            "durationSec": 62,
+            "status": "completed",
+            "wordIds": ["w1", "w2", "w3", "w4", "w5"]
+          },
+          "newlyMastered": 0,
+          "alreadyCompleted": false,
+          "reward": {
+            "qualified": true,
+            "duplicate": false,
+            "cappedToday": false,
+            "stars": 2,
+            "energy": 3,
+            "minutes": 1,
+            "fixedWrongCount": 0,
+            "cardUpdates": [
+              { "cardId": "007", "name": "虹音鹦鹉", "subject": "英语", "points": 2, "goal": 3, "issued": 0 },
+              { "cardId": "010", "name": "破晓麒麟", "subject": "坚持", "points": 0, "goal": 7, "issued": 1 }
+            ]
+          }
+        }
+        """
+        let res = try JSONDecoder().decode(EnglishSessionSubmitResponse.self, from: Data(json.utf8))
+        #expect(res.reward?.stars == 2)
+        #expect(res.reward?.energy == 3)
+        #expect(res.reward?.cardUpdates.count == 2)
+        #expect(res.reward?.cardUpdates.last?.issued == 1)
+        #expect(res.reward?.hasVisibleReward == true)
+    }
+
     @Test("Decodes quick quiz session response")
     func decodesQuizSession() throws {
         let json = """

@@ -383,10 +383,37 @@ public struct EnglishSessionSubmitItem: Codable, Equatable, Sendable {
     }
 }
 
+public struct EnglishCardRewardUpdate: Codable, Equatable, Sendable, Identifiable {
+    public let cardId: String
+    public let name: String
+    public let subject: String
+    public let points: Int
+    public let goal: Int
+    public let issued: Int
+
+    public var id: String { cardId }
+}
+
+public struct EnglishSessionReward: Codable, Equatable, Sendable {
+    public let qualified: Bool
+    public let duplicate: Bool
+    public let cappedToday: Bool
+    public let stars: Int
+    public let energy: Int
+    public let minutes: Int
+    public let fixedWrongCount: Int
+    public let cardUpdates: [EnglishCardRewardUpdate]
+
+    public var hasVisibleReward: Bool {
+        stars > 0 || energy > 0 || !cardUpdates.isEmpty || cappedToday
+    }
+}
+
 public struct EnglishSessionSubmitResponse: Codable, Equatable, Sendable {
     public let session: EnglishSession
     public let newlyMastered: Int?
     public let alreadyCompleted: Bool
+    public let reward: EnglishSessionReward?
 }
 
 public struct EnglishTTSResponse: Sendable {

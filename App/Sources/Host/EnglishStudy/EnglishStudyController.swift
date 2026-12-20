@@ -64,6 +64,7 @@ struct EnglishDictationSummary: Equatable {
     let wrong: Int
     let newlyMastered: Int
     let wrongWords: [EnglishWordItem]
+    let reward: EnglishSessionReward?
 }
 
 @MainActor
@@ -861,7 +862,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 correct: res.session.correctCount,
                 wrong: res.session.wrongCount,
                 newlyMastered: res.newlyMastered ?? 0,
-                wrongWords: wrongList
+                wrongWords: wrongList,
+                reward: res.reward
             )
             dictationPhase = .completed
             await refreshAll()

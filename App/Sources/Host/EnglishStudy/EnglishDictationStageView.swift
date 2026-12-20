@@ -269,6 +269,10 @@ struct EnglishDictationStageView: View {
                 Text("共 \(sum.total) 词 · 写对 \(sum.correct) 词 · 写错 \(sum.wrong) 词 · 新晋「已会」\(sum.newlyMastered) 词")
                     .font(XiaoyaType.rounded(XiaoyaType.body))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if let reward = sum.reward, reward.hasVisibleReward {
+                    EnglishRewardStripView(reward: reward, accent: accent)
+                        .padding(.horizontal, 12)
+                }
             }
             HStack(spacing: 12) {
                 Button("返回今日学习") {
