@@ -17,6 +17,15 @@ struct EnglishSelfCheckStageView: View {
                         .font(XiaoyaType.rounded(44, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
 
+                    if card.chunks.count > 1 {
+                        Text(card.chunks.joined(separator: " · "))
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .background(accent.opacity(0.10), in: Capsule())
+                    }
+
                     HStack(spacing: 10) {
                         if !card.phoneticUs.isEmpty {
                             Text(card.phoneticUs)
@@ -37,15 +46,6 @@ struct EnglishSelfCheckStageView: View {
                     XiaoyaHairlineDivider()
 
                     VStack(spacing: 10) {
-                        if card.chunks.count > 1 {
-                            Text(card.chunks.joined(separator: " · "))
-                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
-                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 4)
-                                .background(accent.opacity(0.10), in: Capsule())
-                        }
-
                         Text("\(card.primaryPos)\(card.primaryPos.isEmpty ? "" : " ")\(card.zhSummary.isEmpty ? "暂无中文释义" : card.zhSummary)")
                             .font(XiaoyaType.rounded(24, weight: .bold))
                             .foregroundStyle(XiaoyaPalette.ink)
@@ -181,6 +181,14 @@ struct EnglishSpeedListenStageView: View {
                         Text(card.word)
                             .font(XiaoyaType.rounded(44, weight: .bold))
                             .foregroundStyle(XiaoyaPalette.ink)
+                        if card.chunks.count > 1 {
+                            Text(card.chunks.joined(separator: " · "))
+                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                                .background(accent.opacity(0.10), in: Capsule())
+                        }
                         if !card.phoneticUs.isEmpty {
                             Text(card.phoneticUs)
                                 .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .regular))

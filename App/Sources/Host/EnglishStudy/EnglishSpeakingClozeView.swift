@@ -56,6 +56,14 @@ struct EnglishSpeakingClozeView: View {
                                 Text(card.word)
                                     .font(XiaoyaType.rounded(28, weight: .bold))
                                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                if card.chunks.count > 1 {
+                                    Text(card.chunks.joined(separator: " · "))
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 2)
+                                        .background(accent.opacity(0.10), in: Capsule())
+                                }
                             } else {
                                 Text(String(repeating: "_ ", count: min(10, max(3, card.word.count))).trimmingCharacters(in: .whitespaces))
                                     .font(XiaoyaType.mono(22, weight: .semibold))

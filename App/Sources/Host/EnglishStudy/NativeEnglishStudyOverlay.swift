@@ -150,7 +150,7 @@ struct NativeEnglishStudyOverlay: View {
                             .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.ink)
                         Spacer()
-                        Button("去全部词库自选") {
+                        Button("去词库自选") {
                             controller.screen = .cards
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
@@ -426,13 +426,6 @@ private struct EnglishStudyGroupedSidebar: View {
                 badgeIsWarning: false
             ),
             XiaoyaWindowSidebarItem(
-                id: EnglishStudyScreen.cards.sidebarId,
-                title: "全部词库",
-                symbol: "books.vertical",
-                badgeCount: max(controller.totalPublicWordCount, controller.counts.total),
-                badgeIsWarning: false
-            ),
-            XiaoyaWindowSidebarItem(
                 id: EnglishStudyScreen.dictation.sidebarId,
                 title: "纸上默写",
                 symbol: "pencil.and.outline",
@@ -446,36 +439,11 @@ private struct EnglishStudyGroupedSidebar: View {
         let selectedId = controller.screen.sidebarId
         XiaoyaWindowSidebarContainer(
             content: {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Group 1: 日常学习
+                VStack(alignment: .leading, spacing: 14) {
+                    // Group 1: 日常学习（仅保留 今日默写 + 纸上默写）
                     VStack(alignment: .leading, spacing: 4) {
                         XiaoyaWindowSidebarSectionHeader("日常学习")
                         ForEach(coreItems) { item in
-                            XiaoyaWindowSidebarRow(
-                                item: item,
-                                isSelected: item.id == selectedId,
-                                accent: accent
-                            ) {
-                                selectSidebarItem(item.id)
-                            }
-                        }
-                    }
-
-                    // Group 1.5: 趣味挑战
-                    VStack(alignment: .leading, spacing: 4) {
-                        XiaoyaWindowSidebarSectionHeader("趣味挑战")
-                        ForEach([
-                            XiaoyaWindowSidebarItem(
-                                id: EnglishStudyScreen.challenge.sidebarId,
-                                title: "连击闯关",
-                                symbol: "bolt.fill"
-                            ),
-                            XiaoyaWindowSidebarItem(
-                                id: EnglishStudyScreen.questMap.sidebarId,
-                                title: "寻宝三连关",
-                                symbol: "map.fill"
-                            ),
-                        ]) { item in
                             XiaoyaWindowSidebarRow(
                                 item: item,
                                 isSelected: item.id == selectedId,
@@ -530,23 +498,51 @@ private struct EnglishStudyGroupedSidebar: View {
                             }
                         }
                     }
+
+                    // Group 4: 趣味挑战（放到快速训练和专项训练下面）
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("趣味挑战")
+                        ForEach([
+                            XiaoyaWindowSidebarItem(
+                                id: EnglishStudyScreen.challenge.sidebarId,
+                                title: "连击闯关",
+                                symbol: "bolt.fill"
+                            ),
+                            XiaoyaWindowSidebarItem(
+                                id: EnglishStudyScreen.questMap.sidebarId,
+                                title: "寻宝三连关",
+                                symbol: "map.fill"
+                            ),
+                        ]) { item in
+                            XiaoyaWindowSidebarRow(
+                                item: item,
+                                isSelected: item.id == selectedId,
+                                accent: accent
+                            ) {
+                                selectSidebarItem(item.id)
+                            }
+                        }
+                    }
+
+                    // Group 5: 词库（原「全部词库」，放到最下面）
+                    XiaoyaHairlineDivider()
+                    XiaoyaWindowSidebarRow(
+                        item: XiaoyaWindowSidebarItem(
+                            id: EnglishStudyScreen.cards.sidebarId,
+                            title: "词库",
+                            symbol: "books.vertical",
+                            badgeCount: max(controller.totalPublicWordCount, controller.counts.total),
+                            badgeIsWarning: false
+                        ),
+                        isSelected: selectedId == EnglishStudyScreen.cards.sidebarId,
+                        accent: accent
+                    ) {
+                        selectSidebarItem(EnglishStudyScreen.cards.sidebarId)
+                    }
                 }
             },
             footer: {
-                VStack(spacing: 8) {
-                    XiaoyaHairlineDivider()
-                    XiaoyaWindowSidebarFooterStatCard {
-                        HStack(spacing: 6) {
-                            Image(systemName: "waveform")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                            Text("真人美音 + 键盘快练就绪")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                                .lineLimit(1)
-                        }
-                    }
-                }
+                EmptyView()
             }
         )
     }

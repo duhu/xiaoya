@@ -43,7 +43,7 @@ struct EnglishTrainingStageShell: View {
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .multilineTextAlignment(.center)
                     HStack(spacing: 10) {
-                        Button("去全部词库选书") {
+                        Button("去词库选书") {
                             study.screen = .cards
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
@@ -118,66 +118,12 @@ struct EnglishTrainingStageShell: View {
     }
 
     private var sourceMenuPicker: some View {
-        Menu {
-            Button("智能推荐（错词优先）") {
-                Task { await training.changeSource(.smartDue) }
-            }
-            if study.wrongOrLearningCount > 0 {
-                Button("仅错词本（\(study.wrongOrLearningCount) 词）") {
-                    Task { await training.changeSource(.wrongOnly) }
-                }
-            }
-            if study.lookupWordCount > 0 {
-                Button("随手查词本（\(study.lookupWordCount) 词）") {
-                    Task { await training.changeSource(.lookup) }
-                }
-            }
-            if !study.wordbooks.isEmpty {
-                Divider()
-                ForEach(study.wordbooks) { wb in
-                    if let units = wb.units, !units.isEmpty {
-                        Menu("\(wb.title)（\(wb.wordCount)）") {
-                            Button("全书随机") {
-                                Task {
-                                    await training.changeSource(
-                                        .wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: "")
-                                    )
-                                }
-                            }
-                            Divider()
-                            ForEach(units) { u in
-                                Button("\(u.unitTag)（\(u.count) 词）") {
-                                    Task {
-                                        await training.changeSource(
-                                            .wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: u.unitTag)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Button("\(wb.title)（\(wb.wordCount)）") {
-                            Task {
-                                await training.changeSource(
-                                    .wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: "")
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label(training.source.label, systemImage: "books.vertical")
-                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                .foregroundStyle(XiaoyaPalette.ink)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(XiaoyaPalette.cardSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1))
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .xiaoyaPointerHover()
+        EnglishSourcePickerButton(
+            study: study,
+            training: training,
+            accent: accent,
+            reloadOnSelect: true
+        )
     }
 
     private var roundSizePicker: some View {
@@ -263,18 +209,18 @@ struct EnglishTrainingStageShell: View {
 
                 Spacer()
 
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Image(systemName: "timer")
-                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .font(XiaoyaType.rounded(17, weight: .semibold))
                         .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                     Text(formatEnglishTrainingDuration(training.elapsedSeconds))
-                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .semibold))
+                        .font(XiaoyaType.mono(20, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(XiaoyaPalette.ink)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(accent.opacity(0.10), in: Capsule())
+                .padding(.horizontal, 13)
+                .padding(.vertical, 5)
+                .background(accent.opacity(0.11), in: Capsule())
 
                 let doneToday = training.todayCount(for: training.activeKind)
                 HStack(spacing: 4) {
@@ -438,6 +384,14 @@ struct EnglishTrainingStageShell: View {
                                 Text(card.word)
                                     .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
                                     .foregroundStyle(XiaoyaPalette.ink)
+                                if card.chunks.count > 1 {
+                                    Text(card.chunks.joined(separator: "·"))
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(accent.opacity(0.09), in: Capsule())
+                                }
                                 if !card.phoneticUs.isEmpty {
                                     Text(card.phoneticUs)
                                         .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
@@ -646,5 +600,244 @@ struct EnglishRewardStripView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
         .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+// MARK: - Two-Column Popover Wordbook & Unit Picker (Zero Hover-Slip Submenus)
+
+struct EnglishSourcePickerButton: View {
+    @ObservedObject var study: EnglishStudyController
+    @ObservedObject var training: EnglishTrainingController
+    let accent: Color
+    var reloadOnSelect: Bool = true
+
+    @State private var isPresented: Bool = false
+    @State private var selectedBookId: String? = nil
+
+    private var activePreviewBook: EnglishWordbookSummary? {
+        if let id = selectedBookId, let found = study.wordbooks.first(where: { $0.id == id }) {
+            return found
+        }
+        if case let .wordbook(bookId, _, _, _) = training.source,
+           let found = study.wordbooks.first(where: { $0.id == bookId }) {
+            return found
+        }
+        return study.wordbooks.first
+    }
+
+    var body: some View {
+        Button {
+            if case let .wordbook(bookId, _, _, _) = training.source {
+                selectedBookId = bookId
+            } else {
+                selectedBookId = study.wordbooks.first?.id
+            }
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "books.vertical")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                Text(training.source.label)
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+            .foregroundStyle(XiaoyaPalette.ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(XiaoyaPalette.cardSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1))
+        }
+        .buttonStyle(EnglishTrainingHoverStyle())
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            popoverContent
+        }
+    }
+
+    private var popoverContent: some View {
+        HStack(alignment: .top, spacing: 0) {
+            // Left Column: Quick Scopes + All Wordbooks
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 4) {
+                    quickRow(title: "智能推荐（错词优先）", subtitle: "个人词池不足 5 词自动补词", source: .smartDue)
+                    if study.wrongOrLearningCount > 0 {
+                        quickRow(title: "仅错词本", subtitle: "\(study.wrongOrLearningCount) 词", source: .wrongOnly)
+                    }
+                    if study.lookupWordCount > 0 {
+                        quickRow(title: "随手查词本", subtitle: "\(study.lookupWordCount) 词", source: .lookup)
+                    }
+
+                    if !study.wordbooks.isEmpty {
+                        XiaoyaHairlineDivider()
+                            .padding(.vertical, 4)
+                        Text("教材词库（点选右侧挑单元）")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 2)
+
+                        ForEach(study.wordbooks) { wb in
+                            let focused = activePreviewBook?.id == wb.id
+                            Button {
+                                if let units = wb.units, !units.isEmpty {
+                                    selectedBookId = wb.id
+                                } else {
+                                    applySource(.wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: ""))
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(wb.title)
+                                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: focused ? .semibold : .medium))
+                                            .foregroundStyle(focused ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
+                                            .lineLimit(1)
+                                        Text("\(wb.wordCount) 词")
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor))
+                                            .monospacedDigit()
+                                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let units = wb.units, !units.isEmpty {
+                                        Image(systemName: "chevron.right")
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                            .foregroundStyle(focused ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.tertiaryInk)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(focused ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(EnglishTrainingHoverStyle())
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .frame(width: 268)
+
+            Rectangle()
+                .fill(XiaoyaPalette.hairline)
+                .frame(width: 1)
+
+            // Right Column: Units / Topics for Focused Wordbook
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let book = activePreviewBook {
+                        Text(book.title)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .bold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 4)
+
+                        let isWholeSelected = isSourceSelected(.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: ""))
+                        unitOptionRow(
+                            title: "全书随机",
+                            countText: "\(book.wordCount) 词",
+                            selected: isWholeSelected
+                        ) {
+                            applySource(.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: ""))
+                        }
+
+                        if let units = book.units, !units.isEmpty {
+                            XiaoyaHairlineDivider()
+                                .padding(.vertical, 4)
+                            ForEach(units) { u in
+                                let target = EnglishTrainingSource.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: u.unitTag)
+                                unitOptionRow(
+                                    title: u.unitTag,
+                                    countText: "\(u.count) 词",
+                                    selected: isSourceSelected(target)
+                                ) {
+                                    applySource(target)
+                                }
+                            }
+                        }
+                    } else {
+                        Text("暂无可用词库")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                            .padding(12)
+                    }
+                }
+                .padding(10)
+            }
+            .frame(width: 230)
+        }
+        .frame(height: 390)
+        .background(XiaoyaPalette.cardSurface)
+    }
+
+    private func quickRow(title: String, subtitle: String, source: EnglishTrainingSource) -> some View {
+        let selected = isSourceSelected(source)
+        return Button {
+            applySource(source)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
+                    Text(subtitle)
+                        .font(XiaoyaType.rounded(XiaoyaType.floor))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                }
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EnglishTrainingHoverStyle())
+    }
+
+    private func unitOptionRow(title: String, countText: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
+                    .lineLimit(1)
+                Spacer()
+                Text(countText)
+                    .font(XiaoyaType.rounded(XiaoyaType.floor))
+                    .monospacedDigit()
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EnglishTrainingHoverStyle())
+    }
+
+    private func isSourceSelected(_ candidate: EnglishTrainingSource) -> Bool {
+        training.source == candidate
+    }
+
+    private func applySource(_ next: EnglishTrainingSource) {
+        isPresented = false
+        if reloadOnSelect {
+            Task { await training.changeSource(next) }
+        } else {
+            training.source = next
+        }
     }
 }

@@ -56,6 +56,30 @@ struct EnglishWordCardView: View {
             }
 
             HStack(spacing: 8) {
+                if let wb = controller.activeWordbook {
+                    Menu {
+                        Button("单词自检") { startTrainingFromCatalog(wb: wb, kind: .selfCheck) }
+                        Button("单词速听") { startTrainingFromCatalog(wb: wb, kind: .speedListen) }
+                        Divider()
+                        Button("英文选义") { startTrainingFromCatalog(wb: wb, kind: .enToZh) }
+                        Button("中文选词") { startTrainingFromCatalog(wb: wb, kind: .zhToEn) }
+                        Button("听音选义") { startTrainingFromCatalog(wb: wb, kind: .listenToZh) }
+                        Button("单词拼写") { startTrainingFromCatalog(wb: wb, kind: .spellFull) }
+                        Button("组合拼写") { startTrainingFromCatalog(wb: wb, kind: .spellChunks) }
+                        Divider()
+                        Button("连击闯关") { startChallengeFromCatalog(wb: wb) }
+                    } label: {
+                        Label(controller.selectedUnitTag.isEmpty ? "练本书" : "练本单元", systemImage: "play.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(XiaoyaPalette.cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1))
+                    .disabled(controller.catalogTotal == 0)
+                }
+
                 Button {
                     launchCurrentCatalogDictation(randomLimit: 10)
                 } label: {
@@ -263,6 +287,15 @@ struct EnglishWordCardView: View {
                             Text(item.word)
                                 .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
                                 .foregroundStyle(XiaoyaPalette.ink)
+                            if item.displayChunks.count > 1 {
+                                Text(item.displayChunks.joined(separator: "·"))
+                                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(accent.opacity(0.09), in: Capsule())
+                                    .lineLimit(1)
+                            }
                             if !item.phoneticUs.isEmpty {
                                 Text(item.phoneticUs)
                                     .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
@@ -475,6 +508,26 @@ struct EnglishWordCardView: View {
         case "CUSTOM": return "自定义导入词"
         default: return "全部词库"
         }
+    }
+
+    private func startTrainingFromCatalog(wb: EnglishWordbookSummary, kind: EnglishTrainingKind) {
+        controller.training.source = .wordbook(
+            bookId: wb.id,
+            bookCode: wb.code,
+            title: wb.title,
+            unitTag: controller.selectedUnitTag
+        )
+        controller.openTraining(kind)
+    }
+
+    private func startChallengeFromCatalog(wb: EnglishWordbookSummary) {
+        controller.training.source = .wordbook(
+            bookId: wb.id,
+            bookCode: wb.code,
+            title: wb.title,
+            unitTag: controller.selectedUnitTag
+        )
+        controller.launchChallenge(kind: .listenToZh)
     }
 
     private func launchCurrentCatalogDictation(randomLimit: Int?) {

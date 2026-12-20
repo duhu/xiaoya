@@ -267,7 +267,7 @@ final class EnglishTrainingController: ObservableObject {
         phase = .loading
         let resolved = await loadCardsForCurrentSource()
         if resolved.targets.isEmpty {
-            phase = .empty("当前范围还没有单词，可切换上方词书，或在「全部词库」挑选教材。")
+            phase = .empty("当前范围还没有单词，可切换上方词书，或在「词库」挑选教材。")
             return
         }
         let wrongPool = study.words
@@ -353,7 +353,11 @@ final class EnglishTrainingController: ObservableObject {
         source = nextSource
         customSessionTitle = nil
         backendReviewPlanId = nil
-        await open(kind: activeKind)
+        if isChallengeMode {
+            await openChallenge(kind: activeKind)
+        } else {
+            await open(kind: activeKind)
+        }
     }
 
     func changeRoundSize(_ nextSize: Int) async {
@@ -462,7 +466,7 @@ final class EnglishTrainingController: ObservableObject {
 
         switch source {
         case .smartDue:
-            if !personalCards.isEmpty {
+            if personalCards.count >= 5 {
                 let prioritized = personalCards.sorted { lhs, rhs in
                     let lr = statusPriority(lhs.status)
                     let rr = statusPriority(rhs.status)
@@ -473,12 +477,22 @@ final class EnglishTrainingController: ObservableObject {
                 }
                 return (prioritized, mergePool(primary: prioritized))
             }
-            // Fall back smoothly to first available textbook wordbook so kids never hit an empty wall!
+            // When personal pool is empty or too small (<5 words, e.g. only 1 word in today's dictation),
+            // keep personal words first and top up from the first textbook wordbook so kids never get stuck on 1 word.
+            var combined = personalCards.sorted { lhs, rhs in
+                let lr = statusPriority(lhs.status)
+                let rr = statusPriority(rhs.status)
+                if lr != rr { return lr < rr }
+                let lm = lhs.wrongCount + (localMistakeCounts[lhs.normalizedWord.lowercased()] ?? 0)
+                let rm = rhs.wrongCount + (localMistakeCounts[rhs.normalizedWord.lowercased()] ?? 0)
+                return lm > rm
+            }
             if let firstBook = study.wordbooks.first {
                 let bookCards = await fetchWordbookCards(bookId: firstBook.id, unitTag: "")
-                return (bookCards, mergePool(primary: bookCards))
+                let seen = Set(combined.map { $0.normalizedWord.lowercased() })
+                combined.append(contentsOf: bookCards.filter { !seen.contains($0.normalizedWord.lowercased()) })
             }
-            return ([], [])
+            return (combined, mergePool(primary: combined))
 
         case .wrongOnly:
             let wrong = personalCards.filter {

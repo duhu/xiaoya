@@ -52,13 +52,20 @@ struct EnglishChallengeHubView: View {
         VStack(alignment: .leading, spacing: 20) {
             // Header banner
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     Image(systemName: "bolt.fill")
                         .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                         .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                     Text("连击闯关挑战")
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
+                    Spacer()
+                    EnglishSourcePickerButton(
+                        study: controller,
+                        training: controller.training,
+                        accent: accent,
+                        reloadOnSelect: false
+                    )
                 }
                 Text("每局 10 词、轻松 2 分钟：连续答对 5 题立即点亮暴击星（额外 +1 颗真星星，单轮最多 3 颗），不设焦虑倒计时。")
                     .font(XiaoyaType.rounded(XiaoyaType.subhead))
@@ -76,7 +83,7 @@ struct EnglishChallengeHubView: View {
                     }
                     .padding(.top, 2)
                 } else {
-                    Text("当前没有历史错词，本轮将从你的教材词库随机抽取 10 个单词发起连击。")
+                    Text("当前没有历史错词，本轮将从「\(controller.training.source.label)」抽取 10 个单词发起连击。")
                         .font(XiaoyaType.rounded(XiaoyaType.caption))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
