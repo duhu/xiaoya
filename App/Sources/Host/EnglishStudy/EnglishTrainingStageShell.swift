@@ -263,6 +263,19 @@ struct EnglishTrainingStageShell: View {
 
                 Spacer()
 
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    Text(formatEnglishTrainingDuration(training.elapsedSeconds))
+                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.ink)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(accent.opacity(0.10), in: Capsule())
+
                 let doneToday = training.todayCount(for: training.activeKind)
                 HStack(spacing: 4) {
                     Image(systemName: doneToday >= training.activeKind.dailyGoal ? "checkmark.circle.fill" : "flag")
@@ -305,6 +318,56 @@ struct EnglishTrainingStageShell: View {
 
     // MARK: - Celebration Summary Card
 
+    private func timingComparisonStrip(_ cmp: EnglishTrainingTimingComparison, recent: [Int]) -> some View {
+        let trendText = recent.map(formatEnglishTrainingDuration).joined(separator: " → ")
+        let deltaView: (text: String, color: Color) = {
+            guard let delta = cmp.deltaFromPreviousSec else {
+                return ("已记录第 1 轮，下轮完成可对比提速", XiaoyaPalette.secondaryInk)
+            }
+            if delta < 0 {
+                return ("比上轮快 \(abs(delta)) 秒", XiaoyaAccentContrast(accent).onPaper)
+            } else if delta > 0 {
+                return ("比上轮慢 \(delta) 秒", XiaoyaPalette.statusAmber)
+            } else {
+                return ("与上轮用时持平", XiaoyaPalette.secondaryInk)
+            }
+        }()
+
+        return HStack(spacing: 10) {
+            Image(systemName: cmp.isNewBest ? "bolt.fill" : "timer")
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .bold))
+                .foregroundStyle(cmp.isNewBest ? XiaoyaPalette.statusAmber : XiaoyaAccentContrast(accent).onPaper)
+
+            Text(deltaView.text)
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                .foregroundStyle(deltaView.color)
+
+            if cmp.isNewBest {
+                Text("新纪录")
+                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(XiaoyaPalette.statusAmber.opacity(0.14), in: Capsule())
+            }
+
+            Text("· 最佳 \(formatEnglishTrainingDuration(cmp.bestSec))")
+                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                .monospacedDigit()
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
+
+            if recent.count >= 2 {
+                Text("· 近期 \(trendText)")
+                    .font(XiaoyaType.mono(XiaoyaType.floor, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(accent.opacity(0.06), in: Capsule())
+    }
+
     private func summaryCard(_ summary: EnglishTrainingRoundSummary) -> some View {
         VStack(spacing: 20) {
             HStack(spacing: 10) {
@@ -339,10 +402,13 @@ struct EnglishTrainingStageShell: View {
                     .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
                     .multilineTextAlignment(.center)
-                Text("本轮 \(summary.total) 词 · 正确 \(summary.correct) 词（\(summary.accuracyPercent)%）· 最高连对 \(summary.maxStreak) · 用时 \(summary.durationSec) 秒")
+                Text("本轮 \(summary.total) 词 · 正确 \(summary.correct) 词（\(summary.accuracyPercent)%）· 最高连对 \(summary.maxStreak) · 用时 \(formatEnglishTrainingDuration(summary.durationSec))")
                     .font(XiaoyaType.rounded(XiaoyaType.subhead))
                     .monospacedDigit()
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if let cmp = training.lastRoundComparison {
+                    timingComparisonStrip(cmp, recent: training.lastRoundRecentDurations)
+                }
                 if training.isChallengeMode && !training.bossWordIds.isEmpty {
                     Text("本轮击败 Boss 错词 \(training.defeatedBossCount) / \(training.bossWordIds.count) 个")
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
@@ -362,7 +428,7 @@ struct EnglishTrainingStageShell: View {
                 XiaoyaHairlineDivider()
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("本轮需要加强（\(summary.wrongCards.count) 词）")
+                    Text("本轮需要加强（\(summary.wrongCards.count) 词，已记入错词本）")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.ink)
 

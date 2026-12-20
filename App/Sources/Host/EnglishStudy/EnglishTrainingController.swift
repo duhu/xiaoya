@@ -68,6 +68,11 @@ final class EnglishTrainingController: ObservableObject {
     @Published var comboBonusTriggered: Bool = false
     @Published var activeQuestTarget: EnglishUnitQuestTarget? = nil
 
+    // Round Timing & Cross-Round Comparison
+    @Published var elapsedSeconds: Int = 0
+    @Published var lastRoundComparison: EnglishTrainingTimingComparison? = nil
+    @Published var lastRoundRecentDurations: [Int] = []
+
     // 1. 单词自检 (Self Check)
     @Published var selfCheckRevealed: Bool = false
     @Published var selfCheckMarkedUnknown: Bool = false
@@ -124,11 +129,16 @@ final class EnglishTrainingController: ObservableObject {
     private var autoAdvanceTask: Task<Void, Never>? = nil
     private var speedLoopTask: Task<Void, Never>? = nil
     private var backendCreateTask: Task<Void, Never>? = nil
+    private var timerTask: Task<Void, Never>? = nil
     private var speechCapture: HanziAudioCapture? = nil
     private var audioLockToken: UUID? = nil
     private var voiceSessionId: UUID? = nil
     private var speechStopRequestedBeforeStart: Bool = false
     private var cachedBookEntries: [String: [EnglishTrainingWordCard]] = [:]
+    private var localMistakeCounts: [String: Int] = [:]
+
+    private static let timingHistoryKey = "xiaoya.english.trainingTimings.v1"
+    private static let mistakeCountsKey = "xiaoya.english.trainingMistakes.v1"
 
     init(study: EnglishStudyController, pairing: PlatformPairingClient) {
         self.study = study
@@ -140,6 +150,7 @@ final class EnglishTrainingController: ObservableObject {
             self.autoPlayAudio = UserDefaults.standard.bool(forKey: "xiaoya.english.training.autoplay")
         }
         loadLocalDailyCounts()
+        loadLocalMistakeCounts()
     }
 
     var currentCard: EnglishTrainingWordCard? {
@@ -201,6 +212,8 @@ final class EnglishTrainingController: ObservableObject {
         speedLoopTask = nil
         backendCreateTask?.cancel()
         backendCreateTask = nil
+        timerTask?.cancel()
+        timerTask = nil
         speedIsPlaying = false
         cancelSpeechRecording()
         study.stopSpeech()
@@ -364,6 +377,9 @@ final class EnglishTrainingController: ObservableObject {
         submittedItems = []
         backendSessionId = nil
         roundStartedAt = Date()
+        elapsedSeconds = 0
+        lastRoundComparison = nil
+        lastRoundRecentDurations = []
 
         if activeKind.isChoiceMode {
             choiceQuestions = EnglishTrainingEngine.buildChoiceQuestions(
@@ -377,7 +393,9 @@ final class EnglishTrainingController: ObservableObject {
 
         speedFlaggedIds = []
         speedPeekRevealed = false
+        speedIsPlaying = false
         phase = .active
+        startRoundTimer()
         prepareCurrentItem()
 
         if recordBackend {
@@ -449,7 +467,9 @@ final class EnglishTrainingController: ObservableObject {
                     let lr = statusPriority(lhs.status)
                     let rr = statusPriority(rhs.status)
                     if lr != rr { return lr < rr }
-                    return lhs.wrongCount > rhs.wrongCount
+                    let lm = lhs.wrongCount + (localMistakeCounts[lhs.normalizedWord.lowercased()] ?? 0)
+                    let rm = rhs.wrongCount + (localMistakeCounts[rhs.normalizedWord.lowercased()] ?? 0)
+                    return lm > rm
                 }
                 return (prioritized, mergePool(primary: prioritized))
             }
@@ -461,7 +481,9 @@ final class EnglishTrainingController: ObservableObject {
             return ([], [])
 
         case .wrongOnly:
-            let wrong = personalCards.filter { $0.status == "wrong" || $0.status == "learning" }
+            let wrong = personalCards.filter {
+                $0.status == "wrong" || $0.status == "learning" || (localMistakeCounts[$0.normalizedWord.lowercased()] ?? 0) > 0
+            }
             return (wrong, mergePool(primary: wrong + personalCards))
 
         case .lookup:
@@ -556,6 +578,7 @@ final class EnglishTrainingController: ObservableObject {
             if !wrongCardIds.contains(card.id) {
                 wrongCardIds.append(card.id)
             }
+            recordLocalMistake(for: card)
             if soundEffectsEnabled {
                 EnglishTrainingSoundFX.shared.playWrong()
             }
@@ -586,6 +609,7 @@ final class EnglishTrainingController: ObservableObject {
     func finishRound() {
         stopAllActivity()
         let duration = max(1, Int(Date().timeIntervalSince(roundStartedAt)))
+        elapsedSeconds = duration
 
         // Speed listen builds outcomes from flagged words
         if activeKind == .speedListen && submittedItems.isEmpty {
@@ -618,6 +642,12 @@ final class EnglishTrainingController: ObservableObject {
             wrongCards: wrongCards
         )
         phase = .completed(summary)
+        recordAndCompareRoundTiming(
+            kind: activeKind,
+            total: queue.count,
+            correct: correctCount,
+            durationSec: duration
+        )
         incrementLocalDailyCount(for: activeKind)
         if let quest = activeQuestTarget {
             activeQuestTarget = nil
@@ -1466,6 +1496,103 @@ final class EnglishTrainingController: ObservableObject {
         localDailyCounts[kind] = next
         UserDefaults.standard.set(next, forKey: Self.todayKeyPrefix() + kind.rawValue)
     }
+
+    private func startRoundTimer() {
+        timerTask?.cancel()
+        timerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.phase == .active else { break }
+                self.elapsedSeconds = max(0, Int(Date().timeIntervalSince(self.roundStartedAt)))
+            }
+        }
+    }
+
+    private func loadLocalMistakeCounts() {
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.mistakeCountsKey) as? [String: Int] {
+            localMistakeCounts = saved
+        }
+    }
+
+    private func recordLocalMistake(for card: EnglishTrainingWordCard) {
+        let key = card.normalizedWord.lowercased()
+        guard !key.isEmpty else { return }
+        localMistakeCounts[key] = (localMistakeCounts[key] ?? 0) + 1
+        UserDefaults.standard.set(localMistakeCounts, forKey: Self.mistakeCountsKey)
+    }
+
+    private func timingBucketKey(kind: EnglishTrainingKind, total: Int) -> String {
+        "\(kind.rawValue):\(total)"
+    }
+
+    private func loadTimingHistory() -> [String: [EnglishTrainingRoundTimingRecord]] {
+        guard let data = UserDefaults.standard.data(forKey: Self.timingHistoryKey),
+              let decoded = try? JSONDecoder().decode([String: [EnglishTrainingRoundTimingRecord]].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func recordAndCompareRoundTiming(kind: EnglishTrainingKind, total: Int, correct: Int, durationSec: Int) {
+        guard total > 0 else { return }
+        var history = loadTimingHistory()
+        let key = timingBucketKey(kind: kind, total: total)
+        var bucket = history[key] ?? []
+
+        let previous = bucket.last
+        let prevBest = bucket.map(\.durationSec).min()
+        let isNewBest = prevBest.map { durationSec < $0 } ?? false
+        let bestSec = prevBest.map { min($0, durationSec) } ?? durationSec
+        let delta = previous.map { durationSec - $0.durationSec }
+
+        let entry = EnglishTrainingRoundTimingRecord(
+            durationSec: durationSec,
+            total: total,
+            correct: correct,
+            recordedAt: Date().timeIntervalSince1970
+        )
+        bucket.append(entry)
+        if bucket.count > 20 {
+            bucket.removeFirst(bucket.count - 20)
+        }
+        history[key] = bucket
+        if let encoded = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(encoded, forKey: Self.timingHistoryKey)
+        }
+
+        lastRoundComparison = EnglishTrainingTimingComparison(
+            currentSec: durationSec,
+            previousSec: previous?.durationSec,
+            bestSec: bestSec,
+            deltaFromPreviousSec: delta,
+            isNewBest: isNewBest,
+            roundNumber: bucket.count
+        )
+        lastRoundRecentDurations = bucket.suffix(4).map(\.durationSec)
+    }
+}
+
+struct EnglishTrainingRoundTimingRecord: Codable, Sendable {
+    let durationSec: Int
+    let total: Int
+    let correct: Int
+    let recordedAt: TimeInterval
+}
+
+struct EnglishTrainingTimingComparison: Sendable {
+    let currentSec: Int
+    let previousSec: Int?
+    let bestSec: Int
+    let deltaFromPreviousSec: Int? // negative means faster than previous round
+    let isNewBest: Bool
+    let roundNumber: Int
+}
+
+func formatEnglishTrainingDuration(_ seconds: Int) -> String {
+    let clamped = max(0, seconds)
+    let m = clamped / 60
+    let s = clamped % 60
+    return String(format: "%02d:%02d", m, s)
 }
 
 // MARK: - Word Mapping Extension
