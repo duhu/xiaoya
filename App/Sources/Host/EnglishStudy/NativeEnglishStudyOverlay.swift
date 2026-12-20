@@ -24,6 +24,8 @@ struct NativeEnglishStudyOverlay: View {
         case .today: return "今日默写"
         case .cards: return "全部词库与点读"
         case .dictation: return "纸上防偷看默写"
+        case .challenge: return "连击闯关挑战"
+        case .questMap: return "单元寻宝三连关"
         case let .training(kind): return "\(kind.group.title) · \(kind.title)"
         }
     }
@@ -96,6 +98,10 @@ struct NativeEnglishStudyOverlay: View {
                             EnglishWordCardView(controller: controller, accent: accent)
                         case .dictation:
                             EnglishDictationStageView(controller: controller, accent: accent)
+                        case .challenge:
+                            EnglishChallengeHubView(controller: controller, accent: accent)
+                        case .questMap:
+                            EnglishQuestMapView(controller: controller, accent: accent)
                         case .training:
                             EnglishTrainingStageShell(
                                 study: controller,
@@ -455,6 +461,31 @@ private struct EnglishStudyGroupedSidebar: View {
                         }
                     }
 
+                    // Group 1.5: 趣味挑战
+                    VStack(alignment: .leading, spacing: 4) {
+                        XiaoyaWindowSidebarSectionHeader("趣味挑战")
+                        ForEach([
+                            XiaoyaWindowSidebarItem(
+                                id: EnglishStudyScreen.challenge.sidebarId,
+                                title: "连击闯关",
+                                symbol: "bolt.fill"
+                            ),
+                            XiaoyaWindowSidebarItem(
+                                id: EnglishStudyScreen.questMap.sidebarId,
+                                title: "寻宝三连关",
+                                symbol: "map.fill"
+                            ),
+                        ]) { item in
+                            XiaoyaWindowSidebarRow(
+                                item: item,
+                                isSelected: item.id == selectedId,
+                                accent: accent
+                            ) {
+                                selectSidebarItem(item.id)
+                            }
+                        }
+                    }
+
                     // Group 2: 快速训练 (2 项)
                     VStack(alignment: .leading, spacing: 4) {
                         XiaoyaWindowSidebarSectionHeader("快速训练")
@@ -534,6 +565,10 @@ private struct EnglishStudyGroupedSidebar: View {
             }
         case .dictation:
             controller.screen = .dictation
+        case .challenge:
+            controller.screen = .challenge
+        case .questMap:
+            controller.screen = .questMap
         case let .training(kind):
             controller.openTraining(kind)
         }

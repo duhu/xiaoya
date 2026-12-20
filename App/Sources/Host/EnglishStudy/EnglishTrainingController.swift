@@ -62,6 +62,12 @@ final class EnglishTrainingController: ObservableObject {
     @Published var wrongCardIds: [String] = []
     @Published var localDailyCounts: [EnglishTrainingKind: Int] = [:]
 
+    // Challenge & Unit Treasure Map
+    @Published var isChallengeMode: Bool = false
+    @Published var bossWordIds: Set<String> = []
+    @Published var comboBonusTriggered: Bool = false
+    @Published var activeQuestTarget: EnglishUnitQuestTarget? = nil
+
     // 1. 单词自检 (Self Check)
     @Published var selfCheckRevealed: Bool = false
     @Published var selfCheckMarkedUnknown: Bool = false
@@ -208,6 +214,10 @@ final class EnglishTrainingController: ObservableObject {
     ) async {
         stopAllActivity()
         lastReward = nil
+        isChallengeMode = false
+        bossWordIds = []
+        comboBonusTriggered = false
+        activeQuestTarget = nil
         activeKind = kind
         customSessionTitle = title
         backendReviewPlanId = reviewPlanId
@@ -230,8 +240,88 @@ final class EnglishTrainingController: ObservableObject {
         startRound(with: picked, pool: resolved.pool, recordBackend: true)
     }
 
+    func openChallenge(kind: EnglishTrainingKind) async {
+        stopAllActivity()
+        lastReward = nil
+        isChallengeMode = true
+        bossWordIds = []
+        comboBonusTriggered = false
+        activeQuestTarget = nil
+        activeKind = kind
+        customSessionTitle = "连击闯关 · \(kind.title)"
+        backendReviewPlanId = nil
+
+        phase = .loading
+        let resolved = await loadCardsForCurrentSource()
+        if resolved.targets.isEmpty {
+            phase = .empty("当前范围还没有单词，可切换上方词书，或在「全部词库」挑选教材。")
+            return
+        }
+        let wrongPool = study.words
+            .filter { $0.status == "wrong" || $0.status == "learning" }
+            .map(\.asTrainingCard)
+        let bossCards = Array(wrongPool.shuffled().prefix(2))
+        let bossIds = Set(bossCards.map(\.id))
+        let fillerPool = resolved.targets.filter { !bossIds.contains($0.id) }.shuffled()
+        let desiredRegular = max(0, 10 - bossCards.count)
+        let chosenRegular = Array(fillerPool.prefix(desiredRegular))
+        let roundCards = chosenRegular + bossCards
+        guard !roundCards.isEmpty else {
+            phase = .empty("当前范围还没有足够单词来发起挑战。")
+            return
+        }
+        bossWordIds = bossIds
+        startRound(with: roundCards, pool: mergePool(primary: roundCards + resolved.pool), recordBackend: true)
+    }
+
+    func openQuestStage(
+        kind: EnglishTrainingKind,
+        bookId: String,
+        bookCode: String,
+        bookTitle: String,
+        unitTag: String,
+        target: EnglishUnitQuestTarget,
+        title: String
+    ) async {
+        stopAllActivity()
+        lastReward = nil
+        isChallengeMode = false
+        bossWordIds = []
+        comboBonusTriggered = false
+        activeQuestTarget = target
+        activeKind = kind
+        customSessionTitle = title
+        backendReviewPlanId = nil
+        source = .wordbook(bookId: bookId, bookCode: bookCode, title: bookTitle, unitTag: unitTag)
+
+        phase = .loading
+        let cards = await fetchWordbookCards(bookId: bookId, unitTag: unitTag)
+        if cards.isEmpty {
+            phase = .empty("该单元暂无词条，请换一个单元试试。")
+            return
+        }
+        let cap = target.stage == 2 ? 8 : 10
+        let picked = Array(cards.shuffled().prefix(min(cap, cards.count)))
+        startRound(with: picked, pool: mergePool(primary: cards + study.words.map(\.asTrainingCard)), recordBackend: true)
+    }
+
+    var currentCardIsBoss: Bool {
+        guard isChallengeMode, let card = currentCard else { return false }
+        return bossWordIds.contains(card.id)
+    }
+
+    var defeatedBossCount: Int {
+        guard isChallengeMode, !bossWordIds.isEmpty else { return 0 }
+        let wrongSet = Set(wrongCardIds)
+        return queue.filter { bossWordIds.contains($0.id) && !wrongSet.contains($0.id) }.count
+    }
+
     func restartRound() async {
-        await open(kind: activeKind, reviewPlanId: backendReviewPlanId, title: customSessionTitle)
+        if isChallengeMode {
+            await openChallenge(kind: activeKind)
+        } else {
+            await open(kind: activeKind, reviewPlanId: backendReviewPlanId, title: customSessionTitle)
+        }
     }
 
     func practiceWrongCards(_ wrongCards: [EnglishTrainingWordCard]) async {
@@ -453,6 +543,9 @@ final class EnglishTrainingController: ObservableObject {
             correctCount += 1
             currentStreak += 1
             if currentStreak > maxStreak { maxStreak = currentStreak }
+            if currentStreak == 5 && !comboBonusTriggered {
+                comboBonusTriggered = true
+            }
             comboPulseId += 1
             if soundEffectsEnabled {
                 EnglishTrainingSoundFX.shared.playCorrect(streak: currentStreak)
@@ -526,6 +619,13 @@ final class EnglishTrainingController: ObservableObject {
         )
         phase = .completed(summary)
         incrementLocalDailyCount(for: activeKind)
+        if let quest = activeQuestTarget {
+            activeQuestTarget = nil
+            let passPct = queue.isEmpty ? 0 : (correctCount * 100) / queue.count
+            if passPct >= 60 {
+                study.recordQuestStageCleared(bookCode: quest.bookCode, unitTag: quest.unitTag, stage: quest.stage)
+            }
+        }
         if soundEffectsEnabled {
             EnglishTrainingSoundFX.shared.playVictory()
         }
@@ -1337,7 +1437,8 @@ final class EnglishTrainingController: ObservableObject {
             if let res = try? await self.pairing.submitEnglishSession(
                 sessionId: sid,
                 items: itemsToSend,
-                durationSec: durationSec
+                durationSec: durationSec,
+                maxStreak: self.maxStreak
             ) {
                 self.lastReward = res.reward
             }

@@ -5,10 +5,18 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
+struct EnglishUnitQuestTarget: Equatable, Sendable {
+    let bookCode: String
+    let unitTag: String
+    let stage: Int // 1 = 识词, 2 = 拼搭, 3 = 默写
+}
+
 enum EnglishStudyScreen: Equatable, Hashable {
     case today
     case cards // UI title: 「全部词库」 (with live word card)
     case dictation
+    case challenge
+    case questMap
     case training(EnglishTrainingKind)
 
     var sidebarId: String {
@@ -16,6 +24,8 @@ enum EnglishStudyScreen: Equatable, Hashable {
         case .today: return "today"
         case .cards: return "cards"
         case .dictation: return "dictation"
+        case .challenge: return "challenge"
+        case .questMap: return "questMap"
         case let .training(kind): return kind.rawValue
         }
     }
@@ -25,6 +35,8 @@ enum EnglishStudyScreen: Equatable, Hashable {
         case "today": self = .today
         case "cards": self = .cards
         case "dictation": self = .dictation
+        case "challenge": self = .challenge
+        case "questMap": self = .questMap
         default:
             guard let kind = EnglishTrainingKind(rawValue: sidebarId) else { return nil }
             self = .training(kind)
@@ -121,12 +133,115 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
 
+    // Challenge & Unit Treasure Map
+    @Published var questStampsMap: [String: [Int]] = [:]
+    @Published var selectedQuestBookCode: String = ""
+    @Published var activeDictationQuest: EnglishUnitQuestTarget? = nil
+
+    private static let questStampsDefaultsKey = "xiaoya.english.questStamps.v1"
+
     // Quick Quiz (legacy review-plan compatibility routed into EnglishTrainingController)
     lazy var training: EnglishTrainingController = EnglishTrainingController(study: self, pairing: pairing)
 
     init(pairing: PlatformPairingClient) {
         self.pairing = pairing
         super.init()
+        loadQuestStamps()
+    }
+
+    private func questKey(bookCode: String, unitTag: String) -> String {
+        "\(bookCode)::\(unitTag)"
+    }
+
+    private func loadQuestStamps() {
+        if let raw = UserDefaults.standard.data(forKey: Self.questStampsDefaultsKey),
+           let decoded = try? JSONDecoder().decode([String: [Int]].self, from: raw) {
+            questStampsMap = decoded
+        }
+    }
+
+    private func saveQuestStamps() {
+        if let encoded = try? JSONEncoder().encode(questStampsMap) {
+            UserDefaults.standard.set(encoded, forKey: Self.questStampsDefaultsKey)
+        }
+    }
+
+    func questStamps(bookCode: String, unitTag: String) -> Set<Int> {
+        Set(questStampsMap[questKey(bookCode: bookCode, unitTag: unitTag)] ?? [])
+    }
+
+    func isQuestUnitCleared(bookCode: String, unitTag: String) -> Bool {
+        let stamps = questStamps(bookCode: bookCode, unitTag: unitTag)
+        return stamps.contains(1) && stamps.contains(2) && stamps.contains(3)
+    }
+
+    func clearedQuestUnitsCount(for book: EnglishWordbookSummary) -> Int {
+        (book.units ?? []).filter { isQuestUnitCleared(bookCode: book.code, unitTag: $0.unitTag) }.count
+    }
+
+    func recordQuestStageCleared(bookCode: String, unitTag: String, stage: Int) {
+        guard (1...3).contains(stage) else { return }
+        let key = questKey(bookCode: bookCode, unitTag: unitTag)
+        var current = Set(questStampsMap[key] ?? [])
+        let wasCleared = current.count == 3
+        current.insert(stage)
+        questStampsMap[key] = current.sorted()
+        saveQuestStamps()
+        if !wasCleared && current.count == 3 {
+            showBanner("恭喜通关 \(bookCode) \(unitTag)！已点亮金星通关章")
+        } else {
+            let label = stage == 1 ? "识词关" : (stage == 2 ? "拼搭关" : "默写关")
+            showBanner("已盖章：\(bookCode) \(unitTag) · \(label)")
+        }
+    }
+
+    func launchQuestStage(book: EnglishWordbookSummary, unit: EnglishWordbookUnitSummary, stage: Int) {
+        stopSpeech()
+        let target = EnglishUnitQuestTarget(bookCode: book.code, unitTag: unit.unitTag, stage: stage)
+        if stage == 3 {
+            activeDictationQuest = target
+            let scope = EnglishPlanScope(
+                book: book.code,
+                units: [unit.unitTag],
+                orderMode: unit.count > 12 ? "random" : "sequential",
+                limit: min(12, max(1, unit.count)),
+                includeMastered: true
+            )
+            Task {
+                await startDictation(
+                    kind: "dictation_once",
+                    scope: scope,
+                    title: "寻宝第 3 关 · \(book.code) \(unit.unitTag)"
+                )
+            }
+        } else {
+            activeDictationQuest = nil
+            let kind: EnglishTrainingKind = stage == 1 ? .enToZh : .spellChunks
+            let title = stage == 1
+                ? "寻宝第 1 关 · \(book.code) \(unit.unitTag)"
+                : "寻宝第 2 关 · \(book.code) \(unit.unitTag)"
+            screen = .training(kind)
+            Task {
+                await training.openQuestStage(
+                    kind: kind,
+                    bookId: book.id,
+                    bookCode: book.code,
+                    bookTitle: book.title,
+                    unitTag: unit.unitTag,
+                    target: target,
+                    title: title
+                )
+            }
+        }
+    }
+
+    func launchChallenge(kind: EnglishTrainingKind) {
+        stopSpeech()
+        activeDictationQuest = nil
+        screen = .training(kind)
+        Task {
+            await training.openChallenge(kind: kind)
+        }
     }
 
     var counts: EnglishTodayCounts {
@@ -865,6 +980,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 wrongWords: wrongList,
                 reward: res.reward
             )
+            if let quest = activeDictationQuest, quest.stage == 3 {
+                activeDictationQuest = nil
+                let passBar = max(1, (dictationQueue.count + 1) / 2)
+                if res.session.correctCount >= passBar {
+                    recordQuestStageCleared(bookCode: quest.bookCode, unitTag: quest.unitTag, stage: 3)
+                }
+            }
             dictationPhase = .completed
             await refreshAll()
         } catch {

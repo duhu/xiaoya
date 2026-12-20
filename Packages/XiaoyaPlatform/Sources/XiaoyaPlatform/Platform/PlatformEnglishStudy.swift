@@ -148,6 +148,7 @@ public struct EnglishPlanScope: Codable, Equatable, Sendable {
 
 public struct EnglishWordbookUnitSummary: Codable, Equatable, Identifiable, Sendable {
     public let unitTag: String
+    public let label: String?
     public let count: Int
     public var id: String { unitTag }
 }
@@ -402,6 +403,7 @@ public struct EnglishSessionReward: Codable, Equatable, Sendable {
     public let energy: Int
     public let minutes: Int
     public let fixedWrongCount: Int
+    public let comboBonusStars: Int?
     public let cardUpdates: [EnglishCardRewardUpdate]
 
     public var hasVisibleReward: Bool {
@@ -607,11 +609,13 @@ extension PlatformPairingClient {
     public func submitEnglishSession(
         sessionId: String,
         items: [EnglishSessionSubmitItem],
-        durationSec: Int = 0
+        durationSec: Int = 0,
+        maxStreak: Int? = nil
     ) async throws -> EnglishSessionSubmitResponse {
         struct Body: Encodable {
             let items: [EnglishSessionSubmitItem]
             let durationSec: Int
+            let maxStreak: Int?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -619,7 +623,7 @@ extension PlatformPairingClient {
         var request = binding.request(path: "english/sessions/\(sessionId)/submit")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Body(items: items, durationSec: durationSec))
+        request.httpBody = try JSONEncoder().encode(Body(items: items, durationSec: durationSec, maxStreak: maxStreak))
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         if response.statusCode != 200 {

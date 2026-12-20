@@ -227,6 +227,40 @@ struct EnglishTrainingStageShell: View {
                     .id("combo-\(training.comboPulseId)")
                 }
 
+                if training.currentCardIsBoss {
+                    HStack(spacing: 4) {
+                        Image(systemName: "flame.fill")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                        Text("Boss 词")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                    }
+                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(XiaoyaPalette.statusAmber.opacity(0.14), in: Capsule())
+                }
+
+                if training.comboBonusTriggered {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                        Text("5 连击暴击星 +1")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                    }
+                    .foregroundStyle(XiaoyaPalette.statusAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(XiaoyaPalette.statusAmber.opacity(0.14), in: Capsule())
+                } else if training.isChallengeMode {
+                    Text("连击 \(min(training.currentStreak, 5))/5")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                }
+
                 Spacer()
 
                 let doneToday = training.todayCount(for: training.activeKind)
@@ -309,6 +343,11 @@ struct EnglishTrainingStageShell: View {
                     .font(XiaoyaType.rounded(XiaoyaType.subhead))
                     .monospacedDigit()
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if training.isChallengeMode && !training.bossWordIds.isEmpty {
+                    Text("本轮击败 Boss 错词 \(training.defeatedBossCount) / \(training.bossWordIds.count) 个")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.statusAmber)
+                }
             }
 
             if let reward = training.lastReward, reward.hasVisibleReward {
@@ -502,6 +541,11 @@ struct EnglishRewardStripView: View {
                         Text("订正旧错词 \(reward.fixedWrongCount) 个")
                             .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                    if (reward.comboBonusStars ?? 0) > 0 {
+                        Text("含 5 连击暴击星 +\(reward.comboBonusStars ?? 0)")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.statusAmber)
                     }
                 }
             } else if reward.cappedToday {
