@@ -13,6 +13,8 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @ObservedObject var controller: ChineseStudyController
     let initialMode: ChineseStudyCaptureMode
     let brandGreen: Color
+    var customModeTitle: String? = nil
+    var onExternalDictationPages: (([XiaoyaDeskCapturedPhoto]) -> Void)? = nil
     let onCloseWindow: () -> Void
 
     @StateObject private var cameraEngine = ExamDeskCameraEngine()
@@ -1796,6 +1798,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
         castSetupTask = nil
         cameraEngine.stop()
         castSession.stop()
+        if let onExternalDictationPages {
+            onExternalDictationPages(queuedDictationPages)
+            return
+        }
         if activeMode == .gradeRecitation {
             controller.handleCapturedRecitationPages(queuedDictationPages)
         } else {
@@ -1932,6 +1938,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private var modeTitle: String {
+        if let customModeTitle, !customModeTitle.isEmpty {
+            return customModeTitle
+        }
         switch activeMode {
         case .extractWords: return "课本识词"
         case .gradeDictation: return "默写打分"

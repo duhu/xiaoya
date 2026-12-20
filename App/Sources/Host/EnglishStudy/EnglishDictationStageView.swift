@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import XiaoyaCore
-import XiaoyaDeskCapture
 import XiaoyaPlatform
 import XiaoyaUI
 
@@ -10,8 +9,6 @@ struct EnglishDictationStageView: View {
     let accent: Color
 
     @State private var keyMonitor: Any?
-    @State private var showPhotoCaptureSheet: Bool = false
-    @State private var photoRelayConfig: ExamCastRelayConfiguration? = nil
 
     var body: some View {
         Group {
@@ -28,22 +25,6 @@ struct EnglishDictationStageView: View {
         }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
-        .sheet(isPresented: $showPhotoCaptureSheet) {
-            XiaoyaDeskCaptureSheet(
-                title: "拍英语默写纸",
-                subtitle: "支持书桌摄像头、手机扫码 / USB 或本地图片，AI 自动识别英文拼写并标记错题",
-                allowROICrop: false,
-                confirmButtonTitle: "开始英文识别批改",
-                relayConfiguration: photoRelayConfig,
-                onCaptured: { photo in
-                    showPhotoCaptureSheet = false
-                    Task { await controller.addAndGradeDictationPhoto(photo.jpegData) }
-                },
-                onCancel: {
-                    showPhotoCaptureSheet = false
-                }
-            )
-        }
     }
 
     private var setupView: some View {
@@ -235,12 +216,18 @@ struct EnglishDictationStageView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 8) {
-                                Text(word.word)
-                                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
-                                Text(word.displayChunks.joined(separator: "·"))
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                if word.displayChunks.count > 1 {
+                                    EnglishPhonicsSyllableBlocksView(
+                                        chunks: word.displayChunks,
+                                        accent: accent,
+                                        size: .mini,
+                                        showSeparator: true
+                                    )
+                                } else {
+                                    Text(word.word)
+                                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                                        .foregroundStyle(XiaoyaPalette.ink)
+                                }
                                 if isSkipped {
                                     Text("已标不会")
                                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
@@ -382,10 +369,7 @@ struct EnglishDictationStageView: View {
     }
 
     private func openPhotoCapture() {
-        Task { @MainActor in
-            photoRelayConfig = await controller.scanRelayConfiguration(title: "拍英语默写纸")
-            showPhotoCaptureSheet = true
-        }
+        controller.openPhotoGradingWorkbench()
     }
 
     private var photoGradingStatusStrip: some View {

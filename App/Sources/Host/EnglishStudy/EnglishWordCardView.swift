@@ -7,13 +7,6 @@ struct EnglishWordCardView: View {
     @ObservedObject var controller: EnglishStudyController
     let accent: Color
 
-    private let syllableTones: [(bg: Color, ink: Color, bar: Color)] = [
-        (Color(red: 0.92, green: 0.96, blue: 0.94), Color(red: 0.11, green: 0.31, blue: 0.24), Color(red: 0.42, green: 0.70, blue: 0.59)),
-        (Color(red: 0.92, green: 0.95, blue: 0.99), Color(red: 0.12, green: 0.28, blue: 0.46), Color(red: 0.42, green: 0.65, blue: 0.87)),
-        (Color(red: 1.00, green: 0.96, blue: 0.90), Color(red: 0.49, green: 0.29, blue: 0.07), Color(red: 0.89, green: 0.65, blue: 0.33)),
-        (Color(red: 0.95, green: 0.93, blue: 0.98), Color(red: 0.29, green: 0.20, blue: 0.47), Color(red: 0.62, green: 0.51, blue: 0.84)),
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             catalogToolbar
@@ -283,18 +276,18 @@ struct EnglishWordCardView: View {
             } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(item.word)
-                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                                .foregroundStyle(XiaoyaPalette.ink)
+                        HStack(alignment: .center, spacing: 8) {
                             if item.displayChunks.count > 1 {
-                                Text(item.displayChunks.joined(separator: "·"))
-                                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
-                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .background(accent.opacity(0.09), in: Capsule())
-                                    .lineLimit(1)
+                                EnglishPhonicsSyllableBlocksView(
+                                    chunks: item.displayChunks,
+                                    accent: accent,
+                                    size: .mini,
+                                    showSeparator: true
+                                )
+                            } else {
+                                Text(item.word)
+                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
                             }
                             if !item.phoneticUs.isEmpty {
                                 Text(item.phoneticUs)
@@ -580,36 +573,16 @@ struct EnglishWordCardView: View {
     }
 
     private func syllableRow(_ word: EnglishWordItem) -> some View {
-        let chunks = word.displayChunks
-        return HStack(spacing: 6) {
-            ForEach(Array(chunks.enumerated()), id: \.offset) { idx, part in
-                let tone = syllableTones[idx % syllableTones.count]
-                let isSpeaking = controller.activeSyllableIndex == idx
-                Text(part)
-                    .font(XiaoyaType.rounded(26, weight: .bold))
-                    .foregroundStyle(tone.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(tone.bg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(alignment: .bottom) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(isSpeaking ? accent : tone.bar)
-                            .frame(height: 3)
-                            .padding(.horizontal, 5)
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(isSpeaking ? accent : .clear, lineWidth: 2)
-                    )
-                    .scaleEffect(isSpeaking ? 1.05 : 1.0)
-                    .animation(.easeOut(duration: 0.16), value: isSpeaking)
-                if idx < chunks.count - 1 {
-                    Text("·")
-                        .font(XiaoyaType.rounded(18, weight: .semibold))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                }
+        EnglishPhonicsSyllableBlocksView(
+            chunks: word.displayChunks,
+            accent: accent,
+            size: .regular,
+            showSeparator: true,
+            activeIndex: controller.activeSyllableIndex,
+            onTapChunk: { _ in
+                controller.speakSyllables(for: word)
             }
-        }
+        )
     }
 
     @ViewBuilder
@@ -702,5 +675,113 @@ private struct WordbankHoverButtonStyle: ButtonStyle {
             .opacity(hovered ? 0.92 : 1.0)
             .animation(.easeOut(duration: 0.12), value: hovered)
             .xiaoyaPointerHover { hovered = $0 }
+    }
+}
+
+// MARK: - Shared Natural Phonics Colored Syllable Blocks
+
+enum EnglishSyllableBlockSize {
+    case regular
+    case compact
+    case mini
+
+    var fontSize: CGFloat {
+        switch self {
+        case .regular: return 26
+        case .compact: return 19
+        case .mini: return 14
+        }
+    }
+
+    var horizontalPadding: CGFloat {
+        switch self {
+        case .regular: return 12
+        case .compact: return 9
+        case .mini: return 6
+        }
+    }
+
+    var verticalPadding: CGFloat {
+        switch self {
+        case .regular: return 6
+        case .compact: return 4
+        case .mini: return 2
+        }
+    }
+
+    var cornerRadius: CGFloat {
+        switch self {
+        case .regular: return 11
+        case .compact: return 9
+        case .mini: return 6
+        }
+    }
+
+    var barHeight: CGFloat {
+        switch self {
+        case .regular: return 3
+        case .compact: return 2.5
+        case .mini: return 2
+        }
+    }
+
+    var spacing: CGFloat {
+        switch self {
+        case .regular: return 6
+        case .compact: return 5
+        case .mini: return 3
+        }
+    }
+}
+
+struct EnglishPhonicsSyllableBlocksView: View {
+    let chunks: [String]
+    let accent: Color
+    var size: EnglishSyllableBlockSize = .regular
+    var showSeparator: Bool = false
+    var activeIndex: Int? = nil
+    var onTapChunk: ((Int) -> Void)? = nil
+
+    private static let syllableTones: [(bg: Color, ink: Color, bar: Color)] = [
+        (Color(red: 0.92, green: 0.96, blue: 0.94), Color(red: 0.11, green: 0.31, blue: 0.24), Color(red: 0.42, green: 0.70, blue: 0.59)),
+        (Color(red: 0.92, green: 0.95, blue: 0.99), Color(red: 0.12, green: 0.28, blue: 0.46), Color(red: 0.42, green: 0.65, blue: 0.87)),
+        (Color(red: 1.00, green: 0.96, blue: 0.90), Color(red: 0.49, green: 0.29, blue: 0.07), Color(red: 0.89, green: 0.65, blue: 0.33)),
+        (Color(red: 0.95, green: 0.93, blue: 0.98), Color(red: 0.29, green: 0.20, blue: 0.47), Color(red: 0.62, green: 0.51, blue: 0.84)),
+    ]
+
+    var body: some View {
+        HStack(spacing: size.spacing) {
+            ForEach(Array(chunks.enumerated()), id: \.offset) { idx, part in
+                let tone = Self.syllableTones[idx % Self.syllableTones.count]
+                let isSpeaking = activeIndex == idx
+                Text(part)
+                    .font(XiaoyaType.rounded(size.fontSize, weight: .bold))
+                    .foregroundStyle(tone.ink)
+                    .padding(.horizontal, size.horizontalPadding)
+                    .padding(.vertical, size.verticalPadding)
+                    .background(tone.bg, in: RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous))
+                    .overlay(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(isSpeaking ? accent : tone.bar)
+                            .frame(height: size.barHeight)
+                            .padding(.horizontal, max(3, size.horizontalPadding * 0.42))
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
+                            .strokeBorder(isSpeaking ? accent : .clear, lineWidth: 2)
+                    )
+                    .scaleEffect(isSpeaking ? 1.05 : 1.0)
+                    .animation(.easeOut(duration: 0.16), value: isSpeaking)
+                    .onTapGesture {
+                        onTapChunk?(idx)
+                    }
+                if showSeparator && idx < chunks.count - 1 {
+                    Text("·")
+                        .font(XiaoyaType.rounded(max(13, size.fontSize * 0.7), weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }

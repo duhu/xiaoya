@@ -10,6 +10,7 @@ struct NativeEnglishStudyOverlay: View {
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var quickDictationLimit: Int = 10
 
     private var isFullscreen: Bool {
         windowManager.session(for: XiaoyaBuiltInAppID.englishStudy)?.isFullscreen ?? false
@@ -22,7 +23,7 @@ struct NativeEnglishStudyOverlay: View {
     private var sectionSubtitle: String {
         switch controller.screen {
         case .today: return "今日默写"
-        case .cards: return "全部词库与点读"
+        case .cards: return "词库与点读"
         case .dictation: return "纸上防偷看默写"
         case .challenge: return "连击闯关挑战"
         case .questMap: return "单元寻宝三连关"
@@ -89,30 +90,46 @@ struct NativeEnglishStudyOverlay: View {
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
             },
             content: {
-                ScrollView(.vertical, showsIndicators: false) {
-                    Group {
-                        switch controller.screen {
-                        case .today:
-                            todayView
-                        case .cards:
-                            EnglishWordCardView(controller: controller, accent: accent)
-                        case .dictation:
-                            EnglishDictationStageView(controller: controller, accent: accent)
-                        case .challenge:
-                            EnglishChallengeHubView(controller: controller, accent: accent)
-                        case .questMap:
-                            EnglishQuestMapView(controller: controller, accent: accent)
-                        case .training:
-                            EnglishTrainingStageShell(
-                                study: controller,
-                                training: controller.training,
-                                accent: accent
-                            )
+                if controller.isShowingPhotoWorkbench {
+                    ChinesePhotoGradingWorkbenchView(
+                        controller: controller.photoWorkbenchController,
+                        initialMode: .gradeDictation,
+                        brandGreen: accent,
+                        customModeTitle: "英语默写拍照批改",
+                        onExternalDictationPages: { photos in
+                            controller.handleWorkbenchCapturedPages(photos)
+                        },
+                        onCloseWindow: {
+                            controller.dismissPhotoGradingWorkbench()
                         }
+                    )
+                    .transition(.opacity)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Group {
+                            switch controller.screen {
+                            case .today:
+                                todayView
+                            case .cards:
+                                EnglishWordCardView(controller: controller, accent: accent)
+                            case .dictation:
+                                EnglishDictationStageView(controller: controller, accent: accent)
+                            case .challenge:
+                                EnglishChallengeHubView(controller: controller, accent: accent)
+                            case .questMap:
+                                EnglishQuestMapView(controller: controller, accent: accent)
+                            case .training:
+                                EnglishTrainingStageShell(
+                                    study: controller,
+                                    training: controller.training,
+                                    accent: accent
+                                )
+                            }
+                        }
+                        .frame(maxWidth: 1120, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
                     }
-                    .frame(maxWidth: 1120, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
                 }
             }
         )
@@ -210,9 +227,19 @@ struct NativeEnglishStudyOverlay: View {
                         XiaoyaHairlineDivider()
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
-                                Text(result.word.word)
-                                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
+                                if result.word.displayChunks.count > 1 {
+                                    EnglishPhonicsSyllableBlocksView(
+                                        chunks: result.word.displayChunks,
+                                        accent: accent,
+                                        size: .compact,
+                                        showSeparator: true,
+                                        onTapChunk: { _ in controller.speakWord(result.word.word) }
+                                    )
+                                } else {
+                                    Text(result.word.word)
+                                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                                        .foregroundStyle(XiaoyaPalette.ink)
+                                }
                                 if !result.word.phoneticUs.isEmpty {
                                     Text(result.word.phoneticUs)
                                         .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
@@ -246,6 +273,170 @@ struct NativeEnglishStudyOverlay: View {
                 }
                 .frame(width: 348, alignment: .leading)
                 .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
+            }
+
+            // Full-width Quick Wordbook Dictation Launcher so Today never feels empty
+            quickWordbookDictationCard
+        }
+    }
+
+    private var quickWordbookDictationCard: some View {
+        let featuredBooks = ["PU5", "PEP", "KET", "PET"].compactMap { code in
+            controller.wordbooks.first(where: { $0.code == code })
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("从词库直接选词开默")
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text("不用等家长建计划，挑一本教材和单元就能马上开始纸上默写")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                EnglishSourcePickerButton(
+                    study: controller,
+                    training: controller.training,
+                    accent: accent,
+                    reloadOnSelect: false
+                )
+            }
+
+            if !featuredBooks.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text("常用教材")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        ForEach(featuredBooks) { wb in
+                            let isSelected: Bool = {
+                                if case let .wordbook(bookId, _, _, _) = controller.training.source {
+                                    return bookId == wb.id
+                                }
+                                return false
+                            }()
+                            Button {
+                                controller.training.source = .wordbook(
+                                    bookId: wb.id,
+                                    bookCode: wb.code,
+                                    title: wb.title,
+                                    unitTag: ""
+                                )
+                            } label: {
+                                Text("\(wb.title)（\(wb.wordCount)）")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: isSelected ? .semibold : .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .foregroundStyle(isSelected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                                    .background(isSelected ? accent.opacity(0.13) : XiaoyaPalette.subtleSurface, in: Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(isSelected ? accent.opacity(0.45) : .clear, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(EnglishTrainingHoverStyle())
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+
+            XiaoyaHairlineDivider()
+
+            HStack(spacing: 12) {
+                HStack(spacing: 3) {
+                    ForEach([10, 20, 40], id: \.self) { count in
+                        let active = quickDictationLimit == count
+                        Button {
+                            quickDictationLimit = count
+                        } label: {
+                            Text(count == 40 ? "最多40词" : "\(count)词")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                                .background(active ? XiaoyaPalette.cardSurface : .clear, in: Capsule())
+                        }
+                        .buttonStyle(EnglishTrainingHoverStyle())
+                    }
+                }
+                .padding(3)
+                .background(XiaoyaPalette.subtleSurface, in: Capsule())
+
+                HStack(spacing: 3) {
+                    ForEach([("zh", "念中文"), ("en", "念英文")], id: \.0) { modeId, title in
+                        let active = controller.dictationPromptMode == modeId
+                        Button {
+                            controller.dictationPromptMode = modeId
+                        } label: {
+                            Text(title)
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                                .background(active ? XiaoyaPalette.cardSurface : .clear, in: Capsule())
+                        }
+                        .buttonStyle(EnglishTrainingHoverStyle())
+                    }
+                }
+                .padding(3)
+                .background(XiaoyaPalette.subtleSurface, in: Capsule())
+
+                Spacer()
+
+                Button("去词库逐词浏览") {
+                    controller.screen = .cards
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                Button {
+                    launchQuickWordbookDictation()
+                } label: {
+                    Label("按所选开默", systemImage: "pencil.and.outline")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
+    }
+
+    private func launchQuickWordbookDictation() {
+        let limit = min(40, max(1, quickDictationLimit))
+        switch controller.training.source {
+        case let .wordbook(_, bookCode, title, unitTag):
+            let scope = EnglishPlanScope(
+                book: bookCode,
+                units: unitTag.isEmpty ? nil : [unitTag],
+                orderMode: "random",
+                limit: limit,
+                includeMastered: true
+            )
+            let label = unitTag.isEmpty ? "\(title) 随机\(limit)词" : "\(title) · \(unitTag) 随机\(limit)词"
+            Task {
+                await controller.startDictation(kind: "dictation_once", scope: scope, title: label)
+            }
+        case .wrongOnly:
+            let scope = EnglishPlanScope(orderMode: "random", limit: limit, onlyWrong: true, includeMastered: false)
+            Task {
+                await controller.startDictation(kind: "dictation_once", scope: scope, title: "错词本 随机\(limit)词")
+            }
+        case .lookup:
+            let ids = controller.words.filter { $0.sourceType == "lookup" }.map(\.id).shuffled()
+            let scope = EnglishPlanScope(wordIds: Array(ids.prefix(limit)), includeMastered: true)
+            Task {
+                await controller.startDictation(kind: "dictation_once", scope: scope, title: "查词本 随机\(limit)词")
+            }
+        case .smartDue:
+            if let first = controller.wordbooks.first {
+                let scope = EnglishPlanScope(book: first.code, orderMode: "random", limit: limit, includeMastered: true)
+                Task {
+                    await controller.startDictation(kind: "dictation_once", scope: scope, title: "\(first.title) 随机\(limit)词")
+                }
+            } else {
+                Task {
+                    await controller.startDictation(title: "今日待默写")
+                }
             }
         }
     }

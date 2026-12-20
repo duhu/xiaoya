@@ -134,13 +134,15 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
 
-    // Dictation Photo AI Grading
+    // Dictation Photo AI Grading (reuses ChinesePhotoGradingWorkbenchView)
+    @Published var isShowingPhotoWorkbench: Bool = false
     @Published var isGradingDictationPhoto: Bool = false
     @Published var dictationPhotoError: String? = nil
     @Published var dictationPhotoPages: [Data] = []
     @Published var dictationAIGradeItems: [String: EnglishDictationAIGradeItem] = [:]
     @Published var dictationAIOverallComment: String? = nil
     static let maxDictationPhotoPages = 4
+    lazy var photoWorkbenchController: ChineseStudyController = ChineseStudyController(pairing: pairing)
 
     // Challenge & Unit Treasure Map
     @Published var questStampsMap: [String: [Int]] = [:]
@@ -1016,6 +1018,91 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         dictationAIOverallComment = nil
         dictationPhotoError = nil
         isGradingDictationPhoto = false
+        isShowingPhotoWorkbench = false
+        photoWorkbenchController.aiGradingVisual = nil
+        photoWorkbenchController.activeCaptureMode = nil
+    }
+
+    func openPhotoGradingWorkbench() {
+        guard !dictationQueue.isEmpty else { return }
+        stopSpeech()
+        photoWorkbenchController.aiGradingVisual = nil
+        photoWorkbenchController.activeCaptureMode = .gradeDictation
+        isShowingPhotoWorkbench = true
+    }
+
+    func dismissPhotoGradingWorkbench() {
+        isShowingPhotoWorkbench = false
+        photoWorkbenchController.activeCaptureMode = nil
+    }
+
+    func handleWorkbenchCapturedPages(_ photos: [XiaoyaDeskCapturedPhoto]) {
+        let pages = Array(photos.prefix(Self.maxDictationPhotoPages))
+        guard !pages.isEmpty, !dictationQueue.isEmpty else { return }
+        let pagesData = pages.map(\.jpegData)
+        dictationPhotoPages = pagesData
+        dictationPhotoError = nil
+        isGradingDictationPhoto = true
+
+        photoWorkbenchController.activeCaptureMode = nil
+        var initial = ChineseAIGradingVisualState.initial(mode: .gradeDictation, pagesData: pagesData)
+        initial.stageLabel = pagesData.count > 1
+            ? "小芽正在跨 \(pagesData.count) 页识别手写英文…"
+            : "小芽正在逐词识别手写英文…"
+        initial.progress = 0.25
+        photoWorkbenchController.aiGradingVisual = initial
+
+        let targets = dictationQueue.map {
+            EnglishDictationAIGradeTarget(id: $0.id, word: $0.word, zh: $0.zhSummary)
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isGradingDictationPhoto = false }
+            do {
+                let res = try await self.pairing.gradeEnglishDictationFromImages(
+                    imagesData: pagesData,
+                    targetWords: targets
+                )
+                var byId: [String: EnglishDictationAIGradeItem] = [:]
+                var mappedItems: [ChineseStudyDictationAIGradeItem] = []
+                var correctCount = 0
+                for item in res.items {
+                    byId[item.id] = item
+                    self.dictationResults[item.id] = item.isWrong ? "wrong" : "correct"
+                    if !item.isWrong { correctCount += 1 }
+                    mappedItems.append(
+                        ChineseStudyDictationAIGradeItem(
+                            text: item.word,
+                            isWrong: item.isWrong,
+                            recognizedText: item.recognizedText,
+                            errorType: item.errorType.isEmpty ? "correct" : item.errorType,
+                            reason: item.reason,
+                            pageIndex: item.pageIndex,
+                            bbox: item.bbox
+                        )
+                    )
+                }
+                self.dictationAIGradeItems = byId
+                self.dictationAIOverallComment = res.overallComment
+                if var state = self.photoWorkbenchController.aiGradingVisual {
+                    state.isScanning = false
+                    state.isComplete = true
+                    state.progress = 1.0
+                    state.gradedWords = mappedItems
+                    state.overallComment = res.overallComment
+                    state.stageLabel = "批改完成：对 \(correctCount)/\(res.items.count) 词"
+                    self.photoWorkbenchController.aiGradingVisual = state
+                }
+            } catch {
+                self.dictationPhotoError = error.localizedDescription
+                if var state = self.photoWorkbenchController.aiGradingVisual {
+                    state.isScanning = false
+                    state.errorMessage = error.localizedDescription
+                    state.stageLabel = "识别未完成，可重试或手动核对"
+                    self.photoWorkbenchController.aiGradingVisual = state
+                }
+            }
+        }
     }
 
     func addAndGradeDictationPhoto(_ jpegData: Data) async {

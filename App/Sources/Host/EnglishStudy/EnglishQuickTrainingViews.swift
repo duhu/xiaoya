@@ -18,12 +18,13 @@ struct EnglishSelfCheckStageView: View {
                         .foregroundStyle(XiaoyaPalette.ink)
 
                     if card.chunks.count > 1 {
-                        Text(card.chunks.joined(separator: " · "))
-                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
-                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
-                            .background(accent.opacity(0.10), in: Capsule())
+                        EnglishPhonicsSyllableBlocksView(
+                            chunks: card.chunks,
+                            accent: accent,
+                            size: .regular,
+                            showSeparator: true,
+                            onTapChunk: { _ in training.replayCurrentAudio() }
+                        )
                     }
 
                     HStack(spacing: 10) {
@@ -182,12 +183,13 @@ struct EnglishSpeedListenStageView: View {
                             .font(XiaoyaType.rounded(44, weight: .bold))
                             .foregroundStyle(XiaoyaPalette.ink)
                         if card.chunks.count > 1 {
-                            Text(card.chunks.joined(separator: " · "))
-                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
-                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 4)
-                                .background(accent.opacity(0.10), in: Capsule())
+                            EnglishPhonicsSyllableBlocksView(
+                                chunks: card.chunks,
+                                accent: accent,
+                                size: .regular,
+                                showSeparator: true,
+                                onTapChunk: { _ in study.speakWord(card.word) }
+                            )
                         }
                         if !card.phoneticUs.isEmpty {
                             Text(card.phoneticUs)

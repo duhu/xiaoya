@@ -57,12 +57,13 @@ struct EnglishSpeakingClozeView: View {
                                     .font(XiaoyaType.rounded(28, weight: .bold))
                                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                                 if card.chunks.count > 1 {
-                                    Text(card.chunks.joined(separator: " · "))
-                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 2)
-                                        .background(accent.opacity(0.10), in: Capsule())
+                                    EnglishPhonicsSyllableBlocksView(
+                                        chunks: card.chunks,
+                                        accent: accent,
+                                        size: .compact,
+                                        showSeparator: true,
+                                        onTapChunk: { _ in study.speakWord(card.word) }
+                                    )
                                 }
                             } else {
                                 Text(String(repeating: "_ ", count: min(10, max(3, card.word.count))).trimmingCharacters(in: .whitespaces))

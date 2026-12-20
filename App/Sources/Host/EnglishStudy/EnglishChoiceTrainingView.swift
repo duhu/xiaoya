@@ -80,12 +80,13 @@ struct EnglishChoiceTrainingView: View {
                     .font(XiaoyaType.rounded(40, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
                 if card.chunks.count > 1 {
-                    Text(card.chunks.joined(separator: " · "))
-                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
-                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 3)
-                        .background(accent.opacity(0.10), in: Capsule())
+                    EnglishPhonicsSyllableBlocksView(
+                        chunks: card.chunks,
+                        accent: accent,
+                        size: .regular,
+                        showSeparator: true,
+                        onTapChunk: { _ in training.replayCurrentAudio() }
+                    )
                 }
                 HStack(spacing: 10) {
                     if !card.phoneticUs.isEmpty {
@@ -117,12 +118,13 @@ struct EnglishChoiceTrainingView: View {
                 if answered {
                     HStack(spacing: 8) {
                         if card.chunks.count > 1 {
-                            Text(card.chunks.joined(separator: " · "))
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 2)
-                                .background(accent.opacity(0.10), in: Capsule())
+                            EnglishPhonicsSyllableBlocksView(
+                                chunks: card.chunks,
+                                accent: accent,
+                                size: .compact,
+                                showSeparator: true,
+                                onTapChunk: { _ in training.replayCurrentAudio() }
+                            )
                         }
                         if !card.phoneticUs.isEmpty {
                             Text(card.phoneticUs)
@@ -148,12 +150,13 @@ struct EnglishChoiceTrainingView: View {
                         .font(XiaoyaType.rounded(36, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
                     if card.chunks.count > 1 {
-                        Text(card.chunks.joined(separator: " · "))
-                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
-                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 3)
-                            .background(accent.opacity(0.10), in: Capsule())
+                        EnglishPhonicsSyllableBlocksView(
+                            chunks: card.chunks,
+                            accent: accent,
+                            size: .regular,
+                            showSeparator: true,
+                            onTapChunk: { _ in training.replayCurrentAudio() }
+                        )
                     }
                     if !card.phoneticUs.isEmpty {
                         Text(card.phoneticUs)

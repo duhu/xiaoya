@@ -381,16 +381,17 @@ struct EnglishTrainingStageShell: View {
                     VStack(spacing: 0) {
                         ForEach(Array(summary.wrongCards.enumerated()), id: \.element.id) { idx, card in
                             HStack(spacing: 12) {
-                                Text(card.word)
-                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
                                 if card.chunks.count > 1 {
-                                    Text(card.chunks.joined(separator: "·"))
-                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2)
-                                        .background(accent.opacity(0.09), in: Capsule())
+                                    EnglishPhonicsSyllableBlocksView(
+                                        chunks: card.chunks,
+                                        accent: accent,
+                                        size: .mini,
+                                        showSeparator: true
+                                    )
+                                } else {
+                                    Text(card.word)
+                                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                        .foregroundStyle(XiaoyaPalette.ink)
                                 }
                                 if !card.phoneticUs.isEmpty {
                                     Text(card.phoneticUs)
