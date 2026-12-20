@@ -17,11 +17,29 @@ public struct EnglishPhonicsTip: Codable, Equatable, Sendable, Hashable {
     public let part: String
     public let ipa: String
     public let tip: String
+    public let audioUrl: String?
+    public let audioIpa: String?
 
-    public init(part: String = "", ipa: String = "", tip: String) {
+    public init(
+        part: String = "",
+        ipa: String = "",
+        tip: String,
+        audioUrl: String? = nil,
+        audioIpa: String? = nil
+    ) {
         self.part = part
         self.ipa = ipa
         self.tip = tip
+        self.audioUrl = audioUrl
+        self.audioIpa = audioIpa
+    }
+
+    public var playableAudioUrl: String? {
+        guard let raw = audioUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.hasPrefix("/api/v1/device/english/phonics/") else {
+            return nil
+        }
+        return raw
     }
 }
 

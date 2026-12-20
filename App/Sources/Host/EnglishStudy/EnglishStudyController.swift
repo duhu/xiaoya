@@ -78,6 +78,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     private var lastAdvanceTime: Date = .distantPast
     private var dictationStartedAt: Date = Date()
     private var imageLoadingURLs: Set<String> = []
+    private var phonicsAudioCache: [String: Data] = [:]
 
     @Published var screen: EnglishStudyScreen = .today
     @Published var isLoading: Bool = false
@@ -98,6 +99,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     @Published var selectedWordId: String? = nil
     @Published var activeSyllableIndex: Int? = nil
+    @Published var activePhonicsURL: String? = nil
     @Published var isSpeaking: Bool = false
     @Published var wordImages: [String: NSImage] = [:]
 
@@ -407,7 +409,46 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
         activeSyllableIndex = nil
+        activePhonicsURL = nil
         isSpeaking = false
+    }
+
+    func playPhonicsTip(_ tip: EnglishPhonicsTip) {
+        guard let urlPath = tip.playableAudioUrl else { return }
+        stopSpeech()
+        activePhonicsURL = urlPath
+        isSpeaking = true
+        speakTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let audioData: Data
+                if let cached = self.phonicsAudioCache[urlPath] {
+                    audioData = cached
+                } else {
+                    let fetched = try await self.pairing.fetchEnglishAssetData(assetUrlPath: urlPath)
+                    guard !Task.isCancelled else { return }
+                    self.phonicsAudioCache[urlPath] = fetched
+                    audioData = fetched
+                }
+                let decoded = try PitchPreservedEnglishPlayer.decodeAudio(data: audioData, mimeType: "audio/mpeg")
+                guard !Task.isCancelled else { return }
+                let player = PitchPreservedEnglishPlayer()
+                self.pitchPlayer = player
+                try await player.play(decoded.buffer, rate: 1.0)
+                if self.pitchPlayer === player {
+                    self.pitchPlayer = nil
+                    self.activePhonicsURL = nil
+                    self.isSpeaking = false
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.activePhonicsURL = nil
+                self.isSpeaking = false
+                self.showBanner("音素音频暂时无法播放，请确认家庭后台已更新")
+            }
+        }
     }
 
     private func resolveSpeechAudio(for cleaned: String, speed: Double, role: String) async throws -> (data: Data, mimeType: String, playbackSpeed: Float) {

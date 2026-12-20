@@ -342,15 +342,25 @@ struct EnglishWordCardView: View {
                     XiaoyaHairlineDivider()
 
                     if !word.phonics.isEmpty || !word.structureHint.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
                             if !word.phonics.isEmpty {
                                 Text("自然拼读")
                                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                ForEach(word.phonics, id: \.self) { tip in
-                                    Text(tip.tip)
-                                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                                        .foregroundStyle(XiaoyaPalette.ink)
+                                ParentFlowLayout(spacing: 8, rowSpacing: 8) {
+                                    ForEach(word.phonics, id: \.self) { tip in
+                                        phonicsPill(for: tip)
+                                    }
+                                }
+                                let notes = word.phonics.map(\.tip).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                                if !notes.isEmpty {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                                            Text(note)
+                                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                        }
+                                    }
                                 }
                             }
                             if !word.structureHint.isEmpty {
@@ -543,6 +553,71 @@ struct EnglishWordCardView: View {
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func phonicsPill(for tip: EnglishPhonicsTip) -> some View {
+        let part = tip.part.trimmingCharacters(in: .whitespaces)
+        let ipa = tip.ipa.trimmingCharacters(in: .whitespaces)
+        let label = part.isEmpty ? ipa : part
+        if let urlPath = tip.playableAudioUrl {
+            let isPlaying = controller.activePhonicsURL == urlPath
+            let targetIpa = tip.audioIpa?.trimmingCharacters(in: .whitespaces) ?? ipa
+            let helpText: String = {
+                var pieces: [String] = []
+                let trimmedTip = tip.tip.trimmingCharacters(in: .whitespaces)
+                if !trimmedTip.isEmpty { pieces.append(trimmedTip) }
+                if !targetIpa.isEmpty && targetIpa != ipa {
+                    pieces.append("点读核心音素 \(targetIpa)")
+                } else if !targetIpa.isEmpty {
+                    pieces.append("点击试听标准音 \(targetIpa)")
+                } else {
+                    pieces.append("点击试听标准音")
+                }
+                return pieces.joined(separator: " · ")
+            }()
+            Button {
+                controller.playPhonicsTip(tip)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isPlaying ? "speaker.wave.3.fill" : "speaker.wave.2")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isPlaying ? Color.white : accent)
+                    Text(label)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(isPlaying ? Color.white : XiaoyaPalette.ink)
+                    if !part.isEmpty && !ipa.isEmpty {
+                        Text(ipa)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(isPlaying ? Color.white.opacity(0.9) : XiaoyaPalette.tertiaryInk)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isPlaying ? accent : XiaoyaPalette.cardSurface, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(isPlaying ? accent : XiaoyaPalette.hairline, lineWidth: 1)
+                )
+            }
+            .buttonStyle(WordbankHoverButtonStyle())
+            .help(helpText)
+        } else {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if !part.isEmpty && !ipa.isEmpty {
+                    Text(ipa)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+            .help(tip.tip)
         }
     }
 

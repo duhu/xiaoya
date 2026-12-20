@@ -66,6 +66,41 @@ struct PlatformEnglishStudyTests {
         #expect(snap.dueWords.first?.primaryPos == "n.")
         #expect(snap.dueWords.first?.tagSummary == "PU5 / U1 / L1")
         #expect(snap.settings.masteryRule == "streak_3")
+        #expect(snap.dueWords.first?.phonics.first?.playableAudioUrl == nil)
+    }
+
+    @Test("Decodes optional phonics audioUrl and audioIpa safely")
+    func decodesPhonicsAudioFields() throws {
+        let json = """
+        [
+          {
+            "part": "th",
+            "ipa": "/θ/",
+            "tip": "咬舌清辅音 /θ/",
+            "audioUrl": "/api/v1/device/english/phonics/78/78322d27492aa2c9988f7c9baeda087c1008a3d040426fe1b571536a2e69187a.mp3",
+            "audioIpa": "/θ/"
+          },
+          {
+            "part": "qu",
+            "ipa": "/kw/",
+            "tip": "qu 组合常发 /kw/",
+            "audioUrl": "https://example.com/evil.mp3",
+            "audioIpa": "/k/"
+          },
+          {
+            "part": "pl",
+            "ipa": "/pl/",
+            "tip": "pl 辅音连缀滑读"
+          }
+        ]
+        """
+        let tips = try JSONDecoder().decode([EnglishPhonicsTip].self, from: Data(json.utf8))
+        #expect(tips.count == 3)
+        #expect(tips[0].playableAudioUrl == "/api/v1/device/english/phonics/78/78322d27492aa2c9988f7c9baeda087c1008a3d040426fe1b571536a2e69187a.mp3")
+        #expect(tips[0].audioIpa == "/θ/")
+        #expect(tips[1].playableAudioUrl == nil)
+        #expect(tips[2].audioUrl == nil)
+        #expect(tips[2].playableAudioUrl == nil)
     }
 
     @Test("Decodes quick quiz session response")
