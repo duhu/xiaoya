@@ -143,6 +143,7 @@ public struct XiaoyaAppDescriptor: Identifiable, Equatable, Codable, Sendable {
 
 public enum XiaoyaBuiltInAppID {
     public static let chineseStudy = "native.chinese-study"
+    public static let mathStudy = "native.math-study"
     public static let englishStudy = "native.english-study"
     public static let learningResources = "native.learning-resources"
     public static let littleForest = "native.little-forest"
@@ -151,6 +152,7 @@ public enum XiaoyaBuiltInAppID {
     public static let praiseArchive = "native.praise-archive"
     public static let castReceiver = "native.cast-receiver"
     public static let hanziHelper = "native.hanzi-helper"
+    public static let englishWordHelper = "native.word-helper"
     public static let examCrop = "native.exam-crop"
 
     public static func webApp(id: String) -> String {
@@ -165,7 +167,7 @@ public enum XiaoyaBuiltInAppCatalog {
             title: "小芽语文",
             subtitle: "字词 · 诗文 · 练字",
             symbol: "pencil.and.outline",
-            emblemText: "芽",
+            emblemText: "语",
             runtimeKind: .nativeInStage,
             role: .primaryStage,
             entrySurface: .dockPinned,
@@ -180,6 +182,28 @@ public enum XiaoyaBuiltInAppCatalog {
                 allowsFullscreen: true,
                 allowsMinimize: true,
                 usesSidebarByDefault: true
+            )
+        ),
+        XiaoyaAppDescriptor(
+            id: XiaoyaBuiltInAppID.mathStudy,
+            title: "小芽数学",
+            subtitle: "错题 · 计算 · 专题",
+            symbol: "function",
+            emblemText: "数",
+            runtimeKind: .nativeInStage,
+            role: .primaryStage,
+            entrySurface: .dockPinned,
+            backgroundPolicy: .terminateImmediately,
+            resourceClaims: [],
+            geometry: XiaoyaWindowGeometrySpec(
+                defaultWidth: 860,
+                defaultHeight: 620,
+                minWidth: 680,
+                minHeight: 480,
+                allowsResize: true,
+                allowsFullscreen: false,
+                allowsMinimize: true,
+                usesSidebarByDefault: false
             )
         ),
         XiaoyaAppDescriptor(
@@ -352,10 +376,31 @@ public enum XiaoyaBuiltInAppCatalog {
             )
         ),
         XiaoyaAppDescriptor(
+            id: XiaoyaBuiltInAppID.englishWordHelper,
+            title: "查单词",
+            subtitle: "中英互查 · 自然拼读 · 教材定位 · 例句",
+            symbol: "text.book.closed",
+            runtimeKind: .nativeInStage,
+            role: .utilityOverlay,
+            entrySurface: .topBarLearningTools,
+            backgroundPolicy: .terminateImmediately,
+            resourceClaims: [.microphone, .audioPlayback],
+            geometry: XiaoyaWindowGeometrySpec(
+                defaultWidth: 1080,
+                defaultHeight: 690,
+                minWidth: 820,
+                minHeight: 540,
+                allowsResize: true,
+                allowsFullscreen: false,
+                allowsMinimize: false,
+                usesSidebarByDefault: false
+            )
+        ),
+        XiaoyaAppDescriptor(
             id: XiaoyaBuiltInAppID.examCrop,
-            title: "小芽作业台",
-            subtitle: "伴读答疑 · 作业批改",
-            symbol: "sparkles.rectangle.stack",
+            title: "作业批改台",
+            subtitle: "伴读答疑 · 作业批改 · 错题本",
+            symbol: "doc.text.viewfinder",
             runtimeKind: .nativeInStage,
             role: .primaryStage,
             entrySurface: .dockPinned,

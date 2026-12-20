@@ -549,6 +549,8 @@ final class DabingVoiceController: ObservableObject {
                 ownerLabel = "语文学习"
             case .englishStudy:
                 ownerLabel = "小芽英语"
+            case .englishWord:
+                ownerLabel = "查单词"
             case .homework:
                 ownerLabel = "语音记作业"
             case .dabing:

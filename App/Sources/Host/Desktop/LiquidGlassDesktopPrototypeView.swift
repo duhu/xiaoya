@@ -69,6 +69,9 @@ struct LiquidGlassDesktopPrototypeView: View {
     var showChineseStudy: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.chineseStudy
     }
+    var showMathStudy: Bool {
+        windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.mathStudy
+    }
     var showEnglishStudy: Bool {
         windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.englishStudy
     }
@@ -103,8 +106,14 @@ struct LiquidGlassDesktopPrototypeView: View {
     var showHanziHelper: Bool {
         windowManager.coordination.activeUtilityAppId == XiaoyaBuiltInAppID.hanziHelper
     }
+    var showEnglishWordHelper: Bool {
+        windowManager.coordination.activeUtilityAppId == XiaoyaBuiltInAppID.englishWordHelper
+    }
     var isChineseStudyMinimized: Bool {
         windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.chineseStudy)
+    }
+    var isMathStudyMinimized: Bool {
+        windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.mathStudy)
     }
     var isEnglishStudyMinimized: Bool {
         windowManager.coordination.minimizedAppIds.contains(XiaoyaBuiltInAppID.englishStudy)
@@ -236,13 +245,27 @@ struct LiquidGlassDesktopPrototypeView: View {
         }
     }
 
+    func openMathStudy() {
+        closeTopMenus()
+        dockQuickMenuCloseTask?.cancel()
+        hoveredDockQuickMenuId = nil
+        hoveredDockAppId = nil
+        withAnimation(.easeOut(duration: 0.24)) {
+            windowManager.launch(appId: XiaoyaBuiltInAppID.mathStudy)
+        }
+    }
+
     func openEnglishStudy(initialScreen: EnglishStudyScreen? = nil) {
         closeTopMenus()
         dockQuickMenuCloseTask?.cancel()
         hoveredDockQuickMenuId = nil
         hoveredDockAppId = nil
         if let initialScreen, !isEnglishStudyMinimized {
-            englishStudy.screen = initialScreen
+            if case let .training(kind) = initialScreen {
+                englishStudy.openTraining(kind)
+            } else {
+                englishStudy.screen = initialScreen
+            }
         }
         withAnimation(.easeOut(duration: 0.24)) {
             windowManager.launch(appId: XiaoyaBuiltInAppID.englishStudy)
@@ -533,6 +556,23 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(67)
             }
 
+            if showMathStudy {
+                NativeMathStudyPlaceholderOverlay(
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onOpenGradingDesk: {
+                        onOpenExamCrop()
+                    },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.mathStudy)
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(67)
+            }
+
             if showEnglishStudy {
                 NativeEnglishStudyOverlay(
                     controller: englishStudy,
@@ -706,7 +746,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(67)
             }
 
-            // Utility overlay (问生字 ⌘K) intentionally sits above ALL primaryStage windows (zIndex 69 > 67)
+            // Utility overlay (问生字 ⌘K / 查单词 ⌘D) intentionally sits above ALL primaryStage windows (zIndex 69 > 67)
             if showHanziHelper && !isImmersiveFocusVisible && !hanziOpenedInImmersive {
                 NativeHanziOverlay(
                     controller: osKernel.hanzi,
@@ -716,6 +756,21 @@ struct LiquidGlassDesktopPrototypeView: View {
                         hanziOpenedInImmersive = false
                         withAnimation(.easeInOut(duration: 0.2)) {
                             windowManager.close(appId: XiaoyaBuiltInAppID.hanziHelper)
+                        }
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                .zIndex(69)
+            }
+
+            if showEnglishWordHelper && !isImmersiveFocusVisible {
+                NativeEnglishWordHelperOverlay(
+                    controller: osKernel.englishWord,
+                    windowManager: windowManager,
+                    accent: effectiveAccent,
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            windowManager.close(appId: XiaoyaBuiltInAppID.englishWordHelper)
                         }
                     }
                 )
@@ -939,6 +994,10 @@ struct LiquidGlassDesktopPrototypeView: View {
                 openHanziHelper()
             case .toggleHanziHelper:
                 toggleHanziHelper()
+            case .openEnglishWordHelper:
+                openEnglishWordHelper()
+            case .toggleEnglishWordHelper:
+                toggleEnglishWordHelper()
             case .toggleChineseStudy:
                 if showChineseStudy {
                     withAnimation(.easeInOut(duration: 0.2)) {

@@ -7,6 +7,7 @@ enum XiaoyaAudioCaptureOwner: String, Equatable, Sendable {
     case dabing
     case chineseStudy
     case englishStudy
+    case englishWord
     case homework
 }
 

@@ -136,12 +136,23 @@ struct NativeEnglishStudyOverlay: View {
             },
             headerTrailing: {
                 if !controller.isShowingPhotoWorkbench && !isInFocusedSubpage {
-                    Button {
-                        Task { await controller.refreshAll() }
-                    } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
+                    HStack(spacing: 8) {
+                        Button {
+                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                                windowManager.launch(appId: XiaoyaBuiltInAppID.englishWordHelper)
+                            }
+                        } label: {
+                            Label("查单词", systemImage: "text.book.closed")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                        Button {
+                            Task { await controller.refreshAll() }
+                        } label: {
+                            Label("刷新", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 }
             },
             content: {
@@ -335,11 +346,35 @@ struct NativeEnglishStudyOverlay: View {
                                 Button {
                                     controller.openLookupInCards()
                                 } label: {
-                                    Text("看例句与词卡")
+                                    Text("看词卡")
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                                Button {
+                                    let preload = result.word.word
+                                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                                        windowManager.launch(appId: XiaoyaBuiltInAppID.englishWordHelper)
+                                    }
+                                    XiaoyaOSKernel.shared.englishWord.lookupText(preload)
+                                } label: {
+                                    Text("完整词典")
                                 }
                                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                             }
                         }
+                    } else {
+                        Button {
+                            let typed = controller.lookupQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
+                                windowManager.launch(appId: XiaoyaBuiltInAppID.englishWordHelper)
+                            }
+                            if !typed.isEmpty {
+                                XiaoyaOSKernel.shared.englishWord.lookupText(typed)
+                            }
+                        } label: {
+                            Label("打开完整词典（中英互查 · 语音）", systemImage: "text.book.closed")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
                 }
                 .frame(width: 348, alignment: .leading)

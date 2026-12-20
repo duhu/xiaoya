@@ -333,10 +333,72 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let settings: EnglishSettings
 }
 
+public struct EnglishTextbookPlacement: Codable, Equatable, Identifiable, Sendable {
+    public let bookId: String
+    public let bookCode: String
+    public let bookTitle: String
+    public let level: String
+    public let tier: String
+    public let unitTag: String
+    public let unitLabel: String
+    public let lessonTag: String
+    public let lessonLabel: String
+    public let locationLabel: String
+
+    public var id: String {
+        "\(bookId)|\(unitTag)|\(lessonTag)"
+    }
+}
+
+public struct EnglishExampleSentence: Codable, Equatable, Identifiable, Sendable {
+    public let en: String
+    public let zh: String
+    public let source: String
+    public let sourceLabel: String
+    public let scene: String?
+
+    public var id: String {
+        "\(source)|\(en.lowercased())"
+    }
+
+    public init(en: String, zh: String, source: String, sourceLabel: String, scene: String? = nil) {
+        self.en = en
+        self.zh = zh
+        self.source = source
+        self.sourceLabel = sourceLabel
+        self.scene = scene
+    }
+}
+
+public struct EnglishLookupCandidate: Codable, Equatable, Identifiable, Sendable {
+    public let word: String
+    public let normalizedWord: String
+    public let phoneticUs: String
+    public let primaryPos: String
+    public let zhSummary: String
+    public let inWordbook: Bool
+
+    public var id: String { normalizedWord }
+}
+
+public struct EnglishLookupExamplesResponse: Codable, Equatable, Sendable {
+    public let word: String
+    public let examples: [EnglishExampleSentence]
+    public let cached: Bool
+    public let unavailable: Bool?
+    public let message: String?
+}
+
 public struct EnglishLookupResponse: Codable, Equatable, Sendable {
     public let word: EnglishWordItem
     public let isNew: Bool
     public let saved: Bool
+    public let queryMode: String?
+    public let resolvedQuery: String?
+    public let textbooks: [EnglishTextbookPlacement]?
+    public let libraryExamples: [EnglishExampleSentence]?
+    public let aiExamples: [EnglishExampleSentence]?
+    public let candidates: [EnglishLookupCandidate]?
 }
 
 public struct EnglishWordsResponse: Codable, Equatable, Sendable {
@@ -532,16 +594,19 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(EnglishWordbookEntriesResponse.self, from: data)
     }
 
-    public func lookupEnglishWord(_ word: String) async throws -> EnglishLookupResponse {
-        struct Body: Encodable { let word: String }
+    public func lookupEnglishWord(_ word: String, save: Bool? = nil) async throws -> EnglishLookupResponse {
+        struct Body: Encodable {
+            let word: String
+            let save: Bool?
+        }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
         var request = binding.request(path: "english/lookup")
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 45
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Body(word: word))
+        request.httpBody = try JSONEncoder().encode(Body(word: word, save: save))
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         if response.statusCode != 200 {
@@ -550,6 +615,46 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(EnglishLookupResponse.self, from: data)
+    }
+
+    public func generateEnglishLookupExamples(
+        word: String,
+        zhSummary: String = "",
+        posList: [EnglishPosEntry] = [],
+        existingExamples: [String] = [],
+        refresh: Bool = false
+    ) async throws -> EnglishLookupExamplesResponse {
+        struct Body: Encodable {
+            let word: String
+            let zhSummary: String
+            let posList: [EnglishPosEntry]
+            let existingExamples: [String]
+            let refresh: Bool
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/lookup/examples")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 40
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            Body(
+                word: word,
+                zhSummary: zhSummary,
+                posList: posList,
+                existingExamples: existingExamples,
+                refresh: refresh
+            )
+        )
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishLookupExamplesResponse.self, from: data)
     }
 
     public func setEnglishWordSkimmed(wordId: String, skimmed: Bool) async throws -> EnglishWordItem {

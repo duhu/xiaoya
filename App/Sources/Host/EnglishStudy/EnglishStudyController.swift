@@ -820,7 +820,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return roboticEnglishVoiceNames.contains(nameHead)
     }
 
-    private static func preferredEnglishUSVoice() -> AVSpeechSynthesisVoice? {
+    static func preferredEnglishUSVoice() -> AVSpeechSynthesisVoice? {
         let allUS = AVSpeechSynthesisVoice.speechVoices().filter {
             let lang = $0.language.lowercased()
             return lang == "en-us" || lang == "en_us"
@@ -1238,7 +1238,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 }
 
-private struct DecodedEnglishAudio {
+struct DecodedEnglishAudio {
     let buffer: AVAudioPCMBuffer
     let speechStart: Double
     let speechEnd: Double
@@ -1246,7 +1246,7 @@ private struct DecodedEnglishAudio {
 }
 
 @MainActor
-private final class PitchPreservedEnglishPlayer {
+final class PitchPreservedEnglishPlayer {
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
     private var activeFinish: (@Sendable () -> Void)?

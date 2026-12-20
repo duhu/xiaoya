@@ -237,6 +237,15 @@ enum XiaoyaDesktopWidgetRegistry {
             ]
         ),
         XiaoyaBuiltInWidgetDescriptor(
+            type: "word-helper",
+            title: "查单词",
+            subtitle: "桌面直接语音或打字中英查单词、看自然拼读（18×12）",
+            symbol: "text.book.closed.fill",
+            defaultSettings: [
+                "surface": .string("glass"),
+            ]
+        ),
+        XiaoyaBuiltInWidgetDescriptor(
             type: "today-tasks",
             title: "今日任务",
             subtitle: "勾选完成学习任务或一键进入应用（20×16）",

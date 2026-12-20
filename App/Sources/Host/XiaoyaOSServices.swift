@@ -1346,6 +1346,7 @@ final class XiaoyaOSKernel: ObservableObject {
     let environment: DesktopEnvironment
     let models: AIModelRegistryService
     let hanzi: HanziController
+    let englishWord: EnglishWordHelperController
     let voice: XiaoyaVoicePlayer
     let homeworkPraise: HomeworkPraiseService
 
@@ -1362,6 +1363,7 @@ final class XiaoyaOSKernel: ObservableObject {
         self.environment = DesktopEnvironment()
         self.models = AIModelRegistryService()
         self.hanzi = HanziController()
+        self.englishWord = EnglishWordHelperController()
         self.voice = XiaoyaVoicePlayer.shared
         self.homeworkPraise = HomeworkPraiseService()
         self.dabingVoice = DabingVoiceController(

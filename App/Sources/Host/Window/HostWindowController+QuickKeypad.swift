@@ -23,11 +23,13 @@ extension HostWindowController {
     func startLogiPopMousePTT() {
         logiPopMouseReadyCancellable?.cancel()
         XiaoyaOSKernel.shared.hanzi.isMousePTTReady = logiPopMousePTT.isReady
+        XiaoyaOSKernel.shared.englishWord.isMousePTTReady = logiPopMousePTT.isReady
         logiPopMouseReadyCancellable = logiPopMousePTT.$isReady
             .removeDuplicates()
             .sink { ready in
                 Task { @MainActor in
                     XiaoyaOSKernel.shared.hanzi.isMousePTTReady = ready
+                    XiaoyaOSKernel.shared.englishWord.isMousePTTReady = ready
                 }
             }
         logiPopMousePTT.onButtonDown = { [weak self] in
@@ -49,6 +51,9 @@ extension HostWindowController {
         if XiaoyaOSKernel.shared.hanzi.isOverlayPresented {
             activePopMousePTTTarget = .hanzi
             XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
+        } else if XiaoyaOSKernel.shared.englishWord.isOverlayPresented {
+            activePopMousePTTTarget = .englishWord
+            XiaoyaOSKernel.shared.englishWord.beginHoldToTalk()
         } else if windowManager.coordination.activePrimaryAppId == XiaoyaBuiltInAppID.examCrop {
             activePopMousePTTTarget = .examCrop
             NotificationCenter.default.post(name: .examCropLocalPTTDown, object: nil)
@@ -66,6 +71,8 @@ extension HostWindowController {
             NotificationCenter.default.post(name: .examCropLocalPTTUp, object: nil)
         case .hanzi:
             XiaoyaOSKernel.shared.hanzi.endHoldToTalk()
+        case .englishWord:
+            XiaoyaOSKernel.shared.englishWord.endHoldToTalk()
         case .dabing:
             XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk()
         }
@@ -79,6 +86,8 @@ extension HostWindowController {
             NotificationCenter.default.post(name: .examCropLocalPTTCancel, object: nil)
         case .hanzi:
             XiaoyaOSKernel.shared.hanzi.endHoldToTalk(forceCancel: true)
+        case .englishWord:
+            XiaoyaOSKernel.shared.englishWord.endHoldToTalk(forceCancel: true)
         case .dabing:
             XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: true)
         }
@@ -185,8 +194,9 @@ extension HostWindowController {
                 return nil
             }
             let hanziOverlayActive = XiaoyaOSKernel.shared.hanzi.isOverlayPresented
+            let wordOverlayActive = XiaoyaOSKernel.shared.englishWord.isOverlayPresented
             let settings = XiaoyaOSKernel.shared.dabing.profile.settings
-            guard hanziOverlayActive || (settings.enableVoiceInteraction && settings.enableVoiceHotkey) else {
+            guard hanziOverlayActive || wordOverlayActive || (settings.enableVoiceInteraction && settings.enableVoiceHotkey) else {
                 return event
             }
             // Spacebar (keyCode 49) + Option (without Command/Control)
@@ -203,6 +213,9 @@ extension HostWindowController {
                 if hanziOverlayActive {
                     self.activeVoiceHotkeyTarget = .hanzi
                     XiaoyaOSKernel.shared.hanzi.beginHoldToTalk()
+                } else if wordOverlayActive {
+                    self.activeVoiceHotkeyTarget = .englishWord
+                    XiaoyaOSKernel.shared.englishWord.beginHoldToTalk()
                 } else {
                     self.activeVoiceHotkeyTarget = .dabing
                     XiaoyaOSKernel.shared.dabingVoice.beginHoldToTalk(source: .hotkey)
@@ -243,6 +256,8 @@ extension HostWindowController {
         switch target {
         case .hanzi:
             XiaoyaOSKernel.shared.hanzi.endHoldToTalk(forceCancel: forceCancel)
+        case .englishWord:
+            XiaoyaOSKernel.shared.englishWord.endHoldToTalk(forceCancel: forceCancel)
         case .dabing:
             XiaoyaOSKernel.shared.dabingVoice.endHoldToTalk(forceCancel: forceCancel)
         case .examCrop:

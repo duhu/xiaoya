@@ -110,6 +110,7 @@ final class HostWindowController: NSWindowController {
     enum PopMousePTTTarget {
         case examCrop
         case hanzi
+        case englishWord
         case dabing
     }
 

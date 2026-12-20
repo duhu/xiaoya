@@ -66,6 +66,7 @@ extension HostWindowController {
         windowManager.attachDelegate(englishStudyController, forAppId: XiaoyaBuiltInAppID.englishStudy)
         windowManager.attachDelegate(learningResourcesController, forAppId: XiaoyaBuiltInAppID.learningResources)
         windowManager.attachDelegate(XiaoyaOSKernel.shared.hanzi, forAppId: XiaoyaBuiltInAppID.hanziHelper)
+        windowManager.attachDelegate(XiaoyaOSKernel.shared.englishWord, forAppId: XiaoyaBuiltInAppID.englishWordHelper)
         windowManager.attachDelegate(CastSessionManager.shared, forAppId: XiaoyaBuiltInAppID.castReceiver)
         windowManager.attachDelegate(XiaoyaOSKernel.shared.homeworkPraise, forAppId: XiaoyaBuiltInAppID.praiseArchive)
         windowManager.attachDelegate(examCropController, forAppId: XiaoyaBuiltInAppID.examCrop)

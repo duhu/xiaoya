@@ -414,6 +414,16 @@ extension LiquidGlassDesktopPrototypeView {
                     }
                 }
             )
+        case "word-helper":
+            NativeGlassWordWidget(
+                controller: osKernel.englishWord,
+                accent: effectiveAccent,
+                onExpandFullOverlay: {
+                    withAnimation(.easeOut(duration: 0.24)) {
+                        windowManager.launch(appId: XiaoyaBuiltInAppID.englishWordHelper)
+                    }
+                }
+            )
         case "today-tasks":
             NativeGlassTodayTasksWidget(
                 tasks: viewModel.tasks,

@@ -72,6 +72,30 @@ final class XiaoyaWindowKernelTests: XCTestCase {
         XCTAssertEqual(kernel.activePrimaryAppId, XiaoyaBuiltInAppID.chineseStudy)
     }
 
+    func testEnglishWordHelperStacksAbovePrimaryAndReplacesHanziUtility() {
+        var kernel = XiaoyaWindowKernel()
+        _ = kernel.launch(appId: XiaoyaBuiltInAppID.englishStudy, nowMs: 1_000)
+
+        let eWord = kernel.launch(appId: XiaoyaBuiltInAppID.englishWordHelper, nowMs: 2_000)
+        XCTAssertEqual(kernel.activePrimaryAppId, XiaoyaBuiltInAppID.englishStudy)
+        XCTAssertEqual(kernel.activeUtilityAppId, XiaoyaBuiltInAppID.englishWordHelper)
+        XCTAssertTrue(eWord.contains(.releaseResources(
+            appId: XiaoyaBuiltInAppID.englishStudy,
+            resources: [.audioPlayback]
+        )))
+        XCTAssertTrue(eWord.contains(.activate(
+            appId: XiaoyaBuiltInAppID.englishWordHelper,
+            route: nil,
+            restoredFromBackground: false
+        )))
+
+        // Opening 问生字 cleanly replaces 查单词 while keeping 小芽英语 active.
+        let eHanzi = kernel.launch(appId: XiaoyaBuiltInAppID.hanziHelper, nowMs: 3_000)
+        XCTAssertTrue(eHanzi.contains(.terminate(appId: XiaoyaBuiltInAppID.englishWordHelper, reason: .switchedAwayPolicy)))
+        XCTAssertEqual(kernel.activeUtilityAppId, XiaoyaBuiltInAppID.hanziHelper)
+        XCTAssertEqual(kernel.activePrimaryAppId, XiaoyaBuiltInAppID.englishStudy)
+    }
+
     func testMinimizeAndIdleTTLSweep() {
         var kernel = XiaoyaWindowKernel()
         _ = kernel.launch(appId: XiaoyaBuiltInAppID.chineseStudy, nowMs: 10_000)

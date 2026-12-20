@@ -27,6 +27,7 @@ extension HostWindowController {
     func startPlatformAppSync() {
         guard persistentDatabaseError == nil, !startInRecoveryMode else { return }
         XiaoyaOSKernel.shared.hanzi.attachPairing(platformPairingClient)
+        XiaoyaOSKernel.shared.englishWord.attachPairing(platformPairingClient)
         let sync = PlatformAppSync(
             pairing: platformPairingClient,
             hostVersion: installedAppManager.hostVersion,

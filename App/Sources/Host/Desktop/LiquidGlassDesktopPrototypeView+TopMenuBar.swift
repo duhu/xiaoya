@@ -17,6 +17,15 @@ extension LiquidGlassDesktopPrototypeView {
             .opacity(0)
             .allowsHitTesting(false)
 
+            // Global ⌘D shortcut for 查单词 even while menus are closed
+            Button("") {
+                toggleEnglishWordHelper()
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+
             if canUseNativeHomework {
                 Button("") {
                     openHomeworkComposer()
@@ -323,6 +332,27 @@ extension LiquidGlassDesktopPrototypeView {
         }
     }
 
+    func openEnglishWordHelper() {
+        focusService.minimizeImmersive()
+        focusService.minimizeRestImmersive()
+        focusService.dismissStandbyClock()
+        closeTopMenus()
+        withAnimation(.easeInOut(duration: 0.24)) {
+            windowManager.launch(appId: XiaoyaBuiltInAppID.englishWordHelper)
+        }
+    }
+
+    func toggleEnglishWordHelper() {
+        closeTopMenus()
+        if showEnglishWordHelper {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                windowManager.close(appId: XiaoyaBuiltInAppID.englishWordHelper)
+            }
+        } else {
+            openEnglishWordHelper()
+        }
+    }
+
     var learningToolsPopoverContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("学习工具")
@@ -367,6 +397,17 @@ extension LiquidGlassDesktopPrototypeView {
             ) {
                 closeTopMenus()
                 toggleHanziHelper()
+            }
+
+            menuActionRow(
+                title: "查单词 · 英语词典",
+                subtitle: "中英互查 · 自然拼读 · 教材定位 · 例句",
+                symbol: "text.book.closed.fill",
+                tint: effectiveAccent,
+                trailingBadge: "⌘D"
+            ) {
+                closeTopMenus()
+                toggleEnglishWordHelper()
             }
 
             let focusRunning = focusService.screen == .active
