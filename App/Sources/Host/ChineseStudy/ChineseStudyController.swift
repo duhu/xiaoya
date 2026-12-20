@@ -1147,14 +1147,13 @@ final class ChineseStudyController: ObservableObject {
     }
 
     var totalHomeTasks: Int {
-        3
+        2
     }
 
     var completedHomeTasks: Int {
         var count = 0
         if snapshot.todaySession.submitted { count += 1 }
         if isRecitationHomeDone { count += 1 }
-        if snapshot.todayHandwriting.selfSubmitted { count += 1 }
         return count
     }
 
@@ -1182,9 +1181,6 @@ final class ChineseStudyController: ObservableObject {
             }
             return HomeNextStep(title: "第 2 步：诗文背默", icon: "text.book.closed.fill")
         }
-        if !snapshot.todayHandwriting.selfSubmitted {
-            return HomeNextStep(title: "第 3 步：写字打分", icon: "pencil.and.outline")
-        }
         if !todaySubmittedDictationItems.isEmpty {
             return HomeNextStep(title: "查看今日默写成绩单", icon: "doc.text.magnifyingglass")
         }
@@ -1202,10 +1198,6 @@ final class ChineseStudyController: ObservableObject {
         }
         if !isRecitationHomeDone {
             openRecitationWorkspace()
-            return
-        }
-        if !snapshot.todayHandwriting.selfSubmitted {
-            startHandwritingCheck()
             return
         }
         if !todaySubmittedDictationItems.isEmpty {

@@ -536,12 +536,11 @@ struct NativeChineseStudyOverlay: View {
         }
     }
 
-    // MARK: - Screen 1: Kid-First Morning-Paper Home (Clear 3-Step Checklist, Zero Clutter)
+    // MARK: - Screen 1: Kid-First Morning-Paper Home (Clear 2-Step Checklist: Dictation + Recitation)
 
     private var recommendedHomeCardStep: Int {
         if !controller.snapshot.todaySession.submitted { return 1 }
         if !controller.isRecitationHomeDone { return 2 }
-        if !controller.snapshot.todayHandwriting.selfSubmitted { return 3 }
         return 0
     }
 
@@ -552,7 +551,7 @@ struct NativeChineseStudyOverlay: View {
         let nextStep = controller.recommendedHomeNextStep
 
         return VStack(spacing: 16) {
-            // 1. Unboxed Editorial Hero Strip (Lets the 3 stationery cards shine without box-stacking)
+            // 1. Unboxed Editorial Hero Strip (Lets the 2 stationery cards shine without box-stacking)
             HStack(alignment: .center, spacing: 14) {
                 ChineseGrowingSproutArt(done: done, total: total, accent: brandGreen)
                     .frame(width: 40, height: 40)
@@ -561,8 +560,8 @@ struct NativeChineseStudyOverlay: View {
                     HStack(spacing: 10) {
                         Text(
                             allDone
-                                ? "今天的 3 项功课已全部完成"
-                                : (done == 0 ? "今天做好这 3 件事，小芽就开花" : "已经完成 \(done) / \(total) 件，继续加油")
+                                ? "今天的 2 项功课已全部完成"
+                                : (done == 0 ? "今天做好这 2 件事，小芽就开花" : "已经完成 \(done) / \(total) 件，继续加油")
                         )
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
                         .foregroundStyle(ink)
@@ -597,8 +596,6 @@ struct NativeChineseStudyOverlay: View {
                         homeStepInlineLabel(step: "01", title: "字词听写", done: controller.snapshot.todaySession.submitted, active: recommendedHomeCardStep == 1)
                         Text("·").foregroundStyle(XiaoyaPalette.tertiaryInk)
                         homeStepInlineLabel(step: "02", title: "诗文背默", done: controller.isRecitationHomeDone, active: recommendedHomeCardStep == 2)
-                        Text("·").foregroundStyle(XiaoyaPalette.tertiaryInk)
-                        homeStepInlineLabel(step: "03", title: "写字自检", done: controller.snapshot.todayHandwriting.selfSubmitted, active: recommendedHomeCardStep == 3)
 
                         if let activeCamp = growth.snapshot.campaigns.first(where: \.isActive),
                            let quest = activeCamp.quests.first(where: { !$0.claimed }) {
@@ -630,11 +627,10 @@ struct NativeChineseStudyOverlay: View {
 
             XiaoyaHairlineDivider(inset: 4)
 
-            // 2. Three Luminous Stationery Cards (Zero Nested Boxes)
+            // 2. Two Luminous Stationery Cards (Dictation + Recitation, Zero Nested Boxes)
             HStack(alignment: .top, spacing: 14) {
                 homeDictationHeroCard
                 homeRecitationHeroCard
-                homeHandwritingHeroCard
             }
             .frame(maxHeight: .infinity)
         }
@@ -1060,6 +1056,11 @@ struct NativeChineseStudyOverlay: View {
                     isCustomLessons: isCustomLessons,
                     selectedLessons: selectedLessons
                 )
+            } else {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    homeDictationFilterWordsButton
+                }
             }
 
             // Bottom Action Deck
@@ -1242,7 +1243,40 @@ struct NativeChineseStudyOverlay: View {
                 .xiaoyaPointerHover()
                 .help("恢复今日计划默写")
             }
+
+            homeDictationFilterWordsButton
         }
+    }
+
+    private var homeDictationFilterWordsButton: some View {
+        let pinnedCount = controller.pinnedWordsForToday.count
+        return Button {
+            controller.unlockParentWordManager {
+                controller.screen = .wordBank
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(pinnedCount > 0 ? "筛词默写 (\(pinnedCount))" : "筛词默写")
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(pinnedCount > 0 ? buttonContrast.onPaper : ink)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(
+                pinnedCount > 0 ? brandGreen.opacity(0.09) : paperBg,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(pinnedCount > 0 ? brandGreen.opacity(0.32) : ink.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+        .help("从词库多条件筛选字词加入今日默写（需家长验证）")
     }
 
     private var dictationLessonPickerPopover: some View {
