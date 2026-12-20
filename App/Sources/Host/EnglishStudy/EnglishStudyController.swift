@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import SwiftUI
 import XiaoyaCore
+import XiaoyaDeskCapture
 import XiaoyaPlatform
 
 struct EnglishUnitQuestTarget: Equatable, Sendable {
@@ -132,6 +133,14 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var dictationResults: [String: String] = [:] // wordId -> "correct" | "wrong"
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
+
+    // Dictation Photo AI Grading
+    @Published var isGradingDictationPhoto: Bool = false
+    @Published var dictationPhotoError: String? = nil
+    @Published var dictationPhotoPages: [Data] = []
+    @Published var dictationAIGradeItems: [String: EnglishDictationAIGradeItem] = [:]
+    @Published var dictationAIOverallComment: String? = nil
+    static let maxDictationPhotoPages = 4
 
     // Challenge & Unit Treasure Map
     @Published var questStampsMap: [String: [Int]] = [:]
@@ -914,6 +923,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             dictationSkippedIds = []
             dictationResults = [:]
             dictationSummary = nil
+            clearDictationPhotoGrading()
             dictationStartedAt = Date()
             dictationPhase = .writing
             screen = .dictation
@@ -988,9 +998,59 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 }
             }
             dictationPhase = .completed
+            clearDictationPhotoGrading()
             await refreshAll()
         } catch {
             showBanner("提交失败：\(error.localizedDescription)")
+        }
+    }
+
+    func scanRelayConfiguration(title: String) async -> ExamCastRelayConfiguration? {
+        guard let creds = await pairing.activeDeviceRelayCredentials() else { return nil }
+        return ExamCastRelayConfiguration(baseURL: creds.baseURL, bearerToken: creds.bearerToken, title: title)
+    }
+
+    func clearDictationPhotoGrading() {
+        dictationPhotoPages = []
+        dictationAIGradeItems = [:]
+        dictationAIOverallComment = nil
+        dictationPhotoError = nil
+        isGradingDictationPhoto = false
+    }
+
+    func addAndGradeDictationPhoto(_ jpegData: Data) async {
+        guard !dictationQueue.isEmpty, !isGradingDictationPhoto else { return }
+        guard dictationPhotoPages.count < Self.maxDictationPhotoPages else {
+            dictationPhotoError = "单次英文默写最多支持 \(Self.maxDictationPhotoPages) 页照片。"
+            return
+        }
+        dictationPhotoPages.append(jpegData)
+        await regradeDictationPhotos()
+    }
+
+    func regradeDictationPhotos() async {
+        guard !dictationQueue.isEmpty, !dictationPhotoPages.isEmpty, !isGradingDictationPhoto else { return }
+        isGradingDictationPhoto = true
+        dictationPhotoError = nil
+        defer { isGradingDictationPhoto = false }
+
+        let targets = dictationQueue.map {
+            EnglishDictationAIGradeTarget(id: $0.id, word: $0.word, zh: $0.zhSummary)
+        }
+        do {
+            let res = try await pairing.gradeEnglishDictationFromImages(
+                imagesData: dictationPhotoPages,
+                targetWords: targets
+            )
+            var byId: [String: EnglishDictationAIGradeItem] = [:]
+            for item in res.items {
+                byId[item.id] = item
+                dictationResults[item.id] = item.isWrong ? "wrong" : "correct"
+            }
+            dictationAIGradeItems = byId
+            dictationAIOverallComment = res.overallComment
+        } catch {
+            dictationPhotoError = error.localizedDescription
         }
     }
 

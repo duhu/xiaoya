@@ -682,4 +682,67 @@ extension PlatformPairingClient {
             voiceId: voiceId
         )
     }
+
+    public func gradeEnglishDictationFromImages(
+        imagesData: [Data],
+        targetWords: [EnglishDictationAIGradeTarget]
+    ) async throws -> EnglishDictationAIGradeResponse {
+        struct Body: Encodable {
+            let imagesBase64: [String]
+            let targetWords: [EnglishDictationAIGradeTarget]
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        guard !imagesData.isEmpty else {
+            throw PlatformPairingError.rejected(code: "INVALID_STUDY_IMAGE", message: "请至少提供 1 页英语默写纸照片。")
+        }
+        var request = binding.request(path: "english/dictation/ai-grade")
+        request.httpMethod = "POST"
+        request.timeoutInterval = imagesData.count > 1 ? 130 : 90
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            Body(
+                imagesBase64: imagesData.map { $0.base64EncodedString() },
+                targetWords: targetWords
+            )
+        )
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishDictationAIGradeResponse.self, from: data)
+    }
+}
+
+public struct EnglishDictationAIGradeTarget: Encodable, Sendable {
+    public let id: String
+    public let word: String
+    public let zh: String
+
+    public init(id: String, word: String, zh: String = "") {
+        self.id = id
+        self.word = word
+        self.zh = zh
+    }
+}
+
+public struct EnglishDictationAIGradeItem: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let word: String
+    public let recognizedText: String
+    public let isWrong: Bool
+    public let errorType: String
+    public let reason: String
+    public let pageIndex: Int?
+    public let bbox: [Double]?
+}
+
+public struct EnglishDictationAIGradeResponse: Decodable, Sendable {
+    public let items: [EnglishDictationAIGradeItem]
+    public let overallComment: String
+    public let pageCount: Int
 }
