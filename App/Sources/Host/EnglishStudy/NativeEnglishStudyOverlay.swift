@@ -20,7 +20,40 @@ struct NativeEnglishStudyOverlay: View {
         windowManager.isSidebarCollapsed(forAppId: XiaoyaBuiltInAppID.englishStudy)
     }
 
+    private var isInFocusedSubpage: Bool {
+        switch controller.screen {
+        case .dictation:
+            return controller.dictationPhase != .setup
+        case .training:
+            return controller.training.phase == .active
+        default:
+            return false
+        }
+    }
+
+    private var focusedSubpageTitle: String {
+        if controller.isShowingPhotoWorkbench {
+            return "英语默写拍照批改"
+        }
+        switch controller.screen {
+        case .dictation:
+            switch controller.dictationPhase {
+            case .writing: return "纸上默写"
+            case .checking: return "核对答案"
+            case .completed: return "默写完成"
+            case .setup: return "纸上防偷看默写"
+            }
+        case let .training(kind):
+            return controller.training.customSessionTitle ?? kind.title
+        default:
+            return sectionSubtitle
+        }
+    }
+
     private var sectionSubtitle: String {
+        if controller.isShowingPhotoWorkbench {
+            return "拍照打分工作台"
+        }
         switch controller.screen {
         case .today: return "今日默写"
         case .cards: return "词库与点读"
@@ -34,6 +67,8 @@ struct NativeEnglishStudyOverlay: View {
     var body: some View {
         let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.englishStudy)?.geometry
             ?? XiaoyaWindowGeometrySpec(defaultWidth: 1320, defaultHeight: 840, minWidth: 920, minHeight: 600, usesSidebarByDefault: true)
+        let isWorkbench = controller.isShowingPhotoWorkbench
+        let showSidebar = !isWorkbench && !isInFocusedSubpage
 
         XiaoyaWindowShell(
             appId: XiaoyaBuiltInAppID.englishStudy,
@@ -43,10 +78,10 @@ struct NativeEnglishStudyOverlay: View {
             accent: accent,
             geometrySpec: geometrySpec,
             isFullscreen: isFullscreen,
-            hasSidebar: true,
+            hasSidebar: showSidebar,
             isSidebarCollapsed: isSidebarCollapsed,
-            usePaperStage: true,
-            stagePadding: 20,
+            usePaperStage: !isWorkbench,
+            stagePadding: isWorkbench ? 0 : 20,
             toastMessage: controller.statusBanner,
             savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.englishStudy],
             onCommitRect: { rect in
@@ -80,14 +115,34 @@ struct NativeEnglishStudyOverlay: View {
                     accent: accent
                 )
             },
-            headerLeading: { EmptyView() },
-            headerTrailing: {
-                Button {
-                    Task { await controller.refreshAll() }
-                } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+            headerLeading: {
+                if controller.isShowingPhotoWorkbench {
+                    subpageReturnBar(backLabel: "返回核对", title: focusedSubpageTitle) {
+                        controller.dismissPhotoGradingWorkbench()
+                    }
+                } else if isInFocusedSubpage {
+                    subpageReturnBar(backLabel: "返回小芽英语", title: focusedSubpageTitle) {
+                        controller.stopSpeech()
+                        controller.training.stopAllActivity()
+                        if controller.screen == .dictation {
+                            controller.dictationPhase = .setup
+                        } else if controller.training.isChallengeMode {
+                            controller.screen = .challenge
+                        } else {
+                            controller.screen = .today
+                        }
+                    }
                 }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            },
+            headerTrailing: {
+                if !controller.isShowingPhotoWorkbench && !isInFocusedSubpage {
+                    Button {
+                        Task { await controller.refreshAll() }
+                    } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                }
             },
             content: {
                 if controller.isShowingPhotoWorkbench {
@@ -133,6 +188,22 @@ struct NativeEnglishStudyOverlay: View {
                 }
             }
         )
+    }
+
+    private func subpageReturnBar(backLabel: String, title: String, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Button(action: action) {
+                Label(backLabel, systemImage: "chevron.left")
+            }
+            .buttonStyle(XiaoyaGlassPillButtonStyle(accent: accent, compact: true))
+
+            Text(title)
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                .foregroundStyle(XiaoyaPalette.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5.5)
+                .background(Color.white.opacity(0.72), in: Capsule())
+        }
     }
 
     private var todayView: some View {
