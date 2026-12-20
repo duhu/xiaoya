@@ -344,6 +344,12 @@ final class ChineseStudyController: ObservableObject {
     @Published var activeSessionLessonTitles: [String] = []
     @Published var activeSessionIsCustomLessons: Bool = false
 
+    // Parent Word-Bank Management & P0 Today Selection
+    @Published var isParentWordManagerUnlocked: Bool = false
+    @Published var onlyPinnedDictationMode: Bool = false
+    @Published var isMutatingParentWords: Bool = false
+    var requestParentPinAuth: ((@escaping @MainActor (Bool) -> Void) -> Void)?
+
     // v2 AI Vision, Word Entry & Growth Receipts
     @Published var activeCaptureMode: ChineseStudyCaptureMode? = nil
     @Published var showWordEntrySheet: Bool = false
@@ -634,7 +640,23 @@ final class ChineseStudyController: ObservableObject {
         !selectedDictationLessons.isEmpty
     }
 
+    var pinnedWordsForToday: [DictationWord] {
+        (snapshot.words + (snapshot.exerciseReviews ?? []))
+            .filter { $0.pinnedDay == snapshot.day && $0.status != .ignored }
+            .sorted { lhs, rhs in
+                if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
+                if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
+                return lhs.text < rhs.text
+            }
+    }
+
     var activeDictationWorkout: DictationWorkout {
+        if onlyPinnedDictationMode && !pinnedWordsForToday.isEmpty {
+            return EbbinghausScheduler.buildPinnedOnlyWorkout(
+                words: snapshot.words + (snapshot.exerciseReviews ?? []),
+                today: snapshot.day
+            )
+        }
         let chosen = selectedDictationLessons
         if !chosen.isEmpty {
             return EbbinghausScheduler.buildLessonWorkout(
@@ -836,6 +858,14 @@ final class ChineseStudyController: ObservableObject {
     ) -> WordReviewScheduleDisplay {
         let today = snapshot.day
         let stageRound = word.srsStage + 1
+        if word.pinnedDay == today && word.status != .ignored {
+            return WordReviewScheduleDisplay(
+                text: "今日必默",
+                detail: "家长已加入今日默写单（优先必出）",
+                tone: .urgent,
+                symbol: "pin.fill"
+            )
+        }
         switch word.status {
         case .mastered:
             return WordReviewScheduleDisplay(
@@ -855,6 +885,15 @@ final class ChineseStudyController: ObservableObject {
             let untouchedNewLesson = isUntouchedLessonVocabulary(word)
             let inTodayPlan = (todayPlannedKeys ?? todayPlannedWordKeys).contains(word.text)
             let isErrorWord = word.wrongCount > 0 || word.sources.contains(.dictationError)
+
+            if EbbinghausScheduler.isPureHanziLookup(word) {
+                return WordReviewScheduleDisplay(
+                    text: "查字候选",
+                    detail: "问生字查过，家长可按需加入今日默写",
+                    tone: .muted,
+                    symbol: "magnifyingglass"
+                )
+            }
 
             guard let nextDay = word.nextReviewDay else {
                 if untouchedNewLesson {
@@ -1180,7 +1219,289 @@ final class ChineseStudyController: ObservableObject {
         let workout = DictationWorkout.replay(todaySubmittedDictationItems, wrongOnly: wrongOnly)
         guard workout.count > 0 else { return }
         showTodayDictationReport = false
-        prepareDictation(workout, isComeback: true, lessonIds: [], lessonTitles: [], isCustomLessons: false)
+        let comebackLessonIds: [String] = {
+            if !activeSessionLessonIds.isEmpty { return activeSessionLessonIds }
+            return snapshot.lessons
+                .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
+                .map(\.id)
+        }()
+        prepareDictation(workout, isComeback: true, lessonIds: comebackLessonIds, lessonTitles: [], isCustomLessons: false)
+    }
+
+    // MARK: - Parent Word-Bank Management & P0 Today Selection
+
+    func unlockParentWordManager(onUnlocked: (() -> Void)? = nil) {
+        if isParentWordManagerUnlocked {
+            onUnlocked?()
+            return
+        }
+        guard let requestParentPinAuth else {
+            isParentWordManagerUnlocked = true
+            onUnlocked?()
+            return
+        }
+        requestParentPinAuth { [weak self] granted in
+            guard let self, granted else { return }
+            self.isParentWordManagerUnlocked = true
+            self.showBanner("已进入家长词库管理模式")
+            onUnlocked?()
+        }
+    }
+
+    func lockParentWordManager() {
+        isParentWordManagerUnlocked = false
+        showBanner("已退出家长管理模式")
+    }
+
+    private func upsertLocalWord(_ updated: DictationWord) {
+        if updated.exercise != nil {
+            var exercises = snapshot.exerciseReviews ?? []
+            if let idx = exercises.firstIndex(where: { $0.id == updated.id }) {
+                exercises[idx] = updated
+            } else {
+                exercises.append(updated)
+            }
+            snapshot.exerciseReviews = exercises
+        } else {
+            if let idx = snapshot.words.firstIndex(where: { $0.id == updated.id }) {
+                snapshot.words[idx] = updated
+            } else {
+                snapshot.words.insert(updated, at: 0)
+            }
+        }
+    }
+
+    private func removeLocalWords(ids: Set<String>) {
+        snapshot.words.removeAll { ids.contains($0.id) }
+        if var exercises = snapshot.exerciseReviews {
+            exercises.removeAll { ids.contains($0.id) }
+            snapshot.exerciseReviews = exercises
+        }
+    }
+
+    @discardableResult
+    func parentAddWords(
+        rawText: String = "",
+        entries: [PlatformChineseStudyWordCreateEntry] = [],
+        source: DictationWordSource = .lessonImport,
+        pinToday: Bool = false,
+        gradeTerm: String = "",
+        unitTag: String = "",
+        lessonTag: String = "",
+        wordKind: String = "vocab",
+        lessonId: String? = nil
+    ) async -> Bool {
+        guard !isMutatingParentWords else { return false }
+        isMutatingParentWords = true
+        defer { isMutatingParentWords = false }
+
+        if scope != nil {
+            do {
+                let res = try await pairing.addChineseStudyParentWords(
+                    rawText: rawText,
+                    entries: entries,
+                    source: source.rawValue,
+                    day: snapshot.day,
+                    pinToday: pinToday,
+                    gradeTerm: gradeTerm,
+                    unitTag: unitTag,
+                    lessonTag: lessonTag,
+                    wordKind: wordKind,
+                    lessonId: lessonId
+                )
+                if let savedWords = res.words {
+                    for w in savedWords { upsertLocalWord(w) }
+                }
+                persistSnapshot()
+                await loadAndRefresh()
+                await homework?.refresh()
+                showBanner(pinToday ? "已添加 \(res.count) 个词并加入今日默写" : "已添加 \(res.count) 个词到词库")
+                return true
+            } catch {
+                showBanner("添加失败：\(error.localizedDescription)")
+                return false
+            }
+        } else {
+            let parsedFromText = BulkWordParser.parse(rawText).map { PlatformChineseStudyWordCreateEntry(text: $0) }
+            let allEntries = entries + parsedFromText
+            guard !allEntries.isEmpty else { return false }
+            for entry in allEntries {
+                let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                let word = DictationWord(
+                    id: "dw_\(UUID().uuidString.prefix(12).lowercased())",
+                    text: text,
+                    pinyin: (entry.pinyin?.isEmpty == false ? entry.pinyin! : Self.lookupPinyin(for: text)),
+                    contextWord: entry.contextWord ?? "",
+                    tip: entry.tip ?? "",
+                    lessonId: entry.lessonId ?? lessonId,
+                    gradeTerm: entry.gradeTerm ?? gradeTerm,
+                    unitTag: entry.unitTag ?? unitTag,
+                    lessonTag: entry.lessonTag ?? lessonTag,
+                    wordKind: entry.wordKind ?? wordKind,
+                    confusableGroup: entry.confusableGroup ?? "",
+                    sources: [source],
+                    status: .active,
+                    srsStage: 0,
+                    nextReviewDay: pinToday ? snapshot.day : snapshot.day.addingDays(1),
+                    pinnedDay: pinToday ? snapshot.day : nil,
+                    wrongCount: source == .dictationError ? 1 : 0,
+                    lastWrongDay: source == .dictationError ? snapshot.day : nil
+                )
+                upsertLocalWord(word)
+            }
+            persistSnapshot()
+            showBanner(pinToday ? "已添加 \(allEntries.count) 个词并加入今日默写" : "已添加 \(allEntries.count) 个词到词库")
+            return true
+        }
+    }
+
+    @discardableResult
+    func parentUpdateWord(wordId: String, patch: PlatformChineseStudyWordPatchRequest, successMessage: String? = nil) async -> Bool {
+        guard !isMutatingParentWords else { return false }
+        isMutatingParentWords = true
+        defer { isMutatingParentWords = false }
+
+        if scope != nil {
+            do {
+                let updated = try await pairing.updateChineseStudyWord(wordId: wordId, patch: patch)
+                upsertLocalWord(updated)
+                persistSnapshot()
+                await homework?.refresh()
+                if let successMessage { showBanner(successMessage) }
+                return true
+            } catch {
+                showBanner("保存失败：\(error.localizedDescription)")
+                return false
+            }
+        } else {
+            guard let idx = snapshot.words.firstIndex(where: { $0.id == wordId }) else { return false }
+            var w = snapshot.words[idx]
+            if let t = patch.text, !t.isEmpty { w.text = t }
+            if let py = patch.pinyin { w.pinyin = py }
+            if let ctx = patch.contextWord { w.contextWord = ctx }
+            if let tip = patch.tip { w.tip = tip }
+            if let g = patch.gradeTerm { w.gradeTerm = g }
+            if let u = patch.unitTag { w.unitTag = u }
+            if let l = patch.lessonTag { w.lessonTag = l }
+            if let k = patch.wordKind { w.wordKind = k }
+            if let cg = patch.confusableGroup { w.confusableGroup = cg }
+            if let st = patch.status, let parsed = DictationWordStatus(rawValue: st) { w.status = parsed }
+            if let stage = patch.srsStage { w.srsStage = max(0, stage) }
+            if let nrd = patch.nextReviewDay { w.nextReviewDay = StudyDay(nrd) }
+            if patch.action == "pin_today" {
+                if w.status == .ignored { w.status = .active }
+                w.pinnedDay = snapshot.day
+            } else if patch.action == "unpin_today" {
+                w.pinnedDay = nil
+            } else if patch.action == "retest" {
+                w.status = .active
+                w.srsStage = 0
+                w.nextReviewDay = snapshot.day
+                w.pinnedDay = snapshot.day
+                w.lastAdvancedDay = nil
+            }
+            snapshot.words[idx] = w
+            persistSnapshot()
+            if let successMessage { showBanner(successMessage) }
+            return true
+        }
+    }
+
+    @discardableResult
+    func parentDeleteWord(wordId: String, wordText: String) async -> Bool {
+        guard !isMutatingParentWords else { return false }
+        isMutatingParentWords = true
+        defer { isMutatingParentWords = false }
+
+        if scope != nil {
+            do {
+                _ = try await pairing.deleteChineseStudyWord(wordId: wordId)
+                removeLocalWords(ids: [wordId])
+                persistSnapshot()
+                await homework?.refresh()
+                showBanner("已删除「\(XiaoyaTextSanitizer.clean(wordText))」")
+                return true
+            } catch {
+                showBanner("删除失败：\(error.localizedDescription)")
+                return false
+            }
+        } else {
+            removeLocalWords(ids: [wordId])
+            persistSnapshot()
+            showBanner("已删除「\(XiaoyaTextSanitizer.clean(wordText))」")
+            return true
+        }
+    }
+
+    @discardableResult
+    func parentBatchActionWords(action: String, wordIds: [String], successMessage: String) async -> Bool {
+        let uniqueIds = Array(Set(wordIds))
+        guard !uniqueIds.isEmpty, !isMutatingParentWords else { return false }
+        isMutatingParentWords = true
+        defer { isMutatingParentWords = false }
+
+        if scope != nil {
+            do {
+                let res = try await pairing.batchActionChineseStudyWords(
+                    action: action,
+                    wordIds: uniqueIds,
+                    day: snapshot.day
+                )
+                if action == "delete" {
+                    removeLocalWords(ids: Set(res.deletedIds ?? uniqueIds))
+                } else if let updated = res.words {
+                    for w in updated { upsertLocalWord(w) }
+                }
+                if onlyPinnedDictationMode && pinnedWordsForToday.isEmpty {
+                    onlyPinnedDictationMode = false
+                }
+                persistSnapshot()
+                await homework?.refresh()
+                showBanner(successMessage)
+                return true
+            } catch {
+                showBanner("操作失败：\(error.localizedDescription)")
+                return false
+            }
+        } else {
+            let idSet = Set(uniqueIds)
+            if action == "delete" {
+                removeLocalWords(ids: idSet)
+            } else {
+                for idx in snapshot.words.indices where idSet.contains(snapshot.words[idx].id) {
+                    switch action {
+                    case "pin_today":
+                        if snapshot.words[idx].status == .ignored { snapshot.words[idx].status = .active }
+                        snapshot.words[idx].pinnedDay = snapshot.day
+                    case "unpin_today":
+                        snapshot.words[idx].pinnedDay = nil
+                    case "retest":
+                        snapshot.words[idx].status = .active
+                        snapshot.words[idx].srsStage = 0
+                        snapshot.words[idx].nextReviewDay = snapshot.day
+                        snapshot.words[idx].pinnedDay = snapshot.day
+                        snapshot.words[idx].lastAdvancedDay = nil
+                    case "mark_mastered":
+                        snapshot.words[idx].status = .mastered
+                        snapshot.words[idx].nextReviewDay = nil
+                        snapshot.words[idx].pinnedDay = nil
+                    case "mark_ignored":
+                        snapshot.words[idx].status = .ignored
+                        snapshot.words[idx].nextReviewDay = nil
+                        snapshot.words[idx].pinnedDay = nil
+                    default:
+                        break
+                    }
+                }
+            }
+            if onlyPinnedDictationMode && pinnedWordsForToday.isEmpty {
+                onlyPinnedDictationMode = false
+            }
+            persistSnapshot()
+            showBanner(successMessage)
+            return true
+        }
     }
 
     /// Instant Dock quick-action: jump straight into today's dictation (or today's completed report if done, or word entry if empty).
@@ -1562,6 +1883,16 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Task 2: Paper-Pencil Dictation
 
     func startDictation() {
+        if onlyPinnedDictationMode && !pinnedWordsForToday.isEmpty {
+            prepareDictation(
+                activeDictationWorkout,
+                isComeback: false,
+                lessonIds: [],
+                lessonTitles: ["家长今日指定词单"],
+                isCustomLessons: true
+            )
+            return
+        }
         let chosen = selectedDictationLessons
         if !chosen.isEmpty {
             let titles = chosen.map { Self.formattedLessonDisplayTitle($0) }
@@ -2714,7 +3045,7 @@ final class ChineseStudyController: ObservableObject {
                     .map(\.id)
             )
         } else {
-            targetLessonIdSet = []
+            targetLessonIdSet = Set(activeSessionLessonIds)
         }
 
         let correctCount = attempts.filter { !$0.isWrong }.count

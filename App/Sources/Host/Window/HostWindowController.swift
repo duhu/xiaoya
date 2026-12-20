@@ -41,7 +41,17 @@ final class HostWindowController: NSWindowController {
     let platformPairingClient: PlatformPairingClient
     let windowManager = XiaoyaWindowManager()
     lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
-    lazy var chineseStudyController = ChineseStudyController(pairing: platformPairingClient, homework: homeworkController)
+    lazy var chineseStudyController: ChineseStudyController = {
+        let controller = ChineseStudyController(pairing: platformPairingClient, homework: homeworkController)
+        controller.requestParentPinAuth = { [weak self] completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.requestParentPinUnlock(completion: completion)
+        }
+        return controller
+    }()
     lazy var englishStudyController = EnglishStudyController(pairing: platformPairingClient)
     lazy var learningResourcesController: LearningResourcesController = {
         let controller = LearningResourcesController(pairing: platformPairingClient, homework: homeworkController)

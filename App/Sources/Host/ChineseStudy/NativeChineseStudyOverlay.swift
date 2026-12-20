@@ -163,7 +163,7 @@ struct NativeChineseStudyOverlay: View {
             appId: XiaoyaBuiltInAppID.chineseStudy,
             title: "小芽语文",
             subtitle: isShowingPhotoWorkbench ? "拍照打分工作台" : currentSectionTitle,
-            emblemText: "芽",
+            emblemText: "语",
             accent: brandGreen,
             geometrySpec: geometrySpec,
             isFullscreen: isFullscreen,
@@ -1055,6 +1055,18 @@ struct NativeChineseStudyOverlay: View {
                     isCustomLessons: isCustomLessons,
                     selectedLessons: selectedLessons
                 )
+            } else {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button {
+                        controller.unlockParentWordManager {
+                            controller.screen = .wordBank
+                        }
+                    } label: {
+                        Label("家长管理词库", systemImage: "lock")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                }
             }
 
             // Bottom Action Deck
@@ -1237,6 +1249,33 @@ struct NativeChineseStudyOverlay: View {
                 .xiaoyaPointerHover()
                 .help("恢复今日计划默写")
             }
+
+            Button {
+                controller.unlockParentWordManager {
+                    controller.screen = .wordBank
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: controller.isParentWordManagerUnlocked ? "slider.horizontal.3" : "lock")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("家长筛词")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(controller.pinnedWordsForToday.isEmpty ? muted : buttonContrast.onPaper)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    controller.pinnedWordsForToday.isEmpty ? paperBg : brandGreen.opacity(0.09),
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(controller.pinnedWordsForToday.isEmpty ? ink.opacity(0.08) : brandGreen.opacity(0.32), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .xiaoyaPointerHover()
+            .help("验证家长 PIN 后管理词库、筛选字词加入今日默写")
         }
     }
 
@@ -3559,9 +3598,18 @@ struct NativeChineseStudyOverlay: View {
         )
     }
 
-    // MARK: - Screen 4: Clean Kid Word Bank
+    // MARK: - Screen 4: Clean Kid Word Bank (with PIN-Protected Parent Management Mode)
 
+    @ViewBuilder
     private var wordBankWorkspaceView: some View {
+        if controller.isParentWordManagerUnlocked {
+            ChineseParentWordManagerView(controller: controller, accent: brandGreen)
+        } else {
+            kidWordBankWorkspaceView
+        }
+    }
+
+    private var kidWordBankWorkspaceView: some View {
         let visibleWords = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
             .filter { $0.status != .ignored }
         let pestKeys = Set(growth.snapshot.activePests.map(\.refKey))
@@ -3618,6 +3666,14 @@ struct NativeChineseStudyOverlay: View {
                 }
 
                 Spacer()
+
+                Button {
+                    controller.unlockParentWordManager()
+                } label: {
+                    Label("家长管理", systemImage: "lock")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                .help("验证家长 PIN 后编辑词库或筛选字词加入今日默写")
 
                 Button {
                     openWordEntryModal()

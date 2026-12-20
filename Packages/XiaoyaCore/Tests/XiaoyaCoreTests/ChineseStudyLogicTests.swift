@@ -88,7 +88,60 @@ struct ChineseStudyLogicTests {
 
         #expect(queue.totalDue == 4)
         #expect(queue.deferredCount == 1)
-        #expect(queue.active.map(\.id) == ["w-overdue", "w-due-manywrong", "w-due-error"])
+        #expect(queue.active.map(\.id) == ["w-due-manywrong", "w-overdue", "w-due-error"])
+    }
+
+    @Test("Pinned words always appear first (uncapped), pure hanzi_lookup never starves errors, and same-day comeback keeps stage 0")
+    func pinnedPriorityFirstTryMasteryAndSameDayComeback() {
+        let tomorrow = today.addingDays(1)
+        let futureLesson = DictationLesson(
+            id: "ls_future", lessonNo: 8, title: "在牛肚子里旅行", scheduledDay: today.addingDays(5),
+            mode: .wordList, words: [LessonWordEntry(text: "旅行")]
+        )
+        let words: [DictationWord] = [
+            // Stale future lesson word (nextReviewDay drifted backwards)
+            DictationWord(id: "w-stale-lesson", text: "旅行", lessonId: "ls_future", sources: [.lessonImport], status: .active, srsStage: 0, nextReviewDay: today.addingDays(-9), wrongCount: 0),
+            // Overdue pure hanzi_lookup single char
+            DictationWord(id: "w-lookup", text: "助", sources: [.hanziLookup], status: .active, srsStage: 0, nextReviewDay: today.addingDays(-10), wrongCount: 0),
+            // Today's real error word
+            DictationWord(id: "w-err", text: "涂抹", sources: [.dictationError], status: .active, srsStage: 0, nextReviewDay: today, wrongCount: 1),
+            // Pinned mastered word for spot-check
+            DictationWord(id: "w-pin", text: "准备", sources: [.lessonImport], status: .mastered, srsStage: 6, nextReviewDay: nil, pinnedDay: today, wrongCount: 0),
+        ]
+        let workout = EbbinghausScheduler.buildWorkout(
+            lessons: [futureLesson], words: words, today: today, rules: DictationRules(dailyReviewLimit: 1)
+        )
+        #expect(workout.words.map(\.text) == ["准备", "涂抹"])
+        #expect(workout.words.first?.isPinned == true)
+
+        // Pinned-only mode isolates parent's selection
+        let pinnedOnly = EbbinghausScheduler.buildPinnedOnlyWorkout(words: words, today: today)
+        #expect(pinnedOnly.words.map(\.text) == ["准备"])
+
+        // Pre-seeded textbook word answered right on first try -> mastered directly when lessonCorrectEnterPool=false
+        let lessonWord = DictationWord(id: "w-ls", text: "漂亮", lessonId: "ls_1", sources: [.lessonImport], status: .active, srsStage: 0, nextReviewDay: today)
+        let firstTry = EbbinghausScheduler.applyDictationResults(
+            words: [lessonWord],
+            attempts: [DictationAttemptInput(text: "漂亮", isWrong: false, lessonId: "ls_1")],
+            today: today, sessionId: "s-first", rules: DictationRules(lessonCorrectEnterPool: false)
+        )
+        #expect(firstTry.updatedWords[0].status == .mastered)
+        #expect(firstTry.updatedWords[0].nextReviewDay == nil)
+
+        // Same-day wrong -> comeback right keeps srsStage = 0 due tomorrow (no same-day stage jump)
+        let r1 = EbbinghausScheduler.applyDictationResults(
+            words: [lessonWord],
+            attempts: [DictationAttemptInput(text: "漂亮", isWrong: true, lessonId: "ls_1")],
+            today: today, sessionId: "s-r1"
+        )
+        let r2 = EbbinghausScheduler.applyDictationResults(
+            words: r1.updatedWords,
+            attempts: [DictationAttemptInput(text: "漂亮", isWrong: false, lessonId: "ls_1")],
+            today: today, sessionId: "s-r2"
+        )
+        #expect(r2.updatedWords[0].srsStage == 0)
+        #expect(r2.updatedWords[0].nextReviewDay == tomorrow)
+        #expect(r2.sessionItems[0].advancedToday == false)
     }
 
     @Test("Ebbinghaus 6-stage progression follows 1/2/4/7/15/30 and enforces single-day idempotent advance")

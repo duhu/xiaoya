@@ -21,6 +21,112 @@ public struct PlatformChineseStudyWordExtractResponse: Codable, Equatable, Senda
 
 public struct PlatformChineseStudyAddWordsResponse: Codable, Equatable, Sendable {
     public let count: Int
+    public let words: [DictationWord]?
+}
+
+public struct PlatformChineseStudyWordResponse: Codable, Equatable, Sendable {
+    public let word: DictationWord
+}
+
+public struct PlatformChineseStudyDeleteWordResponse: Codable, Equatable, Sendable {
+    public let deletedId: String
+    public let text: String
+}
+
+public struct PlatformChineseStudyBatchActionResponse: Codable, Equatable, Sendable {
+    public let action: String
+    public let count: Int
+    public let words: [DictationWord]?
+    public let deletedIds: [String]?
+}
+
+public struct PlatformChineseStudyWordCreateEntry: Encodable, Equatable, Sendable {
+    public let text: String
+    public let pinyin: String?
+    public let contextWord: String?
+    public let tip: String?
+    public let gradeTerm: String?
+    public let unitTag: String?
+    public let lessonTag: String?
+    public let wordKind: String?
+    public let confusableGroup: String?
+    public let lessonId: String?
+
+    public init(
+        text: String,
+        pinyin: String? = nil,
+        contextWord: String? = nil,
+        tip: String? = nil,
+        gradeTerm: String? = nil,
+        unitTag: String? = nil,
+        lessonTag: String? = nil,
+        wordKind: String? = nil,
+        confusableGroup: String? = nil,
+        lessonId: String? = nil
+    ) {
+        self.text = text
+        self.pinyin = pinyin
+        self.contextWord = contextWord
+        self.tip = tip
+        self.gradeTerm = gradeTerm
+        self.unitTag = unitTag
+        self.lessonTag = lessonTag
+        self.wordKind = wordKind
+        self.confusableGroup = confusableGroup
+        self.lessonId = lessonId
+    }
+}
+
+public struct PlatformChineseStudyWordPatchRequest: Encodable, Equatable, Sendable {
+    public var action: String?
+    public var day: String?
+    public var text: String?
+    public var pinyin: String?
+    public var contextWord: String?
+    public var tip: String?
+    public var gradeTerm: String?
+    public var unitTag: String?
+    public var lessonTag: String?
+    public var wordKind: String?
+    public var confusableGroup: String?
+    public var status: String?
+    public var srsStage: Int?
+    public var nextReviewDay: String?
+    public var pinnedDay: String?
+
+    public init(
+        action: String? = nil,
+        day: String? = nil,
+        text: String? = nil,
+        pinyin: String? = nil,
+        contextWord: String? = nil,
+        tip: String? = nil,
+        gradeTerm: String? = nil,
+        unitTag: String? = nil,
+        lessonTag: String? = nil,
+        wordKind: String? = nil,
+        confusableGroup: String? = nil,
+        status: String? = nil,
+        srsStage: Int? = nil,
+        nextReviewDay: String? = nil,
+        pinnedDay: String? = nil
+    ) {
+        self.action = action
+        self.day = day
+        self.text = text
+        self.pinyin = pinyin
+        self.contextWord = contextWord
+        self.tip = tip
+        self.gradeTerm = gradeTerm
+        self.unitTag = unitTag
+        self.lessonTag = lessonTag
+        self.wordKind = wordKind
+        self.confusableGroup = confusableGroup
+        self.status = status
+        self.srsStage = srsStage
+        self.nextReviewDay = nextReviewDay
+        self.pinnedDay = pinnedDay
+    }
 }
 
 public struct PlatformChineseStudySubmitReceiptResponse: Codable, Equatable, Sendable {
@@ -254,6 +360,119 @@ extension PlatformPairingClient {
             throw err
         }
         return (try? JSONDecoder().decode(PlatformChineseStudyAddWordsResponse.self, from: data).count) ?? words.count
+    }
+
+    public func addChineseStudyParentWords(
+        rawText: String = "",
+        entries: [PlatformChineseStudyWordCreateEntry] = [],
+        source: String = "lesson_import",
+        day: StudyDay,
+        pinToday: Bool = false,
+        gradeTerm: String = "",
+        unitTag: String = "",
+        lessonTag: String = "",
+        wordKind: String = "vocab",
+        lessonId: String? = nil,
+        note: String = "家长词库录入"
+    ) async throws -> PlatformChineseStudyAddWordsResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct Req: Encodable {
+            let rawText: String
+            let words: [PlatformChineseStudyWordCreateEntry]
+            let source: String
+            let day: String
+            let pinToday: Bool
+            let gradeTerm: String
+            let unitTag: String
+            let lessonTag: String
+            let wordKind: String
+            let lessonId: String?
+            let note: String
+        }
+        var req = binding.request(path: "chinese-study/words")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(Req(
+            rawText: rawText,
+            words: entries,
+            source: source,
+            day: day.rawValue,
+            pinToday: pinToday,
+            gradeTerm: gradeTerm,
+            unitTag: unitTag,
+            lessonTag: lessonTag,
+            wordKind: wordKind,
+            lessonId: lessonId,
+            note: note
+        ))
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyAddWordsResponse.self, from: data)
+    }
+
+    public func updateChineseStudyWord(
+        wordId: String,
+        patch: PlatformChineseStudyWordPatchRequest
+    ) async throws -> DictationWord {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        let encodedId = wordId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? wordId
+        var req = binding.request(path: "chinese-study/words/\(encodedId)")
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(patch)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyWordResponse.self, from: data).word
+    }
+
+    public func deleteChineseStudyWord(wordId: String) async throws -> PlatformChineseStudyDeleteWordResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        let encodedId = wordId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? wordId
+        var req = binding.request(path: "chinese-study/words/\(encodedId)")
+        req.httpMethod = "DELETE"
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyDeleteWordResponse.self, from: data)
+    }
+
+    public func batchActionChineseStudyWords(
+        action: String,
+        wordIds: [String],
+        day: StudyDay
+    ) async throws -> PlatformChineseStudyBatchActionResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct Req: Encodable { let action: String; let wordIds: [String]; let day: String }
+        var req = binding.request(path: "chinese-study/words/batch-action")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(Req(action: action, wordIds: wordIds, day: day.rawValue))
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformChineseStudyBatchActionResponse.self, from: data)
     }
 
     public func extractChineseStudyWords(

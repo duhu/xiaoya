@@ -237,15 +237,28 @@ public struct DictationWord: Codable, Equatable, Identifiable, Sendable {
     public var contextWord: String
     public var tip: String
     public var lessonId: String?
+    public var gradeTerm: String
+    public var unitTag: String
+    public var lessonTag: String
+    public var wordKind: String
+    public var confusableGroup: String
     public var exercise: DictationExercise?
     public var sources: [DictationWordSource]
     public var status: DictationWordStatus
     public var srsStage: Int
     public var nextReviewDay: StudyDay?
+    public var pinnedDay: StudyDay?
     public var lastAdvancedDay: StudyDay?
     public var wrongCount: Int
     public var correctStreak: Int
     public var lastWrongDay: StudyDay?
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, coreChar, pinyin, contextWord, tip, lessonId
+        case gradeTerm, unitTag, lessonTag, wordKind, confusableGroup
+        case exercise, sources, status, srsStage, nextReviewDay, pinnedDay
+        case lastAdvancedDay, wrongCount, correctStreak, lastWrongDay
+    }
 
     public init(
         id: String,
@@ -255,10 +268,16 @@ public struct DictationWord: Codable, Equatable, Identifiable, Sendable {
         contextWord: String = "",
         tip: String = "",
         lessonId: String? = nil,
+        gradeTerm: String = "",
+        unitTag: String = "",
+        lessonTag: String = "",
+        wordKind: String = "vocab",
+        confusableGroup: String = "",
         sources: [DictationWordSource] = [.dictationError],
         status: DictationWordStatus = .active,
         srsStage: Int = 0,
         nextReviewDay: StudyDay? = nil,
+        pinnedDay: StudyDay? = nil,
         lastAdvancedDay: StudyDay? = nil,
         wrongCount: Int = 0,
         correctStreak: Int = 0,
@@ -271,14 +290,46 @@ public struct DictationWord: Codable, Equatable, Identifiable, Sendable {
         self.contextWord = contextWord
         self.tip = tip
         self.lessonId = lessonId
+        self.gradeTerm = gradeTerm
+        self.unitTag = unitTag
+        self.lessonTag = lessonTag
+        self.wordKind = wordKind
+        self.confusableGroup = confusableGroup
         self.sources = sources
         self.status = status
         self.srsStage = srsStage
         self.nextReviewDay = nextReviewDay
+        self.pinnedDay = pinnedDay
         self.lastAdvancedDay = lastAdvancedDay
         self.wrongCount = wrongCount
         self.correctStreak = correctStreak
         self.lastWrongDay = lastWrongDay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        coreChar = try c.decodeIfPresent(String.self, forKey: .coreChar)
+        pinyin = try c.decodeIfPresent(String.self, forKey: .pinyin) ?? ""
+        contextWord = try c.decodeIfPresent(String.self, forKey: .contextWord) ?? ""
+        tip = try c.decodeIfPresent(String.self, forKey: .tip) ?? ""
+        lessonId = try c.decodeIfPresent(String.self, forKey: .lessonId)
+        gradeTerm = try c.decodeIfPresent(String.self, forKey: .gradeTerm) ?? ""
+        unitTag = try c.decodeIfPresent(String.self, forKey: .unitTag) ?? ""
+        lessonTag = try c.decodeIfPresent(String.self, forKey: .lessonTag) ?? ""
+        wordKind = try c.decodeIfPresent(String.self, forKey: .wordKind) ?? "vocab"
+        confusableGroup = try c.decodeIfPresent(String.self, forKey: .confusableGroup) ?? ""
+        exercise = try c.decodeIfPresent(DictationExercise.self, forKey: .exercise)
+        sources = try c.decodeIfPresent([DictationWordSource].self, forKey: .sources) ?? []
+        status = try c.decodeIfPresent(DictationWordStatus.self, forKey: .status) ?? .active
+        srsStage = try c.decodeIfPresent(Int.self, forKey: .srsStage) ?? 0
+        nextReviewDay = try c.decodeIfPresent(StudyDay.self, forKey: .nextReviewDay)
+        pinnedDay = try c.decodeIfPresent(StudyDay.self, forKey: .pinnedDay)
+        lastAdvancedDay = try c.decodeIfPresent(StudyDay.self, forKey: .lastAdvancedDay)
+        wrongCount = try c.decodeIfPresent(Int.self, forKey: .wrongCount) ?? 0
+        correctStreak = try c.decodeIfPresent(Int.self, forKey: .correctStreak) ?? 0
+        lastWrongDay = try c.decodeIfPresent(StudyDay.self, forKey: .lastWrongDay)
     }
 
     public var maxSourceWeight: Int {
@@ -535,20 +586,26 @@ public struct DictationWorkout: Equatable, Sendable {
     public var pinyin: [LessonPinyinItem] = []
     public var polyphones: [DictationPolyphoneQuestion] = []
     public var reviewExerciseKeys: Set<String> = []
+    public var pinnedExerciseKeys: Set<String> = []
     public var count: Int { words.count + pinyin.count + polyphones.count }
     public var reviewWordCount: Int { words.filter(\.isReview).count }
+    public var pinnedWordCount: Int { words.filter(\.isPinned).count }
+    public var totalPinnedCount: Int { pinnedWordCount + pinnedExerciseKeys.count }
     public var totalReviewCount: Int { reviewWordCount + reviewExerciseKeys.count }
     public var totalLessonCount: Int { max(0, count - totalReviewCount) }
 
     public init() {}
 
-    public mutating func append(_ exercise: DictationExercise, isReview: Bool = false) {
+    public mutating func append(_ exercise: DictationExercise, isReview: Bool = false, isPinned: Bool = false) {
         switch exercise {
         case .pinyin(let item): pinyin.append(item)
         case .polyphone(let item, let mode): polyphones.append(.init(item: item, mode: mode))
         }
         if isReview {
             reviewExerciseKeys.insert(exercise.text)
+        }
+        if isPinned {
+            pinnedExerciseKeys.insert(exercise.text)
         }
     }
 
@@ -630,19 +687,22 @@ public struct TodayDictationPrompt: Equatable, Sendable {
     public let lessonId: String?
     public let isSupplement: Bool
     public let isReview: Bool
+    public let isPinned: Bool
 
     public init(
         text: String,
         poolWordId: String? = nil,
         lessonId: String? = nil,
         isSupplement: Bool = false,
-        isReview: Bool = false
+        isReview: Bool = false,
+        isPinned: Bool = false
     ) {
         self.text = text
         self.poolWordId = poolWordId
         self.lessonId = lessonId
         self.isSupplement = isSupplement
         self.isReview = isReview
+        self.isPinned = isPinned
     }
 }
 
