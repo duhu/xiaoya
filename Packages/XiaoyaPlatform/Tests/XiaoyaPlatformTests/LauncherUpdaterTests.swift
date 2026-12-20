@@ -625,4 +625,179 @@ struct LauncherUpdaterTests {
         #expect(recorder.downloadPaths[1].contains("1.0.35-36"))
         #expect(fm.fileExists(atPath: staged.appBundleURL.path))
     }
+
+    @Test("downloadAndStage reclaims backup/caches progressively on low disk space and throws friendly error when still full")
+    func diskSpacePrecheckAutoReclaimAndFriendlyError() async throws {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("xiaoya-diskspace-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let mockApp = work.appendingPathComponent("src/XiaoyaLauncher.app", isDirectory: true)
+        let macOSDir = mockApp.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+        let execURL = macOSDir.appendingPathComponent("XiaoyaLauncher")
+        try Data("#!/bin/sh\necho ok\n".utf8).write(to: execURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "cn.pang.xiaoya.launcher",
+            "CFBundleExecutable": "XiaoyaLauncher",
+            "CFBundleShortVersionString": "1.2.54",
+            "CFBundleVersion": "98",
+            "CFBundlePackageType": "APPL",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: mockApp.appendingPathComponent("Contents/Info.plist"))
+
+        let zipURL = work.appendingPathComponent("XiaoyaLauncher-1.2.54.zip")
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-c", "-k", "--keepParent", mockApp.path, zipURL.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        #expect(ditto.terminationStatus == 0)
+
+        let zipData = try Data(contentsOf: zipURL)
+        let sha = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+        let manifest = LauncherReleaseManifest(
+            version: "1.2.54",
+            build: 98,
+            sha256: sha,
+            byteSize: Int64(zipData.count),
+            downloadPath: "launcher-release/1.2.54-98/package"
+        )
+
+        let persistence = UpdaterMemoryPairingStore()
+        let pairing = PlatformPairingClient(persistence: persistence) { request in
+            let body = #"{"deviceId":"dev_disk","deviceName":"磁盘测试","pairedAt":"2026-12-20T12:00:00Z"}"#
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (Data(body.utf8), resp)
+        }
+        _ = try await pairing.login(
+            address: "http://127.0.0.1:8087",
+            username: "parent",
+            password: "secret",
+            deviceName: "磁盘测试",
+            launcherVersion: "1.2.53"
+        )
+
+        // 1) Low space recovers after removing previous.app; untouched caches stay intact
+        let previousApp = work.appendingPathComponent("Backups/XiaoyaLauncher.previous.app", isDirectory: true)
+        let learningCache = work.appendingPathComponent("Caches/LearningFilePDFs", isDirectory: true)
+        let readingCache = work.appendingPathComponent("Caches/ReadingPDFs", isDirectory: true)
+        try fm.createDirectory(at: previousApp, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: previousApp.appendingPathComponent("marker"))
+        try fm.createDirectory(at: learningCache, withIntermediateDirectories: true)
+        try Data("pdf".utf8).write(to: learningCache.appendingPathComponent("book1.pdf"))
+        try fm.createDirectory(at: readingCache, withIntermediateDirectories: true)
+        try Data("pdf".utf8).write(to: readingCache.appendingPathComponent("book2.pdf"))
+
+        let stagingRecover = work.appendingPathComponent("staging-recover", isDirectory: true)
+        let recoverClient = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: stagingRecover,
+            reclaimableDirectories: [previousApp, learningCache, readingCache],
+            dataLoader: { _ in fatalError("unused") },
+            fileDownloader: { req, onProgress in
+                let copy = work.appendingPathComponent("dl-\(UUID().uuidString).zip")
+                try FileManager.default.copyItem(at: zipURL, to: copy)
+                onProgress(1.0)
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (copy, resp)
+            },
+            codeSignValidator: { _, _ in },
+            availableDiskSpaceProvider: { _ in
+                // Simulate recovering 500 MB as soon as previous.app is removed
+                FileManager.default.fileExists(atPath: previousApp.path) ? (30 * 1024 * 1024) : (500 * 1024 * 1024)
+            }
+        )
+
+        let staged = try await recoverClient.downloadAndStage(
+            manifest: manifest,
+            expectedBundleIdentifier: "cn.pang.xiaoya.launcher",
+            currentVersion: "1.2.53",
+            currentBuild: 97
+        )
+        #expect(fm.fileExists(atPath: staged.appBundleURL.path))
+        #expect(!fm.fileExists(atPath: previousApp.path))
+        #expect(fm.fileExists(atPath: learningCache.appendingPathComponent("book1.pdf").path))
+        #expect(fm.fileExists(atPath: readingCache.appendingPathComponent("book2.pdf").path))
+
+        // 2) Still insufficient after reclaiming all caches -> fails BEFORE download with friendly Chinese error
+        final class DownloadFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var called = false
+            func mark() { lock.withLock { called = true } }
+            var wasCalled: Bool { lock.withLock { called } }
+        }
+        let downloadFlag = DownloadFlag()
+        let fullClient = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: work.appendingPathComponent("staging-full", isDirectory: true),
+            reclaimableDirectories: [previousApp, learningCache, readingCache],
+            dataLoader: { _ in fatalError("unused") },
+            fileDownloader: { _, _ in
+                downloadFlag.mark()
+                fatalError("should not download when disk is full")
+            },
+            codeSignValidator: { _, _ in },
+            availableDiskSpaceProvider: { _ in 12 * 1024 * 1024 }
+        )
+
+        do {
+            _ = try await fullClient.downloadAndStage(
+                manifest: manifest,
+                expectedBundleIdentifier: "cn.pang.xiaoya.launcher",
+                currentVersion: "1.2.53",
+                currentBuild: 97
+            )
+            Issue.record("Expected insufficientDiskSpace error")
+        } catch let error as LauncherUpdateError {
+            guard case let .insufficientDiskSpace(required, available) = error else {
+                Issue.record("Expected .insufficientDiskSpace, got \(error)")
+                return
+            }
+            #expect(required == LauncherUpdateClient.requiredBytesForDownloadAndStage(zipByteSize: manifest.byteSize))
+            #expect(available == 12 * 1024 * 1024)
+            #expect(error.localizedDescription.contains("设备磁盘空间不足"))
+        }
+        #expect(!downloadFlag.wasCalled)
+        #expect(!fm.fileExists(atPath: learningCache.appendingPathComponent("book1.pdf").path))
+        #expect(!fm.fileExists(atPath: readingCache.appendingPathComponent("book2.pdf").path))
+        // Cache directories themselves remain intact (only children removed)
+        #expect(fm.fileExists(atPath: learningCache.path))
+        #expect(fm.fileExists(atPath: readingCache.path))
+
+        // 3) ENOSPC detection during download & ditto stderr classification
+        #expect(LauncherUpdateClient.isOutOfDiskSpaceError(POSIXError(.ENOSPC)))
+        #expect(LauncherUpdateClient.isOutOfDiskSpaceError(CocoaError(.fileWriteOutOfSpace)))
+        #expect(LauncherUpdateClient.isOutOfDiskSpaceMessage(
+            "ditto: /Users/pang/Library/Caches/XiaoyaLauncher/Updates/stage-123/extracted/XiaoyaLauncher.app/Contents/MacOS/XiaoyaSupervisor: No space left on device\nditto: Couldn't read pkzip signature."
+        ))
+
+        let enospcClient = LauncherUpdateClient(
+            pairing: pairing,
+            stagingRoot: work.appendingPathComponent("staging-enospc", isDirectory: true),
+            dataLoader: { _ in fatalError("unused") },
+            fileDownloader: { _, _ in
+                throw CocoaError(.fileWriteOutOfSpace)
+            },
+            codeSignValidator: { _, _ in },
+            availableDiskSpaceProvider: { _ in 500 * 1024 * 1024 }
+        )
+        do {
+            _ = try await enospcClient.downloadAndStage(
+                manifest: manifest,
+                expectedBundleIdentifier: "cn.pang.xiaoya.launcher",
+                currentVersion: "1.2.53",
+                currentBuild: 97
+            )
+            Issue.record("Expected insufficientDiskSpace when downloader hits ENOSPC")
+        } catch let error as LauncherUpdateError {
+            guard case .insufficientDiskSpace = error else {
+                Issue.record("Expected .insufficientDiskSpace, got \(error)")
+                return
+            }
+        }
+    }
 }

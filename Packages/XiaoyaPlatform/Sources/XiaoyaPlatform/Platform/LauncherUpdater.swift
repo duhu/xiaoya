@@ -66,6 +66,7 @@ public enum LauncherUpdateError: LocalizedError, Equatable, Sendable {
     case invalidSignature
     case unsupportedMacOS(required: String)
     case downloadFailed(String)
+    case insufficientDiskSpace(requiredBytes: Int64, availableBytes: Int64)
     case sizeMismatch(expected: Int64, actual: Int64)
     case checksumMismatch
     case extractionFailed(String)
@@ -87,6 +88,10 @@ public enum LauncherUpdateError: LocalizedError, Equatable, Sendable {
             return "新版本需要 macOS \(required) 或更高版本。"
         case let .downloadFailed(reason):
             return "下载更新包失败：\(reason)"
+        case let .insufficientDiskSpace(requiredBytes, availableBytes):
+            let requiredText = Self.formatByteCount(requiredBytes)
+            let availableText = Self.formatByteCount(max(0, availableBytes))
+            return "设备磁盘空间不足：本次更新至少需要约 \(requiredText) 可用空间，当前仅剩 \(availableText)。已自动清理小芽临时缓存，仍不足以完成更新，请先清理设备磁盘空间（如废纸篓、下载目录）后再重试。"
         case let .sizeMismatch(expected, actual):
             return "更新包大小不匹配（预期 \(expected) 字节，实际 \(actual) 字节）。"
         case .checksumMismatch:
@@ -100,6 +105,10 @@ public enum LauncherUpdateError: LocalizedError, Equatable, Sendable {
         case let .installFailed(reason):
             return "安装更新失败：\(reason)"
         }
+    }
+
+    private static func formatByteCount(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: max(0, bytes), countStyle: .file)
     }
 }
 
@@ -188,31 +197,63 @@ public actor LauncherUpdateClient {
     public typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     public typealias FileDownloader = @Sendable (URLRequest, @escaping @Sendable (Double) -> Void) async throws -> (URL, HTTPURLResponse)
     public typealias CodeSignValidator = @Sendable (URL, String?) throws -> Void
+    public typealias AvailableDiskSpaceProvider = @Sendable (URL) -> Int64?
 
     private static let maxPackageBytes: Int64 = 512 * 1024 * 1024
+    private static let downloadSpaceHeadroomBytes: Int64 = 80 * 1024 * 1024
+    private static let extractionSpaceHeadroomBytes: Int64 = 64 * 1024 * 1024
 
     private let pairing: PlatformPairingClient
     private let stagingRoot: URL
+    private let reclaimableDirectories: [URL]
     private let dataLoader: DataLoader
     private let fileDownloader: FileDownloader
     private let codeSignValidator: CodeSignValidator
+    private let availableDiskSpaceProvider: AvailableDiskSpaceProvider
 
     public init(
         pairing: PlatformPairingClient,
         stagingRoot: URL? = nil,
+        reclaimableDirectories: [URL]? = nil,
         dataLoader: DataLoader? = nil,
         fileDownloader: FileDownloader? = nil,
-        codeSignValidator: CodeSignValidator? = nil
+        codeSignValidator: CodeSignValidator? = nil,
+        availableDiskSpaceProvider: AvailableDiskSpaceProvider? = nil
     ) {
         self.pairing = pairing
         if let stagingRoot {
             self.stagingRoot = stagingRoot
+            self.reclaimableDirectories = reclaimableDirectories ?? []
         } else {
             self.stagingRoot = XiaoyaAppEnvironment.cachesDirectory.appendingPathComponent("Updates", isDirectory: true)
+            self.reclaimableDirectories = reclaimableDirectories ?? Self.defaultReclaimableDirectories()
         }
         self.dataLoader = dataLoader ?? Self.defaultDataLoader
         self.fileDownloader = fileDownloader ?? Self.defaultFileDownloader
         self.codeSignValidator = codeSignValidator ?? Self.defaultCodeSignValidator
+        self.availableDiskSpaceProvider = availableDiskSpaceProvider ?? Self.defaultAvailableDiskSpace
+    }
+
+    public static func defaultReclaimableDirectories(
+        cachesDirectory: URL = XiaoyaAppEnvironment.cachesDirectory,
+        userDataDirectory: URL = XiaoyaAppEnvironment.userDataDirectory
+    ) -> [URL] {
+        [
+            LauncherUpdateInstaller.defaultBackupAppURL(userDataDirectory: userDataDirectory),
+            cachesDirectory.appendingPathComponent("LearningFilePDFs", isDirectory: true),
+            cachesDirectory.appendingPathComponent("ReadingPDFs", isDirectory: true),
+            cachesDirectory.appendingPathComponent("LearningFileThumbs", isDirectory: true),
+        ]
+    }
+
+    public static func requiredBytesForDownloadAndStage(zipByteSize: Int64) -> Int64 {
+        let clamped = max(0, zipByteSize)
+        return clamped * 5 + downloadSpaceHeadroomBytes
+    }
+
+    public static func requiredBytesForExtraction(zipByteSize: Int64) -> Int64 {
+        let clamped = max(0, zipByteSize)
+        return clamped * 4 + extractionSpaceHeadroomBytes
     }
 
     public func checkForUpdate(
@@ -337,7 +378,16 @@ public actor LauncherUpdateClient {
         var request = binding.request(path: cleanPath)
         request.timeoutInterval = 300
 
-        let (tempFileURL, response) = try await downloadWithTransientRetry(request: request, onProgress: onProgress)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        let downloadRequiredBytes = Self.requiredBytesForDownloadAndStage(zipByteSize: manifest.byteSize)
+        try ensureDiskSpace(requiredBytes: downloadRequiredBytes)
+
+        let (tempFileURL, response) = try await downloadWithTransientRetry(
+            request: request,
+            requiredBytes: downloadRequiredBytes,
+            onProgress: onProgress
+        )
         defer { try? FileManager.default.removeItem(at: tempFileURL) }
 
         if response.statusCode == 401 {
@@ -386,16 +436,20 @@ public actor LauncherUpdateClient {
             throw LauncherUpdateError.checksumMismatch
         }
 
-        let fm = FileManager.default
         try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
-        cleanupStaleStagingDirectories()
+        let extractionRequiredBytes = Self.requiredBytesForExtraction(zipByteSize: manifest.byteSize)
+        try ensureDiskSpace(requiredBytes: extractionRequiredBytes)
 
         let workDir = stagingRoot.appendingPathComponent("stage-\(UUID().uuidString)", isDirectory: true)
         let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
         do {
-            try runTool("/usr/bin/ditto", arguments: ["-x", "-k", tempFileURL.path, extractDir.path])
+            try runTool(
+                "/usr/bin/ditto",
+                arguments: ["-x", "-k", tempFileURL.path, extractDir.path],
+                requiredBytesOnNoSpace: extractionRequiredBytes
+            )
             let appURL = try locateSingleAppBundle(in: extractDir)
             try validateExtractedAppBundle(
                 at: appURL,
@@ -449,6 +503,102 @@ public actor LauncherUpdateClient {
         for entry in entries where entry.lastPathComponent.hasPrefix("stage-") {
             try? fm.removeItem(at: entry)
         }
+    }
+
+    private func cleanupStaleTemporaryUpdateDownloads(olderThan age: TimeInterval = 600) {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory
+        guard let entries = try? fm.contentsOfDirectory(
+            at: tempDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-age)
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix("xiaoya-update-") && name.hasSuffix(".zip") else { continue }
+            let mtime = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if mtime < cutoff {
+                try? fm.removeItem(at: entry)
+            }
+        }
+    }
+
+    private func ensureDiskSpace(requiredBytes: Int64) throws {
+        cleanupStaleStagingDirectories()
+        cleanupStaleTemporaryUpdateDownloads()
+
+        guard var available = availableDiskSpaceProvider(stagingRoot) else {
+            return
+        }
+        if available >= requiredBytes {
+            return
+        }
+
+        LauncherUpdateInstaller.appendLog("low disk space before update: available=\(available) required=\(requiredBytes), reclaiming caches")
+        let fm = FileManager.default
+        for target in reclaimableDirectories {
+            guard fm.fileExists(atPath: target.path) else { continue }
+            reclaimStorage(at: target, fileManager: fm)
+            if let refreshed = availableDiskSpaceProvider(stagingRoot) {
+                available = refreshed
+                if available >= requiredBytes {
+                    LauncherUpdateInstaller.appendLog("disk space recovered after reclaiming \(target.lastPathComponent): available=\(available)")
+                    return
+                }
+            }
+        }
+
+        if let finalAvailable = availableDiskSpaceProvider(stagingRoot) {
+            available = finalAvailable
+        }
+        if available < requiredBytes {
+            LauncherUpdateInstaller.appendLog("insufficient disk space after reclaim: available=\(available) required=\(requiredBytes)")
+            throw LauncherUpdateError.insufficientDiskSpace(
+                requiredBytes: requiredBytes,
+                availableBytes: max(0, available)
+            )
+        }
+    }
+
+    private func reclaimStorage(at url: URL, fileManager fm: FileManager) {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
+        if !isDir.boolValue || url.pathExtension.caseInsensitiveCompare("app") == .orderedSame {
+            try? fm.removeItem(at: url)
+            return
+        }
+        guard let children = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for child in children {
+            try? fm.removeItem(at: child)
+        }
+    }
+
+    internal static func defaultAvailableDiskSpace(at url: URL) -> Int64? {
+        let fm = FileManager.default
+        var probe = url
+        while !fm.fileExists(atPath: probe.path) {
+            let parent = probe.deletingLastPathComponent()
+            if parent.path == probe.path { break }
+            probe = parent
+        }
+        guard let values = try? probe.resourceValues(forKeys: [
+            .volumeAvailableCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+        ]) else {
+            return nil
+        }
+        if let immediate = values.volumeAvailableCapacity {
+            return Int64(immediate)
+        }
+        if let important = values.volumeAvailableCapacityForImportantUsage {
+            return important
+        }
+        return nil
     }
 
     private func validateManifestFields(
@@ -558,7 +708,11 @@ public actor LauncherUpdateClient {
         var data = Data()
     }
 
-    private func runTool(_ launchPath: String, arguments: [String]) throws {
+    private func runTool(
+        _ launchPath: String,
+        arguments: [String],
+        requiredBytesOnNoSpace: Int64? = nil
+    ) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
@@ -568,6 +722,14 @@ public actor LauncherUpdateClient {
         guard process.terminationStatus == 0 else {
             let detail = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(process.terminationStatus)"
+            if Self.isOutOfDiskSpaceMessage(detail) {
+                let required = requiredBytesOnNoSpace ?? Self.extractionSpaceHeadroomBytes
+                let available = availableDiskSpaceProvider(stagingRoot) ?? 0
+                throw LauncherUpdateError.insufficientDiskSpace(
+                    requiredBytes: required,
+                    availableBytes: max(0, available)
+                )
+            }
             throw LauncherUpdateError.extractionFailed(detail)
         }
     }
@@ -606,6 +768,7 @@ public actor LauncherUpdateClient {
 
     private func downloadWithTransientRetry(
         request: URLRequest,
+        requiredBytes: Int64,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> (URL, HTTPURLResponse) {
         let maxAttempts = 3
@@ -616,20 +779,55 @@ public actor LauncherUpdateClient {
             } catch {
                 lastError = error
                 guard attempt < maxAttempts, Self.isTransientDownloadError(error) else {
-                    throw Self.wrapDownloadError(error)
+                    throw wrapDownloadError(error, requiredBytes: requiredBytes)
                 }
                 onProgress(0)
                 try await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
             }
         }
-        throw Self.wrapDownloadError(lastError ?? LauncherUpdateError.downloadFailed("下载中断"))
+        throw wrapDownloadError(
+            lastError ?? LauncherUpdateError.downloadFailed("下载中断"),
+            requiredBytes: requiredBytes
+        )
     }
 
-    private static func wrapDownloadError(_ error: Error) -> Error {
+    private func wrapDownloadError(_ error: Error, requiredBytes: Int64) -> Error {
         if error is LauncherUpdateError || error is CancellationError {
             return error
         }
+        if Self.isOutOfDiskSpaceError(error) {
+            let available = availableDiskSpaceProvider(stagingRoot) ?? 0
+            return LauncherUpdateError.insufficientDiskSpace(
+                requiredBytes: requiredBytes,
+                availableBytes: max(0, available)
+            )
+        }
         return LauncherUpdateError.downloadFailed(error.localizedDescription)
+    }
+
+    internal static func isOutOfDiskSpaceMessage(_ detail: String) -> Bool {
+        detail.localizedCaseInsensitiveContains("no space left on device")
+            || detail.localizedCaseInsensitiveContains("enospc")
+    }
+
+    internal static func isOutOfDiskSpaceError(_ error: Error) -> Bool {
+        if let posix = error as? POSIXError, posix.code == .ENOSPC {
+            return true
+        }
+        if let cocoa = error as? CocoaError, cocoa.code == .fileWriteOutOfSpace {
+            return true
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC) {
+            return true
+        }
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.fileWriteOutOfSpace.rawValue {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isOutOfDiskSpaceError(underlying)
+        }
+        return isOutOfDiskSpaceMessage(nsError.localizedDescription)
     }
 
     internal static func isTransientDownloadError(_ error: Error) -> Bool {
@@ -724,7 +922,11 @@ public actor LauncherUpdateClient {
                 let copyURL = FileManager.default.temporaryDirectory
                     .appendingPathComponent("xiaoya-update-\(UUID().uuidString).zip")
                 do {
-                    try FileManager.default.copyItem(at: location, to: copyURL)
+                    do {
+                        try FileManager.default.moveItem(at: location, to: copyURL)
+                    } catch {
+                        try FileManager.default.copyItem(at: location, to: copyURL)
+                    }
                     onProgress(1.0)
                     finish(.success((copyURL, http)))
                 } catch {

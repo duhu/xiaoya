@@ -392,12 +392,13 @@ struct NativeLearningResourcesOverlay: View {
                                 id: "books",
                                 title: "精读伴读书",
                                 symbol: "book.closed",
-                                badgeCount: controller.bookResources.count
+                                badgeCount: controller.bookSeriesGroups.count
                             ),
                             isSelected: controller.openedResource != nil || controller.sidebarDestination == .books,
                             accent: accent
                         ) {
                             controller.closeOpenedResource()
+                            controller.selectedBookSeriesId = nil
                             controller.sidebarDestination = .books
                             controller.activeTab = .library
                         }
@@ -607,6 +608,24 @@ struct NativeLearningResourcesOverlay: View {
     private var booksMainCanvas: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 14) {
+                if controller.sidebarDestination == .books && controller.activeBookSeries != nil {
+                    Button {
+                        controller.selectedBookSeriesId = nil
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text("精读伴读书")
+                                .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
+                        }
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(accent.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(XiaoyaTextSanitizer.clean(controller.currentDestinationTitle))
                         .font(XiaoyaType.rounded(26, weight: .bold))
@@ -727,7 +746,15 @@ struct NativeLearningResourcesOverlay: View {
             let pending = controller.todoBadgeCount
             return pending > 0 ? "今天还有 \(pending) 项伴读任务待完成" : "今天的伴读计划已全部完成"
         case .books:
-            return "共 \(controller.bookResources.count) 本精读伴读书"
+            if let series = controller.activeBookSeries {
+                return "共 \(series.volumes.count) 册 · \(series.totalLessons) 讲 · 点击分册开始伴读"
+            }
+            let seriesCount = controller.bookSeriesGroups.count
+            let volumeCount = controller.bookResources.count
+            if seriesCount < volumeCount {
+                return "共 \(seriesCount) 套精读伴读书（合计 \(volumeCount) 册）"
+            }
+            return "共 \(volumeCount) 本精读伴读书"
         case .allFiles, .fileKind, .uncategorized, .folder:
             let files = controller.filteredLearningFiles
             let pdfs = files.filter(\.isPDF).count
@@ -760,11 +787,25 @@ struct NativeLearningResourcesOverlay: View {
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let series = controller.activeBookSeries {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
+                        ForEach(series.volumes) { entry in
+                            resourceGridCard(entry.item)
+                        }
+                    }
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 20)
+                }
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
-                        ForEach(controller.bookResources) { item in
-                            resourceGridCard(item)
+                        ForEach(controller.bookSeriesGroups) { group in
+                            if group.isMultiVolume {
+                                bookSeriesGridCard(group)
+                            } else if let first = group.primaryBook {
+                                resourceGridCard(first)
+                            }
                         }
                     }
                     .padding(.horizontal, 26)
@@ -851,6 +892,93 @@ struct NativeLearningResourcesOverlay: View {
                 .foregroundStyle(active ? accent : XiaoyaPalette.secondaryInk)
                 .frame(width: 28, height: 26)
                 .background(active ? XiaoyaPalette.cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+    }
+
+    private func bookSeriesGridCard(_ group: LearningBookSeriesGroup) -> some View {
+        let hasToday = group.volumes.contains { entry in
+            if let sched = controller.todaySchedule(forBookId: entry.item.id), !sched.isCompleted {
+                return true
+            }
+            return false
+        }
+        let hasPending = group.volumes.contains { entry in
+            controller.pendingReviewLog(forBookId: entry.item.id) != nil
+        }
+        return Button {
+            controller.selectedBookSeriesId = group.id
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "books.vertical.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 28, height: 28)
+                        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(XiaoyaTextSanitizer.clean(group.title))
+                            .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                            .lineLimit(1)
+                        let sub = [group.author, group.gradeTerm].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !sub.isEmpty {
+                            Text(XiaoyaTextSanitizer.clean(sub))
+                                .font(XiaoyaType.system(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 6) {
+                    tagPill("共 \(group.volumes.count) 册", accent: false)
+                    if !group.folder.isEmpty {
+                        tagPill(group.folder, accent: false)
+                    } else if !group.subject.isEmpty {
+                        tagPill(group.subject, accent: false)
+                    }
+                    if hasToday {
+                        tagPill("今日伴读", accent: true)
+                    } else if hasPending {
+                        tagPill("待补答", accent: true)
+                    }
+                }
+
+                if let desc = group.primaryBook?.description, !desc.isEmpty {
+                    Text(XiaoyaTextSanitizer.clean(desc))
+                        .font(XiaoyaType.system(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .lineLimit(2)
+                }
+
+                XiaoyaHairlineDivider()
+                HStack {
+                    let metaParts = [
+                        "\(group.volumes.count) 册",
+                        group.totalLessons > 0 ? "\(group.totalLessons) 讲伴读" : (group.totalChapters > 0 ? "\(group.totalChapters) 章" : nil),
+                        group.pdfBoundCount > 0 ? "含原书" : nil,
+                    ].compactMap { $0 }.joined(separator: " · ")
+                    Text(metaParts)
+                        .font(XiaoyaType.system(XiaoyaType.caption))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Spacer()
+                    HStack(spacing: 3) {
+                        Text("进入分册")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .font(XiaoyaType.system(XiaoyaType.caption, weight: .medium))
+                    .foregroundStyle(accent)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(XiaoyaPalette.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .xiaoyaPointerHover()

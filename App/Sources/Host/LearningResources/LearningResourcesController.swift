@@ -61,6 +61,30 @@ enum LearningSidebarDestination: Equatable, Hashable {
     case folder(String)
 }
 
+struct LearningBookVolumeEntry: Identifiable, Equatable {
+    let item: PlatformLearningResourceItem
+    let volumeLabel: String
+    let volumeOrder: Int
+
+    var id: String { item.id }
+}
+
+struct LearningBookSeriesGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let isMultiVolume: Bool
+    let volumes: [LearningBookVolumeEntry]
+
+    var primaryBook: PlatformLearningResourceItem? { volumes.first?.item }
+    var author: String { primaryBook?.author ?? "" }
+    var gradeTerm: String { primaryBook?.gradeTerm ?? "" }
+    var folder: String { primaryBook?.folder ?? "" }
+    var subject: String { primaryBook?.subject ?? "" }
+    var totalLessons: Int { volumes.reduce(0) { $0 + $1.item.lessonCount } }
+    var totalChapters: Int { volumes.reduce(0) { $0 + $1.item.chapterCount } }
+    var pdfBoundCount: Int { volumes.filter { $0.item.originalPDF != nil }.count }
+}
+
 struct LearningImageGalleryContext: Equatable, Identifiable {
     let id = UUID()
     let files: [PlatformLearningFile]
@@ -172,6 +196,7 @@ final class LearningResourcesController: ObservableObject {
     @Published var facets: PlatformLearningLibraryFacets = .init()
     @Published var paperToday: PlatformPaperTodayResponse?
     @Published var openedResource: PlatformLearningResourceDetailResponse?
+    @Published var selectedBookSeriesId: String? = nil
     @Published var stage: PaperReadingStageContext?
 
     // Standard flat-folder learning files state
@@ -355,6 +380,33 @@ final class LearningResourcesController: ObservableObject {
 
     // MARK: - Books & Standard Files Filtering
 
+    static func parseBookSeries(from rawTitle: String) -> (seriesTitle: String, volumeLabel: String, volumeOrder: Int, isVolume: Bool) {
+        let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nsTitle = title as NSString
+        let fullRange = NSRange(location: 0, length: nsTitle.length)
+
+        if let regex = try? NSRegularExpression(pattern: #"^(.+?)\s*[（(]?\s*第\s*0*([1-9][0-9]*)\s*[册卷]\s*[）)]?$"#),
+           let match = regex.firstMatch(in: title, range: fullRange),
+           match.numberOfRanges >= 3 {
+            let rawBase = nsTitle.substring(with: match.range(at: 1))
+            let base = rawBase.replacingOccurrences(of: #"[·•\-—_\s]+$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let num = Int(nsTitle.substring(with: match.range(at: 2))) ?? 999
+            return (base.isEmpty ? title : base, "第\(num)册", num, true)
+        }
+
+        if let regex = try? NSRegularExpression(pattern: #"^(.+?)\s*[（(]\s*([上中下])册\s*[）)]$"#),
+           let match = regex.firstMatch(in: title, range: fullRange),
+           match.numberOfRanges >= 3 {
+            let base = nsTitle.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let labelChar = nsTitle.substring(with: match.range(at: 2))
+            let order = labelChar == "上" ? 1 : (labelChar == "中" ? 2 : 3)
+            return (base.isEmpty ? title : base, "\(labelChar)册", order, true)
+        }
+
+        return (title, "", 999, false)
+    }
+
     var bookResources: [PlatformLearningResourceItem] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return resources.filter { item in
@@ -371,6 +423,76 @@ final class LearningResourcesController: ObservableObject {
             if cmp != .orderedSame { return cmp == .orderedAscending }
             return lhs.id < rhs.id
         }
+    }
+
+    var bookSeriesGroups: [LearningBookSeriesGroup] {
+        var seriesBuckets: [String: [LearningBookVolumeEntry]] = [:]
+        var seriesTitles: [String: String] = [:]
+        var standalones: [LearningBookSeriesGroup] = []
+
+        for item in bookResources {
+            let parsed = Self.parseBookSeries(from: item.title)
+            if parsed.isVolume {
+                let key = "series:\(parsed.seriesTitle)"
+                seriesTitles[key] = parsed.seriesTitle
+                seriesBuckets[key, default: []].append(
+                    LearningBookVolumeEntry(
+                        item: item,
+                        volumeLabel: parsed.volumeLabel,
+                        volumeOrder: parsed.volumeOrder
+                    )
+                )
+            } else {
+                standalones.append(
+                    LearningBookSeriesGroup(
+                        id: "single:\(item.id)",
+                        title: item.title,
+                        isMultiVolume: false,
+                        volumes: [LearningBookVolumeEntry(item: item, volumeLabel: "", volumeOrder: 999)]
+                    )
+                )
+            }
+        }
+
+        var result: [LearningBookSeriesGroup] = []
+        for (key, entries) in seriesBuckets {
+            let sorted = entries.sorted { lhs, rhs in
+                if lhs.volumeOrder != rhs.volumeOrder { return lhs.volumeOrder < rhs.volumeOrder }
+                return lhs.item.title.localizedStandardCompare(rhs.item.title) == .orderedAscending
+            }
+            if sorted.count >= 2 {
+                result.append(
+                    LearningBookSeriesGroup(
+                        id: key,
+                        title: seriesTitles[key] ?? sorted[0].item.title,
+                        isMultiVolume: true,
+                        volumes: sorted
+                    )
+                )
+            } else if let only = sorted.first {
+                standalones.append(
+                    LearningBookSeriesGroup(
+                        id: "single:\(only.item.id)",
+                        title: only.item.title,
+                        isMultiVolume: false,
+                        volumes: [only]
+                    )
+                )
+            }
+        }
+
+        result.append(contentsOf: standalones)
+        return result.sorted { lhs, rhs in
+            if lhs.isMultiVolume != rhs.isMultiVolume { return lhs.isMultiVolume }
+            let cmp = lhs.title.localizedStandardCompare(rhs.title)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+    }
+
+    var activeBookSeries: LearningBookSeriesGroup? {
+        guard let selectedBookSeriesId else { return nil }
+        return bookSeriesGroups.first { $0.id == selectedBookSeriesId && $0.isMultiVolume }
     }
 
     var isShowingFilesView: Bool {
@@ -400,7 +522,7 @@ final class LearningResourcesController: ObservableObject {
     var currentDestinationTitle: String {
         switch sidebarDestination {
         case .today: return "今日伴读"
-        case .books: return "精读伴读书"
+        case .books: return activeBookSeries?.title ?? "精读伴读书"
         case .allFiles: return "全部文件"
         case .uncategorized: return "未归类"
         case .fileKind(let kind):
