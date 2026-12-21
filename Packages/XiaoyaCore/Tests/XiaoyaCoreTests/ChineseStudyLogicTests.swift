@@ -52,11 +52,13 @@ struct ChineseStudyLogicTests {
         #expect(merged.pinyin == [sound])
 
         let corrected = attempts.map { DictationAttemptInput(text: $0.text, isWrong: false, exercise: $0.exercise) }
+        // Default 3-round [1, 3, 7] curve: wrong on D0 -> D1 (Stage 0); pass D1 -> Stage 1 (+3d = D4); pass D4 -> Stage 2 (+7d = D11)
         let next = EbbinghausScheduler.applyDictationResults(
             words: marked.updatedWords, attempts: corrected, today: tomorrow, sessionId: "second")
+        #expect(next.updatedWords.allSatisfy { $0.srsStage == 1 && $0.nextReviewDay == tomorrow.addingDays(3) })
         let later = EbbinghausScheduler.applyDictationResults(
-            words: next.updatedWords, attempts: corrected, today: tomorrow.addingDays(1), sessionId: "third")
-        #expect(later.updatedWords.allSatisfy { $0.srsStage == 2 && $0.nextReviewDay == tomorrow.addingDays(3) })
+            words: next.updatedWords, attempts: corrected, today: tomorrow.addingDays(3), sessionId: "third")
+        #expect(later.updatedWords.allSatisfy { $0.srsStage == 2 && $0.nextReviewDay == tomorrow.addingDays(10) })
         #expect(DictationWorkout.replay(later.sessionItems, wrongOnly: true).count == 0)
         #expect(DictationWorkout.replay(later.sessionItems, wrongOnly: false).count == 4)
     }
@@ -109,9 +111,12 @@ struct ChineseStudyLogicTests {
             DictationWord(id: "w-pin", text: "准备", sources: [.lessonImport], status: .mastered, srsStage: 6, nextReviewDay: nil, pinnedDay: today, wrongCount: 0),
         ]
         let workout = EbbinghausScheduler.buildWorkout(
-            lessons: [futureLesson], words: words, today: today, rules: DictationRules(dailyReviewLimit: 1)
+            lessons: [futureLesson], words: words, today: today,
+            rules: DictationRules(dailyReviewLimit: 1, dailyLookupLimit: 2)
         )
-        #expect(workout.words.map(\.text) == ["准备", "涂抹"])
+        // P0 pinned ("准备") -> P2 error ("涂抹") -> P3 independent lookup ("助"), never starving errors!
+        #expect(workout.words.map(\.text) == ["准备", "涂抹", "助"])
+        #expect(workout.words.map(\.bucket) == [.pinned, .errorReview, .lookupIntake])
         #expect(workout.words.first?.isPinned == true)
 
         // Pinned-only mode isolates parent's selection
@@ -144,14 +149,15 @@ struct ChineseStudyLogicTests {
         #expect(r2.sessionItems[0].advancedToday == false)
     }
 
-    @Test("Ebbinghaus 6-stage progression follows 1/2/4/7/15/30 and enforces single-day idempotent advance")
+    @Test("Ebbinghaus 3-round lightweight progression follows +1/+3/+7 and enforces single-day idempotent advance")
     func ebbinghausProgressionAndIdempotency() {
+        // Wrong on D0 -> Stage 0, scheduled D0 + 1 (`today`)
         let initial = [
             DictationWord(id: "w1", text: "暴风雨", sources: [.dictationError], status: .active, srsStage: 0, nextReviewDay: today, wrongCount: 1)
         ]
-        let rules = DictationRules(ebbinghausIntervalsDays: [1, 2, 4, 7, 15, 30])
+        let rules = DictationRules(ebbinghausIntervalsDays: [1, 3, 7])
 
-        // First correct pass today -> advances 0 -> 1 (+1 day)
+        // Round 1 pass on `today` -> advances 0 -> 1 (+3 days)
         let pass1 = EbbinghausScheduler.applyDictationResults(
             words: initial,
             attempts: [DictationAttemptInput(text: "暴风雨", isWrong: false)],
@@ -160,7 +166,7 @@ struct ChineseStudyLogicTests {
             rules: rules
         )
         #expect(pass1.updatedWords[0].srsStage == 1)
-        #expect(pass1.updatedWords[0].nextReviewDay == today.addingDays(1))
+        #expect(pass1.updatedWords[0].nextReviewDay == today.addingDays(3))
         #expect(pass1.updatedWords[0].lastAdvancedDay == today)
         #expect(pass1.sessionItems[0].advancedToday == true)
 
@@ -173,33 +179,34 @@ struct ChineseStudyLogicTests {
             rules: rules
         )
         #expect(passSameDay.updatedWords[0].srsStage == 1)
-        #expect(passSameDay.updatedWords[0].nextReviewDay == today.addingDays(1))
+        #expect(passSameDay.updatedWords[0].nextReviewDay == today.addingDays(3))
         #expect(passSameDay.sessionItems[0].advancedToday == false)
 
-        // Progress through remaining stages on their due dates up to mastered
-        var state = pass1.updatedWords
-        let expectedIntervals = [2, 4, 7, 15, 30]
-        var cursorDay = today.addingDays(1)
-        for (offset, interval) in expectedIntervals.enumerated() {
-            let step = EbbinghausScheduler.applyDictationResults(
-                words: state,
-                attempts: [DictationAttemptInput(text: "暴风雨", isWrong: false)],
-                today: cursorDay,
-                sessionId: "s-\(offset)",
-                rules: rules
-            )
-            state = step.updatedWords
-            let targetStage = offset + 2
-            #expect(state[0].srsStage == targetStage)
-            if targetStage == 6 {
-                #expect(state[0].status == .mastered)
-                #expect(state[0].nextReviewDay == nil)
-            } else {
-                #expect(state[0].status == .active)
-                #expect(state[0].nextReviewDay == cursorDay.addingDays(interval))
-                cursorDay = cursorDay.addingDays(interval)
-            }
-        }
+        // Round 2 pass (+3d) -> Stage 2 (+7 days)
+        let d4 = today.addingDays(3)
+        let pass2 = EbbinghausScheduler.applyDictationResults(
+            words: pass1.updatedWords,
+            attempts: [DictationAttemptInput(text: "暴风雨", isWrong: false)],
+            today: d4,
+            sessionId: "s3",
+            rules: rules
+        )
+        #expect(pass2.updatedWords[0].srsStage == 2)
+        #expect(pass2.updatedWords[0].status == .active)
+        #expect(pass2.updatedWords[0].nextReviewDay == d4.addingDays(7))
+
+        // Round 3 pass (+7d) -> Stage 3 -> mastered!
+        let d11 = d4.addingDays(7)
+        let pass3 = EbbinghausScheduler.applyDictationResults(
+            words: pass2.updatedWords,
+            attempts: [DictationAttemptInput(text: "暴风雨", isWrong: false)],
+            today: d11,
+            sessionId: "s4",
+            rules: rules
+        )
+        #expect(pass3.updatedWords[0].srsStage == 3)
+        #expect(pass3.updatedWords[0].status == .mastered)
+        #expect(pass3.updatedWords[0].nextReviewDay == nil)
     }
 
     @Test("Lesson-only correct words do not bloat Ebbinghaus pool by default, while wrong words enter pool")
@@ -299,7 +306,7 @@ struct ChineseStudyLogicTests {
         )
         #expect(ignored == .ignoredByUser)
 
-        // 3. Brand new char maps to elementary 2-char word (kept in word bank without crowding auto-due queue)
+        // 3. Brand new char maps to elementary 2-char word scheduled for tomorrow (`today + 1`)
         let created = HanziWordMerger.mergeHanziLookup(
             character: "傲",
             lookupCount: 1,
@@ -310,7 +317,7 @@ struct ChineseStudyLogicTests {
         if case let .createdMappedWord(word, _) = created {
             #expect(word.text == "骄傲")
             #expect(word.coreChar == "傲")
-            #expect(word.nextReviewDay == nil)
+            #expect(word.nextReviewDay == today.addingDays(1))
         } else {
             Issue.record("Expected created mapped word 骄傲")
         }
@@ -397,21 +404,22 @@ struct ChineseStudyLogicTests {
         #expect(HandwritingScoringEngine.calibrationStatus(anchorCount: 5) == .ready(anchorCount: 5))
     }
 
-    @Test("Daily auto dictation queue prioritizes active pests and auto-fills within 10..20 target")
+    @Test("Transparent 4-source queue prioritizes active pests, enforces independent quotas, and sweeps weekly on Sunday")
     func dailyAutoQueueTenToTwentyAndPestPriority() {
         var words: [DictationWord] = []
         for idx in 0..<25 {
+            let isErr = idx < 5 || idx == 12
             words.append(DictationWord(
                 id: "w\(idx)",
                 text: String(format: "词语%02d", idx),
-                sources: [.homeworkPinyin],
+                sources: isErr ? [.dictationError] : [.homeworkPinyin],
                 status: .active,
-                srsStage: idx % 4,
+                srsStage: isErr ? 1 : 0,
                 nextReviewDay: idx < 2 ? today : today.addingDays(10),
-                wrongCount: idx == 12 ? 4 : 0
+                wrongCount: idx == 12 ? 4 : (isErr ? 1 : 0)
             ))
         }
-        let rules = DictationRules(dailyReviewLimit: 25, dailyTargetMin: 10, dailyTargetMax: 20)
+        let rules = DictationRules(dailyReviewLimit: 4, dailyLookupLimit: 5, weeklyRolloverWeekday: 7)
         let queue = EbbinghausScheduler.buildTodayDictationQueue(
             lessons: [],
             words: words,
@@ -419,14 +427,15 @@ struct ChineseStudyLogicTests {
             rules: rules,
             activePestKeys: ["词语12"]
         )
-        #expect(queue.count == 10)
+        // Transparent scheduling: NEVER silently pulls future words early; only the 2 due words appear.
+        #expect(queue.count == 2)
         #expect(!queue.contains { $0.text == "词语12" })  // A future pest still waits for its review date.
         let duePest = EbbinghausScheduler.buildTodayDictationQueue(
             lessons: [], words: words, today: today, rules: rules, activePestKeys: ["词语01"]
         )
         #expect(duePest.first?.text == "词语01")
 
-        // When all 25 words are due today, capped at dailyTargetMax = 20
+        // When all 25 words are due on a weekday: 4 errors (dailyReviewLimit=4) + 5 lookups (dailyLookupLimit=5) = 9
         let allDue = words.map { w -> DictationWord in
             var copy = w
             copy.nextReviewDay = today
@@ -438,24 +447,22 @@ struct ChineseStudyLogicTests {
             today: today,
             rules: rules
         )
-        #expect(capped.count == 20)
+        #expect(capped.filter { $0.bucket == .errorReview }.count == 4)
+        #expect(capped.filter { $0.bucket == .lookupIntake }.count == 5)
+        #expect(capped.count == 9)
 
-        // Priority 4 auto-fill skips words already advanced today
-        var withAdvanced = words
-        for i in 2..<withAdvanced.count {
-            withAdvanced[i].lastAdvancedDay = today
-        }
-        let noRepractice = EbbinghausScheduler.buildTodayDictationQueue(
+        // On Sunday (2026-12-13, Weekly Rollover Day): errors uncapped (all 6) + doubled lookup quota (10) = 16!
+        let sunday = StudyDay(year: 2026, month: 12, day: 13)
+        let weeklySundayQueue = EbbinghausScheduler.buildTodayDictationQueue(
             lessons: [],
-            words: withAdvanced,
-            today: today,
-            rules: rules,
-            activePestKeys: []
+            words: allDue,
+            today: sunday,
+            rules: rules
         )
-        #expect(noRepractice.count == 2)
+        #expect(weeklySundayQueue.filter { $0.bucket == .errorReview || $0.bucket == .weeklyRollover }.count == 6)
+        #expect(weeklySundayQueue.filter { $0.bucket == .lookupIntake }.count == 10)
 
         // Future scheduled lesson words must NEVER leak onto an off-day (e.g. Sunday rest/review day)
-        let sunday = StudyDay(year: 2026, month: 12, day: 13)
         let monday = StudyDay(year: 2026, month: 12, day: 14)
         let futureLesson = DictationLesson(
             id: "ls_g3s1_d02",

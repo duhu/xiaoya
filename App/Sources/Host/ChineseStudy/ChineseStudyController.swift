@@ -10,6 +10,7 @@ import XiaoyaPlatform
 
 enum ChineseStudyScreen: Equatable {
     case home
+    case calendar
     case dictation
     case reading
     case recitation
@@ -350,6 +351,11 @@ final class ChineseStudyController: ObservableObject {
     @Published var isMutatingParentWords: Bool = false
     var requestParentPinAuth: ((@escaping @MainActor (Bool) -> Void) -> Void)?
 
+    // Transparent Dictation Calendar
+    @Published var dictationCalendar: PlatformDictationCalendarResponse? = nil
+    @Published var isLoadingCalendar: Bool = false
+    @Published var calendarStartDay: StudyDay? = nil
+
     // v2 AI Vision, Word Entry & Growth Receipts
     @Published var activeCaptureMode: ChineseStudyCaptureMode? = nil
     @Published var showWordEntrySheet: Bool = false
@@ -577,6 +583,9 @@ final class ChineseStudyController: ObservableObject {
             Task { @MainActor [weak self] in
                 await self?.refreshHandwritingProgress()
             }
+            Task { @MainActor [weak self] in
+                await self?.loadDictationCalendar()
+            }
             if let remoteRec = try? await pairing.fetchChineseRecitations(day: today) {
                 guard scope == expectedScope else { return }
                 applyRecitationSnapshot(remoteRec)
@@ -642,12 +651,52 @@ final class ChineseStudyController: ObservableObject {
 
     var pinnedWordsForToday: [DictationWord] {
         (snapshot.words + (snapshot.exerciseReviews ?? []))
-            .filter { $0.pinnedDay == snapshot.day && $0.status != .ignored }
+            .filter { ($0.pinnedDay.map { $0 <= snapshot.day } ?? false) && $0.status != .ignored }
             .sorted { lhs, rhs in
                 if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
                 if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
                 return lhs.text < rhs.text
             }
+    }
+
+    var missedDictationLessons: [DictationLesson] {
+        snapshot.lessons
+            .filter { $0.scheduledDay < snapshot.day && $0.status == .pending }
+            .sorted { ($0.scheduledDay, $0.lessonNo) < ($1.scheduledDay, $1.lessonNo) }
+    }
+
+    func openDictationCalendar() {
+        stopDictationPlayback()
+        stopRecitationPlayback()
+        stopVoiceNoteCapture()
+        screen = .calendar
+        Task { await loadDictationCalendar(startDay: calendarStartDay) }
+    }
+
+    func loadDictationCalendar(startDay: StudyDay? = nil, days: Int = 28) async {
+        guard scope != nil else { return }
+        if let startDay {
+            calendarStartDay = startDay
+        }
+        let targetStart = startDay ?? calendarStartDay
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        if let res = try? await pairing.fetchChineseDictationCalendar(
+            startDay: targetStart,
+            days: days,
+            today: snapshot.day
+        ) {
+            dictationCalendar = res
+            if calendarStartDay == nil, let parsed = StudyDay(res.startDay) {
+                calendarStartDay = parsed
+            }
+        }
+    }
+
+    func startMissedLessonDictation(_ lessonId: String) {
+        selectedDictationLessonIds = [lessonId]
+        onlyPinnedDictationMode = false
+        startDictation()
     }
 
     var activeDictationWorkout: DictationWorkout {
@@ -742,6 +791,51 @@ final class ChineseStudyController: ObservableObject {
 
     /// All due-review items included in the currently active dictation plan (today's schedule OR selected lessons),
     /// sorted with error words and overdue items first.
+    struct ActiveWorkoutSourceCounts: Equatable {
+        let pinned: Int
+        let lesson: Int
+        let errorReview: Int
+        let weeklyRollover: Int
+        let lookupIntake: Int
+        var total: Int { pinned + lesson + errorReview + weeklyRollover + lookupIntake }
+    }
+
+    var activeWorkoutSourceCounts: ActiveWorkoutSourceCounts {
+        let w = activeDictationWorkout
+        var pinned = w.pinnedExerciseKeys.count
+        var lesson = 0
+        var errorReview = 0
+        var weeklyRollover = 0
+        var lookupIntake = 0
+        for p in w.words {
+            switch p.bucket {
+            case .pinned: pinned += 1
+            case .lesson: lesson += 1
+            case .errorReview: errorReview += 1
+            case .weeklyRollover: weeklyRollover += 1
+            case .lookupIntake: lookupIntake += 1
+            }
+        }
+        // Account for pinyin & polyphone exercises
+        let allExKeys = w.pinyin.map { DictationExercise.pinyin(item: $0).text }
+            + w.polyphones.map(\.id)
+        for key in allExKeys {
+            if w.pinnedExerciseKeys.contains(key) { continue }
+            if w.reviewExerciseKeys.contains(key) {
+                errorReview += 1
+            } else {
+                lesson += 1
+            }
+        }
+        return ActiveWorkoutSourceCounts(
+            pinned: pinned,
+            lesson: lesson,
+            errorReview: errorReview,
+            weeklyRollover: weeklyRollover,
+            lookupIntake: lookupIntake
+        )
+    }
+
     var activeDueReviewPreviewItems: [TodayReviewPreviewItem] {
         dueReviewPreviewItems(for: activeDictationWorkout)
     }
@@ -1360,6 +1454,7 @@ final class ChineseStudyController: ObservableObject {
                 upsertLocalWord(updated)
                 persistSnapshot()
                 await homework?.refresh()
+                await loadDictationCalendar()
                 if let successMessage { showBanner(successMessage) }
                 return true
             } catch {
@@ -1412,6 +1507,7 @@ final class ChineseStudyController: ObservableObject {
                 removeLocalWords(ids: [wordId])
                 persistSnapshot()
                 await homework?.refresh()
+                await loadDictationCalendar()
                 showBanner("已删除「\(XiaoyaTextSanitizer.clean(wordText))」")
                 return true
             } catch {
@@ -1450,6 +1546,7 @@ final class ChineseStudyController: ObservableObject {
                 }
                 persistSnapshot()
                 await homework?.refresh()
+                await loadDictationCalendar()
                 showBanner(successMessage)
                 return true
             } catch {
@@ -3107,6 +3204,7 @@ final class ChineseStudyController: ObservableObject {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
                     }
                     await self.homework?.refresh()
+                    await self.loadDictationCalendar()
                 } catch {
                     self.enqueueOutbox(eventId: eventId, kind: .submitDictationSession, encodable: payload)
                 }

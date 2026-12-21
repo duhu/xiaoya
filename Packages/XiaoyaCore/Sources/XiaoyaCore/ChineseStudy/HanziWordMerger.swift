@@ -69,7 +69,7 @@ public enum HanziWordMerger {
             sources: [.hanziLookup],
             status: .active,
             srsStage: 0,
-            nextReviewDay: nil,
+            nextReviewDay: today.addingDays(1),
             wrongCount: 0,
             correctStreak: 0
         )

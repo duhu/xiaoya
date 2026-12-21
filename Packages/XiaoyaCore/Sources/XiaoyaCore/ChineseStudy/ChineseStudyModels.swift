@@ -55,6 +55,13 @@ public struct StudyDay: Codable, Equatable, Hashable, Comparable, Sendable, Cust
         return Self.utcCalendar.dateComponents([.day], from: rhs, to: lhs).day ?? 0
     }
 
+    /// ISO weekday (1 = Monday ... 7 = Sunday).
+    public var isoWeekday: Int {
+        guard let date = Self.utcDate(from: rawValue) else { return 1 }
+        let greg = Self.utcCalendar.component(.weekday, from: date) // 1 = Sun, 2 = Mon ... 7 = Sat
+        return greg == 1 ? 7 : greg - 1
+    }
+
     private static let utcCalendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
@@ -124,9 +131,39 @@ public enum DictationAdvanceMode: String, Codable, Equatable, Sendable {
     case auto
 }
 
+public enum DictationPromptBucket: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case pinned = "pinned"
+    case lesson = "lesson"
+    case errorReview = "error_review"
+    case weeklyRollover = "weekly_rollover"
+    case lookupIntake = "lookup_intake"
+
+    public var displayTitle: String {
+        switch self {
+        case .pinned: return "家长指定"
+        case .lesson: return "课本新词"
+        case .errorReview: return "默错回滚"
+        case .weeklyRollover: return "每周回滚"
+        case .lookupIntake: return "查字/手录"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .pinned: return "pin.fill"
+        case .lesson: return "book.closed.fill"
+        case .errorReview: return "arrow.counterclockwise.circle.fill"
+        case .weeklyRollover: return "calendar.badge.clock"
+        case .lookupIntake: return "character.magnifyingglass"
+        }
+    }
+}
+
 public struct DictationRules: Codable, Equatable, Sendable {
     public var ebbinghausIntervalsDays: [Int]
     public var dailyReviewLimit: Int
+    public var dailyLookupLimit: Int
+    public var weeklyRolloverWeekday: Int
     public var dailyTargetMin: Int
     public var dailyTargetMax: Int
     public var wrongResetPolicy: WrongResetPolicy
@@ -143,13 +180,16 @@ public struct DictationRules: Codable, Equatable, Sendable {
     public var homeworkSyncDictation: Bool
     public var homeworkSyncHandwriting: Bool
 
+    public static let lightweightThreeRoundIntervals = [1, 3, 7]
     public static let standardEbbinghausIntervals = [1, 2, 4, 7, 15, 30]
     public static let sprintThreeWeekIntervals = [1, 2, 3, 5, 8, 14]
     public static let gentleIntervals = [1, 3, 7, 15, 30]
 
     public init(
-        ebbinghausIntervalsDays: [Int] = DictationRules.standardEbbinghausIntervals,
-        dailyReviewLimit: Int = 15,
+        ebbinghausIntervalsDays: [Int] = DictationRules.lightweightThreeRoundIntervals,
+        dailyReviewLimit: Int = 25,
+        dailyLookupLimit: Int = 10,
+        weeklyRolloverWeekday: Int = 7,
         dailyTargetMin: Int = 10,
         dailyTargetMax: Int = 20,
         wrongResetPolicy: WrongResetPolicy = .resetToZero,
@@ -168,6 +208,8 @@ public struct DictationRules: Codable, Equatable, Sendable {
     ) {
         self.ebbinghausIntervalsDays = ebbinghausIntervalsDays
         self.dailyReviewLimit = dailyReviewLimit
+        self.dailyLookupLimit = dailyLookupLimit
+        self.weeklyRolloverWeekday = weeklyRolloverWeekday
         self.dailyTargetMin = dailyTargetMin
         self.dailyTargetMax = dailyTargetMax
         self.wrongResetPolicy = wrongResetPolicy
@@ -186,7 +228,8 @@ public struct DictationRules: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case ebbinghausIntervalsDays, dailyReviewLimit, dailyTargetMin, dailyTargetMax
+        case ebbinghausIntervalsDays, dailyReviewLimit, dailyLookupLimit, weeklyRolloverWeekday
+        case dailyTargetMin, dailyTargetMax
         case wrongResetPolicy, hanziAutoImport, hanziMinLookupCount, lessonCorrectEnterPool
         case eveningRetestNewErrors, dictationAdvanceMode, pauseBaseSec, pausePerCharSec
         case playbackRepeats, playbackRate, playbackContext, homeworkSyncDictation, homeworkSyncHandwriting
@@ -194,8 +237,10 @@ public struct DictationRules: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        ebbinghausIntervalsDays = try c.decodeIfPresent([Int].self, forKey: .ebbinghausIntervalsDays) ?? Self.standardEbbinghausIntervals
-        dailyReviewLimit = try c.decodeIfPresent(Int.self, forKey: .dailyReviewLimit) ?? 15
+        ebbinghausIntervalsDays = try c.decodeIfPresent([Int].self, forKey: .ebbinghausIntervalsDays) ?? Self.lightweightThreeRoundIntervals
+        dailyReviewLimit = try c.decodeIfPresent(Int.self, forKey: .dailyReviewLimit) ?? 25
+        dailyLookupLimit = try c.decodeIfPresent(Int.self, forKey: .dailyLookupLimit) ?? 10
+        weeklyRolloverWeekday = try c.decodeIfPresent(Int.self, forKey: .weeklyRolloverWeekday) ?? 7
         dailyTargetMin = try c.decodeIfPresent(Int.self, forKey: .dailyTargetMin) ?? 10
         dailyTargetMax = try c.decodeIfPresent(Int.self, forKey: .dailyTargetMax) ?? 20
         wrongResetPolicy = try c.decodeIfPresent(WrongResetPolicy.self, forKey: .wrongResetPolicy) ?? .resetToZero
@@ -216,8 +261,10 @@ public struct DictationRules: Codable, Equatable, Sendable {
     public func sanitized() -> DictationRules {
         var copy = self
         let validIntervals = ebbinghausIntervalsDays.filter { $0 > 0 }
-        copy.ebbinghausIntervalsDays = validIntervals.isEmpty ? Self.standardEbbinghausIntervals : validIntervals
+        copy.ebbinghausIntervalsDays = validIntervals.isEmpty ? Self.lightweightThreeRoundIntervals : validIntervals
         copy.dailyReviewLimit = max(0, min(200, dailyReviewLimit))
+        copy.dailyLookupLimit = max(0, min(100, dailyLookupLimit))
+        copy.weeklyRolloverWeekday = max(0, min(7, weeklyRolloverWeekday))
         copy.dailyTargetMin = max(5, min(30, dailyTargetMin))
         copy.dailyTargetMax = max(copy.dailyTargetMin, min(40, dailyTargetMax))
         copy.hanziMinLookupCount = max(1, min(10, hanziMinLookupCount))
@@ -688,6 +735,8 @@ public struct TodayDictationPrompt: Equatable, Sendable {
     public let isSupplement: Bool
     public let isReview: Bool
     public let isPinned: Bool
+    public let bucket: DictationPromptBucket
+    public let reason: String
 
     public init(
         text: String,
@@ -695,7 +744,9 @@ public struct TodayDictationPrompt: Equatable, Sendable {
         lessonId: String? = nil,
         isSupplement: Bool = false,
         isReview: Bool = false,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        bucket: DictationPromptBucket? = nil,
+        reason: String = ""
     ) {
         self.text = text
         self.poolWordId = poolWordId
@@ -703,6 +754,8 @@ public struct TodayDictationPrompt: Equatable, Sendable {
         self.isSupplement = isSupplement
         self.isReview = isReview
         self.isPinned = isPinned
+        self.bucket = bucket ?? (isPinned ? .pinned : (isReview ? .errorReview : .lesson))
+        self.reason = reason
     }
 }
 

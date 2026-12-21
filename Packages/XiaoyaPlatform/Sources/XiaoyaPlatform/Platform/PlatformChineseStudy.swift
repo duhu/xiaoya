@@ -40,6 +40,162 @@ public struct PlatformChineseStudyBatchActionResponse: Codable, Equatable, Senda
     public let deletedIds: [String]?
 }
 
+// MARK: - Transparent Dictation Calendar DTOs
+
+public struct PlatformDictationCalendarMissedLesson: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let lessonNo: Int
+    public let title: String
+    public let scheduledDay: String
+    public let mode: String
+    public let wordCount: Int
+    public let pinyinCount: Int
+    public let polyphoneCount: Int
+}
+
+public struct PlatformDictationCalendarRulesSummary: Codable, Equatable, Sendable {
+    public let ebbinghausIntervalsDays: [Int]
+    public let totalRounds: Int
+    public let totalSpanDays: Int
+    public let dailyReviewLimit: Int
+    public let dailyLookupLimit: Int
+    public let weeklyRolloverWeekday: Int
+    public let weeklyRolloverLabel: String
+    public let wrongResetPolicy: String
+    public let lessonCorrectEnterPool: Bool
+}
+
+public struct PlatformDictationCalendarPoolOverview: Codable, Equatable, Sendable {
+    public let totalWords: Int
+    public let activeWords: Int
+    public let masteredWords: Int
+    public let totalActiveErrors: Int
+    public let dueErrorsToday: Int
+    public let deferredErrorsToday: Int
+    public let totalLookupBacklog: Int
+    public let dueLookupsToday: Int
+    public let deferredLookupsToday: Int
+    public let pinnedTodayCount: Int
+    public let pinnedCarryoverCount: Int
+    public let missedLessons: [PlatformDictationCalendarMissedLesson]
+    public let rulesSummary: PlatformDictationCalendarRulesSummary
+    public let algorithmNotes: [String]
+}
+
+public struct PlatformDictationCalendarLessonRef: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let lessonNo: Int
+    public let title: String
+    public let mode: String
+    public let status: String
+    public let isMissed: Bool
+    public let wordCount: Int
+    public let pinyinCount: Int
+    public let polyphoneCount: Int
+}
+
+public struct PlatformDictationCalendarActualItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { text }
+    public let text: String
+    public let isWrong: Bool
+    public let prevStage: Int?
+    public let nextStage: Int?
+    public let nextReviewDay: String?
+    public let isExercise: Bool
+}
+
+public struct PlatformDictationCalendarActualSummary: Codable, Equatable, Sendable {
+    public let sessionCount: Int
+    public let totalCount: Int
+    public let correctCount: Int
+    public let wrongCount: Int
+    public let accuracy: Double?
+    public let items: [PlatformDictationCalendarActualItem]
+}
+
+public struct PlatformDictationCalendarDayCounts: Codable, Equatable, Sendable {
+    public let total: Int
+    public let pinned: Int
+    public let lesson: Int
+    public let errorReview: Int
+    public let weeklyRollover: Int
+    public let lookupIntake: Int
+    public let deferredErrors: Int
+    public let deferredLookups: Int
+}
+
+public struct PlatformDictationCalendarEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(bucket)|\(text)" }
+    public let wordId: String?
+    public let text: String
+    public let pinyin: String
+    public let coreChar: String?
+    public let bucket: String
+    public let reason: String
+    public let nextIfCorrectDay: String?
+    public let nextIfCorrectLabel: String
+    public let lessonId: String?
+    public let lessonTag: String
+    public let unitTag: String
+    public let gradeTerm: String
+    public let sources: [String]
+    public let status: String
+    public let srsStage: Int
+    public let totalStages: Int
+    public let wrongCount: Int
+    public let nextReviewDay: String?
+    public let pinnedDay: String?
+    public let overdueDays: Int
+    public let isReview: Bool
+    public let isPinned: Bool
+    public let isSupplement: Bool
+    public let isPest: Bool
+    public let isExercise: Bool
+    public let isProjected: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case wordId = "id"
+        case text, pinyin, coreChar, bucket, reason, nextIfCorrectDay, nextIfCorrectLabel
+        case lessonId, lessonTag, unitTag, gradeTerm, sources, status, srsStage, totalStages
+        case wrongCount, nextReviewDay, pinnedDay, overdueDays
+        case isReview, isPinned, isSupplement, isPest, isExercise, isProjected
+    }
+}
+
+public struct PlatformDictationCalendarBuckets: Codable, Equatable, Sendable {
+    public let pinned: [PlatformDictationCalendarEntry]
+    public let lesson: [PlatformDictationCalendarEntry]
+    public let errorReview: [PlatformDictationCalendarEntry]
+    public let weeklyRollover: [PlatformDictationCalendarEntry]
+    public let lookupIntake: [PlatformDictationCalendarEntry]
+}
+
+public struct PlatformDictationCalendarDay: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { day }
+    public let day: String
+    public let weekday: Int
+    public let isPast: Bool
+    public let isToday: Bool
+    public let isFuture: Bool
+    public let isWeeklyRolloverDay: Bool
+    public let isProjected: Bool
+    public let lessons: [PlatformDictationCalendarLessonRef]
+    public let actual: PlatformDictationCalendarActualSummary?
+    public let counts: PlatformDictationCalendarDayCounts
+    public let buckets: PlatformDictationCalendarBuckets
+    public let deferredErrors: [PlatformDictationCalendarEntry]
+    public let deferredLookups: [PlatformDictationCalendarEntry]
+}
+
+public struct PlatformDictationCalendarResponse: Codable, Equatable, Sendable {
+    public let today: String
+    public let startDay: String
+    public let endDay: String
+    public let daysCount: Int
+    public let poolOverview: PlatformDictationCalendarPoolOverview
+    public let days: [PlatformDictationCalendarDay]
+}
+
 public struct PlatformChineseStudyWordCreateEntry: Encodable, Equatable, Sendable {
     public let text: String
     public let pinyin: String?
@@ -620,6 +776,31 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(PlatformChineseStudyTomorrowGoalResponse.self, from: data)
+    }
+
+    public func fetchChineseDictationCalendar(
+        startDay: StudyDay? = nil,
+        days: Int = 28,
+        today: StudyDay? = nil
+    ) async throws -> PlatformDictationCalendarResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/dictation/calendar")
+        if var comps = req.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            var items = [URLQueryItem(name: "days", value: String(days))]
+            if let startDay { items.append(URLQueryItem(name: "startDay", value: startDay.rawValue)) }
+            if let today { items.append(URLQueryItem(name: "today", value: today.rawValue)) }
+            comps.queryItems = items
+            req.url = comps.url
+        }
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(PlatformDictationCalendarResponse.self, from: data)
     }
 
     public func fetchChineseHandwritingProgress(

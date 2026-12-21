@@ -73,8 +73,16 @@ struct NativeChineseStudyOverlay: View {
         let dueRec = controller.recitationPendingDueCount
         let wordCount = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
             .filter { $0.status != .ignored }.count
+        let missedCount = controller.missedDictationLessons.count
         return [
             XiaoyaWindowSidebarItem(id: "home", title: "今日功课", symbol: "sun.max"),
+            XiaoyaWindowSidebarItem(
+                id: "calendar",
+                title: "默写日历",
+                symbol: "calendar",
+                badgeCount: missedCount,
+                badgeIsWarning: missedCount > 0
+            ),
             XiaoyaWindowSidebarItem(id: "reading", title: "伴读阅读", symbol: "book"),
             XiaoyaWindowSidebarItem(
                 id: "recitation",
@@ -97,6 +105,7 @@ struct NativeChineseStudyOverlay: View {
     private var selectedSegmentId: String {
         switch controller.screen {
         case .home: return "home"
+        case .calendar: return "calendar"
         case .reading: return "reading"
         case .recitation: return "recitation"
         case .handwriting: return "handwriting"
@@ -108,6 +117,7 @@ struct NativeChineseStudyOverlay: View {
     private var currentSectionTitle: String {
         switch controller.screen {
         case .home: return "今日功课"
+        case .calendar: return "默写日历"
         case .reading: return "伴读阅读"
         case .recitation: return "诗文背默"
         case .handwriting: return "练字打分"
@@ -126,6 +136,8 @@ struct NativeChineseStudyOverlay: View {
             controller.stopRecitationPlayback()
             controller.stopVoiceNoteCapture()
             controller.screen = .home
+        case "calendar":
+            controller.openDictationCalendar()
         case "reading":
             if controller.screen != .reading || controller.readingToday == nil {
                 controller.openQuickTodayReading()
@@ -295,6 +307,9 @@ struct NativeChineseStudyOverlay: View {
                         switch controller.screen {
                         case .home:
                             homeCanvasView
+                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                        case .calendar:
+                            ChineseDictationCalendarView(controller: controller, accent: brandGreen)
                                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         case .dictation:
                             dictationStageView
@@ -875,22 +890,77 @@ struct NativeChineseStudyOverlay: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if dictCount > 0 {
+                let srcCounts = controller.activeWorkoutSourceCounts
+                let missedLessons = controller.missedDictationLessons
+                let errorReviewItems = reviewItems.filter { $0.isError }
+                let lookupReviewItems = reviewItems.filter { !$0.isError }
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 12) {
-                        if !reviewItems.isEmpty {
+                        // Structured 4-Source Overview Strip (Zero Black Box!)
+                        HStack(spacing: 8) {
+                            if srcCounts.pinned > 0 {
+                                homeSourceCountBadge("指定 \(srcCounts.pinned)", tint: ink)
+                            }
+                            if srcCounts.lesson > 0 {
+                                homeSourceCountBadge("新课 \(srcCounts.lesson)", tint: brandGreen)
+                            }
+                            if srcCounts.errorReview + srcCounts.weeklyRollover > 0 {
+                                homeSourceCountBadge(
+                                    "错词 \(srcCounts.errorReview + srcCounts.weeklyRollover)",
+                                    tint: coralRed
+                                )
+                            }
+                            if srcCounts.lookupIntake > 0 {
+                                homeSourceCountBadge("查字 \(srcCounts.lookupIntake)", tint: warmAmber)
+                            }
+                            Spacer(minLength: 4)
+                            Button {
+                                controller.openDictationCalendar()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "calendar")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text("看日历排期")
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                }
+                                .foregroundStyle(buttonContrast.onPaper)
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+
+                        if !missedLessons.isEmpty && !isCustomLessons {
+                            Button {
+                                controller.openDictationCalendar()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(warmAmber)
+                                    Text("有 \(missedLessons.count) 节往期课未默（\(missedLessons.prefix(2).map { "第\($0.lessonNo)课" }.joined(separator: "、"))），点此去日历补默")
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(warmAmber)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 2)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                        }
+
+                        if !errorReviewItems.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 6) {
-                                    Image(systemName: reviewErrorCount > 0 ? "arrow.counterclockwise.circle.fill" : "clock.arrow.circlepath")
+                                    Image(systemName: "arrow.counterclockwise.circle.fill")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
-                                    Text(
-                                        reviewErrorCount > 0
-                                            ? "到期复习 \(reviewItems.count) 题 · 含 \(reviewErrorCount) 错词重默"
-                                            : "到期复习 \(reviewItems.count) 题"
-                                    )
-                                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(reviewErrorCount > 0 ? coralRed : brandGreen)
-                                    .lineLimit(1)
+                                        .foregroundStyle(coralRed)
+                                    Text("默错回滚（\(errorReviewItems.count) 题）")
+                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(coralRed)
+                                        .lineLimit(1)
                                     Spacer(minLength: 4)
                                     if !pests.isEmpty {
                                         Label("\(pests.count) 错字虫", systemImage: "ant")
@@ -902,10 +972,10 @@ struct NativeChineseStudyOverlay: View {
                                 }
 
                                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 8) {
-                                    ForEach(reviewItems) { item in
+                                    ForEach(errorReviewItems) { item in
                                         HStack(spacing: 6) {
                                             Circle()
-                                                .fill(item.isError ? coralRed : warmAmber)
+                                                .fill(coralRed)
                                                 .frame(width: 5.5, height: 5.5)
                                             Text(XiaoyaTextSanitizer.clean(item.label))
                                                 .font(.custom("STKaiti", size: 19.5).weight(.bold))
@@ -913,26 +983,17 @@ struct NativeChineseStudyOverlay: View {
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.82)
                                             Spacer(minLength: 2)
-                                            Text(
-                                                item.wrongCount > 0
-                                                    ? "错\(item.wrongCount)"
-                                                    : (item.displaySource == .lookup ? "查词" : "复习")
-                                            )
-                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(
-                                                item.isError
-                                                    ? coralRed
-                                                    : (item.displaySource == .lookup ? warmAmber : muted)
-                                            )
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
+                                            Text(item.wrongCount > 0 ? "错\(item.wrongCount)" : "回滚")
+                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(coralRed)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
                                         }
                                     }
                                 }
 
-                                let deferredCount = controller.activeDeferredDueReviewCount
-                                if deferredCount > 0 {
-                                    Text("其余待复习词语将按记忆曲线分批安排")
+                                if let ov = controller.dictationCalendar?.poolOverview, ov.deferredErrorsToday > 0 {
+                                    Text("另有 \(ov.deferredErrorsToday) 个错词已自动顺延至明天，点「看日历排期」可查明细")
                                         .font(.system(size: 13))
                                         .foregroundStyle(muted)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -940,15 +1001,67 @@ struct NativeChineseStudyOverlay: View {
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 9)
-                            .background(
-                                (reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.045),
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
+                            .background(coralRed.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke((reviewErrorCount > 0 ? coralRed : brandGreen).opacity(0.24), lineWidth: 1)
+                                    .stroke(coralRed.opacity(0.24), lineWidth: 1)
                             )
-                        } else if !pests.isEmpty {
+                        }
+
+                        if !lookupReviewItems.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "character.magnifyingglass")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(warmAmber)
+                                    Text("查字 / 手录词滚入（\(lookupReviewItems.count) 词）")
+                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(warmAmber)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text("写对即掌握")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(muted)
+                                }
+
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 8) {
+                                    ForEach(lookupReviewItems) { item in
+                                        HStack(spacing: 6) {
+                                            Circle()
+                                                .fill(warmAmber)
+                                                .frame(width: 5.5, height: 5.5)
+                                            Text(XiaoyaTextSanitizer.clean(item.label))
+                                                .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                                .foregroundStyle(ink)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.82)
+                                            Spacer(minLength: 2)
+                                            Text(item.displaySource == .lookup ? "问生字" : "手录")
+                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(warmAmber)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                }
+
+                                if let ov = controller.dictationCalendar?.poolOverview, ov.deferredLookupsToday > 0 {
+                                    Text("查字词库另有 \(ov.deferredLookupsToday) 词排在明后天陆续滚入")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(warmAmber.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(warmAmber.opacity(0.24), lineWidth: 1)
+                            )
+                        }
+
+                        if errorReviewItems.isEmpty && lookupReviewItems.isEmpty && !pests.isEmpty {
                             HStack(spacing: 6) {
                                 Image(systemName: "ant")
                                     .font(.system(size: 15, weight: .semibold))
@@ -1246,6 +1359,16 @@ struct NativeChineseStudyOverlay: View {
 
             homeDictationFilterWordsButton
         }
+    }
+
+    private func homeSourceCountBadge(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .bold, design: .rounded))
+            .foregroundStyle(tint)
+            .monospacedDigit()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.09), in: Capsule())
     }
 
     private var homeDictationFilterWordsButton: some View {

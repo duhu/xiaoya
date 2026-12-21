@@ -50,6 +50,27 @@ public enum EbbinghausScheduler {
         Set(word.sources) == [.hanziLookup] && word.wrongCount == 0 && word.srsStage == 0
     }
 
+    public static func isErrorOrCurveWord(_ word: DictationWord) -> Bool {
+        guard word.status == .active else { return false }
+        return word.wrongCount > 0 || word.sources.contains(.dictationError) || word.srsStage > 0
+    }
+
+    public static func isLookupOrManualIntake(
+        _ word: DictationWord,
+        lessonById: [String: DictationLesson]
+    ) -> Bool {
+        guard word.status == .active else { return false }
+        guard !isErrorOrCurveWord(word) else { return false }
+        guard !isUntouchedBoundLessonWord(word, lessonById: lessonById) else { return false }
+        let srcs = Set(word.sources)
+        return srcs.contains(.hanziLookup) || srcs.contains(.homeworkPinyin) || srcs.contains(.readingBook)
+    }
+
+    public static func isWeeklyRolloverDay(_ day: StudyDay, rules: DictationRules = DictationRules()) -> Bool {
+        let safe = rules.sanitized()
+        return safe.weeklyRolloverWeekday > 0 && day.isoWeekday == safe.weeklyRolloverWeekday
+    }
+
     public static func reviewPriorityTier(_ word: DictationWord) -> Int {
         let srcs = Set(word.sources)
         if word.wrongCount > 0 || srcs.contains(.dictationError) { return 0 }
@@ -103,12 +124,14 @@ public enum EbbinghausScheduler {
 
     private static func isActiveDueReview(_ word: DictationWord?, today: StudyDay) -> Bool {
         guard let word, word.status == .active else { return false }
-        guard !isPureHanziLookup(word) else { return false }
-        guard let nextDay = word.nextReviewDay else {
-            return word.wrongCount > 0 || word.srsStage > 0
+        if isErrorOrCurveWord(word) {
+            return word.nextReviewDay.map { $0 <= today } ?? true
         }
-        guard nextDay <= today else { return false }
-        return word.wrongCount > 0 || word.srsStage > 0 || !Set(word.sources).isSubset(of: [.lessonImport, .hanziLookup])
+        let srcs = Set(word.sources)
+        if srcs.contains(.hanziLookup) || srcs.contains(.homeworkPinyin) || srcs.contains(.readingBook) {
+            return word.nextReviewDay.map { $0 <= today } ?? true
+        }
+        return false
     }
 
     /// True for brand-new unlearned textbook vocabulary bound to a pending/skipped lesson (regardless of stale nextReviewDay).
@@ -122,7 +145,7 @@ public enum EbbinghausScheduler {
         return lesson.status != .completed
     }
 
-    /// Builds a workout containing ONLY words pinned by parent/user for `today`.
+    /// Builds a workout containing ONLY words pinned by parent/user for `today` (including uncompleted carryover pins).
     public static func buildPinnedOnlyWorkout(
         words: [DictationWord],
         today: StudyDay
@@ -130,7 +153,7 @@ public enum EbbinghausScheduler {
         var workout = DictationWorkout()
         var seen = Set<String>()
         let pinned = words
-            .filter { $0.pinnedDay == today && $0.status != .ignored }
+            .filter { ($0.pinnedDay.map { $0 <= today } ?? false) && $0.status != .ignored }
             .sorted { lhs, rhs in
                 if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
                 if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
@@ -138,6 +161,8 @@ public enum EbbinghausScheduler {
             }
         for word in pinned {
             guard seen.insert(word.text).inserted else { continue }
+            let carried = word.pinnedDay.map { $0 < today } ?? false
+            let reason = carried ? "家长指定顺延" : "家长指定今日必默"
             if let exercise = word.exercise {
                 workout.append(exercise, isReview: isActiveDueReview(word, today: today), isPinned: true)
             } else {
@@ -146,27 +171,32 @@ public enum EbbinghausScheduler {
                     poolWordId: word.id,
                     lessonId: word.lessonId,
                     isReview: isActiveDueReview(word, today: today),
-                    isPinned: true
+                    isPinned: true,
+                    bucket: .pinned,
+                    reason: reason
                 ))
             }
         }
         return workout
     }
 
-    /// Keep all P0 pinned words and today's lesson questions. Only additional reviews consume the shared review allowance.
+    /// 1:1 Mirror of Python `build_structured_day_plan`:
+    /// P0 pinned (auto-carryover) -> P1 lesson -> P2 error_review -> P2.5 weekly_rollover (Sunday) -> P3 lookup_intake.
     public static func buildWorkout(
         lessons: [DictationLesson], words: [DictationWord], today: StudyDay,
         rules: DictationRules = DictationRules(), activePestKeys: Set<String> = []
     ) -> DictationWorkout {
         let safe = rules.sanitized()
+        let intervals = safe.ebbinghausIntervalsDays
+        let weeklyRollover = isWeeklyRolloverDay(today, rules: safe)
         let byText = Dictionary(words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
         let lessonById = Dictionary(lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         var workout = DictationWorkout()
 
-        // P0: Explicitly pinned words for today (always included, uncapped).
+        // P0: Explicitly pinned words (carryover when pinnedDay <= today, always uncapped).
         let pinnedWords = words
-            .filter { $0.pinnedDay == today && $0.status != .ignored }
+            .filter { ($0.pinnedDay.map { $0 <= today } ?? false) && $0.status != .ignored }
             .sorted { lhs, rhs in
                 if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
                 if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
@@ -174,6 +204,8 @@ public enum EbbinghausScheduler {
             }
         for word in pinnedWords {
             guard seen.insert(word.text).inserted else { continue }
+            let carried = word.pinnedDay.map { $0 < today } ?? false
+            let reason = carried ? "家长指定顺延" : "家长指定今日必默"
             if let exercise = word.exercise {
                 workout.append(exercise, isReview: isActiveDueReview(word, today: today), isPinned: true)
             } else {
@@ -182,7 +214,9 @@ public enum EbbinghausScheduler {
                     poolWordId: word.id,
                     lessonId: word.lessonId,
                     isReview: isActiveDueReview(word, today: today),
-                    isPinned: true
+                    isPinned: true,
+                    bucket: .pinned,
+                    reason: reason
                 ))
             }
         }
@@ -195,6 +229,7 @@ public enum EbbinghausScheduler {
         }
             .sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
         for lesson in scheduled {
+            let lsLabel = "第\(lesson.lessonNo)课《\(lesson.title)》"
             if lesson.mode == .wordList {
                 for entry in lesson.words {
                     let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -205,7 +240,9 @@ public enum EbbinghausScheduler {
                         poolWordId: poolWord?.id,
                         lessonId: lesson.id,
                         isSupplement: entry.isSupplement,
-                        isReview: isActiveDueReview(poolWord, today: today)
+                        isReview: isActiveDueReview(poolWord, today: today),
+                        bucket: .lesson,
+                        reason: "\(lsLabel) · 课本新词"
                     ))
                 }
             }
@@ -223,25 +260,47 @@ public enum EbbinghausScheduler {
             }
         }
 
-        // P2: Due reviews (tiered: real wrong words first, excluding pure hanzi lookups & untouched bound lesson words).
-        var uncapped = safe
-        uncapped.dailyReviewLimit = 0
-        let reviewCandidates = words.filter {
-            !seen.contains($0.text)
-                && !isUntouchedBoundLessonWord($0, lessonById: lessonById)
-                && !isPureHanziLookup($0)
+        // P2: Due error & Ebbinghaus curve reviews (uncapped on Weekly Rollover Day).
+        let dueErrorWords = words.filter { word in
+            !seen.contains(word.text)
+                && isErrorOrCurveWord(word)
+                && !isUntouchedBoundLessonWord(word, lessonById: lessonById)
+                && (word.nextReviewDay.map { $0 <= today } ?? true)
+        }.sorted { lhs, rhs in
+            let tierL = reviewPriorityTier(lhs)
+            let tierR = reviewPriorityTier(rhs)
+            if tierL != tierR { return tierL < tierR }
+            if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
+            let overL = lhs.nextReviewDay.map { today.daysSince($0) } ?? 0
+            let overR = rhs.nextReviewDay.map { today.daysSince($0) } ?? 0
+            if overL != overR { return overL > overR }
+            if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
+            if lhs.maxSourceWeight != rhs.maxSourceWeight { return lhs.maxSourceWeight > rhs.maxSourceWeight }
+            return lhs.text < rhs.text
         }
-        let due = dueReviewQueue(words: reviewCandidates, today: today, rules: uncapped)
+        let reviewCap = weeklyRollover ? 0 : safe.dailyReviewLimit
         var priority: [TodayDictationPrompt] = []
         var reviews = 0
-        for word in due.active {
-            if safe.dailyReviewLimit > 0 && reviews >= safe.dailyReviewLimit { break }
+        for word in dueErrorWords {
+            if reviewCap > 0 && reviews >= reviewCap { break }
             guard seen.insert(word.text).inserted else { continue }
+            let stageTxt = "第 \(min(word.srsStage + 1, intervals.count))/\(intervals.count) 轮"
+            let overdue = word.nextReviewDay.map { max(0, today.daysSince($0)) } ?? 0
+            let dueTxt = overdue > 0 ? "逾期 \(overdue) 天" : "今日到期"
+            let reason = word.wrongCount > 0
+                ? "错 \(word.wrongCount) 次 · \(stageTxt) · \(dueTxt)"
+                : "巩固词 · \(stageTxt) · \(dueTxt)"
             if let exercise = word.exercise {
                 workout.append(exercise, isReview: true)
             } else {
-                if word.wrongCount == 0 && workout.words.count + priority.count >= safe.dailyTargetMax { continue }
-                let prompt = TodayDictationPrompt(text: word.text, poolWordId: word.id, lessonId: word.lessonId, isReview: true)
+                let prompt = TodayDictationPrompt(
+                    text: word.text,
+                    poolWordId: word.id,
+                    lessonId: word.lessonId,
+                    isReview: true,
+                    bucket: .errorReview,
+                    reason: reason
+                )
                 if activePestKeys.contains(word.text) { priority.append(prompt) }
                 else { workout.words.append(prompt) }
             }
@@ -249,25 +308,84 @@ public enum EbbinghausScheduler {
         }
         workout.words.insert(contentsOf: priority, at: 0)
 
-        // P3: Only unused, non-error, non-pure-lookup vocabulary with a scheduled review day may fill a short list.
-        if workout.words.count < safe.dailyTargetMin {
-            let future = Set(lessons.filter {
-                $0.scheduledDay > today && $0.status != .completed && $0.status != .skipped
-            }.map(\.id))
-            let remaining = words.filter { word in
-                word.exercise == nil && word.wrongCount == 0 && word.status == .active &&
-                !isPureHanziLookup(word) && !isUntouchedBoundLessonWord(word, lessonById: lessonById) &&
-                word.lastAdvancedDay != today && !seen.contains(word.text) &&
-                (word.nextReviewDay.map { $0 > today } ?? false) && !future.contains(word.lessonId ?? "")
+        // P2.5: Weekly Rollover Day sweep (default Sunday): ensure every active weak word rolls weekly.
+        if weeklyRollover {
+            let nearHorizon = today.addingDays(2)
+            let weeklyCandidates = words.filter { word in
+                guard !seen.contains(word.text) else { return false }
+                guard isErrorOrCurveWord(word) else { return false }
+                guard !isUntouchedBoundLessonWord(word, lessonById: lessonById) else { return false }
+                guard word.lastAdvancedDay != today else { return false }
+                let recentWrong = word.lastWrongDay.map { today.daysSince($0) <= 7 } ?? false
+                let dueSoon = word.nextReviewDay.map { $0 <= nearHorizon } ?? false
+                let stale = word.lastAdvancedDay.map { today.daysSince($0) >= 7 } ?? true
+                return recentWrong || dueSoon || stale
             }.sorted { lhs, rhs in
+                if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount > rhs.wrongCount }
                 if lhs.srsStage != rhs.srsStage { return lhs.srsStage < rhs.srsStage }
-                if lhs.nextReviewDay != rhs.nextReviewDay { return (lhs.nextReviewDay ?? today) < (rhs.nextReviewDay ?? today) }
+                let lDay = lhs.nextReviewDay?.rawValue ?? "9999-12-31"
+                let rDay = rhs.nextReviewDay?.rawValue ?? "9999-12-31"
+                if lDay != rDay { return lDay < rDay }
                 return lhs.text < rhs.text
             }
-            for word in remaining.prefix(safe.dailyTargetMin - workout.words.count) {
-                workout.words.append(.init(text: word.text, poolWordId: word.id,
-                                           lessonId: word.lessonId, isSupplement: true))
+            for word in weeklyCandidates {
+                guard seen.insert(word.text).inserted else { continue }
+                let reason = "每周回滚日复查 · 错 \(word.wrongCount) 次"
+                if let exercise = word.exercise {
+                    workout.append(exercise, isReview: true)
+                } else {
+                    workout.words.append(.init(
+                        text: word.text,
+                        poolWordId: word.id,
+                        lessonId: word.lessonId,
+                        isReview: true,
+                        bucket: .weeklyRollover,
+                        reason: reason
+                    ))
+                }
             }
+        }
+
+        // P3: Independent Lookup & Manual Intake (问生字次日滚入 + 语音/作业/伴读手录词).
+        let lookupCandidates = words.filter { word in
+            !seen.contains(word.text)
+                && isLookupOrManualIntake(word, lessonById: lessonById)
+                && (word.nextReviewDay.map { $0 <= today } ?? true)
+        }.sorted { lhs, rhs in
+            let lManual = lhs.sources.contains(.homeworkPinyin) || lhs.sources.contains(.readingBook)
+            let rManual = rhs.sources.contains(.homeworkPinyin) || rhs.sources.contains(.readingBook)
+            if lManual != rManual { return lManual }
+            let lDay = lhs.nextReviewDay?.rawValue ?? "0000-00-00"
+            let rDay = rhs.nextReviewDay?.rawValue ?? "0000-00-00"
+            if lDay != rDay { return lDay < rDay }
+            return lhs.text < rhs.text
+        }
+        let lookupCap = weeklyRollover
+            ? (safe.dailyLookupLimit > 0 ? safe.dailyLookupLimit * 2 : 0)
+            : safe.dailyLookupLimit
+        var lookupsAdded = 0
+        for word in lookupCandidates {
+            if lookupCap > 0 && lookupsAdded >= lookupCap { break }
+            guard seen.insert(word.text).inserted else { continue }
+            let reason: String
+            if word.sources.contains(.homeworkPinyin) {
+                reason = "作业/语音手录 · 首测写对即掌握"
+            } else if word.sources.contains(.readingBook) {
+                reason = "伴读生词 · 首测写对即掌握"
+            } else if let core = word.coreChar, !core.isEmpty {
+                reason = "问生字「\(core)」次日滚入 · 首测写对即掌握"
+            } else {
+                reason = "问生字次日滚入 · 首测写对即掌握"
+            }
+            workout.words.append(.init(
+                text: word.text,
+                poolWordId: word.id,
+                lessonId: word.lessonId,
+                isReview: true,
+                bucket: .lookupIntake,
+                reason: reason
+            ))
+            lookupsAdded += 1
         }
         return workout
     }
@@ -513,14 +631,14 @@ public enum EbbinghausScheduler {
                     if hadPin {
                         word.pinnedDay = nil
                     }
-                    let isFirstTryLessonWord =
+                    let isFirstTryNonError =
                         !safeRules.lessonCorrectEnterPool
                         && word.status == .active
                         && word.wrongCount == 0
                         && word.srsStage == 0
                         && word.lastAdvancedDay == nil
                         && word.exercise == nil
-                        && Set(word.sources).isSubset(of: [.lessonImport])
+                        && Set(word.sources).isSubset(of: [.lessonImport, .hanziLookup, .homeworkPinyin, .readingBook])
 
                     // Same-day comeback: counts for today's score/lesson completion, but does not skip Stage 0.
                     if word.lastWrongDay == today {
@@ -562,7 +680,7 @@ public enum EbbinghausScheduler {
                             nextReviewDay: word.nextReviewDay,
                             advancedToday: false
                         ))
-                    } else if isFirstTryLessonWord {
+                    } else if isFirstTryNonError {
                         word.status = .mastered
                         word.srsStage = intervals.count
                         word.correctStreak += 1
@@ -579,8 +697,8 @@ public enum EbbinghausScheduler {
                             advancedToday: true
                         ))
                     } else {
-                        let clampedStage = max(0, min(intervals.count - 1, word.srsStage))
-                        let intervalDays = intervals[clampedStage]
+                        // Exact N-round progression: passing Stage 0 -> Stage 1 (+intervals[1]),
+                        // passing Stage 1 -> Stage 2 (+intervals[2]), passing final stage -> mastered.
                         let nextStage = min(intervals.count, word.srsStage + 1)
                         word.srsStage = nextStage
                         word.correctStreak += 1
@@ -590,7 +708,7 @@ public enum EbbinghausScheduler {
                             word.nextReviewDay = nil
                         } else {
                             word.status = .active
-                            word.nextReviewDay = today.addingDays(intervalDays)
+                            word.nextReviewDay = today.addingDays(intervals[nextStage])
                         }
                         updated[idx] = word
                         sessionItems.append(DictationSessionItem(
