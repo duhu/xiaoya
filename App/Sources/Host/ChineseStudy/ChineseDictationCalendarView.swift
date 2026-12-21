@@ -442,7 +442,15 @@ struct ChineseDictationCalendarView: View {
         .background(XiaoyaPalette.cardSurface)
     }
 
-    // MARK: - 2. Right Spacious Grouped Inspector
+    // MARK: - 2. Right Spacious Grouped Inspector (Unified Soft Word Tiles)
+
+    private var wordGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 152, maximum: 220), spacing: 10, alignment: .top)]
+    }
+
+    private var exerciseGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 10, alignment: .top)]
+    }
 
     private func dayInspectorColumn(data: PlatformDictationCalendarResponse, day: PlatformDictationCalendarDay?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -451,14 +459,14 @@ struct ChineseDictationCalendarView: View {
                 XiaoyaHairlineDivider()
 
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 22) {
                         if day.isPast {
                             pastDayInspectorSection(day: day)
                         } else {
                             plannedDayInspectorSection(day: day)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                     .padding(.trailing, 6)
                 }
             }
@@ -587,31 +595,41 @@ struct ChineseDictationCalendarView: View {
             let correctItems = act.items.filter { !$0.isWrong }
 
             if !wrongItems.isEmpty {
+                let words = wrongItems.filter { !$0.isExercise }
+                let exercises = wrongItems.filter(\.isExercise)
+                let uniqueNextDays = Set(wrongItems.compactMap(\.nextReviewDay))
+                let commonNextDay = uniqueNextDays.count == 1 ? uniqueNextDays.first : nil
+
                 VStack(alignment: .leading, spacing: 10) {
                     groupHeader(
                         title: "写错待巩固",
                         count: wrongItems.count,
-                        icon: "xmark.circle.fill",
-                        tint: coralRed,
-                        trailingHint: "已自动进入回滚曲线"
+                        dotColor: coralRed,
+                        trailingHint: commonNextDay.map { "下次复测 \(shortMD($0))" } ?? "已自动进入回滚曲线"
                     )
-                    VStack(spacing: 0) {
-                        ForEach(Array(wrongItems.enumerated()), id: \.element.id) { idx, item in
-                            HStack(spacing: 10) {
-                                Text(XiaoyaTextSanitizer.clean(item.text))
-                                    .font(.custom("STKaiti", size: item.isExercise ? 16 : 19).weight(.bold))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(item.isExercise ? 2 : 1)
-                                Spacer(minLength: 8)
-                                if let nxt = item.nextReviewDay {
-                                    Text("下次 \(shortMD(nxt))")
-                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(coralRed)
-                                }
+
+                    if !words.isEmpty {
+                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
+                            ForEach(words) { item in
+                                wordTile(
+                                    word: XiaoyaTextSanitizer.clean(item.text),
+                                    pinyin: nil,
+                                    badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                                    badgeTint: coralRed
+                                )
                             }
-                            .padding(.vertical, 7)
-                            if idx < wrongItems.count - 1 {
-                                XiaoyaHairlineDivider()
+                        }
+                    }
+
+                    if !exercises.isEmpty {
+                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
+                            ForEach(exercises) { item in
+                                exerciseTile(
+                                    kind: nil,
+                                    text: XiaoyaTextSanitizer.clean(item.text),
+                                    badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                                    badgeTint: coralRed
+                                )
                             }
                         }
                     }
@@ -627,47 +645,32 @@ struct ChineseDictationCalendarView: View {
                     groupHeader(
                         title: "写对掌握",
                         count: correctItems.count,
-                        icon: "checkmark.circle.fill",
-                        tint: accent,
+                        dotColor: accent,
                         trailingHint: allMastered ? "全部已掌握" : nil
                     )
 
                     if !words.isEmpty {
-                        let cols = [GridItem(.adaptive(minimum: 155, maximum: 220), spacing: 12, alignment: .leading)]
-                        LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
                             ForEach(words) { item in
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(XiaoyaTextSanitizer.clean(item.text))
-                                        .font(.custom("STKaiti", size: 19).weight(.bold))
-                                        .foregroundStyle(ink)
-                                        .lineLimit(1)
-                                    if let nxt = item.nextReviewDay {
-                                        Text("复测 \(shortMD(nxt))")
-                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(muted)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 4)
+                                wordTile(
+                                    word: XiaoyaTextSanitizer.clean(item.text),
+                                    pinyin: nil,
+                                    badgeText: item.nextReviewDay.map { shortMD($0) },
+                                    badgeTint: muted
+                                )
                             }
                         }
                     }
 
                     if !exercises.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
+                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
                             ForEach(exercises) { item in
-                                HStack(spacing: 8) {
-                                    Text(XiaoyaTextSanitizer.clean(item.text))
-                                        .font(.system(size: 14.5, weight: .medium))
-                                        .foregroundStyle(ink)
-                                    Spacer(minLength: 8)
-                                    if let nxt = item.nextReviewDay {
-                                        Text("复测 \(shortMD(nxt))")
-                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(muted)
-                                    }
-                                }
-                                .padding(.vertical, 4)
+                                exerciseTile(
+                                    kind: nil,
+                                    text: XiaoyaTextSanitizer.clean(item.text),
+                                    badgeText: item.nextReviewDay.map { shortMD($0) },
+                                    badgeTint: muted
+                                )
                             }
                         }
                     }
@@ -682,7 +685,7 @@ struct ChineseDictationCalendarView: View {
         }
     }
 
-    // MARK: - 2B. Planned Day Grouped Sections (Zero Repetition)
+    // MARK: - 2B. Planned Day Grouped Sections (Unified Word-Tile Rhythm)
 
     @ViewBuilder
     private func plannedDayInspectorSection(day: PlatformDictationCalendarDay) -> some View {
@@ -693,7 +696,6 @@ struct ChineseDictationCalendarView: View {
         if !day.buckets.errorReview.isEmpty {
             errorCurveGroupSection(
                 title: "默错回滚",
-                icon: "arrow.counterclockwise.circle.fill",
                 entries: day.buckets.errorReview,
                 targetDay: day.day
             )
@@ -702,7 +704,6 @@ struct ChineseDictationCalendarView: View {
         if !day.buckets.weeklyRollover.isEmpty {
             errorCurveGroupSection(
                 title: "每周集中回滚",
-                icon: "arrow.triangle.2.circlepath",
                 entries: day.buckets.weeklyRollover,
                 targetDay: day.day
             )
@@ -734,188 +735,203 @@ struct ChineseDictationCalendarView: View {
     private func pinnedGroupSection(entries: [PlatformDictationCalendarEntry], targetDay: String) -> some View {
         let words = entries.filter { !$0.isExercise }
         let exercises = entries.filter(\.isExercise)
+        let hasPinyin = words.contains { !$0.pinyin.isEmpty }
 
         return VStack(alignment: .leading, spacing: 10) {
             groupHeader(
                 title: "家长指定必默",
                 count: entries.count,
-                icon: "pin.fill",
-                tint: ink,
+                dotColor: ink,
                 trailingHint: nil
             )
 
             if !words.isEmpty {
-                let cols = [GridItem(.adaptive(minimum: 185, maximum: 260), spacing: 14, alignment: .leading)]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
                     ForEach(words) { entry in
-                        HStack(alignment: .center, spacing: 6) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(XiaoyaTextSanitizer.clean(entry.text))
-                                        .font(.custom("STKaiti", size: 19.5).weight(.bold))
-                                        .foregroundStyle(ink)
-                                        .lineLimit(1)
-                                    if !entry.pinyin.isEmpty {
-                                        Text(XiaoyaTextSanitizer.clean(entry.pinyin))
-                                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                                            .foregroundStyle(muted)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                if let meta = pinnedShortMeta(entry: entry, targetDay: targetDay) {
-                                    Text(meta)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(muted)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            parentActionButton(entry: entry, targetDay: targetDay)
-                        }
-                        .padding(.vertical, 4)
+                        wordTile(
+                            word: XiaoyaTextSanitizer.clean(entry.text),
+                            pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                            badgeText: pinnedShortMeta(entry: entry, targetDay: targetDay),
+                            badgeTint: muted,
+                            trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                        )
                     }
                 }
             }
 
             if !exercises.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(exercises.enumerated()), id: \.element.id) { idx, entry in
-                        HStack(spacing: 8) {
-                            Text(XiaoyaTextSanitizer.clean(entry.text))
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 6)
-                            parentActionButton(entry: entry, targetDay: targetDay)
-                        }
-                        .padding(.vertical, 6)
-                        if idx < exercises.count - 1 {
-                            XiaoyaHairlineDivider()
-                        }
+                LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
+                    ForEach(exercises) { entry in
+                        let kind = exerciseKindBadge(entry.reason)
+                        exerciseTile(
+                            kind: kind,
+                            text: cleanedExerciseText(entry.text, kind: kind),
+                            trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                        )
                     }
                 }
             }
         }
     }
 
-    // MARK: Group 2 & 3: Error Review & Weekly Rollover (Structured Single-Line Rows)
+    // MARK: Group 2 & 3: Error Review & Weekly Rollover (Aggregated Header + Word Tiles)
+
+    private struct ErrorCurveSubgroup: Identifiable {
+        let id: String
+        let summaryLabel: String
+        let commonOverdueDays: Int?
+        let words: [PlatformDictationCalendarEntry]
+        let exercises: [PlatformDictationCalendarEntry]
+        var totalCount: Int { words.count + exercises.count }
+    }
 
     private func errorCurveGroupSection(
         title: String,
-        icon: String,
         entries: [PlatformDictationCalendarEntry],
         targetDay: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let subgroups = buildErrorCurveSubgroups(entries: entries)
+        let hoistedHeaderHint: String? = subgroups.count == 1 ? subgroups.first?.summaryLabel : nil
+
+        return VStack(alignment: .leading, spacing: 10) {
             groupHeader(
                 title: title,
                 count: entries.count,
-                icon: icon,
-                tint: coralRed,
-                trailingHint: nil
+                dotColor: coralRed,
+                trailingHint: hoistedHeaderHint
             )
 
-            VStack(spacing: 0) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
-                    HStack(alignment: .center, spacing: 10) {
-                        // Word + Pinyin
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Text(XiaoyaTextSanitizer.clean(entry.text))
-                                .font(
-                                    entry.isExercise
-                                        ? .system(size: 15, weight: .semibold, design: .rounded)
-                                        : .custom("STKaiti", size: 19.5).weight(.bold)
-                                )
-                                .foregroundStyle(ink)
-                                .lineLimit(entry.isExercise ? 2 : 1)
-                            if !entry.pinyin.isEmpty && !entry.isExercise {
-                                Text(XiaoyaTextSanitizer.clean(entry.pinyin))
-                                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                                    .foregroundStyle(muted)
-                                    .lineLimit(1)
-                            }
-                        }
+            ForEach(subgroups) { group in
+                let hasPinyin = group.words.contains { !$0.pinyin.isEmpty }
 
-                        Spacer(minLength: 8)
-
-                        // Structured stage + overdue metadata
-                        HStack(spacing: 8) {
-                            Text(errorStageLabel(entry))
-                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                VStack(alignment: .leading, spacing: 8) {
+                    if subgroups.count > 1 {
+                        HStack(spacing: 6) {
+                            Text(group.summaryLabel)
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .foregroundStyle(muted)
-                                .monospacedDigit()
-
-                            if entry.overdueDays > 0 {
-                                Text("逾期\(entry.overdueDays)天")
-                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(coralRed)
-                                    .monospacedDigit()
-                            }
-
-                            Text(shortNextOutcome(entry))
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(entry.nextIfCorrectDay == nil ? accent : muted)
-                                .frame(minWidth: 68, alignment: .trailing)
-
-                            parentActionButton(entry: entry, targetDay: targetDay)
+                            Text("· \(group.totalCount) 词")
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         }
                     }
-                    .padding(.vertical, 7)
 
-                    if idx < entries.count - 1 {
-                        XiaoyaHairlineDivider()
+                    if !group.words.isEmpty {
+                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
+                            ForEach(group.words) { entry in
+                                let badge = errorTileUniqueBadge(entry: entry, commonOverdueDays: group.commonOverdueDays)
+                                wordTile(
+                                    word: XiaoyaTextSanitizer.clean(entry.text),
+                                    pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                                    badgeText: badge,
+                                    badgeTint: entry.overdueDays > 0 && group.commonOverdueDays == nil ? coralRed : muted,
+                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                                )
+                            }
+                        }
+                    }
+
+                    if !group.exercises.isEmpty {
+                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
+                            ForEach(group.exercises) { entry in
+                                let kind = exerciseKindBadge(entry.reason)
+                                let badge = errorTileUniqueBadge(entry: entry, commonOverdueDays: group.commonOverdueDays)
+                                exerciseTile(
+                                    kind: kind,
+                                    text: cleanedExerciseText(entry.text, kind: kind),
+                                    badgeText: badge,
+                                    badgeTint: coralRed,
+                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // MARK: Group 4: Lookup / Manual Intake (Compact Multi-Column Grid)
+    private func buildErrorCurveSubgroups(entries: [PlatformDictationCalendarEntry]) -> [ErrorCurveSubgroup] {
+        var orderedKeys: [String] = []
+        var grouped: [String: [PlatformDictationCalendarEntry]] = [:]
+
+        for entry in entries {
+            let total = max(1, entry.totalStages)
+            let round = min(entry.srsStage + 1, total)
+            let outcome = shortNextOutcome(entry)
+            let key = "\(round)/\(total)|\(outcome)"
+            if grouped[key] == nil {
+                orderedKeys.append(key)
+            }
+            grouped[key, default: []].append(entry)
+        }
+
+        return orderedKeys.map { key in
+            let list = grouped[key] ?? []
+            let first = list[0]
+            let total = max(1, first.totalStages)
+            let round = min(first.srsStage + 1, total)
+            let outcome = shortNextOutcome(first)
+
+            let uniqueOverdues = Set(list.map(\.overdueDays))
+            let commonOverdue: Int? = (uniqueOverdues.count == 1 && (uniqueOverdues.first ?? 0) > 0)
+                ? uniqueOverdues.first
+                : nil
+
+            var parts = ["第 \(round)/\(total) 轮"]
+            if let ov = commonOverdue {
+                parts.append("逾期 \(ov) 天")
+            }
+            parts.append(outcome)
+
+            return ErrorCurveSubgroup(
+                id: key,
+                summaryLabel: parts.joined(separator: " · "),
+                commonOverdueDays: commonOverdue,
+                words: list.filter { !$0.isExercise },
+                exercises: list.filter(\.isExercise)
+            )
+        }
+    }
+
+    private func errorTileUniqueBadge(entry: PlatformDictationCalendarEntry, commonOverdueDays: Int?) -> String? {
+        if entry.overdueDays > 0 && commonOverdueDays == nil {
+            return "逾期\(entry.overdueDays)天"
+        }
+        if entry.wrongCount > 0 {
+            return "错\(entry.wrongCount)次"
+        }
+        return nil
+    }
+
+    // MARK: Group 4: Lookup / Manual Intake (Unified Word Tiles)
 
     private func lookupIntakeGroupSection(entries: [PlatformDictationCalendarEntry], targetDay: String) -> some View {
-        let cols = [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 14, alignment: .leading)]
+        let hasPinyin = entries.contains { !$0.pinyin.isEmpty }
 
         return VStack(alignment: .leading, spacing: 10) {
             groupHeader(
                 title: "查字 / 手录",
                 count: entries.count,
-                icon: "character.magnifyingglass",
-                tint: warmAmber,
+                dotColor: warmAmber,
                 trailingHint: "首测写对即掌握"
             )
 
-            LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
                 ForEach(entries) { entry in
-                    HStack(alignment: .center, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(XiaoyaTextSanitizer.clean(entry.text))
-                                .font(.custom("STKaiti", size: 19.5).weight(.bold))
-                                .foregroundStyle(ink)
-                                .lineLimit(1)
-                            if !entry.pinyin.isEmpty {
-                                Text(XiaoyaTextSanitizer.clean(entry.pinyin))
-                                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                                    .foregroundStyle(muted)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        Text(shortLookupSourceLabel(entry))
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(warmAmber)
-                            .lineLimit(1)
-
-                        parentActionButton(entry: entry, targetDay: targetDay)
-                    }
-                    .padding(.vertical, 4)
+                    wordTile(
+                        word: XiaoyaTextSanitizer.clean(entry.text),
+                        pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                        badgeText: shortLookupSourceLabel(entry),
+                        badgeTint: warmAmber,
+                        trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                    )
                 }
             }
         }
     }
 
-    // MARK: Group 5: Textbook Lessons (Grouped by Lesson -> Clean Word Grid + Exercises)
+    // MARK: Group 5: Textbook Lessons (Grouped by Lesson -> Unified Word Tiles + Clean Exercises)
 
     private struct LessonSubgroup: Identifiable {
         let id: String
@@ -932,99 +948,69 @@ struct ChineseDictationCalendarView: View {
     ) -> some View {
         let subgroups = buildLessonSubgroups(entries: entries, lessons: lessons)
         let allFirstTryMaster = entries.allSatisfy { $0.nextIfCorrectDay == nil }
+        let singleLessonTitle = subgroups.count == 1 ? subgroups.first?.title : nil
+        let headerHint: String? = {
+            if let title = singleLessonTitle, !title.isEmpty {
+                return allFirstTryMaster ? "\(title) · 首测写对即掌握" : title
+            }
+            return allFirstTryMaster ? "首测写对即掌握" : nil
+        }()
 
         return VStack(alignment: .leading, spacing: 12) {
             groupHeader(
                 title: "课本新词",
                 count: entries.count,
-                icon: "book.closed.fill",
-                tint: accent,
-                trailingHint: allFirstTryMaster ? "首测写对即掌握" : nil
+                dotColor: accent,
+                trailingHint: headerHint
             )
 
-            ForEach(Array(subgroups.enumerated()), id: \.element.id) { idx, group in
+            ForEach(subgroups) { group in
+                let hasPinyin = group.words.contains { !$0.pinyin.isEmpty }
+
                 VStack(alignment: .leading, spacing: 10) {
-                    if !group.title.isEmpty {
+                    if subgroups.count > 1, !group.title.isEmpty {
                         HStack(spacing: 6) {
                             Text(group.title)
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                .foregroundStyle(ink)
-                            if subgroups.count > 1 {
-                                Text("· \(group.totalCount) 题")
-                                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                                    .foregroundStyle(muted)
-                            }
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(muted)
+                            Text("· \(group.totalCount) 题")
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         }
                     }
 
                     if !group.words.isEmpty {
-                        let cols = [GridItem(.adaptive(minimum: 175, maximum: 240), spacing: 14, alignment: .leading)]
-                        LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
                             ForEach(group.words) { entry in
-                                HStack(alignment: .center, spacing: 6) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                        Text(XiaoyaTextSanitizer.clean(entry.text))
-                                            .font(.custom("STKaiti", size: 19.5).weight(.bold))
-                                            .foregroundStyle(ink)
-                                            .lineLimit(1)
-                                        if !entry.pinyin.isEmpty {
-                                            Text(XiaoyaTextSanitizer.clean(entry.pinyin))
-                                                .font(.system(size: 13, weight: .medium, design: .rounded))
-                                                .foregroundStyle(muted)
-                                                .lineLimit(1)
-                                        }
-                                        if entry.isSupplement {
-                                            Text("补")
-                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                                .foregroundStyle(accent)
-                                        }
-                                    }
-
-                                    Spacer(minLength: 4)
-
+                                let badge: String? = {
                                     if let nxt = entry.nextIfCorrectDay {
-                                        Text("对→\(shortMD(nxt))")
-                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(muted)
+                                        return "对→\(shortMD(nxt))"
                                     }
-
-                                    parentActionButton(entry: entry, targetDay: targetDay)
-                                }
-                                .padding(.vertical, 4)
+                                    return entry.isSupplement ? "补" : nil
+                                }()
+                                wordTile(
+                                    word: XiaoyaTextSanitizer.clean(entry.text),
+                                    pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                                    badgeText: badge,
+                                    badgeTint: entry.isSupplement ? accent : muted,
+                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                                )
                             }
                         }
                     }
 
                     if !group.exercises.isEmpty {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(group.exercises.enumerated()), id: \.element.id) { exIdx, entry in
-                                HStack(alignment: .center, spacing: 8) {
-                                    if let kind = exerciseKindBadge(entry.reason) {
-                                        Text(kind)
-                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(accent)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 1)
-                                            .background(accent.opacity(0.09), in: Capsule())
-                                    }
-                                    Text(XiaoyaTextSanitizer.clean(entry.text))
-                                        .font(.system(size: 14.5, weight: .medium))
-                                        .foregroundStyle(ink)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 6)
-                                    parentActionButton(entry: entry, targetDay: targetDay)
-                                }
-                                .padding(.vertical, 6)
-                                if exIdx < group.exercises.count - 1 {
-                                    XiaoyaHairlineDivider()
-                                }
+                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
+                            ForEach(group.exercises) { entry in
+                                let kind = exerciseKindBadge(entry.reason)
+                                exerciseTile(
+                                    kind: kind,
+                                    text: cleanedExerciseText(entry.text, kind: kind),
+                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                                )
                             }
                         }
                     }
-                }
-
-                if idx < subgroups.count - 1 {
-                    XiaoyaHairlineDivider()
                 }
             }
         }
@@ -1086,11 +1072,11 @@ struct ChineseDictationCalendarView: View {
         let lkpNames = lookups.prefix(15).map { XiaoyaTextSanitizer.clean($0.text) }.joined(separator: "、")
 
         return VStack(alignment: .leading, spacing: 8) {
+            XiaoyaHairlineDivider()
             groupHeader(
                 title: "超出当日配额 · 顺延次日",
                 count: errors.count + lookups.count,
-                icon: "clock.arrow.circlepath",
-                tint: muted,
+                dotColor: muted,
                 trailingHint: nil
             )
             if !errors.isEmpty {
@@ -1108,46 +1094,128 @@ struct ChineseDictationCalendarView: View {
         }
     }
 
-    // MARK: Shared Subcomponents
+    // MARK: Shared Unified Components (Borderless Soft Tiles + Calm Dot Headers)
 
     private func groupHeader(
         title: String,
         count: Int,
-        icon: String,
-        tint: Color,
+        dotColor: Color,
         trailingHint: String?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(tint)
-                Text(title)
-                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(tint)
-                Text("\(count)")
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1)
-                    .background(tint.opacity(0.10), in: Capsule())
+        HStack(alignment: .center, spacing: 7) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 7.5, height: 7.5)
 
-                Spacer(minLength: 8)
+            Text(title)
+                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                .foregroundStyle(ink)
 
-                if let hint = trailingHint, !hint.isEmpty {
-                    Text(hint)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(muted)
-                }
+            Text("\(count)")
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(muted)
+                .monospacedDigit()
+
+            Spacer(minLength: 8)
+
+            if let hint = trailingHint, !hint.isEmpty {
+                Text(hint)
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(muted)
+                    .lineLimit(1)
             }
-            XiaoyaHairlineDivider()
         }
     }
 
-    @ViewBuilder
-    private func parentActionButton(entry: PlatformDictationCalendarEntry, targetDay: String) -> some View {
-        if controller.isParentWordManagerUnlocked, let wid = entry.wordId {
-            if entry.bucket == "pinned" {
+    private func wordTile(
+        word: String,
+        pinyin: String?,
+        badgeText: String? = nil,
+        badgeTint: Color = XiaoyaPalette.secondaryInk,
+        trailingAction: AnyView? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(word)
+                    .font(.custom("STKaiti", size: 19).weight(.bold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                Spacer(minLength: 4)
+
+                if let badgeText, !badgeText.isEmpty {
+                    Text(badgeText)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(badgeTint)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
+
+                if let trailingAction {
+                    trailingAction
+                }
+            }
+
+            if let pinyin {
+                Text(pinyin.isEmpty ? " " : pinyin)
+                    .font(.system(size: 13, weight: .regular, design: .rounded))
+                    .foregroundStyle(muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(XiaoyaPalette.subtleSurface.opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func exerciseTile(
+        kind: String?,
+        text: String,
+        badgeText: String? = nil,
+        badgeTint: Color = XiaoyaPalette.secondaryInk,
+        trailingAction: AnyView? = nil
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            if let kind, !kind.isEmpty {
+                Text(kind)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(accent.opacity(0.10), in: Capsule())
+            }
+
+            Text(text)
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            if let badgeText, !badgeText.isEmpty {
+                Text(badgeText)
+                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .foregroundStyle(badgeTint)
+            }
+
+            if let trailingAction {
+                trailingAction
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(XiaoyaPalette.subtleSurface.opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func parentActionView(entry: PlatformDictationCalendarEntry, targetDay: String) -> AnyView? {
+        guard controller.isParentWordManagerUnlocked, let wid = entry.wordId else { return nil }
+        if entry.bucket == "pinned" {
+            return AnyView(
                 Button {
                     Task {
                         _ = await controller.parentUpdateWord(
@@ -1160,9 +1228,12 @@ struct ChineseDictationCalendarView: View {
                     Image(systemName: "pin.slash")
                         .font(.system(size: 13, weight: .semibold))
                 }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 24, tint: muted, circular: true))
+                .buttonStyle(XiaoyaIconButtonStyle(size: 22, tint: muted, circular: true))
                 .help("移出今日必默")
-            } else if targetDay == controller.snapshot.day.rawValue {
+            )
+        }
+        if targetDay == controller.snapshot.day.rawValue {
+            return AnyView(
                 Button {
                     Task {
                         _ = await controller.parentUpdateWord(
@@ -1175,10 +1246,11 @@ struct ChineseDictationCalendarView: View {
                     Image(systemName: "arrow.forward.circle")
                         .font(.system(size: 13, weight: .semibold))
                 }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 24, tint: muted, circular: true))
+                .buttonStyle(XiaoyaIconButtonStyle(size: 22, tint: muted, circular: true))
                 .help("推迟到明天")
-            }
+            )
         }
+        return nil
     }
 
     private func inspectorTag(_ text: String, tint: Color) -> some View {
@@ -1211,21 +1283,12 @@ struct ChineseDictationCalendarView: View {
     private func pinnedShortMeta(entry: PlatformDictationCalendarEntry, targetDay: String) -> String? {
         var parts: [String] = []
         if let pd = entry.pinnedDay, pd < targetDay {
-            parts.append("原定 \(shortMD(pd))")
+            parts.append("原定\(shortMD(pd))")
         }
         if entry.wrongCount > 0 {
-            parts.append("错 \(entry.wrongCount) 次")
+            parts.append("错\(entry.wrongCount)次")
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private func errorStageLabel(_ entry: PlatformDictationCalendarEntry) -> String {
-        let total = max(1, entry.totalStages)
-        let round = min(entry.srsStage + 1, total)
-        if entry.wrongCount > 0 {
-            return "错\(entry.wrongCount)次 · \(round)/\(total)轮"
-        }
-        return "巩固 · \(round)/\(total)轮"
+        return parts.isEmpty ? nil : parts.joined(separator: "·")
     }
 
     private func shortNextOutcome(_ entry: PlatformDictationCalendarEntry) -> String {
@@ -1256,6 +1319,20 @@ struct ChineseDictationCalendarView: View {
         if reason.contains("重点注音") { return "注音" }
         if reason.contains("多音字") { return "多音字" }
         return nil
+    }
+
+    private func cleanedExerciseText(_ raw: String, kind: String?) -> String {
+        var text = XiaoyaTextSanitizer.clean(raw)
+        if let kind {
+            for sep in ["·", " · ", "：", ":"] {
+                let prefix = "\(kind)\(sep)"
+                if text.hasPrefix(prefix) {
+                    text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+        }
+        return text
     }
 
     private func shiftCalendar(days delta: Int) {
